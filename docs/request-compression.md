@@ -12,6 +12,6 @@
 
 请根据上游支持的请求解压格式选择。旧渠道显式保存的 `request_body_gzip: true` 映射为 gzip，`false` 映射为不压缩；未配置时使用 zstd。新字段优先于旧字段，编辑保存后使用新字段。
 
-压缩发生在提供商格式转换和资源 URL 替换之后，仅处理至少 1 KiB 且压缩后更小的 JSON 请求。较小或无法缩小的请求保留原始内容。multipart 和 AWS/Tencent 等已签名请求跳过自动压缩。启用自动压缩时，不可同时通过请求头覆盖手动设置 `Content-Encoding`。
+压缩发生在提供商格式转换和资源 URL 替换之后，仅处理至少 1 KiB 且压缩后更小的 JSON 请求。较小或无法缩小的请求保留原始内容。multipart 和 AWS/Tencent 等已签名请求跳过自动压缩。`POST /v1/moderations` 始终使用未压缩的 JSON 转发，包括带 Base64 图片的审核请求。启用自动压缩时，不可同时通过请求头覆盖手动设置 `Content-Encoding`。
 
 压缩后的请求携带相应的 `Content-Encoding` 和正确的内容长度，并支持请求重放。此设置仅控制上游 HTTP 请求体；Responses WebSocket 消息不经过 HTTP 请求体压缩。

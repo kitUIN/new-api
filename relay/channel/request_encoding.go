@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
@@ -53,6 +54,10 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 	noop := func() {}
 	media, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if req.Body == nil || info == nil || info.ChannelMeta == nil || (media != "application/json" && !strings.HasSuffix(media, "+json")) {
+		return noop, nil
+	}
+	// Send ordinary JSON to the moderation endpoint, including large inline images.
+	if info.RelayMode == relayconstant.RelayModeModerations {
 		return noop, nil
 	}
 	auth := strings.ToUpper(req.Header.Get("Authorization"))

@@ -25,6 +25,12 @@ type FormatJsonSchema struct {
 	Strict      json.RawMessage `json:"strict,omitempty"`
 }
 
+// ModerationRequest carries text, a text batch, or ordered text and image_url parts.
+type ModerationRequest struct {
+	Model string `json:"model"`
+	Input any    `json:"input"`
+}
+
 // GeneralOpenAIRequest represents a general request structure for OpenAI-compatible APIs.
 // 参数增加规范：无引用的参数必须使用json.RawMessage类型，并添加omitempty标签
 type GeneralOpenAIRequest struct {
@@ -112,7 +118,7 @@ type GeneralOpenAIRequest struct {
 func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	var tokenCountMeta types.TokenCountMeta
 	var texts = make([]string, 0)
-	var fileMeta = make([]*types.FileMeta, 0)
+	inputs, fileMeta := r.parseInput()
 
 	if r.Prompt != nil {
 		switch v := r.Prompt.(type) {
@@ -129,10 +135,7 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		}
 	}
 
-	if r.Input != nil {
-		inputs := r.ParseInput()
-		texts = append(texts, inputs...)
-	}
+	texts = append(texts, inputs...)
 
 	maxTokens := lo.FromPtrOr(r.MaxTokens, uint(0))
 	maxCompletionTokens := lo.FromPtrOr(r.MaxCompletionTokens, uint(0))
@@ -257,22 +260,36 @@ func (r *GeneralOpenAIRequest) GetMaxTokens() uint {
 }
 
 func (r *GeneralOpenAIRequest) ParseInput() []string {
-	if r.Input == nil {
-		return nil
-	}
-	var input []string
-	switch r.Input.(type) {
+	texts, _ := r.parseInput()
+	return texts
+}
+
+func (r *GeneralOpenAIRequest) parseInput() (texts []string, images []*types.FileMeta) {
+	switch input := r.Input.(type) {
 	case string:
-		input = []string{r.Input.(string)}
+		texts = []string{input}
 	case []any:
-		input = make([]string, 0, len(r.Input.([]any)))
-		for _, item := range r.Input.([]any) {
-			if str, ok := item.(string); ok {
-				input = append(input, str)
+		texts = make([]string, 0, len(input))
+		for _, item := range input {
+			switch part := item.(type) {
+			case string:
+				texts = append(texts, part)
+			case map[string]any:
+				switch part["type"] {
+				case ContentTypeText:
+					if text, ok := part["text"].(string); ok {
+						texts = append(texts, text)
+					}
+				case ContentTypeImageURL:
+					image, _ := part["image_url"].(map[string]any)
+					if url, _ := image["url"].(string); url != "" {
+						images = append(images, types.NewImageFileMeta(types.NewFileSourceFromData(url, ""), ""))
+					}
+				}
 			}
 		}
 	}
-	return input
+	return texts, images
 }
 
 type Message struct {

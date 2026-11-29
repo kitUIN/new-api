@@ -7,7 +7,7 @@ import (
 
 func GuessRelayFormatFromRequest(req any) (types.RelayFormat, bool) {
 	switch req.(type) {
-	case *dto.GeneralOpenAIRequest, dto.GeneralOpenAIRequest:
+	case *dto.GeneralOpenAIRequest, dto.GeneralOpenAIRequest, *dto.ModerationRequest, dto.ModerationRequest:
 		return types.RelayFormatOpenAI, true
 	case *dto.OpenAIResponsesRequest, dto.OpenAIResponsesRequest:
 		return types.RelayFormatOpenAIResponses, true

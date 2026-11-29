@@ -1858,7 +1858,7 @@
       "post": {
         "summary": "内容审核",
         "deprecated": false,
-        "description": "检查文本内容是否违反使用政策",
+        "description": "检查文本或图片是否违反使用政策。图片和图文混合输入请使用 omni-moderation-latest。",
         "operationId": "createModeration",
         "tags": [
           "Moderations"
@@ -3999,12 +3999,46 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["type", "text"],
+                      "properties": {
+                        "type": { "type": "string", "enum": ["text"] },
+                        "text": { "type": "string" }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["type", "image_url"],
+                      "properties": {
+                        "type": { "type": "string", "enum": ["image_url"] },
+                        "image_url": {
+                          "type": "object",
+                          "required": ["url"],
+                          "properties": {
+                            "url": {
+                              "type": "string",
+                              "description": "图片链接或 Base64 data URL",
+                              "example": "https://example.com/image.png"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
               }
             ]
           },
           "model": {
             "type": "string",
-            "example": "text-moderation-latest"
+            "example": "omni-moderation-latest"
           }
         }
       },
@@ -4032,6 +4066,13 @@
                 "category_scores": {
                   "type": "object",
                   "properties": {}
+                },
+                "category_applied_input_types": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["text", "image"] }
+                  }
                 }
               }
             }
