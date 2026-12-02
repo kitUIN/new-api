@@ -221,6 +221,9 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	// A reload that read the old schedule must finish before a newer save is applied.
+	groupRatioOptionUpdateMutex.Lock()
+	defer groupRatioOptionUpdateMutex.Unlock()
 	options, _ := AllOption()
 	var requestDetailMode, legacyRequestDetailEnabled *Option
 	for _, option := range options {
@@ -306,10 +309,20 @@ func UpdateOption(key string, value string) error {
 		if err := ratio_setting.CheckSubscriptionModelRatios(value); err != nil {
 			return err
 		}
-	case "group_ratio_setting.group_timed_ratios":
+	case groupTimedRatiosOptionKey:
 		if err := ratio_setting.CheckGroupTimedRatios(value); err != nil {
 			return err
 		}
+		groupRatioOptionUpdateMutex.Lock()
+		defer groupRatioOptionUpdateMutex.Unlock()
+		option := Option{Key: key, Value: value}
+		if err := DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			DoUpdates: clause.AssignmentColumns([]string{"value"}),
+		}).Create(&option).Error; err != nil {
+			return err
+		}
+		return updateOptionMap(key, value)
 	case "group_ratio_setting.group_combinations":
 		return updateGroupCombinationsOption(value)
 	case "group_ratio_setting.upstream_group_ratio_bindings":
@@ -478,6 +491,9 @@ func updateOptionMap(key string, value string) (err error) {
 	if handled, configErr := handleConfigUpdate(key, value); handled {
 		if configErr != nil {
 			return configErr
+		}
+		if key == groupTimedRatiosOptionKey && common.OptionMap[key] != value {
+			notifyGroupTimedRatioChangesLocked()
 		}
 		common.OptionMap[key] = value
 		return nil // 已由配置系统处理

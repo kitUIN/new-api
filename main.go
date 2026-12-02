@@ -100,6 +100,7 @@ func main() {
 	}
 
 	// 热更新配置
+	model.StartGroupTimedRatioNotifications()
 	go model.SyncOptions(common.SyncFrequency)
 
 	// 数据看板

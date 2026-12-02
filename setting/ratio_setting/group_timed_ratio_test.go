@@ -88,3 +88,45 @@ func TestTimedRatioValidationAndResolution(t *testing.T) {
 	require.Equal(t, "free hour", info.TimedRatio.Remark)
 	require.Equal(t, int64(3600), info.TimedRatio.End-info.TimedRatio.Start)
 }
+
+func TestGroupTimedRatioNotificationsFollowEffectivePrice(t *testing.T) {
+	config := groupRatioSetting.GroupTimedRatios
+	original, err := common.Marshal(config)
+	require.NoError(t, err)
+	oldRatios, oldCombinations := GroupRatio2JSONString(), GroupCombinations2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, common.Unmarshal(original, config))
+		require.NoError(t, UpdateGroupRatioByJSONString(oldRatios))
+		require.NoError(t, UpdateGroupCombinationsByJSONString(oldCombinations))
+	})
+	require.NoError(t, UpdateGroupRatioByJSONString(`{"member":2,"hidden":1,"same":1}`))
+	require.NoError(t, UpdateGroupCombinationsByJSONString(`{"public":[{"group":"member","models":["a"]},{"group":"public","models":["b"]}]}`))
+	require.NoError(t, common.UnmarshalJsonStr(`{
+		"member":[
+			{"enabled":false,"kind":"daily","start":"09:00","end":"11:00","ratio":9},
+			{"enabled":true,"kind":"daily","start":"09:00","end":"10:00","ratio":0,"remark":"免费时段"},
+			{"enabled":true,"kind":"daily","start":"09:00","end":"11:00","ratio":0.5}
+		],
+		"hidden":[{"enabled":true,"kind":"daily","start":"09:00","end":"11:00","ratio":0}],
+		"same":[{"enabled":true,"kind":"daily","start":"09:00","end":"11:00","ratio":1}]
+	}`, config))
+	enabled := map[string]string{"public": "", "same": ""}
+	start := time.Date(2026, 12, 2, 9, 0, 0, 0, groupOpeningLocation).UTC()
+	var watcher GroupTimedRatioWatcher
+	require.Empty(t, watcher.ChangeMessage(start.Add(-time.Minute), enabled))
+	message := watcher.ChangeMessage(start, enabled)
+	require.Equal(t, "分组限时倍率变动：\n* public: 组合成员 member 倍率 2 -> 0（限时倍率生效，北京时间 2026-12-02 09:00 至 2026-12-02 10:00，免费时段）", message)
+	require.Empty(t, watcher.ChangeMessage(start.Add(time.Minute), enabled))
+	var restarted GroupTimedRatioWatcher
+	require.Empty(t, restarted.ChangeMessage(start.Add(time.Minute), enabled))
+	message = watcher.ChangeMessage(start.Add(time.Hour), enabled)
+	require.Contains(t, message, "0 -> 0.5（限时倍率切换")
+
+	// Base price edits during the window only affect the eventual restoration.
+	require.NoError(t, UpdateGroupRatioByJSONString(`{"member":3,"hidden":1,"same":1}`))
+	require.Empty(t, watcher.ChangeMessage(start.Add(90*time.Minute), enabled))
+	message = watcher.ChangeMessage(start.Add(2*time.Hour), enabled)
+	require.Equal(t, "分组限时倍率变动：\n* public: 组合成员 member 倍率 0.5 -> 3（限时倍率结束，恢复常规倍率）", message)
+	require.Empty(t, watcher.ChangeMessage(start.Add(2*time.Hour), enabled))
+	require.Contains(t, watcher.ChangeMessage(start.Add(24*time.Hour), enabled), "3 -> 0（限时倍率生效")
+}
