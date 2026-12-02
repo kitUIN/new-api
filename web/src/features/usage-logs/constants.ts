@@ -65,6 +65,7 @@ export const LOG_TYPE_ENUM = {
   PENDING: 7,
   INTERRUPTED: 8,
   RATE_LIMITED: 9,
+  DIVIDEND: 10,
 } as const
 
 /**
@@ -105,6 +106,7 @@ export const LOG_TYPES = [
   { value: 7, label: 'usageLogs.inProgress', color: 'warning' },
   { value: 8, label: 'usageLogs.interrupted', color: 'neutral' },
   { value: 9, label: 'Rate Limited', color: 'warning' },
+  { value: 10, label: 'dividend.title', color: 'green' },
 ] as const
 
 /**

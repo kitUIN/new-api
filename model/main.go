@@ -277,6 +277,7 @@ func migrateDB() error {
 		&TicketRead{},
 		&Ability{},
 		&Log{},
+		&DividendLogReceipt{},
 		&PerfMetricBucket{},
 		&PerfGroupHealthMetricBucket{},
 		&GroupRatioHistory{},
@@ -289,6 +290,7 @@ func migrateDB() error {
 		&BillingCostVersion{},
 		&BillingCostException{},
 		&BillingAuditPreference{},
+		&BillingDividend{},
 		&PaymentEvent{},
 		&QuotaData{},
 		&Task{},
@@ -362,6 +364,7 @@ func migrateDBFast() error {
 		{&TicketRead{}, "TicketRead"},
 		{&Ability{}, "Ability"},
 		{&Log{}, "Log"},
+		{&DividendLogReceipt{}, "DividendLogReceipt"},
 		{&PerfMetricBucket{}, "PerfMetricBucket"},
 		{&PerfGroupHealthMetricBucket{}, "PerfGroupHealthMetricBucket"},
 		{&GroupRatioHistory{}, "GroupRatioHistory"},
@@ -372,6 +375,7 @@ func migrateDBFast() error {
 		{&BillingCostVersion{}, "BillingCostVersion"},
 		{&BillingCostException{}, "BillingCostException"},
 		{&BillingAuditPreference{}, "BillingAuditPreference"},
+		{&BillingDividend{}, "BillingDividend"},
 		{&PaymentEvent{}, "PaymentEvent"},
 		{&QuotaData{}, "QuotaData"},
 		{&Task{}, "Task"},
@@ -441,7 +445,7 @@ func migrateLOGDB() error {
 	if err = migratePerfMetricBucketLatencyCount(); err != nil {
 		return err
 	}
-	if err = LOG_DB.AutoMigrate(&Log{}, &RequestDetail{}, &PerfMetricBucket{}, &PerfGroupHealthMetricBucket{}); err != nil {
+	if err = LOG_DB.AutoMigrate(&Log{}, &DividendLogReceipt{}, &RequestDetail{}, &PerfMetricBucket{}, &PerfGroupHealthMetricBucket{}); err != nil {
 		return err
 	}
 	return nil

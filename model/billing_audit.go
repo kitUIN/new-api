@@ -154,13 +154,17 @@ func ChangeBillingCost(id int, month, scope, name, remark string, cents int64, d
 }
 
 func GetBillingCosts(month string) ([]BillingCostRow, error) {
+	return getBillingCosts(DB, month)
+}
+
+func getBillingCosts(db *gorm.DB, month string) ([]BillingCostRow, error) {
 	monthDate, err := time.Parse("2006-01", month)
 	if err != nil {
 		return nil, err
 	}
 	previousMonth := monthDate.AddDate(0, -1, 0).Format("2006-01")
 	rows := make([]BillingCostRow, 0)
-	err = DB.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var costs []BillingCost
 		if err := tx.Where("start_month <= ? AND (recurring = ? OR start_month = ? OR (allocation = ? AND end_date >= ?))", month, true, month, BillingAllocationSubscription, month+"-01").Find(&costs).Error; err != nil {
 			return err
@@ -323,9 +327,11 @@ func GetBillingGroupQuotas(start, end int64) ([]BillingGroupQuota, error) {
 	return rows, err
 }
 
+const billingUsageSum = "COALESCE(SUM(quota_data.quota - quota_data.dividend_quota), 0)"
+
 func billingGroupQuotaQuery(db *gorm.DB, start, end int64) *gorm.DB {
 	return db.Model(&QuotaData{}).Clauses(
-		clause.Select{Expression: clause.Expr{SQL: "?, COALESCE(SUM(?), 0) AS quota", Vars: []interface{}{clause.Column{Name: "group"}, clause.Column{Name: "quota"}}}},
+		clause.Select{Expression: clause.Expr{SQL: "?, " + billingUsageSum + " AS quota", Vars: []interface{}{clause.Column{Name: "group"}}}},
 		clause.GroupBy{Columns: []clause.Column{{Name: "group"}}},
 		clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "group"}}}},
 	).Where("created_at >= ? AND created_at < ?", start, end)
@@ -380,6 +386,6 @@ func billingReceivedAmount(amount decimal.Decimal, paymentMethod string) decimal
 
 func GetBillingBalanceQuota() (int64, error) {
 	var result struct{ Quota int64 }
-	err := DB.Model(&User{}).Select("COALESCE(SUM(quota), 0) AS quota").Scan(&result).Error
+	err := DB.Model(&User{}).Select("COALESCE(SUM(quota + dividend_quota), 0) AS quota").Scan(&result).Error
 	return result.Quota, err
 }

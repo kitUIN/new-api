@@ -38,6 +38,7 @@ type User struct {
 	VerificationCode string         `json:"verification_code" gorm:"-:all"`                                    // this field is only for Email verification, don't save it to database!
 	AccessToken      *string        `json:"access_token" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
 	Quota            int            `json:"quota" gorm:"type:int;default:0"`
+	DividendQuota    int            `json:"dividend_quota" gorm:"type:bigint;not null;default:0"`
 	UsedQuota        int            `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount     int            `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	CreatedTime      int64          `json:"created_time" gorm:"bigint;default:0"`
@@ -61,7 +62,7 @@ func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
 		Id:       user.Id,
 		Group:    user.Group,
-		Quota:    user.Quota,
+		Quota:    user.Quota + user.DividendQuota,
 		Status:   user.Status,
 		Username: user.Username,
 		QQId:     user.QQId,
@@ -342,7 +343,7 @@ func inviteUser(inviterId int) (err error) {
 	user.AffCount++
 	user.AffQuota += common.QuotaForInviter
 	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Omit("AllowNegativeBalance").Save(user).Error
+	return DB.Omit("AllowNegativeBalance", "DividendQuota").Save(user).Error
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -374,7 +375,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	user.Quota += quota
 
 	// 保存用户状态
-	if err := tx.Omit("AllowNegativeBalance").Save(user).Error; err != nil {
+	if err := tx.Omit("AllowNegativeBalance", "DividendQuota").Save(user).Error; err != nil {
 		return err
 	}
 
@@ -390,6 +391,7 @@ func (user *User) Insert(inviterId int) error {
 			return err
 		}
 	}
+	user.DividendQuota = 0
 	user.Quota = common.QuotaForNewUser
 	if user.CreatedTime == 0 {
 		user.CreatedTime = common.GetTimestamp()
@@ -452,6 +454,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			return err
 		}
 	}
+	user.DividendQuota = 0
 	user.Quota = common.QuotaForNewUser
 	if user.CreatedTime == 0 {
 		user.CreatedTime = common.GetTimestamp()
@@ -517,7 +520,7 @@ func (user *User) Update(updatePassword bool) error {
 	}
 	newUser := *user
 	DB.First(&user, user.Id)
-	if err = DB.Model(user).Omit("AllowNegativeBalance").Updates(newUser).Error; err != nil {
+	if err = DB.Model(user).Omit("AllowNegativeBalance", "DividendQuota").Updates(newUser).Error; err != nil {
 		return err
 	}
 
@@ -860,7 +863,7 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 		// Don't return error - fall through to DB
 	}
 	fromDB = true
-	err = DB.Model(&User{}).Where("id = ?", id).Select("quota").Find(&quota).Error
+	err = DB.Model(&User{}).Where("id = ?", id).Select("quota + dividend_quota").Find(&quota).Error
 	if err != nil {
 		return 0, err
 	}
@@ -984,28 +987,11 @@ func increaseUserQuota(id int, quota int) (err error) {
 	return err
 }
 
-func DecreaseUserQuota(id int, quota int, db bool) (err error) {
+func DecreaseUserQuota(id int, quota int, db bool) error {
 	if quota < 0 {
-		return errors.New("quota 不能为负数！")
+		return errors.New("negative wallet debit")
 	}
-	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog("failed to decrease user quota: " + err.Error())
-		}
-	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
-		return nil
-	}
-	return decreaseUserQuota(id, quota)
-}
-
-func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
-		return err
-	}
+	_, err := AdjustWalletCharge(id, quota, 0, 0)
 	return err
 }
 

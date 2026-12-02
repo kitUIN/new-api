@@ -52,6 +52,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		if err := s.funding.Settle(delta); err != nil {
 			return err
 		}
+		if wallet, ok := s.funding.(*WalletFunding); ok {
+			s.relayInfo.DividendCharged = wallet.dividend
+		}
 		s.fundingSettled = true
 	}
 	// 2) 调整令牌额度
@@ -232,6 +235,9 @@ func (s *BillingSession) syncRelayInfo() {
 	info := s.relayInfo
 	info.FinalPreConsumedQuota = s.preConsumedQuota
 	info.BillingSource = s.funding.Source()
+	if wallet, ok := s.funding.(*WalletFunding); ok {
+		info.DividendCharged = wallet.dividend
+	}
 
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		info.SubscriptionId = sub.subscriptionId

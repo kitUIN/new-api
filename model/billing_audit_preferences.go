@@ -18,8 +18,12 @@ type BillingAuditPreference struct {
 }
 
 func GetBillingAuditExcludedGroups(month string) ([]string, error) {
+	return getBillingAuditExcludedGroups(DB, month)
+}
+
+func getBillingAuditExcludedGroups(db *gorm.DB, month string) ([]string, error) {
 	var preference BillingAuditPreference
-	err := DB.Where("month = ?", month).First(&preference).Error
+	err := db.Where("month = ?", month).First(&preference).Error
 	groups := make([]string, 0)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return groups, nil

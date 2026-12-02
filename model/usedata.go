@@ -28,6 +28,7 @@ type QuotaData struct {
 	CacheWriteTokens int    `json:"cache_write_tokens" gorm:"default:0"`
 	Count            int    `json:"count" gorm:"default:0"`
 	Quota            int    `json:"quota" gorm:"default:0"`
+	DividendQuota    int    `json:"dividend_quota,omitempty" gorm:"not null;default:0"`
 
 	IsCombinationGroup bool     `json:"is_combination_group,omitempty" gorm:"-"`
 	MemberGroups       []string `json:"member_groups,omitempty" gorm:"-"`
@@ -141,43 +142,31 @@ func UpdateQuotaData() {
 var CacheQuotaData = make(map[string]*QuotaData)
 var CacheQuotaDataLock = sync.Mutex{}
 
-func logQuotaDataCache(userId int, username string, modelName string, group string, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
-	key := fmt.Sprintf("%d-%s-%s-%s-%d", userId, username, modelName, group, createdAt)
-	quotaData, ok := CacheQuotaData[key]
-	if ok {
-		quotaData.Count += 1
-		quotaData.Quota += quota
-		quotaData.TokenUsed += tokenUsed
-		quotaData.PromptTokens += promptTokens
-		quotaData.CompletionTokens += completionTokens
-		quotaData.CacheReadTokens += cacheReadTokens
-		quotaData.CacheWriteTokens += cacheWriteTokens
-	} else {
-		quotaData = &QuotaData{
-			UserID:           userId,
-			Username:         username,
-			ModelName:        modelName,
-			Group:            group,
-			CreatedAt:        createdAt,
-			Count:            1,
-			Quota:            quota,
-			TokenUsed:        tokenUsed,
-			PromptTokens:     promptTokens,
-			CompletionTokens: completionTokens,
-			CacheReadTokens:  cacheReadTokens,
-			CacheWriteTokens: cacheWriteTokens,
-		}
-	}
-	CacheQuotaData[key] = quotaData
+func LogQuotaData(userId int, username string, modelName string, group string, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
+	recordQuotaData(QuotaData{
+		UserID: userId, Username: username, ModelName: modelName, Group: group, Quota: quota, CreatedAt: createdAt,
+		TokenUsed: tokenUsed, PromptTokens: promptTokens, CompletionTokens: completionTokens, CacheReadTokens: cacheReadTokens, CacheWriteTokens: cacheWriteTokens,
+	})
 }
 
-func LogQuotaData(userId int, username string, modelName string, group string, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
-	// 只精确到小时
-	createdAt = createdAt - (createdAt % 3600)
-
+func recordQuotaData(sample QuotaData) {
+	sample.CreatedAt -= sample.CreatedAt % 3600
+	key := fmt.Sprintf("%d-%s-%s-%s-%d", sample.UserID, sample.Username, sample.ModelName, sample.Group, sample.CreatedAt)
 	CacheQuotaDataLock.Lock()
 	defer CacheQuotaDataLock.Unlock()
-	logQuotaDataCache(userId, username, modelName, group, quota, createdAt, tokenUsed, promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens)
+	if row := CacheQuotaData[key]; row != nil {
+		row.Count++
+		row.Quota += sample.Quota
+		row.DividendQuota += sample.DividendQuota
+		row.TokenUsed += sample.TokenUsed
+		row.PromptTokens += sample.PromptTokens
+		row.CompletionTokens += sample.CompletionTokens
+		row.CacheReadTokens += sample.CacheReadTokens
+		row.CacheWriteTokens += sample.CacheWriteTokens
+		return
+	}
+	sample.Count = 1
+	CacheQuotaData[key] = &sample
 }
 
 func SaveQuotaDataCache() {
@@ -196,7 +185,7 @@ func SaveQuotaDataCache() {
 			//quotaDataDB.Count += quotaData.Count
 			//quotaDataDB.Quota += quotaData.Quota
 			//DB.Table("quota_data").Save(quotaDataDB)
-			increaseQuotaData(quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.Group, quotaData.Count, quotaData.Quota, quotaData.CreatedAt, quotaData.TokenUsed, quotaData.PromptTokens, quotaData.CompletionTokens, quotaData.CacheReadTokens, quotaData.CacheWriteTokens)
+			increaseQuotaData(quotaData)
 		} else {
 			DB.Table("quota_data").Create(quotaData)
 		}
@@ -205,16 +194,17 @@ func SaveQuotaDataCache() {
 	common.SysLog(fmt.Sprintf("保存数据看板数据成功，共保存%d条数据", size))
 }
 
-func increaseQuotaData(userId int, username string, modelName string, group string, count int, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
+func increaseQuotaData(row *QuotaData) {
 	err := DB.Table("quota_data").Where("user_id = ? and username = ? and model_name = ? and "+commonGroupCol+" = ? and created_at = ?",
-		userId, username, modelName, group, createdAt).Updates(map[string]interface{}{
-		"count":              gorm.Expr("count + ?", count),
-		"quota":              gorm.Expr("quota + ?", quota),
-		"token_used":         gorm.Expr("token_used + ?", tokenUsed),
-		"prompt_tokens":      gorm.Expr("prompt_tokens + ?", promptTokens),
-		"completion_tokens":  gorm.Expr("completion_tokens + ?", completionTokens),
-		"cache_read_tokens":  gorm.Expr("cache_read_tokens + ?", cacheReadTokens),
-		"cache_write_tokens": gorm.Expr("cache_write_tokens + ?", cacheWriteTokens),
+		row.UserID, row.Username, row.ModelName, row.Group, row.CreatedAt).Updates(map[string]interface{}{
+		"count":              gorm.Expr("count + ?", row.Count),
+		"quota":              gorm.Expr("quota + ?", row.Quota),
+		"dividend_quota":     gorm.Expr("dividend_quota + ?", row.DividendQuota),
+		"token_used":         gorm.Expr("token_used + ?", row.TokenUsed),
+		"prompt_tokens":      gorm.Expr("prompt_tokens + ?", row.PromptTokens),
+		"completion_tokens":  gorm.Expr("completion_tokens + ?", row.CompletionTokens),
+		"cache_read_tokens":  gorm.Expr("cache_read_tokens + ?", row.CacheReadTokens),
+		"cache_write_tokens": gorm.Expr("cache_write_tokens + ?", row.CacheWriteTokens),
 	}).Error
 	if err != nil {
 		common.SysLog(fmt.Sprintf("increaseQuotaData error: %s", err))

@@ -576,6 +576,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+		DividendQuota:       relayInfo.DividendCharged,
 		ChannelId:           relayInfo.ChannelId,
 		PromptTokens:        logPromptTokens,
 		CompletionTokens:    summary.CompletionTokens,

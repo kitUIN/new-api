@@ -24,6 +24,8 @@ import type {
   BillingUserTopUp,
   CostAction,
   CostInput,
+  DividendFilters,
+  DividendPlan,
 } from './types'
 
 interface Response<T> {
@@ -109,5 +111,35 @@ export async function saveBillingCost(action: CostAction, input: CostInput) {
   }
   return unwrap(
     (await api.put<Response<unknown>>(`${path}/${action.cost.id}`, update)).data
+  )
+}
+
+export async function getDividendPreview(
+  month: string,
+  filters: DividendFilters
+) {
+  return unwrap(
+    (
+      await api.post<Response<DividendPlan>>(
+        '/api/billing-audit/dividends/preview',
+        { month, ...filters }
+      )
+    ).data
+  )
+}
+
+export async function confirmDividend(plan: DividendPlan) {
+  return unwrap(
+    (
+      await api.post<Response<DividendPlan>>(
+        '/api/billing-audit/dividends/confirm',
+        {
+          month: plan.month,
+          excluded_groups: plan.excluded_groups,
+          excluded_users: plan.excluded_users,
+          preview_id: plan.preview_id,
+        }
+      )
+    ).data
   )
 }

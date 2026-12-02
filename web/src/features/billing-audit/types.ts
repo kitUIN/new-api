@@ -105,3 +105,32 @@ export interface CostAction {
   kind: 'create' | 'edit' | 'delete' | 'delete-all'
   cost?: BillingCost
 }
+
+export interface DividendFilters {
+  excluded_groups?: string[]
+  excluded_users?: number[]
+}
+
+export interface DividendUser {
+  user_id: number
+  username: string
+  usage: number
+  eligible: number
+  dividend: number
+}
+
+export interface DividendPlan {
+  month: string
+  quota_per_unit: string
+  profit_usd: string
+  excluded_groups: string[]
+  excluded_users: number[]
+  eligible: number
+  distributed: number
+  recipients: number
+  users: DividendUser[]
+  groups: string[]
+  preview_id: string
+  logs_pending?: boolean
+  paid_at: number
+}

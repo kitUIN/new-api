@@ -16,6 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { z } from 'zod'
+
+export function isBillingMonth(value: string): boolean {
+  return (
+    /^(?:20\d{2}|[3-9]\d{3})-(0[1-9]|1[0-2])$/.test(value) && value <= '9998-12'
+  )
+}
+
+export function shiftBillingMonth(month: string, delta: number): string {
+  if (!isBillingMonth(month)) return month
+  const [yearStr, monthStr] = month.split('-')
+  const totalMonths = Number(yearStr) * 12 + (Number(monthStr) - 1) + delta
+  const nextYear = Math.floor(totalMonths / 12)
+  const nextMonth = (totalMonths % 12) + 1
+  const candidate = `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`
+  return isBillingMonth(candidate) ? candidate : month
+}
+
+export const billingMonthSearch = z.object({
+  month: z.string().refine(isBillingMonth).optional().catch(undefined),
+})
+
 export function currentAuditMonth(): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Shanghai',

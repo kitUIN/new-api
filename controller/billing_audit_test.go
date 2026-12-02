@@ -23,6 +23,8 @@ func TestBillingAuditAdminAuthorizationAndInputValidation(t *testing.T) {
 	for _, role := range []int{0, common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
 		for _, test := range []struct{ method, path, body string }{
 			{http.MethodGet, "/api/billing-audit?month=invalid", ""},
+			{http.MethodPost, "/api/billing-audit/dividends/preview", `{"month":"bad"}`},
+			{http.MethodPost, "/api/billing-audit/dividends/confirm", `{"month":"2026-11"}`},
 			{http.MethodGet, "/api/billing-audit/topups?month=2026-09&page=0", ""},
 			{http.MethodGet, "/api/billing-audit/topups?month=2026-09&view=users&page=0", ""},
 			{http.MethodGet, "/api/billing-audit/topups?month=2026-09&view=days&page=0", ""},
@@ -52,6 +54,8 @@ func TestBillingAuditAdminAuthorizationAndInputValidation(t *testing.T) {
 			})
 			group := router.Group("/api/billing-audit", middleware.AdminAuth())
 			group.GET("", controller.GetBillingAudit)
+			group.POST("/dividends/preview", controller.PreviewBillingDividend)
+			group.POST("/dividends/confirm", controller.ConfirmBillingDividend)
 			group.PUT("/excluded-groups", controller.SaveBillingAuditExcludedGroups)
 			group.GET("/topups", controller.GetBillingAuditTopUps)
 			group.POST("/costs", controller.SaveBillingAuditCost)

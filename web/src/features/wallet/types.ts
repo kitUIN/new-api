@@ -249,6 +249,7 @@ export interface UserWalletData {
   /** Current quota balance */
   quota: number
   /** Total used quota */
+  dividend_quota?: number
   used_quota: number
   /** Total request count */
   request_count: number

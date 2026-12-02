@@ -60,6 +60,7 @@ const (
 	LogTypePending     = 7
 	LogTypeInterrupted = 8
 	LogTypeRateLimited = 9
+	LogTypeDividend    = 10
 )
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
@@ -246,6 +247,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
+	DividendQuota       int                    `json:"dividend_quota,omitempty"`
 	ChannelId           int                    `json:"channel_id"`
 	PromptTokens        int                    `json:"prompt_tokens"`
 	CompletionTokens    int                    `json:"completion_tokens"`
@@ -319,19 +321,12 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			if tokenUsed <= 0 {
 				tokenUsed = params.PromptTokens + params.CompletionTokens + params.CacheCreationTokens
 			}
-			LogQuotaData(
-				userId,
-				username,
-				params.ModelName,
-				params.Group,
-				params.Quota,
-				common.GetTimestamp(),
-				tokenUsed,
-				params.PromptTokens,
-				params.CompletionTokens,
-				params.CacheTokens,
-				params.CacheCreationTokens,
-			)
+			recordQuotaData(QuotaData{
+				UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group,
+				Quota: params.Quota, DividendQuota: min(params.DividendQuota, max(0, params.Quota)), CreatedAt: log.CreatedAt,
+				TokenUsed: tokenUsed, PromptTokens: params.PromptTokens, CompletionTokens: params.CompletionTokens,
+				CacheReadTokens: params.CacheTokens, CacheWriteTokens: params.CacheCreationTokens,
+			})
 		})
 	}
 }

@@ -20,8 +20,10 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { ROLE } from '@/lib/roles'
 import { BillingAudit } from '@/features/billing-audit'
+import { billingMonthSearch } from '@/features/billing-audit/lib'
 
 export const Route = createFileRoute('/_authenticated/billing-audit')({
+  validateSearch: billingMonthSearch,
   beforeLoad: () => {
     const user = useAuthStore.getState().auth.user
     if (!user || user.role < ROLE.ADMIN) throw redirect({ to: '/403' })

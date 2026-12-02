@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,13 +29,16 @@ import { CostDialog } from './components/cost-dialog'
 import { CostTable } from './components/cost-table'
 import { GroupCostsTable } from './components/group-costs-table'
 import { TopUpsTable } from './components/topups-table'
-import { auditMoney, auditTime, currentAuditMonth } from './lib'
+import { auditMoney, auditTime, currentAuditMonth, isBillingMonth } from './lib'
 import type { BillingSummary, CostAction } from './types'
+
+const auditRoute = getRouteApi('/_authenticated/billing-audit')
 
 export function BillingAudit() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [month, setMonth] = useState(currentAuditMonth)
+  const month = auditRoute.useSearch().month ?? currentAuditMonth()
+  const navigate = auditRoute.useNavigate()
   const [action, setAction] = useState<CostAction | null>(null)
   const query = useQuery({
     queryKey: ['billing-audit', 'summary', month],
@@ -108,6 +112,11 @@ export function BillingAudit() {
           {t('billingAudit.title')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
+          <Button
+            render={<Link to='/billing-audit/dividends' search={{ month }} />}
+          >
+            {t('dividend.title')}
+          </Button>
           <Label htmlFor='audit-month'>{t('billingAudit.month')}</Label>
           <Input
             id='audit-month'
@@ -118,11 +127,8 @@ export function BillingAudit() {
             value={month}
             onChange={(event) => {
               const value = event.target.value
-              if (
-                /^(?:20\d{2}|[3-9]\d{3})-(0[1-9]|1[0-2])$/.test(value) &&
-                value <= '9998-12'
-              )
-                setMonth(value)
+              if (isBillingMonth(value))
+                void navigate({ search: { month: value }, replace: true })
             }}
           />
           <Button

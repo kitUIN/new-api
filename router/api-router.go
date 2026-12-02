@@ -33,6 +33,8 @@ func SetApiRouter(router *gin.Engine) {
 		upstreamUsage.POST("/:id/refresh", controller.RefreshUpstreamUsage)
 		billingAudit := apiRouter.Group("/billing-audit", middleware.AdminAuth())
 		billingAudit.GET("", controller.GetBillingAudit)
+		billingAudit.POST("/dividends/preview", controller.PreviewBillingDividend)
+		billingAudit.POST("/dividends/confirm", controller.ConfirmBillingDividend)
 		billingAudit.PUT("/excluded-groups", controller.SaveBillingAuditExcludedGroups)
 		billingAudit.GET("/topups", controller.GetBillingAuditTopUps)
 		billingAudit.POST("/costs", controller.SaveBillingAuditCost)

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -9,6 +10,40 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
+
+func PreviewBillingDividend(c *gin.Context) { billingDividend(c, false) }
+
+func ConfirmBillingDividend(c *gin.Context) { billingDividend(c, true) }
+
+func billingDividend(c *gin.Context, confirm bool) {
+	var input struct {
+		model.DividendFilters
+		Month     string `json:"month" binding:"required"`
+		PreviewID string `json:"preview_id"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || (confirm && len(input.PreviewID) != 64) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid dividend request"})
+		return
+	}
+	month, start, end, err := service.BillingAuditMonth(input.Month)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if !confirm {
+		input.PreviewID = ""
+	}
+	result, err := model.MonthlyDividend(month, start, end, input.DividendFilters, input.PreviewID, c.GetInt("id"))
+	if errors.Is(err, model.ErrDividendChanged) || errors.Is(err, model.ErrNoDividend) {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
 
 func GetBillingAudit(c *gin.Context) {
 	month, _, _, err := service.BillingAuditMonth(c.Query("month"))
