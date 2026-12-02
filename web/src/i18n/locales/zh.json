@@ -306,7 +306,7 @@
     "billingAudit.invalidDates": "请填写有效日期，结束日必须晚于开始日；按月循环须以次月续订日为结束日。",
     "billingAudit.title": "账单审计",
     "billingAudit.netReceived": "用户充值（净收款）",
-    "billingAudit.receivedAndRefund": "总收款：{{received}} · 累计退款：{{refund}}",
+    "billingAudit.receivedAndRefund": "总收款：{{received}} · 其中 xzn_pay 总收款：{{xznPayReceived}}（D+1 到账，已扣 2% 手续费）· 累计退款：{{refund}}",
     "billingAudit.excludeGroup": "排除统计",
     "billingAudit.excludeNamedGroup": "排除分组 {{group}}",
     "billingAudit.includeAllGroups": "全部计入统计",

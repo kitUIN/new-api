@@ -306,7 +306,7 @@
     "billingAudit.invalidDates": "有効な日付を入力し、終了日を開始日より後にしてください。毎月更新の終了日は次回更新日です。",
     "billingAudit.title": "請求監査",
     "billingAudit.netReceived": "ユーザーチャージ（純入金）",
-    "billingAudit.receivedAndRefund": "入金総額：{{received}} · 返金：{{refund}}",
+    "billingAudit.receivedAndRefund": "入金総額：{{received}} · うち xzn_pay：{{xznPayReceived}}（翌日入金、手数料2%控除後）· 返金：{{refund}}",
     "billingAudit.excludeGroup": "集計から除外",
     "billingAudit.excludeNamedGroup": "グループ {{group}} を除外",
     "billingAudit.includeAllGroups": "すべて集計に含める",

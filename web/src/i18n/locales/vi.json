@@ -306,7 +306,7 @@
     "billingAudit.invalidDates": "Nhập ngày hợp lệ, kết thúc sau bắt đầu. Chu kỳ hàng tháng phải kết thúc vào ngày gia hạn tiếp theo.",
     "billingAudit.title": "Kiểm toán hóa đơn",
     "billingAudit.netReceived": "Nạp tiền người dùng (thu ròng)",
-    "billingAudit.receivedAndRefund": "Tổng thu: {{received}} · Hoàn tiền: {{refund}}",
+    "billingAudit.receivedAndRefund": "Tổng thu: {{received}} · Trong đó xzn_pay: {{xznPayReceived}} (nhận tiền D+1, đã trừ phí 2%) · Hoàn tiền: {{refund}}",
     "billingAudit.excludeGroup": "Loại khỏi tổng",
     "billingAudit.excludeNamedGroup": "Loại trừ nhóm {{group}}",
     "billingAudit.includeAllGroups": "Tính tất cả nhóm",

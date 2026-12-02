@@ -338,8 +338,9 @@ func billingGroupQuotaQuery(db *gorm.DB, start, end int64) *gorm.DB {
 }
 
 type BillingRechargeTotals struct {
-	Received decimal.Decimal
-	Refunded decimal.Decimal
+	Received       decimal.Decimal
+	XznPayReceived decimal.Decimal
+	Refunded       decimal.Decimal
 }
 
 func GetBillingRechargeTotals(start, end int64) (BillingRechargeTotals, error) {
@@ -353,7 +354,11 @@ func GetBillingRechargeTotals(start, end int64) (BillingRechargeTotals, error) {
 		return result, err
 	}
 	for _, group := range groups {
-		result.Received = result.Received.Add(billingReceivedAmount(group.Received, group.PaymentMethod))
+		received := billingReceivedAmount(group.Received, group.PaymentMethod)
+		result.Received = result.Received.Add(received)
+		if group.PaymentMethod == PaymentMethodXznPay {
+			result.XznPayReceived = result.XznPayReceived.Add(received)
+		}
 		result.Refunded = result.Refunded.Add(decimal.NewFromInt(group.RefundedCents).Div(decimal.NewFromInt(100)))
 	}
 	var logs []Log

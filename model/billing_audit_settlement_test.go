@@ -41,6 +41,7 @@ func TestBillingXznSettlementMonthBoundaries(t *testing.T) {
 			totals, err := GetBillingRechargeTotals(start, end)
 			require.NoError(t, err)
 			require.Equal(t, "34.4", totals.Received.String())
+			require.Equal(t, "29.4", totals.XznPayReceived.String())
 			require.Equal(t, "1", totals.Refunded.String())
 			users, total, err := GetBillingUserTopUps(start, end, 1, 20)
 			require.NoError(t, err)

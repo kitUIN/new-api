@@ -306,7 +306,7 @@
     "billingAudit.invalidDates": "Enter valid dates with end after start. Monthly recurrence must end on the next billing anniversary.",
     "billingAudit.title": "Billing audit",
     "billingAudit.netReceived": "User top-ups (net receipts)",
-    "billingAudit.receivedAndRefund": "Total received: {{received}} · Refunded: {{refund}}",
+    "billingAudit.receivedAndRefund": "Total received: {{received}} · Including xzn_pay receipts: {{xznPayReceived}} (D+1 settlement, after the 2% fee) · Refunded: {{refund}}",
     "billingAudit.excludeGroup": "Exclude from total",
     "billingAudit.excludeNamedGroup": "Exclude group {{group}}",
     "billingAudit.includeAllGroups": "Include all groups",

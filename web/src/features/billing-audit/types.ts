@@ -41,6 +41,7 @@ export interface BillingSummary {
   timezone: string
   queried_at: number
   recharge_amount: string
+  xzn_pay_recharge_amount: string
   refund_amount: string
   net_recharge: string
   estimated_cost: string

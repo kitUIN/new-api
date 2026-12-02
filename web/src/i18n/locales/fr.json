@@ -306,7 +306,7 @@
     "billingAudit.invalidDates": "Dates valides requises, fin après début. La récurrence mensuelle doit finir à la prochaine date de renouvellement.",
     "billingAudit.title": "Audit de facturation",
     "billingAudit.netReceived": "Recharges utilisateurs (recettes nettes)",
-    "billingAudit.receivedAndRefund": "Total reçu : {{received}} · Remboursé : {{refund}}",
+    "billingAudit.receivedAndRefund": "Total reçu : {{received}} · Dont xzn_pay : {{xznPayReceived}} (encaissement à J+1, après 2 % de frais) · Remboursé : {{refund}}",
     "billingAudit.excludeGroup": "Exclure du total",
     "billingAudit.excludeNamedGroup": "Exclure le groupe {{group}}",
     "billingAudit.includeAllGroups": "Inclure tous les groupes",

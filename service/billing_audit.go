@@ -85,20 +85,21 @@ type BillingAuditGroup struct {
 }
 
 type BillingAuditSummary struct {
-	ExcludedGroups []string               `json:"excluded_groups"`
-	Month          string                 `json:"month"`
-	Currency       string                 `json:"currency"`
-	Timezone       string                 `json:"timezone"`
-	QueriedAt      int64                  `json:"queried_at"`
-	RechargeAmount string                 `json:"recharge_amount"`
-	RefundAmount   string                 `json:"refund_amount"`
-	NetRecharge    string                 `json:"net_recharge"`
-	EstimatedCost  string                 `json:"estimated_cost"`
-	ActualCost     string                 `json:"actual_cost"`
-	TotalCost      string                 `json:"total_cost"`
-	CurrentBalance string                 `json:"current_balance"`
-	Groups         []BillingAuditGroup    `json:"groups"`
-	Costs          []model.BillingCostRow `json:"costs"`
+	ExcludedGroups       []string               `json:"excluded_groups"`
+	Month                string                 `json:"month"`
+	Currency             string                 `json:"currency"`
+	Timezone             string                 `json:"timezone"`
+	QueriedAt            int64                  `json:"queried_at"`
+	RechargeAmount       string                 `json:"recharge_amount"`
+	XznPayRechargeAmount string                 `json:"xzn_pay_recharge_amount"`
+	RefundAmount         string                 `json:"refund_amount"`
+	NetRecharge          string                 `json:"net_recharge"`
+	EstimatedCost        string                 `json:"estimated_cost"`
+	ActualCost           string                 `json:"actual_cost"`
+	TotalCost            string                 `json:"total_cost"`
+	CurrentBalance       string                 `json:"current_balance"`
+	Groups               []BillingAuditGroup    `json:"groups"`
+	Costs                []model.BillingCostRow `json:"costs"`
 }
 
 func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
@@ -132,6 +133,7 @@ func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
 	unit := decimal.NewFromFloat(common.QuotaPerUnit)
 	result := &BillingAuditSummary{Month: month, Currency: "USD", Timezone: BillingAuditTimezone, QueriedAt: time.Now().Unix(), Groups: make([]BillingAuditGroup, 0, len(groups)), Costs: costs}
 	result.ExcludedGroups = excludedGroups
+	result.XznPayRechargeAmount = recharge.XznPayReceived.StringFixed(2)
 	refund := recharge.Refunded
 	result.RechargeAmount, result.RefundAmount, result.NetRecharge = recharge.Received.StringFixed(2), refund.StringFixed(2), recharge.Received.Sub(refund).StringFixed(2)
 	estimate := decimal.Zero

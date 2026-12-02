@@ -84,6 +84,7 @@ export function BillingAudit() {
           value: data.net_recharge,
           hint: t('billingAudit.receivedAndRefund', {
             received: auditMoney(data.recharge_amount),
+            xznPayReceived: auditMoney(data.xzn_pay_recharge_amount),
             refund: auditMoney(data.refund_amount),
           }),
         },
