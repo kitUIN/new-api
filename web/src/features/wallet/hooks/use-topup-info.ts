@@ -23,6 +23,7 @@ import {
   mergePresetAmounts,
   getMinTopupAmount,
 } from '../lib'
+import { isWeChatPayment } from '../lib/refund'
 import type {
   TopupInfo,
   PresetAmount,
@@ -77,7 +78,13 @@ function parsePaymentMethods(
             : normalizedMinTopup,
       }
     })
-    .filter((item) => item.name && item.type && item.type !== 'waffo')
+    .filter(
+      (item) =>
+        item.name &&
+        item.type &&
+        item.type !== 'waffo' &&
+        !isWeChatPayment(item.type, item.name)
+    )
 }
 
 function parseWaffoPayMethods(data: unknown): WaffoPayMethod[] {

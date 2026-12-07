@@ -40,6 +40,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { type SidebarData } from '@/components/layout/types'
 import { useTicketUnreadCount } from '@/features/tickets/hooks/use-ticket-unread-count'
+import { useRefundPendingCount } from '@/features/wallet/hooks/use-refund-pending-count'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -50,6 +51,7 @@ import { useTicketUnreadCount } from '@/features/tickets/hooks/use-ticket-unread
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const ticketUnreadCount = useTicketUnreadCount()
+  const refundPendingCount = useRefundPendingCount()
 
   return {
     navGroups: [
@@ -121,6 +123,10 @@ export function useSidebarData(): SidebarData {
             title: t('Wallet'),
             url: '/wallet',
             icon: Wallet,
+            unreadCount: refundPendingCount,
+            unreadLabel: t('walletRefund.pendingCount', {
+              count: refundPendingCount,
+            }),
           },
           {
             title: t('Profile'),

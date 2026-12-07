@@ -185,6 +185,10 @@ func RequestWaffoPay(c *gin.Context) {
 		}
 	}
 	// resolvedPayMethodType/Name 为空时，Waffo 自动选择支付方式
+	if isWalletWeChatPayment(resolvedPayMethodType, resolvedPayMethodName) {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "钱包不支持微信付款"})
+		return
+	}
 
 	group, _ := model.GetUserGroup(id, true)
 	payMoney := getWaffoPayMoney(float64(req.Amount), group)

@@ -126,7 +126,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const unreadCount = item.unreadCount ?? 0
   const label =
     unreadCount > 0
-      ? `${item.title} · ${t('navigation.unreadMessages', { count: unreadCount })}`
+      ? `${item.title} · ${item.unreadLabel ?? t('navigation.unreadMessages', { count: unreadCount })}`
       : item.title
   return (
     <SidebarMenuItem>

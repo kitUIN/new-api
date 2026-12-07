@@ -16,9 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback } from 'react'
-import i18next from 'i18next'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { useIsAdmin } from '@/hooks/use-admin'
 import {
   getUserBillingHistory,
@@ -26,137 +28,93 @@ import {
   completeOrder,
   isApiSuccess,
 } from '../api'
-import type { TopupRecord } from '../types'
+import type { BillingHistoryFilters } from '../types'
 
-// ============================================================================
-// Billing History Hook
-// ============================================================================
-
-interface UseBillingHistoryOptions {
-  /** Initial page number */
-  initialPage?: number
-  /** Initial page size */
-  initialPageSize?: number
-}
-
-export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
-  const { initialPage = 1, initialPageSize = 10 } = options
+export function useBillingHistory(options: { enabled?: boolean } = {}) {
+  const { t } = useTranslation()
   const isAdmin = useIsAdmin()
-
-  const [records, setRecords] = useState<TopupRecord[]>([])
-  const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(initialPage)
-  const [pageSize, setPageSize] = useState(initialPageSize)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const queryClient = useQueryClient()
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
   const [keyword, setKeyword] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [completing, setCompleting] = useState(false)
-
-  /**
-   * Fetch billing history
-   */
-  const fetchBillingHistory = useCallback(async () => {
-    setLoading(true)
-    try {
+  const [filters, setFilters] = useState<BillingHistoryFilters>({})
+  const query = useQuery({
+    queryKey: [
+      'wallet-history',
+      userId,
+      isAdmin,
+      page,
+      pageSize,
+      keyword,
+      filters,
+    ],
+    enabled: options.enabled ?? true,
+    staleTime: 0,
+    refetchInterval: options.enabled ? 15000 : false,
+    queryFn: async () => {
       const response = isAdmin
-        ? await getAllBillingHistory(page, pageSize, keyword)
-        : await getUserBillingHistory(page, pageSize, keyword)
-
-      if (isApiSuccess(response) && response.data) {
-        setRecords(response.data.items || [])
-        setTotal(response.data.total || 0)
-      } else {
-        toast.error(
-          response.message || i18next.t('Failed to load billing history')
-        )
-        setRecords([])
-        setTotal(0)
-      }
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to fetch billing history:', error)
-      toast.error(i18next.t('Failed to load billing history'))
-      setRecords([])
-      setTotal(0)
-    } finally {
-      setLoading(false)
-    }
-  }, [isAdmin, page, pageSize, keyword])
-
-  /**
-   * Complete a pending order (admin only)
-   */
-  const handleCompleteOrder = useCallback(
-    async (tradeNo: string) => {
-      if (!isAdmin) {
-        toast.error(i18next.t('Admin access required'))
-        return false
-      }
-
-      setCompleting(true)
-      try {
-        const response = await completeOrder({ trade_no: tradeNo })
-        if (isApiSuccess(response)) {
-          toast.success(i18next.t('Order completed successfully'))
-          // Refresh the list
-          await fetchBillingHistory()
-          return true
-        } else {
-          toast.error(response.message || i18next.t('Failed to complete order'))
-          return false
-        }
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error('Failed to complete order:', error)
-        toast.error(i18next.t('Failed to complete order'))
-        return false
-      } finally {
-        setCompleting(false)
-      }
+        ? await getAllBillingHistory(page, pageSize, keyword, filters)
+        : await getUserBillingHistory(page, pageSize, keyword, filters)
+      if (!isApiSuccess(response) || !response.data)
+        throw new Error(response.message)
+      return response.data
     },
-    [isAdmin, fetchBillingHistory]
-  )
-
-  /**
-   * Change page
-   */
-  const handlePageChange = useCallback((newPage: number) => {
-    setPage(newPage)
-  }, [])
-
-  /**
-   * Change page size
-   */
-  const handlePageSizeChange = useCallback((newPageSize: number) => {
-    setPageSize(newPageSize)
-    setPage(1) // Reset to first page when changing page size
-  }, [])
-
-  /**
-   * Search by keyword
-   */
-  const handleSearch = useCallback((newKeyword: string) => {
-    setKeyword(newKeyword)
-    setPage(1) // Reset to first page when searching
-  }, [])
-
-  // Fetch data when dependencies change
-  useEffect(() => {
-    fetchBillingHistory()
-  }, [fetchBillingHistory])
-
+  })
+  const complete = useMutation({
+    mutationFn: async (tradeNo: string) => {
+      const response = await completeOrder({ trade_no: tradeNo })
+      if (!isApiSuccess(response))
+        throw new Error(response.message || t('Failed to complete order'))
+    },
+    onSuccess: () => {
+      toast.success(t('Order completed successfully'))
+      void queryClient.invalidateQueries({ queryKey: ['wallet-history'] })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
   return {
-    records,
-    total,
+    records: query.data?.items ?? [],
+    total: query.data?.total ?? 0,
     page,
     pageSize,
     keyword,
-    loading,
-    completing,
+    filters,
+    loading: query.isPending,
+    isRefreshing: query.isFetching && !query.isPending,
+    error: query.error,
+    completing: complete.isPending,
     isAdmin,
-    handlePageChange,
-    handlePageSizeChange,
-    handleSearch,
-    handleCompleteOrder,
-    refresh: fetchBillingHistory,
+    handlePageChange: setPage,
+    handlePageSizeChange: (value: number) => {
+      setPageSize(value)
+      setPage(1)
+    },
+    handleSearch: (value: string) => {
+      setKeyword(value)
+      setPage(1)
+    },
+    handleFilters: (value: BillingHistoryFilters) => {
+      setFilters(value)
+      setPage(1)
+    },
+    handlePatchFilters: (patch: Partial<BillingHistoryFilters>) => {
+      setFilters((prev) => ({ ...prev, ...patch }))
+      setPage(1)
+    },
+    handleResetAll: () => {
+      setKeyword('')
+      setFilters({})
+      setPage(1)
+    },
+    handleCompleteOrder: async (tradeNo: string) => {
+      try {
+        await complete.mutateAsync(tradeNo)
+        return true
+      } catch {
+        return false
+      }
+    },
+    refresh: query.refetch,
   }
 }

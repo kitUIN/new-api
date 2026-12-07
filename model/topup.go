@@ -29,6 +29,8 @@ type TopUp struct {
 	FrozenQuota            int64   `json:"-"`
 	ProviderRefundedAmount int64   `json:"-"`
 	ProviderFrozen         bool    `json:"-"`
+	WalletRefundID         int     `json:"-" gorm:"not null;default:0"`
+	WalletRefundQuota      int64   `json:"-" gorm:"not null;default:0"`
 }
 
 const (

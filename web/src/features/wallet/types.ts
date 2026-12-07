@@ -274,11 +274,26 @@ export type TopupStatus =
   | 'frozen'
   | 'partially_refunded'
   | 'refunded'
+  | 'refund_pending'
+  | 'refund_processing'
+  | 'refund_unknown'
+  | 'refund_failed'
+  | 'refund_rejected'
+  | 'refund_success'
 
 /**
  * Topup billing record
  */
 export interface TopupRecord {
+  can_reconcile?: boolean
+  record_type?: 'topup' | 'refund'
+  original_trade_no?: string
+  username?: string
+  display_name?: string
+  review_reason?: string
+  last_error?: string
+  reviewer_id?: number
+  review_time?: number
   /** Record ID */
   id: number
   /** User ID */
@@ -319,3 +334,25 @@ export interface BillingHistoryResponse {
 export interface CompleteOrderRequest {
   trade_no: string
 }
+
+export interface BillingHistoryFilters {
+  channel?: string
+  user?: string
+  start_time?: string
+  end_time?: string
+  min_money?: string
+  max_money?: string
+  record_type?: string
+}
+
+export interface RefundQuote {
+  max_amount_cents: number
+  frozen_amount_cents: number
+  reserved_quota: number
+}
+
+export type RefundReviewAction =
+  | 'approve'
+  | 'reject'
+  | 'resolve_success'
+  | 'resolve_failed'

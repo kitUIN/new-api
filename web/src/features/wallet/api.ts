@@ -40,6 +40,9 @@ import type {
   WaffoPancakePaymentResponse,
   XznPayPaymentRequest,
   XznPayPaymentResponse,
+  BillingHistoryFilters,
+  RefundQuote,
+  RefundReviewAction,
 } from './types'
 
 // ============================================================================
@@ -203,7 +206,8 @@ export async function transferAffiliateQuota(
 export async function getUserBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  filters: BillingHistoryFilters = {}
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -212,6 +216,9 @@ export async function getUserBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value) params.set(key, value)
+  })
   const res = await api.get(`/api/user/topup/self?${params.toString()}`)
   return res.data
 }
@@ -222,7 +229,8 @@ export async function getUserBillingHistory(
 export async function getAllBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  filters: BillingHistoryFilters = {}
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -231,6 +239,9 @@ export async function getAllBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value) params.set(key, value)
+  })
   const res = await api.get(`/api/user/topup?${params.toString()}`)
   return res.data
 }
@@ -243,4 +254,47 @@ export async function completeOrder(
 ): Promise<ApiResponse> {
   const res = await api.post('/api/user/topup/complete', request)
   return res.data
+}
+
+export async function getRefundQuote(): Promise<RefundQuote> {
+  const res = await api.get<ApiResponse<RefundQuote>>('/api/user/refund/quote')
+  if (!res.data.success || !res.data.data) throw new Error(res.data.message)
+  return res.data.data
+}
+
+export async function getPendingRefundCount(
+  signal: AbortSignal
+): Promise<number> {
+  const res = await api.get<ApiResponse<{ pending_count: number }>>(
+    '/api/user/refund/pending',
+    {
+      signal,
+      ...{ disableDuplicate: true },
+    }
+  )
+  if (!res.data.success || !res.data.data) throw new Error(res.data.message)
+  return res.data.data.pending_count
+}
+
+export async function requestWalletRefund(
+  amountCents: number,
+  requestKey: string
+): Promise<void> {
+  const res = await api.post<ApiResponse>('/api/user/refund', {
+    amount_cents: amountCents,
+    request_key: requestKey,
+  })
+  if (!res.data.success) throw new Error(res.data.message)
+}
+
+export async function reviewWalletRefund(
+  id: number,
+  action: RefundReviewAction,
+  reason: string
+): Promise<void> {
+  const res = await api.post<ApiResponse>(`/api/user/refund/${id}/review`, {
+    action,
+    reason,
+  })
+  if (!res.data.success) throw new Error(res.data.message)
 }

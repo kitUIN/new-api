@@ -9,6 +9,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const PaymentProviderXznPay = "xzn_pay"
@@ -57,7 +58,10 @@ func ApplyXznPayEvent(input XznPayEventInput, callerIP string) (*XznPayEventResu
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		topUp := &TopUp{}
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").Where(refCol+" = ?", input.TradeNo).First(topUp).Error; err != nil {
+		if err := tx.Model(&TopUp{}).Where(refCol+" = ?", input.TradeNo).UpdateColumn("wallet_refund_id", gorm.Expr("wallet_refund_id")).Error; err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(refCol+" = ?", input.TradeNo).First(topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
 		if topUp.PaymentMethod != PaymentMethodXznPay {
@@ -75,7 +79,7 @@ func ApplyXznPayEvent(input XznPayEventInput, callerIP string) (*XznPayEventResu
 			return nil
 		}
 
-		balanceDelta, err := applyXznPayState(topUp, input)
+		balanceDelta, err := applyXznPayWalletEvent(tx, topUp, input)
 		if err != nil {
 			return err
 		}
@@ -162,7 +166,7 @@ func applyXznPayState(topUp *TopUp, input XznPayEventInput) (int64, error) {
 	case "TRADE_FREEZE":
 		if !topUp.ProviderFrozen {
 			topUp.ProviderFrozen = true
-			remainingQuota := topUp.CreditedQuota - topUp.RefundedQuota
+			remainingQuota := topUp.CreditedQuota - topUp.RefundedQuota - topUp.WalletRefundQuota
 			if remainingQuota > 0 {
 				topUp.FrozenQuota = remainingQuota
 				balanceDelta -= remainingQuota

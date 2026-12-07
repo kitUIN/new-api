@@ -71,6 +71,10 @@ func RequestXznPay(c *gin.Context) {
 		return
 	}
 	method := methods[methodIndex]
+	if isWalletWeChatPayment(method.PayTypeCode, method.Name) {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "钱包不支持微信付款"})
+		return
+	}
 	minimumTopUp := int64(setting.XznPayMinTopUp)
 	if int64(method.MinTopUp) > minimumTopUp {
 		minimumTopUp = int64(method.MinTopUp)

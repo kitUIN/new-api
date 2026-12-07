@@ -26,6 +26,7 @@ type BaseNavItem = {
   title: string
   badge?: string
   unreadCount?: number
+  unreadLabel?: string
   icon?: React.ElementType
   activeUrls?: (LinkProps['to'] | (string & {}))[]
   configUrls?: (LinkProps['to'] | (string & {}))[]

@@ -33,6 +33,12 @@ interface StatusConfig {
  * Status badge configuration
  */
 export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
+  refund_pending: { variant: 'warning', label: 'walletRefund.pending' },
+  refund_processing: { variant: 'warning', label: 'walletRefund.processing' },
+  refund_unknown: { variant: 'warning', label: 'walletRefund.unknown' },
+  refund_failed: { variant: 'danger', label: 'walletRefund.failed' },
+  refund_rejected: { variant: 'neutral', label: 'walletRefund.rejected' },
+  refund_success: { variant: 'success', label: 'walletRefund.success' },
   success: {
     variant: 'success',
     label: 'Success',

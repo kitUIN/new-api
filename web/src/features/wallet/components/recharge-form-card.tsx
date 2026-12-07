@@ -34,6 +34,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useRefundPendingCount } from '../hooks/use-refund-pending-count'
 import {
   formatCurrency,
   getDiscountLabel,
@@ -41,6 +42,7 @@ import {
   getMinTopupAmount,
   calculatePresetPricing,
 } from '../lib'
+import { isWeChatPayment } from '../lib/refund'
 import type {
   PaymentMethod,
   PresetAmount,
@@ -70,6 +72,7 @@ interface RechargeFormCardProps {
   priceRatio?: number
   usdExchangeRate?: number
   onOpenBilling?: () => void
+  onOpenRefund?: () => void
   creemProducts?: CreemProduct[]
   enableCreemTopup?: boolean
   onCreemProductSelect?: (product: CreemProduct) => void
@@ -100,6 +103,7 @@ export function RechargeFormCard({
   priceRatio = 1,
   usdExchangeRate = 1,
   onOpenBilling,
+  onOpenRefund,
   creemProducts,
   enableCreemTopup,
   onCreemProductSelect,
@@ -110,6 +114,7 @@ export function RechargeFormCard({
   enableWaffoPancakeTopup,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
+  const pendingRefundCount = useRefundPendingCount()
   const [localAmount, setLocalAmount] = useState(topupAmount.toString())
 
   useEffect(() => {
@@ -133,8 +138,10 @@ export function RechargeFormCard({
   const hasAnyTopup = hasConfigurableTopup || enableCreemTopup
   const hasStandardPaymentMethods =
     Array.isArray(topupInfo?.pay_methods) && topupInfo.pay_methods.length > 0
-  const hasWaffoPaymentMethods =
-    Array.isArray(waffoPayMethods) && waffoPayMethods.length > 0
+  const hasWaffoPaymentMethods = waffoPayMethods?.some(
+    (method) =>
+      !isWeChatPayment(method.name, method.payMethodType, method.payMethodName)
+  )
   const minTopup = getMinTopupAmount(topupInfo)
   if (loading) {
     return (
@@ -192,15 +199,27 @@ export function RechargeFormCard({
       icon={<WalletCards className='h-4 w-4' />}
       action={
         onOpenBilling ? (
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={onOpenBilling}
-            className='w-full gap-2 sm:w-auto'
-          >
-            <Receipt className='h-4 w-4' />
-            {t('Order History')}
-          </Button>
+          <div className='flex flex-wrap items-center gap-2'>
+            {onOpenRefund && (
+              <Button variant='outline' size='sm' onClick={onOpenRefund}>
+                {t('walletRefund.title')}
+              </Button>
+            )}
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={onOpenBilling}
+              className='w-full cursor-pointer gap-2 sm:w-auto'
+            >
+              <Receipt className='h-4 w-4' />
+              {t('Order History')}
+              {pendingRefundCount > 0 && (
+                <span className='bg-warning/15 text-warning border-warning/30 inline-flex h-4 min-w-4 items-center justify-center rounded-full border px-1 font-mono text-[10px] font-semibold tabular-nums'>
+                  {pendingRefundCount}
+                </span>
+              )}
+            </Button>
+          </div>
         ) : null
       }
       contentClassName='space-y-4 sm:space-y-6'
@@ -370,6 +389,14 @@ export function RechargeFormCard({
                     </Label>
                     <div className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3'>
                       {waffoPayMethods?.map((method, index) => {
+                        if (
+                          isWeChatPayment(
+                            method.name,
+                            method.payMethodType,
+                            method.payMethodName
+                          )
+                        )
+                          return null
                         const loadingKey = `waffo-${index}`
                         const waffoMin = waffoMinTopup || 0
                         const belowMin = waffoMin > topupAmount
