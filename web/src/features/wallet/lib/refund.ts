@@ -35,7 +35,7 @@ export function refundAmountSchema(maximum: number, message: string) {
 }
 
 export function refundMoney(cents: number): string {
-  return `¥${(cents / 100).toFixed(2)}`
+  return `$${(cents / 100).toFixed(2)}`
 }
 
 export function isWeChatPayment(...values: (string | undefined)[]): boolean {

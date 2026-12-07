@@ -6,7 +6,7 @@
     "walletRefund.title": "退款",
     "walletRefund.rules": "仅退普通余额，保留 1 元赠送额度，分红余额不参与退款。超过 1 元的部分可以退，最低 0.01 元。",
     "walletRefund.originalRoute": "退款按原充值订单实付比例计算并原路退回，仅支持 XznPay 订单。涉及多笔充值时会拆分为多条审核记录。",
-    "walletRefund.amount": "退款金额（人民币元）",
+    "walletRefund.amount": "退款金额",
     "walletRefund.invalidAmount": "请输入有效金额，最低 0.01 元且不能超过可退款金额。",
     "walletRefund.available": "当前最多可退 {{amount}}",
     "walletRefund.frozenAmount": "退款冻结金额 {{amount}}",
