@@ -81,6 +81,14 @@ func TestResponsesWebSocketTimingEndsOnFailure(t *testing.T) {
 			require.False(t, end.Before(beforeEnd))
 			require.False(t, end.After(time.Now()))
 			require.Nil(t, s.round)
+			// Refund runs asynchronously; verify timing immediately, but wait
+			// for both funding and token refunds before checking the balance.
+			require.Eventually(t, func() bool {
+				var user model.User
+				var token model.Token
+				return db.First(&user, 1).Error == nil && db.First(&token, 1).Error == nil &&
+					user.Quota == steeringTestQuota && token.RemainQuota == steeringTestQuota
+			}, 3*time.Second, 10*time.Millisecond)
 			assertSteeringBilling(t, db, nil, nil)
 			var log model.Log
 			require.NoError(t, db.First(&log).Error)

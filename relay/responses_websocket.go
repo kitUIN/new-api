@@ -38,8 +38,11 @@ const (
 	responsesWebSocketMaxMessageBytes = 16 << 20
 	responsesWebSocketPongTimeout     = 75 * time.Second
 	responsesWebSocketPingInterval    = 25 * time.Second
+	responsesWebSocketReconnectAfter  = 55 * time.Minute
 	responsesWebSocketMaxLifetime     = time.Hour
 )
+
+var errResponsesWebSocketExpired = errors.New("Responses WebSocket connection expired; reconnect to continue")
 
 type ResponsesWebSocketStats struct {
 	ActiveConnections int64
@@ -145,6 +148,14 @@ type responsesWebSocketSession struct {
 }
 
 func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFrame []byte) error {
+	reconnect := time.NewTimer(responsesWebSocketReconnectAfter)
+	lifetime := time.NewTimer(responsesWebSocketMaxLifetime)
+	defer reconnect.Stop()
+	defer lifetime.Stop()
+	return runResponsesWebSocket(c, info, firstFrame, reconnect.C, lifetime.C)
+}
+
+func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFrame []byte, reconnect, lifetime <-chan time.Time) error {
 	if info == nil || info.ClientWs == nil || info.TargetWs == nil {
 		return errors.New("responses websocket connections are not initialized")
 	}
@@ -194,11 +205,16 @@ func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 	}()
 
 	pingTicker := time.NewTicker(responsesWebSocketPingInterval)
-	lifetime := time.NewTimer(responsesWebSocketMaxLifetime)
 	defer pingTicker.Stop()
-	defer lifetime.Stop()
 
+	reconnectPending := false
 	for {
+		// Rotate between rounds, after forwarding the terminal event. Pending
+		// steering and tool results still depend on this upstream connection.
+		if reconnectPending && session.canReconnect() {
+			session.closeForReconnect()
+			return nil
+		}
 		select {
 		case frame := <-clientFrames:
 			if frame.err != nil {
@@ -220,6 +236,10 @@ func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 				return frame.err
 			}
 			if err := session.handleUpstreamFrame(frame.messageType, frame.data); err != nil {
+				if errors.Is(err, errResponsesWebSocketExpired) {
+					session.closeForReconnect()
+					return nil
+				}
 				session.refundRound()
 				var apiErr *types.NewAPIError
 				if errors.As(err, &apiErr) {
@@ -239,12 +259,26 @@ func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 				session.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, err)
 				return err
 			}
-		case <-lifetime.C:
-			_ = writeWebSocketClose(session.client, websocket.CloseNormalClosure, "connection lifetime reached")
-			_ = writeWebSocketClose(session.upstream, websocket.CloseNormalClosure, "connection lifetime reached")
+		case <-reconnect:
+			reconnectPending = true
+		case <-lifetime:
+			session.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, errResponsesWebSocketExpired)
+			session.closeForReconnect()
 			return nil
 		}
 	}
+}
+
+func (s *responsesWebSocketSession) canReconnect() bool {
+	return s.state == responsesWebSocketStateIdle && s.round == nil &&
+		len(s.steering.pending) == 0 && !s.steering.waitingForInput
+}
+
+func (s *responsesWebSocketSession) closeForReconnect() {
+	// Let the client reconnect and reconstruct any connection-local context.
+	// Never replay a create or an accepted steer: generation may have started.
+	_ = writeWebSocketClose(s.client, websocket.CloseServiceRestart, "connection lifetime reached; reconnect to continue")
+	_ = writeWebSocketClose(s.upstream, websocket.CloseNormalClosure, "connection lifetime reached")
 }
 
 func (s *responsesWebSocketSession) configureConnection(conn *websocket.Conn) {
@@ -415,6 +449,12 @@ func (s *responsesWebSocketSession) handleUpstreamFrame(messageType int, data []
 		s.observeSteeringEvent(event)
 		s.observeFirstToken(event.ResponsesStreamResponse)
 		s.handleUpstreamEvent(event.ResponsesStreamResponse)
+		if isResponsesWebSocketExpired(event.ResponsesStreamResponse) {
+			// Accounting above retains the upstream failure and refunds the
+			// unfinished round. A transport close prompts reconnection instead
+			// of exposing a non-retryable 400 on an unusable connection.
+			return errResponsesWebSocketExpired
+		}
 	}
 	_ = s.client.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	err := s.client.WriteMessage(messageType, data)
@@ -422,6 +462,24 @@ func (s *responsesWebSocketSession) handleUpstreamFrame(messageType int, data []
 		s.markRoundDisconnect(relaycommon.StreamEndReasonClientGone, err)
 	}
 	return err
+}
+
+func isResponsesWebSocketExpired(event dto.ResponsesStreamResponse) bool {
+	if event.Type != "error" {
+		return false
+	}
+	message := event.Message
+	if event.Error != nil {
+		if code, ok := event.Error.Code.(string); ok && code == "websocket_connection_limit_reached" {
+			return true
+		}
+		message = event.Error.Message
+	}
+	// Some compatible upstreams omit the code. Match the lifetime message
+	// narrowly so concurrency limits and ordinary request errors pass through.
+	message = strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(message, "responses websocket connection limit reached (60 minutes)") &&
+		strings.Contains(message, "create a new websocket connection")
 }
 
 func (s *responsesWebSocketSession) observeFirstToken(event dto.ResponsesStreamResponse) {
