@@ -12,7 +12,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
@@ -44,7 +46,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["model_ratio"] = info.PriceData.ModelRatio
 	}
 	other["group_ratio"] = info.PriceData.GroupRatioInfo.GroupRatio
-	appendGroupPricingSnapshot(other, info.PriceData.GroupRatioInfo.TimedRatio, info.PriceData.GroupRatioInfo.SubscriptionModelRatio)
+	appendGroupPricingSnapshot(other, info.PriceData.GroupRatioInfo)
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other["user_group_ratio"] = info.PriceData.GroupRatioInfo.GroupSpecialRatio
 	}
@@ -129,7 +131,11 @@ func taskBillingOther(task *model.Task) map[string]interface{} {
 			other["model_ratio"] = bc.ModelRatio
 		}
 		other["group_ratio"] = bc.GroupRatio
-		appendGroupPricingSnapshot(other, bc.TimedRatio, bc.SubscriptionModelRatio)
+		appendGroupPricingSnapshot(other, types.GroupRatioInfo{
+			OriginalGroupRatio:     bc.OriginalGroupRatio,
+			SubscriptionModelRatio: bc.SubscriptionModelRatio,
+			TimedRatio:             bc.TimedRatio,
+		})
 		if len(bc.OtherRatios) > 0 {
 			for k, v := range bc.OtherRatios {
 				other[k] = v
@@ -285,23 +291,26 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 			return
 		}
 	}
-	if bc != nil && bc.SubscriptionModelRatio != nil {
+	// Legacy tasks were submitted with an unadjusted group and a scaled model price.
+	if bc != nil && bc.OriginalGroupRatio == nil && bc.SubscriptionModelRatio != nil {
 		modelRatio *= *bc.SubscriptionModelRatio
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
-	otherMultiplier := 1.0
+	otherMultiplier := decimal.NewFromInt(1)
 	if bc != nil {
 		for _, r := range bc.OtherRatios {
 			if r != 1.0 && r > 0 {
-				otherMultiplier *= r
+				otherMultiplier = otherMultiplier.Mul(decimal.NewFromFloat(r))
 			}
 		}
 	}
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier
-	actualQuota := int(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	actualQuota := int(decimal.NewFromInt(int64(totalTokens)).
+		Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(finalGroupRatio)).
+		Mul(otherMultiplier).IntPart())
 
-	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%.2f, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier)
+	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%g, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier.InexactFloat64())
 	RecalculateTaskQuota(ctx, task, actualQuota, reason)
 }

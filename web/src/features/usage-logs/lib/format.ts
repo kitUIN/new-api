@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import Decimal from 'decimal.js-light'
 import type { StatusBadgeProps } from '@/components/status-badge'
 import {
   BILLING_PRICING_VARS,
@@ -117,11 +118,39 @@ export function getServiceTierBillingMultiplier(
   return tier === 'fast' || tier === 'priority' ? 2 : 1
 }
 
-export function getModelPriceMultiplier(other: LogOtherData | null): number {
-  return (
-    getServiceTierBillingMultiplier(other) *
-    (other?.subscription_model_ratio ?? 1)
-  )
+// New logs freeze the rounded group_ratio. Older logs applied the subscription
+// to the unit price instead, so their effective rate must not be rounded again.
+export function getLogGroupPricing(other: LogOtherData | null) {
+  const userRatio = other?.user_group_ratio
+  const original =
+    other?.original_group_ratio ??
+    other?.timed_group_ratio?.ratio ??
+    (userRatio != null && userRatio >= 0 ? userRatio : other?.group_ratio) ??
+    1
+  const subscription = other?.subscription_model_ratio ?? 1
+  const serviceTier = getServiceTierBillingMultiplier(other)
+  const legacySubscription =
+    other?.original_group_ratio == null ? subscription : 1
+  const effective =
+    other?.original_group_ratio != null && other.group_ratio != null
+      ? other.group_ratio
+      : new Decimal(original).times(subscription).toNumber()
+  const settlement = new Decimal(effective).times(serviceTier).toNumber()
+  // Expression snapshots include the service tier and, on old logs only,
+  // the subscription factor. Zero-rate legacy logs need token-based fallback.
+  const beforeGroup = other?.tiered_actual_quota_before_group
+  const originalQuota =
+    beforeGroup != null && legacySubscription > 0
+      ? beforeGroup / serviceTier / legacySubscription
+      : undefined
+  return {
+    original,
+    subscription,
+    effective,
+    serviceTier,
+    settlement,
+    originalQuota,
+  }
 }
 
 export function getServiceTierLabel(

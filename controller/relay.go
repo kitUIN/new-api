@@ -797,6 +797,7 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
+			OriginalGroupRatio:     relayInfo.PriceData.GroupRatioInfo.OriginalGroupRatio,
 			SubscriptionModelRatio: relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio,
 			TimedRatio:             relayInfo.PriceData.GroupRatioInfo.TimedRatio,
 			ModelPrice:             relayInfo.PriceData.ModelPrice,

@@ -64,10 +64,36 @@ describe('getDisplayGroupRatio', () => {
   })
 })
 
-test('the lowest quoted price includes the model multiplier for each group', () => {
+test('the lowest quote uses the adjusted group without floating-point overcharge', () => {
   const priced = { ...model, subscription_model_ratios: { '0.1': 3 } }
   assert.equal(getDisplayGroupRatio(priced), 0.2)
-  assert.equal(getDisplayGroupRatio(priced, '0.1'), 0.1 * 3)
+  assert.equal(getDisplayGroupRatio(priced, '0.1'), 0.3)
+})
+
+test('rounds up the subscription-adjusted group before quoting prices', () => {
+  const priced = {
+    ...model,
+    enable_groups: ['normal', 'combo', 'untouched'],
+    group_ratio: { normal: 0.22, untouched: 0.12345 },
+    subscription_model_ratios: { normal: 0.462 },
+    combination_prices: {
+      combo: [
+        { group: 'first', ratio: 0.22, subscription_model_ratio: 0.5 },
+        { group: 'second', ratio: 0.22, subscription_model_ratio: 0.46 },
+        { group: 'third', ratio: 0.001, subscription_model_ratio: 0.01 },
+      ],
+    },
+  }
+  assert.equal(getDisplayGroupRatio(priced, 'normal'), 0.102)
+  assert.equal(
+    formatPrice(priced, 'input', 'M', false, 1, 1, 'normal'),
+    '$0.204'
+  )
+  assert.equal(getDisplayGroupRatio(priced, 'untouched'), 0.12345)
+  assert.deepEqual(
+    getGroupPriceRows(priced, 'combo').map((row) => row.multiplier),
+    [0.11, 0.102, 0.001]
+  )
 })
 
 const combined = {

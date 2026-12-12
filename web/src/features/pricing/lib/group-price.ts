@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import Decimal from 'decimal.js-light'
 import { EXCLUDED_GROUPS, FILTER_ALL } from '../constants'
 import type { PricingMember, PricingModel } from '../types'
 
@@ -25,6 +26,16 @@ export type GroupPriceRow = PricingMember & {
   root: string
   memberIndex?: number
   multiplier: number
+}
+
+// Match GroupRatioInfo.WithSubscriptionRatio without rounding a binary float
+// just above an exact thousandth (e.g. 0.1 * 3) up a second time.
+function getBillingGroupRatio(ratio: number, subscription = 1): number {
+  if (subscription === 1) return ratio
+  return new Decimal(ratio)
+    .times(subscription)
+    .toDecimalPlaces(3, Decimal.ROUND_CEIL)
+    .toNumber()
 }
 
 export function getGroupPriceRows(
@@ -37,7 +48,10 @@ export function getGroupPriceRows(
       ...member,
       root: group,
       memberIndex: index + 1,
-      multiplier: member.ratio * (member.subscription_model_ratio ?? 1),
+      multiplier: getBillingGroupRatio(
+        member.ratio,
+        member.subscription_model_ratio
+      ),
     }))
   }
 
@@ -50,7 +64,7 @@ export function getGroupPriceRows(
       ratio,
       timed_ratio: model.group_timed_ratio?.[group],
       subscription_model_ratio: subscription,
-      multiplier: ratio * (subscription ?? 1),
+      multiplier: getBillingGroupRatio(ratio, subscription),
     },
   ]
 }

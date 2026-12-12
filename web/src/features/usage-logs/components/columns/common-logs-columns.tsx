@@ -66,8 +66,7 @@ import {
   getResponseTimeColor,
   getTieredBillingSummary,
   getFastModeLabel,
-  getModelPriceMultiplier,
-  getServiceTierBillingMultiplier,
+  getLogGroupPricing,
   getServiceTierLabel,
   hasAnyCacheTokens,
   parseLogOther,
@@ -161,6 +160,8 @@ function formatCompactId(value: string): string {
 }
 
 export function getGroupRatioValue(other: LogOtherData | null): number | null {
+  if (other?.subscription_model_ratio != null)
+    return getLogGroupPricing(other).effective
   if (other?.timed_group_ratio) return other.timed_group_ratio.ratio
   const userGroupRatio = other?.user_group_ratio
   if (
@@ -248,21 +249,6 @@ function getBillableInputTokens(
   return inputTokens >= cacheTokens ? inputTokens - cacheTokens : inputTokens
 }
 
-function getEffectiveGroupRatio(
-  groupRatio: number | undefined,
-  userGroupRatio: number | undefined
-): number {
-  if (
-    userGroupRatio != null &&
-    Number.isFinite(userGroupRatio) &&
-    userGroupRatio !== -1
-  ) {
-    return userGroupRatio
-  }
-
-  return groupRatio != null && Number.isFinite(groupRatio) ? groupRatio : 1
-}
-
 function getCacheWriteBreakdown(log: UsageLog, other: LogOtherData | null) {
   const cacheCreationTokens = toPositiveNumber(other?.cache_creation_tokens)
   const cacheCreationTokens5m = toPositiveNumber(
@@ -314,14 +300,10 @@ function getTieredUnitPrice(
 }
 
 interface CostDetail {
-  billedQuota: number
-  groupRatio: number
   serviceTier: string
   billingMode?: string
   matchedTier?: string
   crossedTier?: boolean
-  beforeGroupQuota?: number
-  afterGroupQuota?: number
   originalAmount?: number
   inputAmount?: number
   outputAmount?: number
@@ -342,53 +324,28 @@ interface CostDetail {
 
 function buildCostDetail(
   log: UsageLog,
-  other: LogOtherData | null
+  other: LogOtherData | null,
+  originalQuota: number | undefined
 ): CostDetail {
-  const groupRatio = getEffectiveGroupRatio(
-    other?.group_ratio,
-    other?.user_group_ratio
-  )
-  const billedQuota = toPositiveNumber(log.quota)
   const serviceTier = getServiceTierLabel(other) || ''
-  const billingMultiplier = getModelPriceMultiplier(other)
 
   if (other?.billing_mode === 'tiered_expr') {
     const tieredSummary = getTieredBillingSummary(other)
     const priceEntries = tieredSummary?.priceEntries ?? []
-    const baseInputUnitPrice = getTieredUnitPrice(priceEntries, 'inputPrice')
-    const baseOutputUnitPrice = getTieredUnitPrice(priceEntries, 'outputPrice')
-    const baseCacheReadUnitPrice = getTieredUnitPrice(
+    const inputUnitPrice = getTieredUnitPrice(priceEntries, 'inputPrice')
+    const outputUnitPrice = getTieredUnitPrice(priceEntries, 'outputPrice')
+    const cacheReadUnitPrice = getTieredUnitPrice(
       priceEntries,
       'cacheReadPrice'
     )
-    const baseCacheWriteUnitPrice = getTieredUnitPrice(
+    const cacheWriteUnitPrice = getTieredUnitPrice(
       priceEntries,
       'cacheCreatePrice'
     )
-    const baseCacheWriteUnitPrice1h = getTieredUnitPrice(
+    const cacheWriteUnitPrice1h = getTieredUnitPrice(
       priceEntries,
       'cacheCreate1hPrice'
     )
-    const inputUnitPrice =
-      baseInputUnitPrice == null
-        ? undefined
-        : baseInputUnitPrice * billingMultiplier
-    const outputUnitPrice =
-      baseOutputUnitPrice == null
-        ? undefined
-        : baseOutputUnitPrice * billingMultiplier
-    const cacheReadUnitPrice =
-      baseCacheReadUnitPrice == null
-        ? undefined
-        : baseCacheReadUnitPrice * billingMultiplier
-    const cacheWriteUnitPrice =
-      baseCacheWriteUnitPrice == null
-        ? undefined
-        : baseCacheWriteUnitPrice * billingMultiplier
-    const cacheWriteUnitPrice1h =
-      baseCacheWriteUnitPrice1h == null
-        ? undefined
-        : baseCacheWriteUnitPrice1h * billingMultiplier
 
     const totalInputTokens = toPositiveNumber(
       other.input_tokens_total || log.prompt_tokens
@@ -460,8 +417,8 @@ function buildCostDetail(
               : 0
         return {
           label: entry.shortLabel,
-          amount: (tokens / 1_000_000) * entry.price * billingMultiplier,
-          unitPrice: entry.price * billingMultiplier,
+          amount: (tokens / 1_000_000) * entry.price,
+          unitPrice: entry.price,
         }
       })
       .filter((entry) => entry.amount > 0)
@@ -477,12 +434,6 @@ function buildCostDetail(
       matchedTier:
         other.matched_tier || other.estimated_tier || tieredSummary?.tier.label,
       crossedTier: other.tiered_crossed_tier,
-      beforeGroupQuota:
-        other.tiered_actual_quota_before_group ??
-        other.estimated_quota_before_group,
-      afterGroupQuota:
-        other.tiered_actual_quota_after_group ??
-        other.estimated_quota_after_group,
       inputAmount,
       outputAmount,
       cacheReadAmount,
@@ -497,32 +448,19 @@ function buildCostDetail(
       cacheWriteUnitPrice1h:
         cacheWriteBreakdown.tokens1h > 0 ? cacheWriteUnitPrice1h : null,
       extraAmounts,
-      groupRatio,
-      originalAmount:
-        quotaToUSD(other.tiered_actual_quota_before_group) ??
-        calculatedOriginalAmount,
-      billedQuota,
+      originalAmount: quotaToUSD(originalQuota) ?? calculatedOriginalAmount,
       serviceTier,
     }
   }
 
   const modelPrice = Number(other?.model_price)
   if (Number.isFinite(modelPrice) && modelPrice !== -1) {
-    return {
-      groupRatio,
-      originalAmount: modelPrice * billingMultiplier,
-      billedQuota,
-      serviceTier,
-    }
+    return { originalAmount: modelPrice, serviceTier }
   }
 
   const modelRatio = Number(other?.model_ratio)
   if (!Number.isFinite(modelRatio)) {
-    return {
-      groupRatio,
-      billedQuota,
-      serviceTier,
-    }
+    return { serviceTier }
   }
 
   const completionRatio = Number(other?.completion_ratio || 0)
@@ -534,7 +472,7 @@ function buildCostDetail(
   const cacheCreationRatio1h = Number(
     other?.cache_creation_ratio_1h || cacheCreationRatio
   )
-  const inputUnitPrice = modelRatio * 2.0 * billingMultiplier
+  const inputUnitPrice = modelRatio * 2.0
   const outputUnitPrice = inputUnitPrice * completionRatio
   const cacheReadUnitPrice = inputUnitPrice * cacheRatio
   const cacheWriteUnitPrice = inputUnitPrice * cacheCreationRatio
@@ -570,9 +508,7 @@ function buildCostDetail(
       cacheWriteBreakdown.tokens5m > 0 ? cacheWriteUnitPrice5m : null,
     cacheWriteUnitPrice1h:
       cacheWriteBreakdown.tokens1h > 0 ? cacheWriteUnitPrice1h : null,
-    groupRatio,
     originalAmount,
-    billedQuota,
     serviceTier,
   }
 }
@@ -643,7 +579,6 @@ export function buildDetailSegments(
   }
   const isTieredExpr = other.billing_mode === 'tiered_expr'
   const tieredSummary = getTieredBillingSummary(other)
-  const billingMultiplier = getModelPriceMultiplier(other)
   const serviceTier = getServiceTierLabel(other)
   let acceleratedTierLabel: string | undefined
   if (serviceTier === 'ultrafast') acceleratedTierLabel = t('Ultrafast')
@@ -652,7 +587,7 @@ export function buildDetailSegments(
     if (tieredSummary) {
       const baseEntries = tieredSummary.priceEntries
         .filter((entry) => ['inputPrice', 'outputPrice'].includes(entry.field))
-        .map((entry) => formatPriceCompact(entry.price * billingMultiplier))
+        .map((entry) => formatPriceCompact(entry.price))
       if (baseEntries.length > 0) {
         const tierLabel =
           acceleratedTierLabel || tieredSummary.tier.label || t('Default')
@@ -667,9 +602,7 @@ export function buildDetailSegments(
             entry.field
           )
         )
-        .map((entry) => {
-          return formatPriceCompact(entry.price * billingMultiplier)
-        })
+        .map((entry) => formatPriceCompact(entry.price))
       if (cacheEntries.length > 0) {
         segments.push({
           text: `${t('Cache')} ${formatPriceList(cacheEntries, false)}`,
@@ -688,10 +621,7 @@ export function buildDetailSegments(
               'cacheCreate1hPrice',
             ].includes(entry.field)
         )
-        .map(
-          (entry) =>
-            `${t(entry.shortLabel)} ${formatPrice(entry.price * billingMultiplier)}`
-        )
+        .map((entry) => `${t(entry.shortLabel)} ${formatPrice(entry.price)}`)
       if (otherEntries.length > 0) {
         segments.push({
           text: otherEntries.join(' · '),
@@ -708,10 +638,10 @@ export function buildDetailSegments(
     const isPerCall = isPerCallBilling(other.model_price)
     if (isPerCall) {
       segments.push({
-        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price! * billingMultiplier, priceOpts)}`,
+        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price, priceOpts)}`,
       })
     } else if (other.model_ratio != null) {
-      const inputPriceUSD = other.model_ratio * 2.0 * billingMultiplier
+      const inputPriceUSD = other.model_ratio * 2.0
       const baseEntries = [formatPriceCompact(inputPriceUSD)]
       if (other.completion_ratio != null) {
         baseEntries.push(
@@ -745,12 +675,11 @@ export function buildDetailSegments(
       }
     } else {
       const userGroupRatio = other.user_group_ratio
-      const groupRatio = other.group_ratio
       const isUserGroup =
         userGroupRatio != null &&
         Number.isFinite(userGroupRatio) &&
         userGroupRatio !== -1
-      const effectiveRatio = isUserGroup ? userGroupRatio : groupRatio
+      const effectiveRatio = getGroupRatioValue(other) ?? other.group_ratio
       const ratioLabel = isUserGroup
         ? t('User Exclusive Ratio')
         : t('Group Ratio')
@@ -1204,7 +1133,7 @@ function createCommonLogsColumns(
               )}
               {groupRatio != null && (
                 <RatioBadge
-                  ratio={groupRatio}
+                  displayRatio={groupRatio}
                   timed={other?.timed_group_ratio}
                   className='h-4 px-1.5 text-[11px]'
                 />
@@ -1229,7 +1158,6 @@ function createCommonLogsColumns(
         if (!isDisplayableLogType(log.type)) return null
 
         const other = parseLogOther(log.other)
-        const subscriptionRatio = other?.subscription_model_ratio ?? 1
         const modelInfo = formatModelName(log)
 
         return (
@@ -1238,28 +1166,6 @@ function createCommonLogsColumns(
               modelName={modelInfo.name}
               actualModel={modelInfo.actualModel}
             />
-            {subscriptionRatio !== 1 && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type='button'
-                      className='text-muted-foreground shrink-0 font-mono text-xs'
-                    />
-                  }
-                  aria-label={t('subscriptionModelRatio.applied', {
-                    ratio: subscriptionRatio,
-                  })}
-                >
-                  {subscriptionRatio}x
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t('subscriptionModelRatio.applied', {
-                    ratio: subscriptionRatio,
-                  })}
-                </TooltipContent>
-              </Tooltip>
-            )}
             {renderFastModeIcon(other, t)}
           </div>
         )
@@ -1618,8 +1524,8 @@ function createCommonLogsColumns(
           return <span className='text-muted-foreground text-xs'>—</span>
         const other = parseLogOther(log.other)
         const isSubscription = other?.billing_source === 'subscription'
-        const subscriptionRatio = other?.subscription_model_ratio ?? 1
-        const costDetail = buildCostDetail(log, other)
+        const pricing = getLogGroupPricing(other)
+        const costDetail = buildCostDetail(log, other, pricing.originalQuota)
         const tierIcon = renderFastModeIcon(other, t)
         const temporaryUsed =
           log.type === LOG_TYPE_ENUM.CONSUME && !isSubscription
@@ -1768,17 +1674,9 @@ function createCommonLogsColumns(
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Service Tier Multiplier')}</span>
                   <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
-                    {formatRatioCompact(getServiceTierBillingMultiplier(other))}
-                    x
+                    {pricing.serviceTier}x
                   </span>
                 </div>
-              )}
-              {subscriptionRatio !== 1 && (
-                <p className={DETAIL_TOOLTIP_BORDER_ROW_CLASS}>
-                  {t('subscriptionModelRatio.applied', {
-                    ratio: subscriptionRatio,
-                  })}
-                </p>
               )}
               {costDetail.crossedTier === true && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
@@ -1786,42 +1684,54 @@ function createCommonLogsColumns(
                   <span className={DETAIL_TOOLTIP_VALUE_CLASS}>{t('Yes')}</span>
                 </div>
               )}
-              {costDetail.beforeGroupQuota != null && (
-                <div className={DETAIL_TOOLTIP_ROW_CLASS}>
-                  <span>{t('Before group ratio')}</span>
-                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
-                    {formatLogQuota(costDetail.beforeGroupQuota)}
-                  </span>
-                </div>
-              )}
               <div
                 className={
-                  costDetail.serviceTier || subscriptionRatio !== 1
+                  costDetail.serviceTier
                     ? DETAIL_TOOLTIP_ROW_CLASS
                     : DETAIL_TOOLTIP_BORDER_ROW_CLASS
                 }
               >
-                <span>{t('Group Ratio')}</span>
-                <span className='flex justify-end'>
+                <span>{t('usageLogs.originalGroupRatio')}</span>
+                <span className='flex justify-end font-semibold'>
                   <RatioBadge
-                    ratio={costDetail.groupRatio}
+                    displayRatio={pricing.original}
                     timed={other?.timed_group_ratio}
                     disableTooltip
                   />
                 </span>
               </div>
+              {pricing.subscription !== 1 && (
+                <div className={DETAIL_TOOLTIP_ROW_CLASS}>
+                  <span>{t('subscriptionModelRatio.title')}</span>
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {pricing.subscription}x
+                  </span>
+                </div>
+              )}
               {costDetail.originalAmount != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
-                  <span>{t('Original')}</span>
+                  <span>{t('usageLogs.originalAmount')}</span>
                   <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
                     {formatCostAmount(costDetail.originalAmount)}
                   </span>
                 </div>
               )}
+              <div className={DETAIL_TOOLTIP_ROW_CLASS}>
+                <span>{t('usageLogs.settlementGroupRatio')}</span>
+                <span
+                  className={cn(
+                    DETAIL_TOOLTIP_VALUE_CLASS,
+                    'max-w-[55vw] wrap-anywhere'
+                  )}
+                >
+                  <strong>{pricing.original}</strong>
+                  {`×${pricing.subscription}×${pricing.serviceTier}=${pricing.settlement}x`}
+                </span>
+              </div>
               <div
-                className={cn(DETAIL_TOOLTIP_BORDER_ROW_CLASS, 'font-medium')}
+                className={cn(DETAIL_TOOLTIP_BORDER_ROW_CLASS, 'font-semibold')}
               >
-                <span>{t('Total Cost')}</span>
+                <span>{t('usageLogs.settledCost')}</span>
                 <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
                   {formatLogQuota(quota)}
                 </span>

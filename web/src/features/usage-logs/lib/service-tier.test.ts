@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  getModelPriceMultiplier,
+  getLogGroupPricing,
   getFastModeLabel,
   getServiceTierBillingMultiplier,
   getServiceTierLabel,
@@ -10,7 +10,10 @@ import {
 test('ultrafast has its own label and an 8x fallback price', () => {
   const other = { service_tier: 'ultrafast' }
   assert.equal(getServiceTierLabel(other), 'ultrafast')
-  assert.equal(getFastModeLabel(other, (key) => key), 'Ultrafast')
+  assert.equal(
+    getFastModeLabel(other, (key) => key),
+    'Ultrafast'
+  )
   assert.equal(getServiceTierBillingMultiplier(other), 8)
 })
 
@@ -26,15 +29,40 @@ test('log prices use the recorded multiplier ahead of tier defaults', () => {
   assert.equal(getServiceTierLabel({ service_tier: 'priority' }), 'fast')
 })
 
-test('model prices use the recorded subscription and service tier multipliers once', () => {
-  assert.equal(getModelPriceMultiplier(null), 1)
-  assert.equal(getModelPriceMultiplier({ subscription_model_ratio: 1.2 }), 1.2)
+test('settlement uses the frozen group before applying the service tier once', () => {
+  const pricing = getLogGroupPricing({
+    original_group_ratio: 0.22,
+    group_ratio: 0.102,
+    user_group_ratio: 0.22,
+    subscription_model_ratio: 0.462,
+    service_tier_multiplier: 2.5,
+    tiered_actual_quota_before_group: 2500,
+  })
+  assert.equal(pricing.original, 0.22)
+  assert.equal(pricing.effective, 0.102)
+  assert.equal(pricing.settlement, 0.255)
+  assert.equal(pricing.originalQuota, 1000)
+})
+
+test('legacy logs retain the unrounded rate but show original prices', () => {
+  const pricing = getLogGroupPricing({
+    group_ratio: 0.22,
+    subscription_model_ratio: 0.462,
+    tiered_actual_quota_before_group: 462,
+  })
+  assert.equal(pricing.settlement, 0.10164)
+  assert.equal(pricing.originalQuota, 1000)
+  assert.equal(getLogGroupPricing(null).settlement, 1)
   assert.equal(
-    getModelPriceMultiplier({
-      subscription_model_ratio: 1.2,
-      service_tier_multiplier: 2.5,
-    }),
-    3
+    getLogGroupPricing({ subscription_model_ratio: 0 }).settlement,
+    0
   )
-  assert.equal(getModelPriceMultiplier({ subscription_model_ratio: 0 }), 0)
+  assert.equal(
+    getLogGroupPricing({
+      original_group_ratio: 0.22,
+      group_ratio: 0,
+      subscription_model_ratio: 0,
+    }).effective,
+    0
+  )
 })

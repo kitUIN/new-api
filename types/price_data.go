@@ -1,8 +1,13 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/shopspring/decimal"
+)
 
 type GroupRatioInfo struct {
+	OriginalGroupRatio     *float64                 `json:",omitempty"`
 	SubscriptionModelRatio *float64                 `json:",omitempty"`
 	TimedRatio             *GroupTimedRatioSnapshot `json:",omitempty"`
 	GroupRatio             float64
@@ -10,11 +15,17 @@ type GroupRatioInfo struct {
 	HasSpecialRatio        bool
 }
 
-func (g GroupRatioInfo) ModelMultiplier() float64 {
-	if g.SubscriptionModelRatio == nil {
-		return 1
+// WithSubscriptionRatio applies the model override to the resolved group, after
+// user and timed pricing. Leave unconfigured groups at their original precision.
+func (g GroupRatioInfo) WithSubscriptionRatio(ratio *float64) GroupRatioInfo {
+	if ratio == nil || *ratio == 1 {
+		return g
 	}
-	return *g.SubscriptionModelRatio
+	original := g.GroupRatio
+	g.OriginalGroupRatio = &original
+	g.SubscriptionModelRatio = ratio
+	g.GroupRatio = decimal.NewFromFloat(original).Mul(decimal.NewFromFloat(*ratio)).RoundCeil(3).InexactFloat64()
+	return g
 }
 
 type GroupTimedRatioSnapshot struct {

@@ -97,14 +97,14 @@ func TestRefreshPricingForSelectedGroupReevaluatesTieredExpr(t *testing.T) {
 	modelRatios := ratio_setting.GetGroupRatioSetting().SubscriptionModelRatios
 	original := modelRatios.MarshalJSONString()
 	t.Cleanup(func() { require.NoError(t, common.UnmarshalJsonStr(original, modelRatios)) })
-	modelRatios.Set("premium", map[string]float64{modelName: 1.2})
+	modelRatios.Set("premium", map[string]float64{modelName: 0.462})
 	expr := `group == "premium" ? tier("premium", p * 2) : tier("combo", p)`
 	updateBillingSettingForTest(t, map[string]string{
 		modelName: billing_setting.BillingModeTieredExpr,
 	}, map[string]string{
 		modelName: expr,
 	})
-	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"combo":3,"premium":0.5}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"combo":3,"premium":0.22}`))
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{}`))
 
 	body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
@@ -129,18 +129,54 @@ func TestRefreshPricingForSelectedGroupReevaluatesTieredExpr(t *testing.T) {
 	require.Equal(t, 3.0, info.TieredBillingSnapshot.GroupRatio)
 
 	require.NoError(t, RefreshPricingForSelectedGroup(ctx, info, "premium"))
-	expectedBeforeGroup := float64(promptTokens*2) / 1_000_000 * info.TieredBillingSnapshot.QuotaPerUnit * 1.2
+	expectedBeforeGroup := float64(promptTokens*2) / 1_000_000 * info.TieredBillingSnapshot.QuotaPerUnit
 	require.Equal(t, "premium", info.UsingGroup)
 	require.Equal(t, "premium", info.BillingRequestInput.Group)
 	require.Equal(t, "premium", info.TieredBillingSnapshot.Group)
 	require.Equal(t, "premium", info.TieredBillingSnapshot.EstimatedTier)
-	require.Equal(t, 0.5, info.TieredBillingSnapshot.GroupRatio)
-	require.Equal(t, 1.2, info.PriceData.GroupRatioInfo.ModelMultiplier())
-	require.Equal(t, 0.5, info.PriceData.GroupRatioInfo.GroupRatio)
+	require.Equal(t, 0.102, info.TieredBillingSnapshot.GroupRatio)
+	require.Equal(t, 0.462, *info.PriceData.GroupRatioInfo.SubscriptionModelRatio)
+	require.Equal(t, 0.22, *info.PriceData.GroupRatioInfo.OriginalGroupRatio)
+	require.Equal(t, 0.102, info.PriceData.GroupRatioInfo.GroupRatio)
 	require.InDelta(t, expectedBeforeGroup, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.000001)
-	require.Equal(t, billingexpr.QuotaRound(expectedBeforeGroup*0.5), info.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	require.Equal(t, billingexpr.QuotaRound(expectedBeforeGroup*0.102), info.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
 	require.Equal(t, initialPreConsumedQuota, info.PriceData.QuotaToPreConsume)
 	require.NotEqual(t, initialPreConsumedQuota, info.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+
+	// Direct admission must quote the same rate as a retry to the same member.
+	priceData, err = ModelPriceHelper(ctx, info, promptTokens, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	require.Equal(t, billingexpr.QuotaRound(expectedBeforeGroup*0.102), priceData.QuotaToPreConsume)
+	require.NoError(t, RefreshPricingForSelectedGroup(ctx, info, "combo"))
+	require.Equal(t, 3.0, info.TieredBillingSnapshot.GroupRatio)
+	require.Nil(t, info.PriceData.GroupRatioInfo.OriginalGroupRatio)
+	require.Nil(t, info.PriceData.GroupRatioInfo.SubscriptionModelRatio)
+}
+
+func TestSubscriptionGroupRatioPreConsume(t *testing.T) {
+	prices := ratio_setting.ModelPrice2JSONString()
+	groups := ratio_setting.GroupRatio2JSONString()
+	ratios := ratio_setting.GetGroupRatioSetting().SubscriptionModelRatios
+	original := ratios.MarshalJSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(groups))
+		require.NoError(t, common.UnmarshalJsonStr(original, ratios))
+	})
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"fixed-price-test":0.04}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"premium":0.22}`))
+	ratios.Set("premium", map[string]float64{"fixed-price-test": 0.462})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{OriginModelName: "fixed-price-test", UsingGroup: "premium"}
+	price, err := ModelPriceHelper(ctx, info, 0, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	require.Equal(t, 0.04, price.ModelPrice)
+	require.Equal(t, 0.102, price.GroupRatioInfo.GroupRatio)
+	require.Equal(t, 2040, price.QuotaToPreConsume)
+	perCall, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	require.Equal(t, price.QuotaToPreConsume, perCall.Quota)
+	require.Equal(t, price.ModelPrice, perCall.ModelPrice)
 }
 
 func newOpenAIFastPricingContext(body []byte) *gin.Context {

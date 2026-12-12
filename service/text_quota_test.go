@@ -452,15 +452,18 @@ func TestApplyTieredTextQuotaAppliesFastMultiplierOnceBeforeToolSurcharge(t *tes
 		TotalTokens:  1000,
 	}
 
-	subscriptionRatio := 1.2
-	relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio = &subscriptionRatio
+	subscriptionRatio := 0.462
+	group := types.GroupRatioInfo{GroupRatio: 0.22}.WithSubscriptionRatio(&subscriptionRatio)
+	relayInfo.PriceData.GroupRatioInfo = group
+	snapshot.GroupRatio = group.GroupRatio
+	summary.GroupRatio = group.GroupRatio
 	result := applyTieredTextQuota(relayInfo, &summary, usage)
 	require.NotNil(t, result)
 
-	expectedBeforeGroup := float64(usage.PromptTokens) / 1_000_000 * common.QuotaPerUnit * relaycommon.OpenAIFastModeBillingMultiplier * subscriptionRatio
-	expectedTokenQuota := billingexpr.QuotaRound(expectedBeforeGroup)
+	expectedBeforeGroup := float64(usage.PromptTokens) / 1_000_000 * common.QuotaPerUnit * relaycommon.OpenAIFastModeBillingMultiplier
+	expectedTokenQuota := billingexpr.QuotaRound(expectedBeforeGroup * 0.102)
 	toolSurcharge := calculateTieredToolSurchargeQuota(summary)
-	require.Greater(t, toolSurcharge, 0)
+	require.Equal(t, billingexpr.QuotaRound(0.01*common.QuotaPerUnit*0.102), toolSurcharge)
 	require.InDelta(t, expectedBeforeGroup, result.ActualQuotaBeforeGroup, 0.000001)
 	require.Equal(t, expectedTokenQuota, result.ActualQuotaAfterGroup)
 	require.Equal(t, expectedTokenQuota+toolSurcharge, summary.Quota)
@@ -546,27 +549,35 @@ func TestApplyTieredTextQuotaIncludesConfiguredCustomToolCalls(t *testing.T) {
 	require.Equal(t, expectedTokenQuota+expectedToolQuota, summary.Quota)
 }
 
-func TestSubscriptionModelRatioScalesModelCost(t *testing.T) {
+func TestSubscriptionModelRatioAdjustsGroupNotModelCost(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	usage := &dto.Usage{PromptTokens: 100, CompletionTokens: 10}
-	ratio := 1.2
+	usage := &dto.Usage{PromptTokens: 10000, CompletionTokens: 1000}
+	ratio := 0.462
 	info := &relaycommon.RelayInfo{
 		OriginModelName: "test-model",
 		ChannelMeta:     &relaycommon.ChannelMeta{},
 		PriceData: types.PriceData{
 			ModelRatio: 2, CompletionRatio: 5, ModelPrice: -1,
-			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.5, SubscriptionModelRatio: &ratio},
+			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.22}.WithSubscriptionRatio(&ratio),
 		},
 	}
-	require.Equal(t, 180, calculateTextQuotaSummary(ctx, info, usage).Quota)
+	summary := calculateTextQuotaSummary(ctx, info, usage)
+	require.Equal(t, 3060, summary.Quota)
+	require.Equal(t, 2.0, summary.ModelRatio)
+	require.Equal(t, 0.102, summary.GroupRatio)
 	info.PriceData.UsePrice = true
 	info.PriceData.ModelPrice = 0.02
-	require.Equal(t, int(common.QuotaPerUnit*0.02*0.5*ratio), calculateTextQuotaSummary(ctx, info, usage).Quota)
-	other := GenerateTextOtherInfo(ctx, info, 2, 0.5, 5, 0, 0, 0.02, -1)
-	require.Equal(t, 1.2, other["subscription_model_ratio"])
-	require.Equal(t, 0.5, other["group_ratio"])
-	info.PriceData.GroupRatioInfo.SubscriptionModelRatio = nil
+	summary = calculateTextQuotaSummary(ctx, info, usage)
+	require.Equal(t, billingexpr.QuotaRound(common.QuotaPerUnit*0.02*0.102), summary.Quota)
+	require.Equal(t, 0.02, summary.ModelPrice)
+	other := GenerateTextOtherInfo(ctx, info, 2, summary.GroupRatio, 5, 0, 0, summary.ModelPrice, -1)
+	require.Equal(t, 0.462, other["subscription_model_ratio"])
+	require.Equal(t, 0.22, other["original_group_ratio"])
+	require.Equal(t, 0.102, other["group_ratio"])
+	require.Equal(t, 0.02, other["model_price"])
+	info.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: 0.5}
 	other = GenerateTextOtherInfo(ctx, info, 2, 0.5, 5, 0, 0, 0.02, -1)
 	require.NotContains(t, other, "subscription_model_ratio")
+	require.NotContains(t, other, "original_group_ratio")
 }

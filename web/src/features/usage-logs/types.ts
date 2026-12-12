@@ -205,6 +205,7 @@ export interface LogOtherData {
     remark: string
   }
   group_ratio?: number
+  original_group_ratio?: number
   group_combination?: string
   user_group_ratio?: number
   service_tier?: string

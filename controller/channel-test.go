@@ -698,7 +698,7 @@ func calculateChannelTestQuota(usage *dto.Usage, priceData types.PriceData) int 
 	if usage == nil {
 		return 0
 	}
-	groupRatio := priceData.GroupRatioInfo.GroupRatio * priceData.GroupRatioInfo.ModelMultiplier()
+	groupRatio := priceData.GroupRatioInfo.GroupRatio
 	if !priceData.UsePrice {
 		quota := usage.PromptTokens + int(math.Round(float64(usage.CompletionTokens)*priceData.CompletionRatio))
 		ratio := priceData.ModelRatio * groupRatio

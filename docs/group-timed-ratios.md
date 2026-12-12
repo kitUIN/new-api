@@ -34,3 +34,9 @@
 ```
 
 计费倍率统一从 `ResolveGroupRatioAt` 获取；`GetGroupRatio` 与 `GetGroupRatioCopy` 保留基础配置语义，用于配置编辑、上游倍率同步及历史记录。日志扩展字段为 `timed_group_ratio`，包含 `original_ratio`、`ratio`、`start`、`end` 和 `remark`，起止时间使用 Unix 秒。
+
+## 正价订阅倍率
+
+按实际路由分组和请求模型精确匹配 `group_ratio_setting.subscription_model_ratios`。先确定当前生效的分组倍率（含用户专属或限时规则），再乘正价订阅倍率，结果按进一法保留三位小数。未配置或倍率为 1 时保留原精度，倍率为 0 时结果为 0。模型单价不变，模型广场按相同规则报价。
+
+例如 `0.22 × 0.462 = 0.10164`，按 `0.102` 计费。服务层级倍率在此次进位之后按原规则单独应用。命中时，日志和异步任务快照保存 `original_group_ratio`（此时生效的分组倍率）、`subscription_model_ratio` 和 `group_ratio`（进位后用于计费的倍率）。已有正价订阅倍率但没有 `original_group_ratio` 的历史记录沿用原模型价格乘倍率的算法，不追溯进位。

@@ -55,8 +55,7 @@ import {
   parseAuditLine,
   decodeBillingExprB64,
   getTieredBillingSummary,
-  getModelPriceMultiplier,
-  getServiceTierBillingMultiplier,
+  getLogGroupPricing,
   getServiceTierLabel,
   hasAnyCacheTokens,
   isViolationFeeLog,
@@ -154,14 +153,13 @@ function BillingBreakdown(props: {
   const isClaude = other.claude === true
   const isTieredExpr = other.billing_mode === 'tiered_expr'
   const tieredSummary = getTieredBillingSummary(other)
-  const billingMultiplier = getModelPriceMultiplier(other)
+  const pricing = getLogGroupPricing(other)
   const serviceTier = getServiceTierLabel(other)
 
   const rows: Array<{ label: string; value: React.ReactNode }> = []
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
   const fmtPrice = (usd: number) => formatBillingCurrencyFromUSD(usd, priceOpts)
-  const baseInputUSD =
-    other.model_ratio != null ? other.model_ratio * 2.0 * billingMultiplier : 0
+  const baseInputUSD = other.model_ratio != null ? other.model_ratio * 2.0 : 0
 
   if (isTieredExpr) {
     rows.push({
@@ -178,7 +176,7 @@ function BillingBreakdown(props: {
       for (const entry of tieredSummary.priceEntries) {
         rows.push({
           label: t(entry.shortLabel),
-          value: `${fmtPrice(entry.price * billingMultiplier)}/M`,
+          value: `${fmtPrice(entry.price)}/M`,
         })
       }
     } else {
@@ -192,7 +190,7 @@ function BillingBreakdown(props: {
     if (other.model_price != null) {
       rows.push({
         label: t('Model Price'),
-        value: fmtPrice(other.model_price * billingMultiplier),
+        value: fmtPrice(other.model_price),
       })
     }
   } else {
@@ -218,27 +216,7 @@ function BillingBreakdown(props: {
     })
     rows.push({
       label: t('Service Tier Multiplier'),
-      value: `${getServiceTierBillingMultiplier(other)}x`,
-    })
-  }
-
-  if (
-    other.subscription_model_ratio != null &&
-    other.subscription_model_ratio !== 1
-  ) {
-    rows.push({
-      label: t('subscriptionModelRatio.title'),
-      value: `${other.subscription_model_ratio}x`,
-    })
-  }
-
-  const userGR = other.user_group_ratio
-  const isUserGR = userGR != null && Number.isFinite(userGR) && userGR !== -1
-  const effectiveGR = isUserGR ? userGR : other.group_ratio
-  if (effectiveGR != null && Number.isFinite(effectiveGR)) {
-    rows.push({
-      label: isUserGR ? t('User Exclusive Ratio') : t('Group Ratio'),
-      value: <RatioBadge ratio={effectiveGR} timed={other.timed_group_ratio} />,
+      value: `${pricing.serviceTier}x`,
     })
   }
 
@@ -341,8 +319,36 @@ function BillingBreakdown(props: {
     })
   }
 
+  if (other.group_ratio != null || (other.user_group_ratio ?? -1) >= 0) {
+    rows.push({
+      label: t('usageLogs.originalGroupRatio'),
+      value: (
+        <RatioBadge
+          displayRatio={pricing.original}
+          timed={other.timed_group_ratio}
+        />
+      ),
+    })
+    if (pricing.subscription !== 1) {
+      rows.push({
+        label: t('subscriptionModelRatio.title'),
+        value: `${pricing.subscription}x`,
+      })
+    }
+    if (pricing.originalQuota != null) {
+      rows.push({
+        label: t('usageLogs.originalAmount'),
+        value: formatLogQuota(pricing.originalQuota),
+      })
+    }
+    rows.push({
+      label: t('usageLogs.settlementGroupRatio'),
+      value: `${pricing.original}×${pricing.subscription}×${pricing.serviceTier}=${pricing.settlement}x`,
+    })
+  }
+
   rows.push({
-    label: t('Total Cost'),
+    label: t('usageLogs.settledCost'),
     value: log.type === 7 ? '—' : formatLogQuota(log.quota),
   })
 
@@ -1055,7 +1061,6 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   billingExpr={decodeBillingExprB64(other.expr_b64)}
                   matchedTierLabel={other.matched_tier}
                   hideCacheColumns={!hasAnyCacheTokens(other)}
-                  priceMultiplier={getModelPriceMultiplier(other)}
                 />
               </div>
             )}

@@ -51,3 +51,28 @@ func TestTaskTimedRatioSnapshotSurvivesExpiry(t *testing.T) {
 	require.Equal(t, ratio, logged.SubscriptionRatio)
 	require.Equal(t, bc.TimedRatio, logged.TimedRatio)
 }
+
+func TestTaskRecalculationUsesRoundedGroupOnlyOnce(t *testing.T) {
+	truncate(t)
+	const userID = 9242
+	seedUser(t, userID, 10000)
+	task := makeTask(userID, 0, 5000, 0, BillingSourceWallet, 0)
+	original, subscription := 0.22, 0.462
+	task.PrivateData.BillingContext = &model.TaskBillingContext{
+		OriginModelName: "test-model", ModelRatio: 2,
+		OriginalGroupRatio: &original, SubscriptionModelRatio: &subscription, GroupRatio: 0.102,
+		TimedRatio: &types.GroupTimedRatioSnapshot{OriginalRatio: 2, Ratio: original, End: 1},
+	}
+	encoded, err := common.Marshal(task.PrivateData)
+	require.NoError(t, err)
+	task.PrivateData.BillingContext = nil
+	require.NoError(t, common.Unmarshal(encoded, &task.PrivateData))
+	RecalculateTaskQuotaByTokens(context.Background(), task, 10000)
+	require.Equal(t, 2040, task.Quota)
+	require.Equal(t, 10000+5000-2040, getUserQuota(t, userID))
+	other := taskBillingOther(task)
+	require.Equal(t, original, other["original_group_ratio"])
+	require.Equal(t, subscription, other["subscription_model_ratio"])
+	require.Equal(t, 0.102, other["group_ratio"])
+	require.Equal(t, 2.0, other["model_ratio"])
+}

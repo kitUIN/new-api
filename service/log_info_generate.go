@@ -114,7 +114,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other := make(map[string]interface{})
 	other["model_ratio"] = modelRatio
 	other["group_ratio"] = groupRatio
-	appendGroupPricingSnapshot(other, relayInfo.PriceData.GroupRatioInfo.TimedRatio, relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio)
+	appendGroupPricingSnapshot(other, relayInfo.PriceData.GroupRatioInfo)
 	other["completion_ratio"] = completionRatio
 	other["cache_tokens"] = cacheTokens
 	other["cache_ratio"] = cacheRatio
@@ -380,7 +380,7 @@ func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData types.Price
 	other := make(map[string]interface{})
 	other["model_price"] = priceData.ModelPrice
 	other["group_ratio"] = priceData.GroupRatioInfo.GroupRatio
-	appendGroupPricingSnapshot(other, priceData.GroupRatioInfo.TimedRatio, priceData.GroupRatioInfo.SubscriptionModelRatio)
+	appendGroupPricingSnapshot(other, priceData.GroupRatioInfo)
 	if priceData.GroupRatioInfo.HasSpecialRatio {
 		other["user_group_ratio"] = priceData.GroupRatioInfo.GroupSpecialRatio
 	}
@@ -389,12 +389,15 @@ func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData types.Price
 	return other
 }
 
-// Persist the matched window rather than looking up mutable settings at log time.
-func appendGroupPricingSnapshot(other map[string]interface{}, snapshot *types.GroupTimedRatioSnapshot, subscriptionRatio *float64) {
-	if subscriptionRatio != nil && *subscriptionRatio != 1 {
-		other["subscription_model_ratio"] = *subscriptionRatio
+// Preserve the price inputs alongside the billed group_ratio, even for zero rates.
+func appendGroupPricingSnapshot(other map[string]interface{}, group types.GroupRatioInfo) {
+	if group.OriginalGroupRatio != nil {
+		other["original_group_ratio"] = *group.OriginalGroupRatio
 	}
-	if snapshot != nil {
-		other["timed_group_ratio"] = snapshot
+	if group.SubscriptionModelRatio != nil && *group.SubscriptionModelRatio != 1 {
+		other["subscription_model_ratio"] = *group.SubscriptionModelRatio
+	}
+	if group.TimedRatio != nil {
+		other["timed_group_ratio"] = group.TimedRatio
 	}
 }
