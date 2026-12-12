@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/tooltip'
 
 const BASE_BADGE_CLASS =
-  'inline-flex h-5 w-fit max-w-full shrink-0 items-center rounded-full border font-mono text-xs leading-none font-medium whitespace-nowrap tabular-nums transition-colors'
+  'inline-flex h-5 w-fit max-w-full shrink-0 items-center justify-center rounded-full border font-mono text-xs leading-none font-medium whitespace-nowrap tabular-nums transition-colors'
 
 const SINGLE_BADGE_LAYOUT = 'gap-1 px-1.5'
 

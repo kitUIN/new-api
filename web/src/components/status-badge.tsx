@@ -81,12 +81,14 @@ const sizeMap = {
 
 const badgeSurfaceMap = {
   success: 'bg-success/10 text-success',
-  warning: 'bg-warning/10 text-warning',
+  warning:
+    'bg-amber-500/12 text-amber-700 dark:bg-warning/12 dark:text-warning',
   danger: 'bg-destructive/10 text-destructive',
   info: 'bg-info/10 text-info',
   neutral: 'bg-muted text-muted-foreground',
-  purple: 'bg-chart-4/10 text-chart-4',
-  amber: 'bg-warning/10 text-warning',
+  purple:
+    'bg-violet-500/12 text-violet-700 dark:bg-chart-4/15 dark:text-chart-4',
+  amber: 'bg-amber-500/12 text-amber-700 dark:bg-warning/12 dark:text-warning',
   blue: 'bg-chart-1/10 text-chart-1',
   cyan: 'bg-chart-2/10 text-chart-2',
   green: 'bg-success/10 text-success',
@@ -95,12 +97,13 @@ const badgeSurfaceMap = {
   'light-blue': 'bg-info/10 text-info',
   'light-green': 'bg-success/10 text-success',
   lime: 'bg-chart-3/10 text-chart-3',
-  orange: 'bg-warning/10 text-warning',
-  pink: 'bg-chart-5/10 text-chart-5',
+  orange: 'bg-amber-500/12 text-amber-700 dark:bg-warning/12 dark:text-warning',
+  pink: 'bg-rose-500/12 text-rose-700 dark:bg-chart-5/15 dark:text-chart-5',
   red: 'bg-destructive/10 text-destructive',
   teal: 'bg-chart-2/10 text-chart-2',
-  violet: 'bg-chart-4/10 text-chart-4',
-  yellow: 'bg-warning/10 text-warning',
+  violet:
+    'bg-violet-500/12 text-violet-700 dark:bg-chart-4/15 dark:text-chart-4',
+  yellow: 'bg-amber-500/12 text-amber-700 dark:bg-warning/12 dark:text-warning',
 } as const
 
 export interface StatusBadgeProps extends Omit<

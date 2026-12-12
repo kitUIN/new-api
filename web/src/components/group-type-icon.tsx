@@ -32,10 +32,14 @@ type GroupTypeIconProps = {
   isCombinationGroup?: boolean
   isAutoGroup?: boolean
   combinationMembers?: GroupCombinationMemberInfo[]
+  size?: 'default' | 'sm'
+  className?: string
+  iconClassName?: string
 }
 
 export function GroupTypeIcon(props: GroupTypeIconProps) {
   const { t } = useTranslation()
+  const isSmall = props.size === 'sm'
   let label = t('普通分组')
   if (props.isAutoGroup) label = t('Group')
   if (props.isCombinationGroup) label = t('组合分组')
@@ -48,15 +52,23 @@ export function GroupTypeIcon(props: GroupTypeIconProps) {
           render={
             <span
               className={cn(
-                'inline-flex size-5 shrink-0 items-center justify-center',
+                'inline-flex shrink-0 items-center justify-center',
+                isSmall ? 'size-3.5' : 'size-5',
                 props.isCombinationGroup
                   ? 'text-primary'
-                  : 'text-muted-foreground'
+                  : 'text-muted-foreground',
+                props.className
               )}
               role='img'
               aria-label={label}
             >
-              <Icon className='size-4' aria-hidden='true' />
+              <Icon
+                className={cn(
+                  isSmall ? 'size-3.5' : 'size-4',
+                  props.iconClassName
+                )}
+                aria-hidden='true'
+              />
             </span>
           }
         />

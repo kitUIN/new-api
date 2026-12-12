@@ -112,20 +112,22 @@ function FilterChip(props: {
       title={props.option.label}
     >
       {props.option.icon && (
-        <span className='shrink-0'>{props.option.icon}</span>
+        <span className='inline-flex shrink-0 items-center justify-center'>
+          {props.option.icon}
+        </span>
       )}
       <span className='truncate'>{props.option.label}</span>
       {props.option.ratio != null && (
         <RatioBadge
           ratio={props.option.ratio}
           timedMembers={props.option.timedMembers}
-          className='h-4 px-1.5 text-[10px]'
+          className='h-4 px-1.5 text-[10px] leading-none'
         />
       )}
       {props.option.count != null && (
         <span
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[10px]',
+            'inline-flex h-4 items-center rounded-md px-1.5 text-[10px] leading-none tabular-nums',
             props.active
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'
@@ -231,7 +233,9 @@ export function PricingSidebar(props: PricingSidebarProps) {
       return {
         value: group,
         label: group,
-        icon: <GroupTypeIcon isCombinationGroup={range?.combination} />,
+        icon: (
+          <GroupTypeIcon isCombinationGroup={range?.combination} size='sm' />
+        ),
         ratio: range
           ? formatPriceRange(range, formatRatioLabel)
           : props.groupRatios?.[group],
