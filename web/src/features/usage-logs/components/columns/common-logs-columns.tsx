@@ -85,6 +85,7 @@ import {
 } from '../../lib/utils'
 import type { LogOtherData, UsageLog } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
+import { GroupRoutePopover } from '../dialogs/route-section'
 import { ModelBadge } from '../model-badge'
 import { PendingLogTiming } from '../pending-log-timing'
 import { ReasoningEffortAutoIcon } from '../reasoning-effort-auto-icon'
@@ -1076,8 +1077,7 @@ function createCommonLogsColumns(
 
       const other = parseLogOther(log.other)
       const displayName = sensitiveVisible ? tokenName : '••••'
-      let group = log.group
-      if (!group) group = other?.group || ''
+      const group = log.group || other?.group
 
       const subscriptionPricing =
         other?.subscription_model_ratio != null
@@ -1112,11 +1112,19 @@ function createCommonLogsColumns(
           </TooltipProvider>
           {(group || groupRatio != null) && (
             <div className='text-muted-foreground/60 flex min-w-0 items-center gap-1 text-[11px]'>
-              {group && (
-                <span className='truncate'>
-                  {sensitiveVisible ? group : '••••'}
-                </span>
+              {group && sensitiveVisible && (
+                <GroupRoutePopover
+                  group={group}
+                  model={log.model_name}
+                  other={other}
+                  billed={
+                    log.type === LOG_TYPE_ENUM.CONSUME &&
+                    !isViolationFeeLog(other)
+                  }
+                  isAdmin={isAdmin}
+                />
               )}
+              {group && !sensitiveVisible && <span>••••</span>}
               {group && combinationGroup && (
                 <TooltipProvider delay={300}>
                   <Tooltip>

@@ -25,7 +25,11 @@ import { I18nextProvider } from 'react-i18next'
 import type { LogOtherData } from '../../types'
 import { RouteSection } from './route-section'
 
-async function renderRoute(other: LogOtherData | null, isAdmin: boolean) {
+async function renderRoute(
+  other: LogOtherData | null,
+  isAdmin: boolean,
+  showGroupFallback = false
+) {
   const i18n = createInstance()
   await i18n.init({ lng: 'zh', resources: { zh } })
   return renderToStaticMarkup(
@@ -36,6 +40,7 @@ async function renderRoute(other: LogOtherData | null, isAdmin: boolean) {
         model='test-model'
         billed
         isAdmin={isAdmin}
+        showGroupFallback={showGroupFallback}
       />
     </I18nextProvider>
   )
@@ -87,4 +92,25 @@ test('keeps a zero multiplier and never invents a decision for historical logs',
   const historical = await renderRoute({ group_combination: 'old' }, true)
   assert.match(historical, /old.*组合分组.*backup.*计费分组/)
   assert.doesNotMatch(historical, /按配置顺序|渠道选择/)
+})
+
+test('group popover falls back to the recorded group without exposing admin steps', async () => {
+  const other: LogOtherData = {
+    admin_info: {
+      channel_route: [
+        {
+          reason: 'affinity',
+          group: 'private-group',
+          channel: 24,
+          priority: 0,
+        },
+      ],
+    },
+  }
+  const user = await renderRoute(other, false, true)
+  assert.match(user, /分组执行流程.*backup.*计费分组/)
+  assert.doesNotMatch(user, /private-group|渠道选择|#24|亲和性/)
+  assert.equal(user, await renderRoute(null, false, true))
+  const admin = await renderRoute(other, true, true)
+  assert.match(admin, /backup.*计费分组.*渠道选择.*#24.*亲和性/)
 })

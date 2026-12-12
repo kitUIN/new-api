@@ -21,6 +21,11 @@ import { Route } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import type {
   ChannelRouteStep,
   GroupRouteStep,
@@ -173,13 +178,43 @@ function Timeline(props: { rows: RouteRow[] }) {
   )
 }
 
-export function RouteSection(props: {
+interface RouteSectionProps {
   other: LogOtherData | null
   model: string
   group?: string
   billed: boolean
   isAdmin: boolean
-}) {
+}
+
+export function GroupRoutePopover(
+  props: RouteSectionProps & { group: string }
+) {
+  const { t } = useTranslation()
+  const title = t('usageLogs.route.title')
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={`${props.group} · ${title}`}
+        className='text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent data-popup-open:bg-accent data-popup-open:text-accent-foreground focus-visible:ring-ring/40 -my-0.5 -ms-1.5 -me-1 min-w-0 truncate rounded-md px-1.5 py-0.5 transition-colors outline-none select-none focus-visible:ring-2'
+      >
+        {props.group}
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={title}
+        align='start'
+        sideOffset={6}
+        className='block max-h-[min(65dvh,var(--available-height))] w-[26rem] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl p-0'
+      >
+        <RouteSection {...props} showGroupFallback />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function RouteSection(
+  props: RouteSectionProps & { showGroupFallback?: boolean }
+) {
   const { t } = useTranslation()
   const groups = props.other?.group_route
   const channels = props.isAdmin
@@ -216,7 +251,8 @@ export function RouteSection(props: {
       })
     }
   }
-  if (!rows.length && !channelRows.length) return null
+  const hasRoute = rows.length > 0 || channelRows.length > 0
+  if (!hasRoute && !(props.showGroupFallback && props.group)) return null
   if (props.group) {
     const final = props.billed
       ? t('usageLogs.route.billingGroup')
