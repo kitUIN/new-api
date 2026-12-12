@@ -52,6 +52,7 @@
     "dividend.ordinary": "Số dư thường {{amount}}",
     "dividend.logsPending": "Đã cấp hạn mức. Nhật ký đang chờ đồng bộ.",
     "dividend.balance": "Hạn mức tạm thời",
+    "usageLogs.temporaryQuotaUsed": "Hạn mức tạm thời đã dùng",
     "temporary.amount": "Hạn mức cần cấp",
     "temporary.description": "Mô tả hạn mức",
     "temporary.validity": "Thời hạn (ngày)",

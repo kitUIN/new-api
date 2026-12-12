@@ -22,6 +22,7 @@ import { Layers01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   CircleAlert,
+  Coins,
   Sparkles,
   KeyRound,
   Upload,
@@ -1620,6 +1621,11 @@ function createCommonLogsColumns(
         const subscriptionRatio = other?.subscription_model_ratio ?? 1
         const costDetail = buildCostDetail(log, other)
         const tierIcon = renderFastModeIcon(other, t)
+        const temporaryUsed =
+          log.type === LOG_TYPE_ENUM.CONSUME && !isSubscription
+            ? toPositiveNumber(other?.temporary_quota_used)
+            : 0
+        const temporaryLabel = t('usageLogs.temporaryQuotaUsed')
 
         const costTooltip = (
           <TooltipContent className={DETAIL_TOOLTIP_CONTENT_CLASS}>
@@ -1820,6 +1826,20 @@ function createCommonLogsColumns(
                   {formatLogQuota(quota)}
                 </span>
               </div>
+              {temporaryUsed > 0 && (
+                <div className={DETAIL_TOOLTIP_ROW_CLASS}>
+                  <span className='inline-flex items-center gap-1'>
+                    <Coins
+                      className='size-3 text-teal-600 dark:text-teal-400'
+                      aria-hidden='true'
+                    />
+                    {temporaryLabel}
+                  </span>
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatLogQuota(temporaryUsed)}
+                  </span>
+                </div>
+              )}
             </div>
           </TooltipContent>
         )
@@ -1856,6 +1876,13 @@ function createCommonLogsColumns(
                 <span className='border-border/80 bg-muted/60 inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold'>
                   {formatLogQuota(quota)}
                   {tierIcon}
+                  {temporaryUsed > 0 && (
+                    <Coins
+                      className='size-3 shrink-0 text-teal-600 dark:text-teal-400'
+                      role='img'
+                      aria-label={`${temporaryLabel}: ${formatLogQuota(temporaryUsed)}`}
+                    />
+                  )}
                 </span>
               </TooltipTrigger>
               {costTooltip}

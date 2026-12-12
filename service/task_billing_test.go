@@ -397,6 +397,29 @@ func TestRecalculate_ActualQuotaZero(t *testing.T) {
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
+func TestRecalculateLogsOnlyAdditionalTemporaryQuota(t *testing.T) {
+	truncate(t)
+	seedUser(t, 14, 10000)
+	seedChannel(t, 14)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 14).Update("dividend_quota", 300).Error)
+	task := makeTask(14, 14, 1000, 0, BillingSourceWallet, 0)
+	task.PrivateData.DividendCharged = 1000
+
+	RecalculateTaskQuota(context.Background(), task, 1500, "additional charge")
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	require.Equal(t, 500, log.Quota)
+	var other map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+	require.EqualValues(t, 300, other["temporary_quota_used"])
+
+	RecalculateTaskQuota(context.Background(), task, 1000, "refund")
+	log = getLastLog(t)
+	require.NotNil(t, log)
+	require.Equal(t, model.LogTypeRefund, log.Type)
+	require.NotContains(t, log.Other, "temporary_quota_used")
+}
+
 func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

@@ -269,6 +269,18 @@ type RecordConsumeLogParams struct {
 	RelayInfo           *relaycommon.RelayInfo `json:"-"`
 }
 
+func billingLogOther(other map[string]any, temporaryQuotaUsed int) string {
+	if temporaryQuotaUsed > 0 {
+		if other == nil {
+			other = make(map[string]any)
+		}
+		other["temporary_quota_used"] = temporaryQuotaUsed
+	} else {
+		delete(other, "temporary_quota_used")
+	}
+	return common.MapToJsonStr(other)
+}
+
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	if params.RelayInfo != nil {
 		RecordRelayPerfMetric(c, params.RelayInfo, PerfMetricSample{
@@ -285,7 +297,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
-	otherStr := common.MapToJsonStr(appendRequestLogInfo(c, params.Other))
+	temporaryQuotaUsed := min(params.DividendQuota, max(0, params.Quota))
+	otherStr := billingLogOther(appendRequestLogInfo(c, params.Other), temporaryQuotaUsed)
 	log := &Log{
 		UserId:              userId,
 		Username:            username,
@@ -326,7 +339,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			}
 			recordQuotaData(QuotaData{
 				UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group,
-				Quota: params.Quota, DividendQuota: min(params.DividendQuota, max(0, params.Quota)), CreatedAt: log.CreatedAt,
+				Quota: params.Quota, DividendQuota: temporaryQuotaUsed, CreatedAt: log.CreatedAt,
 				TokenUsed: tokenUsed, PromptTokens: params.PromptTokens, CompletionTokens: params.CompletionTokens,
 				CacheReadTokens: params.CacheTokens, CacheWriteTokens: params.CacheCreationTokens,
 			})
@@ -380,15 +393,16 @@ func recordRelayPerfMetric(c *gin.Context, relayInfo *relaycommon.RelayInfo, sam
 }
 
 type RecordTaskBillingLogParams struct {
-	UserId    int
-	LogType   int
-	Content   string
-	ChannelId int
-	ModelName string
-	Quota     int
-	TokenId   int
-	Group     string
-	Other     map[string]interface{}
+	UserId        int
+	LogType       int
+	Content       string
+	ChannelId     int
+	ModelName     string
+	Quota         int
+	TokenId       int
+	Group         string
+	Other         map[string]interface{}
+	DividendQuota int
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -414,7 +428,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		ChannelId: params.ChannelId,
 		TokenId:   params.TokenId,
 		Group:     params.Group,
-		Other:     common.MapToJsonStr(params.Other),
+		Other:     billingLogOther(params.Other, params.DividendQuota),
 	}
 	err := LOG_DB.Create(log).Error
 	if err != nil {

@@ -52,6 +52,7 @@
     "dividend.ordinary": "通常残高 {{amount}}",
     "dividend.logsPending": "付与済み。ログは同期待ちです。",
     "dividend.balance": "一時クレジット",
+    "usageLogs.temporaryQuotaUsed": "一時クレジット利用額",
     "temporary.amount": "付与する一時クレジット",
     "temporary.description": "付与の説明",
     "temporary.validity": "有効期間（日）",

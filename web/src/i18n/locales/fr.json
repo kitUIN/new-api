@@ -52,6 +52,7 @@
     "dividend.ordinary": "Solde ordinaire {{amount}}",
     "dividend.logsPending": "Crédits attribués. Journaux en attente.",
     "dividend.balance": "Crédits temporaires",
+    "usageLogs.temporaryQuotaUsed": "Crédits temporaires utilisés",
     "temporary.amount": "Crédits à attribuer",
     "temporary.description": "Description",
     "temporary.validity": "Validité (jours)",

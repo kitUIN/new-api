@@ -46,7 +46,7 @@ func TestUsageLogVisibleBeforeSettlementAndUpdatedInPlace(t *testing.T) {
 	_, total, err = GetUserLogs(99, 0, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 	require.NoError(t, err)
 	require.Zero(t, total)
-	RecordConsumeLog(c, 42, RecordConsumeLogParams{PromptTokens: 100, CompletionTokens: 20, Quota: 30, ModelName: "test-model"})
+	RecordConsumeLog(c, 42, RecordConsumeLogParams{PromptTokens: 100, CompletionTokens: 20, Quota: 30, DividendQuota: 12, ModelName: "test-model"})
 	FinishRequestLog(c, info, nil)
 	var completed []Log
 	require.NoError(t, LOG_DB.Find(&completed).Error)
@@ -56,12 +56,44 @@ func TestUsageLogVisibleBeforeSettlementAndUpdatedInPlace(t *testing.T) {
 	require.Equal(t, LogTypeConsume, completed[0].Type)
 	require.Equal(t, "completed", completed[0].Status)
 	require.Equal(t, 30, completed[0].Quota)
+	require.EqualValues(t, 12, gjson.Get(completed[0].Other, "temporary_quota_used").Int())
 	require.Equal(t, 20, completed[0].CompletionTokens)
 	require.Positive(t, completed[0].FinishedAt)
 	stat, err = SumUsedQuota(0, 0, 0, "", "", 0, "", UsageLogFilter{Username: "test"})
 	require.NoError(t, err)
 	require.Equal(t, 1, stat.Rpm)
 	require.Equal(t, 30, stat.Quota)
+}
+
+func TestConsumeLogTemporaryQuotaUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		quota, temporary, want int
+	}{
+		{"ordinary", 30, 0, 0},
+		{"temporary", 30, 30, 30},
+		{"mixed", 30, 12, 12},
+		{"free", 0, 30, 0},
+		{"capped at cost", 10, 30, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncateTables(t)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+			RecordConsumeLog(c, 42, RecordConsumeLogParams{
+				Quota: tc.quota, DividendQuota: tc.temporary,
+				Other: map[string]any{"temporary_quota_used": 999, "service_tier": "fast"},
+			})
+			logs, _, err := GetUserLogs(42, LogTypeConsume, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			require.Equal(t, tc.quota, logs[0].Quota)
+			require.Equal(t, "fast", gjson.Get(logs[0].Other, "service_tier").String())
+			used := gjson.Get(logs[0].Other, "temporary_quota_used")
+			require.Equal(t, tc.want > 0, used.Exists())
+			require.EqualValues(t, tc.want, used.Int())
+		})
+	}
 }
 
 func TestUsageLogRetriesDoNotCompleteOrDuplicateRequest(t *testing.T) {

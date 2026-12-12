@@ -52,6 +52,7 @@
     "dividend.ordinary": "Ordinary balance {{amount}}",
     "dividend.logsPending": "Credits added. Temporary credit logs are pending.",
     "dividend.balance": "Temporary credits",
+    "usageLogs.temporaryQuotaUsed": "Temporary credits used",
     "temporary.amount": "Credits to grant",
     "temporary.description": "Credit description",
     "temporary.validity": "Validity (days)",

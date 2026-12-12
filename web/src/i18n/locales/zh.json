@@ -52,6 +52,7 @@
     "dividend.ordinary": "普通余额 {{amount}}",
     "dividend.logsPending": "额度已入账，临时额度日志待同步。",
     "dividend.balance": "临时额度",
+    "usageLogs.temporaryQuotaUsed": "临时额度抵扣",
     "temporary.amount": "需要发放的临时额度",
     "temporary.description": "额度说明",
     "temporary.validity": "额度有效期（天）",

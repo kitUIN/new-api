@@ -52,6 +52,7 @@
     "dividend.ordinary": "Основной баланс {{amount}}",
     "dividend.logsPending": "Средства начислены. Журналы ожидают синхронизации.",
     "dividend.balance": "Временные средства",
+    "usageLogs.temporaryQuotaUsed": "Списано временных средств",
     "temporary.amount": "Сумма к выдаче",
     "temporary.description": "Описание начисления",
     "temporary.validity": "Срок действия (дни)",
