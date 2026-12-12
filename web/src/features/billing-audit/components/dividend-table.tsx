@@ -229,7 +229,7 @@ export function DividendTable({
             id='dividend-details-heading'
             className='text-sm font-semibold tracking-tight sm:text-base'
           >
-            {t('dividend.details')}
+            {paid ? t('temporary.paidDetails') : t('dividend.details')}
           </h3>
 
           <div

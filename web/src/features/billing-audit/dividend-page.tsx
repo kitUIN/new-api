@@ -17,21 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState } from 'react'
+import { z } from 'zod'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
+  Pencil,
+  Plus,
   Clock,
   Info,
   RefreshCw,
   Send,
 } from 'lucide-react'
+import { nanoid } from 'nanoid'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { useDebounce } from '@/hooks/use-debounce'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   Breadcrumb,
@@ -43,10 +48,12 @@ import {
 } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { StatusBadge } from '@/components/status-badge'
+import { TemporaryQuotaFields } from '@/components/temporary-quota-fields'
 import { confirmDividend, getDividendPreview } from './api'
 import { DividendGroupFilter } from './components/dividend-group-filter'
 import {
@@ -57,29 +64,84 @@ import {
   DividendTable,
   DividendTableSkeleton,
 } from './components/dividend-table'
-import { auditMoney, auditTime, isBillingMonth, shiftBillingMonth } from './lib'
+import { auditMoney, auditTime, isBillingDate } from './lib'
 import type { DividendFilters, DividendPlan } from './types'
 
-interface DividendPageProps {
-  month: string
-  onMonthChange?: (month: string) => void
+const amountSchema = z
+  .string()
+  .regex(/^\d{1,15}(\.\d{1,8})?$/)
+  .refine((value) => Number(value) > 0)
+
+const grantSchema = z
+  .object({
+    amount: z.string(),
+    description: z.string().trim().min(1).max(120),
+    days: z
+      .string()
+      .regex(/^\d+$/)
+      .refine((v) => Number(v) <= 36500),
+    start: z.string().refine(isBillingDate),
+    end: z.string().refine(isBillingDate),
+  })
+  .refine((v) => v.start <= v.end)
+
+function initialFields(month?: string) {
+  const start = month ? `${month}-01` : ''
+  const end = month
+    ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0))
+        .toISOString()
+        .slice(0, 10)
+    : ''
+  return { amount: '', description: month ? '分红' : '', days: '0', start, end }
 }
 
-export function DividendPage(props: DividendPageProps) {
+export function DividendPage(props: { month?: string }) {
   const { t } = useTranslation()
   const client = useQueryClient()
+  const [month, setMonth] = useState(props.month)
+  const [requestKey, setRequestKey] = useState(() => nanoid())
+  const form = useForm({
+    defaultValues: initialFields(props.month),
+    resolver: zodResolver(grantSchema),
+    mode: 'onChange',
+  })
+  const fields = form.watch()
+  const amount = useDebounce(fields.amount, 300)
+  const description = useDebounce(fields.description, 300)
+  const days = useDebounce(fields.days, 300)
+  const editing =
+    amount !== fields.amount ||
+    description !== fields.description ||
+    days !== fields.days
+  const valid =
+    grantSchema.safeParse(fields).success &&
+    (Boolean(month) || amountSchema.safeParse(fields.amount).success)
+  const startTime = Date.parse(`${fields.start}T00:00:00+08:00`) / 1000
+  const endTime = Date.parse(`${fields.end}T00:00:00+08:00`) / 1000 + 86400
   const [filters, setFilters] = useState<DividendFilters>({})
   const [confirmation, setConfirmation] = useState<DividendPlan | null>(null)
-  const queryKey = ['billing-audit', 'dividend', props.month, filters]
+  const input = {
+    ...filters,
+    month,
+    request_key: requestKey,
+    start_time: startTime,
+    end_time: endTime,
+    amount_usd: amount,
+    description: description.trim(),
+    valid_days: Number(days),
+  }
+  const queryKey = ['billing-audit', 'dividend', input]
 
   const preview = useQuery({
     queryKey,
-    queryFn: () => getDividendPreview(props.month, filters),
-    placeholderData: (previous) => previous,
+    queryFn: () => getDividendPreview(input),
+    enabled: valid && !editing,
+    placeholderData: (previous) => (previous?.paid_at ? undefined : previous),
+    retry: false,
     refetchOnWindowFocus: false,
   })
 
-  const plan = preview.data
+  const plan = valid ? preview.data : undefined
 
   const issue = useMutation({
     mutationFn: confirmDividend,
@@ -96,38 +158,28 @@ export function DividendPage(props: DividendPageProps) {
 
   const paid = Boolean(plan?.paid_at)
   const busy =
-    preview.isFetching || preview.isPlaceholderData || issue.isPending
+    !valid ||
+    editing ||
+    preview.isFetching ||
+    preview.isPlaceholderData ||
+    issue.isPending
   const recalculating = Boolean(plan) && preview.isFetching
   const groups = filters.excluded_groups ?? plan?.excluded_groups ?? []
   const users = filters.excluded_users ?? plan?.excluded_users ?? []
+  const models = filters.excluded_models ?? plan?.excluded_models ?? []
   const activeExcludedGroups = paid ? (plan?.excluded_groups ?? []) : groups
   const activeExcludedUsers = paid ? (plan?.excluded_users ?? []) : users
 
-  const statusBadge = plan ? (
-    paid ? (
-      <StatusBadge
-        copyable={false}
-        size='md'
-        variant='success'
-        icon={CheckCircle2}
-        label={t('dividend.statusPaid')}
-      />
-    ) : plan.recipients > 0 ? (
-      <StatusBadge
-        copyable={false}
-        size='md'
-        variant='info'
-        label={t('dividend.statusDraft')}
-      />
-    ) : (
-      <StatusBadge
-        copyable={false}
-        size='md'
-        variant='neutral'
-        label={t('dividend.statusUnavailable')}
-      />
-    )
-  ) : null
+  function newGrant() {
+    form.reset(initialFields())
+    setMonth(undefined)
+    setFilters({})
+    issue.reset()
+    setRequestKey(nanoid())
+  }
+  const status = plan?.recipients
+    ? { variant: 'info' as const, label: t('dividend.statusDraft') }
+    : { variant: 'neutral' as const, label: t('dividend.statusUnavailable') }
 
   return (
     <SectionPageLayout>
@@ -145,7 +197,7 @@ export function DividendPage(props: DividendPageProps) {
             </BreadcrumbItem>
             <BreadcrumbSeparator />
             <BreadcrumbItem>
-              <BreadcrumbPage>{t('dividend.title')}</BreadcrumbPage>
+              <BreadcrumbPage>{t('dividend.balance')}</BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
@@ -153,61 +205,54 @@ export function DividendPage(props: DividendPageProps) {
 
       <SectionPageLayout.Title>
         <span className='inline-flex flex-wrap items-center gap-2.5'>
-          <span>{t('dividend.title')}</span>
-          <span className='bg-muted text-muted-foreground rounded-md px-2 py-0.5 font-mono text-xs font-medium tabular-nums'>
-            {props.month}
-          </span>
-          {statusBadge}
+          <span>{t('dividend.balance')}</span>
+          {month && (
+            <span className='text-muted-foreground text-sm font-medium'>
+              {month} · {t('dividend.title')}
+            </span>
+          )}
+          {plan && (
+            <span className='hidden sm:inline-flex'>
+              <StatusBadge
+                copyable={false}
+                size='md'
+                variant={paid ? 'success' : status.variant}
+                label={paid ? t('dividend.statusPaid') : status.label}
+              />
+            </span>
+          )}
         </span>
       </SectionPageLayout.Title>
 
       <SectionPageLayout.Actions>
-        {props.onMonthChange && (
-          <div className='bg-background inline-flex items-center rounded-lg border p-0.5 shadow-2xs'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon'
-              aria-label={t('dividend.prevMonth')}
-              onClick={() =>
-                props.onMonthChange?.(shiftBillingMonth(props.month, -1))
-              }
-              className='size-8 cursor-pointer rounded-md'
-            >
-              <ChevronLeft className='size-4' aria-hidden='true' />
-            </Button>
-            <Input
-              id='dividend-month'
-              type='month'
-              min='2000-01'
-              max='9998-12'
-              aria-label={t('billingAudit.month')}
-              className='h-8 w-36 border-0 bg-transparent px-1.5 text-center font-mono text-sm shadow-none focus-visible:ring-0 sm:w-40'
-              value={props.month}
-              onChange={(event) => {
-                const value = event.target.value
-                if (isBillingMonth(value)) props.onMonthChange?.(value)
-              }}
-            />
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon'
-              aria-label={t('dividend.nextMonth')}
-              onClick={() =>
-                props.onMonthChange?.(shiftBillingMonth(props.month, 1))
-              }
-              className='size-8 cursor-pointer rounded-md'
-            >
-              <ChevronRight className='size-4' aria-hidden='true' />
-            </Button>
-          </div>
+        {paid && (
+          <Button onClick={newGrant}>
+            <Plus />
+            {t('temporary.new')}
+          </Button>
+        )}
+        {month && !paid && plan && (
+          <Button
+            variant='outline'
+            aria-label={t('temporary.custom')}
+            title={t('temporary.custom')}
+            disabled={busy}
+            onClick={() => {
+              form.setValue('amount', plan.amount_usd)
+              setFilters({ ...filters, excluded_groups: activeExcludedGroups })
+              setMonth(undefined)
+            }}
+          >
+            <Pencil />
+            <span className='hidden sm:inline'>{t('temporary.custom')}</span>
+          </Button>
         )}
 
         <Button
           type='button'
           variant='outline'
-          disabled={preview.isFetching}
+          disabled={busy}
+          aria-label={t('Refresh')}
           onClick={() => void preview.refetch()}
           className='cursor-pointer gap-1.5'
         >
@@ -233,8 +278,79 @@ export function DividendPage(props: DividendPageProps) {
 
       <SectionPageLayout.Content>
         <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
+          <fieldset
+            disabled={paid || issue.isPending}
+            className='min-w-0 space-y-4 border-b pb-5'
+          >
+            <div className='grid gap-4 lg:grid-cols-3'>
+              <div className='min-w-0 space-y-2'>
+                <Label htmlFor='temporary-amount'>
+                  {t('temporary.amount')} (USD)
+                </Label>
+                {month ? (
+                  <Input
+                    key='monthly'
+                    id='temporary-amount'
+                    readOnly
+                    value={plan?.amount_usd ?? ''}
+                  />
+                ) : (
+                  <Input
+                    key='custom'
+                    id='temporary-amount'
+                    inputMode='decimal'
+                    placeholder='0.00'
+                    {...form.register('amount')}
+                  />
+                )}
+              </div>
+              <TemporaryQuotaFields
+                description={
+                  paid && plan ? plan.description : fields.description
+                }
+                days={paid && plan ? String(plan.valid_days) : fields.days}
+                disabled={paid || issue.isPending}
+                onDescriptionChange={(v) => form.setValue('description', v)}
+                onDaysChange={(v) => form.setValue('days', v)}
+              />
+            </div>
+            <div className='flex flex-wrap items-end gap-3'>
+              <div className='min-w-0 flex-1 space-y-2 sm:max-w-56'>
+                <Label htmlFor='usage-from'>{t('temporary.from')}</Label>
+                <Input
+                  id='usage-from'
+                  type='date'
+                  readOnly={!!month}
+                  min='2000-01-01'
+                  max={fields.end || '9998-12-31'}
+                  {...form.register('start', {
+                    onChange: () => setFilters({}),
+                  })}
+                />
+              </div>
+              <div className='min-w-0 flex-1 space-y-2 sm:max-w-56'>
+                <Label htmlFor='usage-to'>{t('temporary.to')}</Label>
+                <Input
+                  id='usage-to'
+                  type='date'
+                  readOnly={!!month}
+                  min={fields.start || '2000-01-01'}
+                  max='9998-12-31'
+                  {...form.register('end', { onChange: () => setFilters({}) })}
+                />
+              </div>
+              <span className='text-muted-foreground w-full py-2 text-xs sm:w-auto'>
+                Asia/Shanghai
+              </span>
+            </div>
+            {!valid && (
+              <p role='status' className='text-muted-foreground text-sm'>
+                {t('temporary.missing')}
+              </p>
+            )}
+          </fieldset>
           {/* Initial Loading Skeleton */}
-          {preview.isPending && !plan && (
+          {valid && preview.isPending && !plan && (
             <>
               <DividendSummarySkeleton />
               <DividendTableSkeleton />
@@ -242,7 +358,7 @@ export function DividendPage(props: DividendPageProps) {
           )}
 
           {/* Full Error State when no data loaded */}
-          {preview.isError && !plan && (
+          {valid && preview.isError && !plan && (
             <ErrorState
               title={t('billingAudit.loadFailed')}
               onRetry={() => void preview.refetch()}
@@ -358,7 +474,22 @@ export function DividendPage(props: DividendPageProps) {
                 }
               />
 
-              {/* 3. User Allocation Breakdown Table */}
+              <DividendGroupFilter
+                models
+                groups={plan.models}
+                excludedGroups={paid ? plan.excluded_models : models}
+                paid={paid}
+                disabled={paid || busy}
+                onToggleGroup={(name, excluded) =>
+                  setFilters({
+                    ...filters,
+                    excluded_models: excluded
+                      ? [...models, name]
+                      : models.filter((item) => item !== name),
+                  })
+                }
+                onReset={() => setFilters({ ...filters, excluded_models: [] })}
+              />
               <DividendTable
                 plan={plan}
                 paid={paid}
@@ -392,7 +523,6 @@ export function DividendPage(props: DividendPageProps) {
             }}
             title={t('dividend.confirm')}
             desc={t('dividend.confirmDetails', {
-              month: confirmation.month,
               count: confirmation.recipients,
               amount: auditMoney(
                 confirmation.distributed /
@@ -410,8 +540,20 @@ export function DividendPage(props: DividendPageProps) {
                     {t('dividend.confirmSummaryMonth')}
                   </dt>
                   <dd className='font-mono font-medium tabular-nums'>
-                    {confirmation.month}
+                    {fields.start} – {fields.end}
                   </dd>
+                </div>
+                <div className='flex items-center justify-between gap-3 px-3.5 py-2.5'>
+                  <dt className='text-muted-foreground shrink-0'>
+                    {t('temporary.description')}
+                  </dt>
+                  <dd className='break-all'>{confirmation.description}</dd>
+                </div>
+                <div className='flex items-center justify-between gap-3 px-3.5 py-2.5'>
+                  <dt className='text-muted-foreground'>
+                    {t('temporary.validity')}
+                  </dt>
+                  <dd>{confirmation.valid_days || t('temporary.unlimited')}</dd>
                 </div>
                 <div className='flex items-center justify-between px-3.5 py-2.5'>
                   <dt className='text-muted-foreground'>
@@ -428,6 +570,7 @@ export function DividendPage(props: DividendPageProps) {
                   <dd className='text-xs font-medium tabular-nums'>
                     {t('dividend.confirmSummaryExclusionsValue', {
                       groups: confirmation.excluded_groups.length,
+                      models: confirmation.excluded_models.length,
                       users: confirmation.excluded_users.length,
                     })}
                   </dd>
@@ -450,7 +593,11 @@ export function DividendPage(props: DividendPageProps) {
                   className='text-warning mt-0.5 size-3.5 shrink-0'
                   aria-hidden='true'
                 />
-                <span>{t('dividend.confirmIrreversible')}</span>
+                <span>
+                  {month
+                    ? t('dividend.confirmIrreversible')
+                    : t('temporary.irreversible')}
+                </span>
               </div>
             </div>
           </ConfirmDialog>

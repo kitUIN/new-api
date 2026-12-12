@@ -53,17 +53,17 @@ type Log struct {
 
 // don't use iota, avoid change log type value
 const (
-	LogTypeUnknown     = 0
-	LogTypeTopup       = 1
-	LogTypeConsume     = 2
-	LogTypeManage      = 3
-	LogTypeSystem      = 4
-	LogTypeError       = 5
-	LogTypeRefund      = 6
-	LogTypePending     = 7
-	LogTypeInterrupted = 8
-	LogTypeRateLimited = 9
-	LogTypeDividend    = 10
+	LogTypeUnknown        = 0
+	LogTypeTopup          = 1
+	LogTypeConsume        = 2
+	LogTypeManage         = 3
+	LogTypeSystem         = 4
+	LogTypeError          = 5
+	LogTypeRefund         = 6
+	LogTypePending        = 7
+	LogTypeInterrupted    = 8
+	LogTypeRateLimited    = 9
+	LogTypeTemporaryQuota = 10
 )
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {

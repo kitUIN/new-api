@@ -74,7 +74,7 @@ func TestDividendPreviewAndPayout(t *testing.T) {
 	var logs []Log
 	require.NoError(t, DB.Find(&logs).Error)
 	require.Len(t, logs, 2)
-	require.Equal(t, LogTypeDividend, logs[0].Type)
+	require.Equal(t, LogTypeTemporaryQuota, logs[0].Type)
 	require.Equal(t, 75, logs[0].Quota)
 	totals, err := GetBillingRechargeTotals(0, logs[0].CreatedAt+1)
 	require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestDividendSeparateLogDBRecovery(t *testing.T) {
 	_, err = get(p.PreviewID)
 	require.NoError(t, err)
 	var count int64
-	require.NoError(t, logDB.Model(&Log{}).Where("type = ?", LogTypeDividend).Count(&count).Error)
+	require.NoError(t, logDB.Model(&Log{}).Where("type = ?", LogTypeTemporaryQuota).Count(&count).Error)
 	require.EqualValues(t, 1, count)
 	var u User
 	require.NoError(t, DB.First(&u, 1).Error)

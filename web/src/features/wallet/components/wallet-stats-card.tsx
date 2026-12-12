@@ -20,6 +20,7 @@ import { Activity, BarChart3, Coins, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatQuota } from '@/lib/format'
 import { Skeleton } from '@/components/ui/skeleton'
+import { expiryDuration, groupExpirations } from '../lib/temporary-quota'
 import type { UserWalletData } from '../types'
 
 interface WalletStatsCardProps {
@@ -45,21 +46,38 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
     )
   }
 
+  const temporary =
+    props.user?.temporary_quota ?? props.user?.dividend_quota ?? 0
+  const now = props.user?.wallet_timestamp ?? 0
+  const expirations = groupExpirations(props.user?.temporary_lots ?? [], now)
   const stats = [
     {
       label: t('Current Balance'),
       value: formatQuota(props.user?.quota ?? 0),
       description: t('dividend.ordinary', {
-        amount: formatQuota(
-          (props.user?.quota ?? 0) - (props.user?.dividend_quota ?? 0)
-        ),
+        amount: formatQuota((props.user?.quota ?? 0) - temporary),
       }),
       icon: WalletCards,
     },
     {
       label: t('dividend.balance'),
-      value: formatQuota(props.user?.dividend_quota ?? 0),
-      description: t('dividend.priority'),
+      value: formatQuota(temporary),
+      description: expirations.length
+        ? expirations.map(([at, quota]) => {
+            const duration = expiryDuration(at - now)
+            const expiry = new Date(at * 1000)
+            return (
+              <time
+                className='block leading-5 tabular-nums'
+                key={at}
+                dateTime={expiry.toISOString()}
+                title={expiry.toLocaleString()}
+              >
+                {t(duration.key, { ...duration, amount: formatQuota(quota) })}
+              </time>
+            )
+          })
+        : t('dividend.priority'),
       icon: Coins,
     },
     {

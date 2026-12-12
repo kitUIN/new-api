@@ -177,7 +177,7 @@ func UpdateMidjourneyTaskBulk() {
 				if err != nil {
 					logger.LogError(ctx, "UpdateMidjourneyTask task error: "+err.Error())
 				} else if won && shouldReturnQuota {
-					_, err = model.AdjustWalletCharge(task.UserId, -task.Quota, task.Quota, task.DividendCharged)
+					_, err = model.AdjustWalletCharge(task.UserId, -task.Quota, task.Quota, task.DividendCharged, &task.TemporaryDebits)
 					if err != nil {
 						logger.LogError(ctx, "fail to increase user quota: "+err.Error())
 					}

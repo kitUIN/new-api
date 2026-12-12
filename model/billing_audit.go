@@ -390,6 +390,9 @@ func billingReceivedAmount(amount decimal.Decimal, paymentMethod string) decimal
 }
 
 func GetBillingBalanceQuota() (int64, error) {
+	if err := expireTemporaryQuotas(); err != nil {
+		return 0, err
+	}
 	var result struct{ Quota int64 }
 	err := DB.Model(&User{}).Select("COALESCE(SUM(quota + dividend_quota), 0) AS quota").Scan(&result).Error
 	return result.Quota, err

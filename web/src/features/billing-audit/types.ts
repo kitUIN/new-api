@@ -109,7 +109,18 @@ export interface CostAction {
 
 export interface DividendFilters {
   excluded_groups?: string[]
+  excluded_models?: string[]
   excluded_users?: number[]
+}
+
+export interface DistributionInput extends DividendFilters {
+  month?: string
+  start_time: number
+  end_time: number
+  amount_usd: string
+  description: string
+  valid_days: number
+  request_key: string
 }
 
 export interface DividendUser {
@@ -120,17 +131,19 @@ export interface DividendUser {
   dividend: number
 }
 
-export interface DividendPlan {
+export interface DividendPlan extends DistributionInput {
   month: string
   quota_per_unit: string
   profit_usd: string
   excluded_groups: string[]
+  excluded_models: string[]
   excluded_users: number[]
   eligible: number
   distributed: number
   recipients: number
   users: DividendUser[]
   groups: string[]
+  models: string[]
   preview_id: string
   logs_pending?: boolean
   paid_at: number

@@ -106,7 +106,7 @@ export const LOG_TYPES = [
   { value: 7, label: 'usageLogs.inProgress', color: 'warning' },
   { value: 8, label: 'usageLogs.interrupted', color: 'neutral' },
   { value: 9, label: 'Rate Limited', color: 'warning' },
-  { value: 10, label: 'dividend.title', color: 'green' },
+  { value: 10, label: 'dividend.balance', color: 'green' },
 ] as const
 
 /**

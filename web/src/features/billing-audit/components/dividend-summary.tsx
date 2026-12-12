@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Coins, Info, Layers, Loader2, TrendingUp, Users } from 'lucide-react'
+import { Coins, Info, Layers, Loader2, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -32,8 +32,8 @@ interface DividendSummaryProps {
 export function DividendSummarySkeleton() {
   return (
     <div className='bg-card overflow-hidden rounded-xl border'>
-      <div className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0'>
-        {Array.from({ length: 4 }).map((_, index) => (
+      <div className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
+        {Array.from({ length: 3 }).map((_, index) => (
           <div key={index} className='px-4 py-4 sm:px-5 sm:py-5'>
             <Skeleton className='h-3.5 w-24' />
             <Skeleton className='mt-3 h-8 w-32' />
@@ -57,9 +57,6 @@ export function DividendSummary({
   const quotaPerUnit = Number(plan.quota_per_unit) || 1
   const money = (quota: number) => auditMoney(quota / quotaPerUnit)
 
-  const profitValue = Number(plan.profit_usd)
-  const hasPositiveProfit = Number.isFinite(profitValue) && profitValue > 0
-
   const totalUsageQuota = plan.users.reduce((sum, user) => sum + user.usage, 0)
   const eligiblePct =
     totalUsageQuota > 0
@@ -76,43 +73,10 @@ export function DividendSummary({
 
   return (
     <section
-      aria-label={t('dividend.title')}
+      aria-label={t('dividend.balance')}
       className='bg-card overflow-hidden rounded-xl border shadow-xs'
     >
-      <dl className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0'>
-        {/* 1. Monthly Profit */}
-        <div className='flex flex-col justify-between px-4 py-4 sm:px-5 sm:py-5'>
-          <dt className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wide'>
-            <TrendingUp
-              className={cn(
-                'size-3.5 shrink-0',
-                hasPositiveProfit ? 'text-success' : 'text-muted-foreground/70'
-              )}
-              aria-hidden='true'
-            />
-            <span className='truncate'>{t('billingAudit.profit')}</span>
-          </dt>
-          <dd
-            className={cn(
-              'mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums',
-              hasPositiveProfit ? 'text-foreground' : 'text-muted-foreground'
-            )}
-          >
-            {auditMoney(plan.profit_usd)}
-          </dd>
-          <p
-            className={cn(
-              'mt-1.5 text-xs',
-              hasPositiveProfit ? 'text-muted-foreground' : 'text-warning'
-            )}
-          >
-            {hasPositiveProfit
-              ? t('dividend.profitSource')
-              : t('dividend.profitNonPositive')}
-          </p>
-        </div>
-
-        {/* 2. Eligible Spending */}
+      <dl className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
         <div className='flex flex-col justify-between px-4 py-4 sm:px-5 sm:py-5'>
           <dt className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wide'>
             <Layers
@@ -129,7 +93,6 @@ export function DividendSummary({
           </p>
         </div>
 
-        {/* 3. Recipients */}
         <div className='flex flex-col justify-between px-4 py-4 sm:px-5 sm:py-5'>
           <dt className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wide'>
             <Users
@@ -149,7 +112,6 @@ export function DividendSummary({
           </p>
         </div>
 
-        {/* 4. Total Payout (Highlighted Primary Outcome) */}
         <div
           className={cn(
             'flex flex-col justify-between px-4 py-4 sm:px-5 sm:py-5',
@@ -168,7 +130,9 @@ export function DividendSummary({
               )}
               aria-hidden='true'
             />
-            <span className='truncate'>{t('dividend.total')}</span>
+            <span>
+              {paid ? t('dividend.confirmSummaryTotal') : t('dividend.total')}
+            </span>
           </dt>
           <dd
             className={cn(

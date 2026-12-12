@@ -18,22 +18,30 @@ func ConfirmBillingDividend(c *gin.Context) { billingDividend(c, true) }
 func billingDividend(c *gin.Context, confirm bool) {
 	var input struct {
 		model.DividendFilters
-		Month     string `json:"month" binding:"required"`
+		Month     string `json:"month"`
+		StartTime int64  `json:"start_time"`
+		EndTime   int64  `json:"end_time"`
 		PreviewID string `json:"preview_id"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || (confirm && len(input.PreviewID) != 64) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid dividend request"})
 		return
 	}
-	month, start, end, err := service.BillingAuditMonth(input.Month)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+	if input.Month != "" {
+		_, start, end, err := service.BillingAuditMonth(input.Month)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		input.StartTime, input.EndTime = start, end
+	} else if input.StartTime <= 0 || input.EndTime <= input.StartTime || input.RequestKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "请选择有效的消费时间范围"})
 		return
 	}
 	if !confirm {
 		input.PreviewID = ""
 	}
-	result, err := model.MonthlyDividend(month, start, end, input.DividendFilters, input.PreviewID, c.GetInt("id"))
+	result, err := model.DistributeTemporaryQuota(input.Month, input.StartTime, input.EndTime, input.DividendFilters, input.PreviewID, c.GetInt("id"))
 	if errors.Is(err, model.ErrDividendChanged) || errors.Is(err, model.ErrNoDividend) {
 		c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
 		return

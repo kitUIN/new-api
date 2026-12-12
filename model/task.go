@@ -103,6 +103,7 @@ type TaskPrivateData struct {
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
 	DividendCharged int                 `json:"dividend_charged,omitempty"`
+	TemporaryDebits types.TemporaryLots `json:"temporary_debits,omitempty"`
 	BillingSource   string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
 	SubscriptionId  int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
 	TokenId         int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
@@ -154,10 +155,11 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if (p == TaskPrivateData{}) {
+	data, err := common.Marshal(p)
+	if bytes.Equal(data, []byte("{}")) {
 		return nil, nil
 	}
-	return common.Marshal(p)
+	return data, err
 }
 
 // SyncTaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段

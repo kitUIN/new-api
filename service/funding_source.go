@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/types"
 )
 
 // ---------------------------------------------------------------------------
@@ -29,6 +30,7 @@ type FundingSource interface {
 type WalletFunding struct {
 	userId   int
 	dividend int // Dividend-funded portion of the outstanding charge.
+	debits   types.TemporaryLots
 	consumed int // 实际预扣的用户额度
 }
 
@@ -42,7 +44,7 @@ func (w *WalletFunding) PreConsume(amount int) error {
 }
 
 func (w *WalletFunding) Settle(delta int) error {
-	change, err := model.AdjustWalletCharge(w.userId, delta, w.consumed, w.dividend)
+	change, err := model.AdjustWalletCharge(w.userId, delta, w.consumed, w.dividend, &w.debits)
 	if err == nil {
 		w.consumed += delta
 		w.dividend += change

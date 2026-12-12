@@ -23,6 +23,7 @@ import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
 import { Route as ConsoleTopupRouteImport } from './routes/console/topup'
 import { Route as ConsoleLogRouteImport } from './routes/console/log'
 import { Route as AuthenticatedTicketsRouteImport } from './routes/_authenticated/tickets'
+import { Route as AuthenticatedTemporaryQuotaRouteImport } from './routes/_authenticated/temporary-quota'
 import { Route as AuthenticatedServiceProbesRouteImport } from './routes/_authenticated/service-probes'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
 import { Route as AuthenticatedBillingAuditRouteImport } from './routes/_authenticated/billing-audit'
@@ -145,6 +146,12 @@ const AuthenticatedTicketsRoute = AuthenticatedTicketsRouteImport.update({
   path: '/tickets',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedTemporaryQuotaRoute =
+  AuthenticatedTemporaryQuotaRouteImport.update({
+    id: '/temporary-quota',
+    path: '/temporary-quota',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedServiceProbesRoute =
   AuthenticatedServiceProbesRouteImport.update({
     id: '/service-probes',
@@ -466,6 +473,7 @@ export interface FileRoutesByFullPath {
   '/billing-audit': typeof AuthenticatedBillingAuditRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/service-probes': typeof AuthenticatedServiceProbesRoute
+  '/temporary-quota': typeof AuthenticatedTemporaryQuotaRoute
   '/tickets': typeof AuthenticatedTicketsRoute
   '/console/log': typeof ConsoleLogRoute
   '/console/topup': typeof ConsoleTopupRoute
@@ -532,6 +540,7 @@ export interface FileRoutesByTo {
   '/billing-audit': typeof AuthenticatedBillingAuditRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/service-probes': typeof AuthenticatedServiceProbesRoute
+  '/temporary-quota': typeof AuthenticatedTemporaryQuotaRoute
   '/tickets': typeof AuthenticatedTicketsRoute
   '/console/log': typeof ConsoleLogRoute
   '/console/topup': typeof ConsoleTopupRoute
@@ -602,6 +611,7 @@ export interface FileRoutesById {
   '/_authenticated/billing-audit': typeof AuthenticatedBillingAuditRoute
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/_authenticated/service-probes': typeof AuthenticatedServiceProbesRoute
+  '/_authenticated/temporary-quota': typeof AuthenticatedTemporaryQuotaRoute
   '/_authenticated/tickets': typeof AuthenticatedTicketsRoute
   '/console/log': typeof ConsoleLogRoute
   '/console/topup': typeof ConsoleTopupRoute
@@ -671,6 +681,7 @@ export interface FileRouteTypes {
     | '/billing-audit'
     | '/chat2link'
     | '/service-probes'
+    | '/temporary-quota'
     | '/tickets'
     | '/console/log'
     | '/console/topup'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/billing-audit'
     | '/chat2link'
     | '/service-probes'
+    | '/temporary-quota'
     | '/tickets'
     | '/console/log'
     | '/console/topup'
@@ -806,6 +818,7 @@ export interface FileRouteTypes {
     | '/_authenticated/billing-audit'
     | '/_authenticated/chat2link'
     | '/_authenticated/service-probes'
+    | '/_authenticated/temporary-quota'
     | '/_authenticated/tickets'
     | '/console/log'
     | '/console/topup'
@@ -974,6 +987,13 @@ declare module '@tanstack/react-router' {
       path: '/tickets'
       fullPath: '/tickets'
       preLoaderRoute: typeof AuthenticatedTicketsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/temporary-quota': {
+      id: '/_authenticated/temporary-quota'
+      path: '/temporary-quota'
+      fullPath: '/temporary-quota'
+      preLoaderRoute: typeof AuthenticatedTemporaryQuotaRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/service-probes': {
@@ -1438,6 +1458,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedBillingAuditRoute: typeof AuthenticatedBillingAuditRoute
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedServiceProbesRoute: typeof AuthenticatedServiceProbesRoute
+  AuthenticatedTemporaryQuotaRoute: typeof AuthenticatedTemporaryQuotaRoute
   AuthenticatedTicketsRoute: typeof AuthenticatedTicketsRoute
   AuthenticatedBillingAuditDividendsRoute: typeof AuthenticatedBillingAuditDividendsRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
@@ -1467,6 +1488,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedBillingAuditRoute: AuthenticatedBillingAuditRoute,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedServiceProbesRoute: AuthenticatedServiceProbesRoute,
+  AuthenticatedTemporaryQuotaRoute: AuthenticatedTemporaryQuotaRoute,
   AuthenticatedTicketsRoute: AuthenticatedTicketsRoute,
   AuthenticatedBillingAuditDividendsRoute:
     AuthenticatedBillingAuditDividendsRoute,

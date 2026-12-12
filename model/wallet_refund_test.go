@@ -27,16 +27,16 @@ func setupWalletRefundTest(t *testing.T, quota int) {
 	require.NoError(t, DB.Model(&User{}).Where("id = ?", 901).Updates(map[string]any{"quota": quota, "dividend_quota": 800}).Error)
 }
 
-func TestWalletRefundGiftAndDividendExcluded(t *testing.T) {
+func TestWalletRefundAllOrdinaryBalanceOnly(t *testing.T) {
 	for _, tc := range []struct {
 		quota   int
 		maximum int64
-	}{{0, 0}, {99, 0}, {100, 0}, {101, 1}, {150, 50}, {300, 200}} {
+	}{{0, 0}, {1, 1}, {99, 99}, {100, 100}, {101, 101}, {150, 150}, {300, 300}, {1200, 1000}} {
 		t.Run(common.GetRandomString(8), func(t *testing.T) {
 			setupWalletRefundTest(t, tc.quota)
 			quote, err := GetWalletRefundQuote(901)
 			require.NoError(t, err)
-			require.EqualValues(t, common.QuotaPerUnit, quote.ReservedQuota)
+			require.Zero(t, quote.ReservedQuota)
 			require.Equal(t, tc.maximum, quote.MaxAmountCents)
 			_, err = CreateWalletRefund(901, tc.maximum+1, "test-request-overspend")
 			require.Error(t, err)
@@ -44,7 +44,7 @@ func TestWalletRefundGiftAndDividendExcluded(t *testing.T) {
 				parts, err := CreateWalletRefund(901, tc.maximum, "test-request-valid")
 				require.NoError(t, err)
 				require.Len(t, parts, 1)
-				require.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 901))
+				require.Equal(t, tc.quota-int(tc.maximum), getUserQuotaForPaymentGuardTest(t, 901))
 			}
 			var user User
 			require.NoError(t, DB.First(&user, 901).Error)

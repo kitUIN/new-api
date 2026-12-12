@@ -16,14 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useId, useState } from 'react'
 import { Ban, Check, Lock, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { StatusBadge } from '@/components/status-badge'
 
 interface DividendGroupFilterProps {
+  models?: boolean
   groups: string[]
   excludedGroups: string[]
   paid: boolean
@@ -33,6 +36,7 @@ interface DividendGroupFilterProps {
 }
 
 export function DividendGroupFilter({
+  models,
   groups,
   excludedGroups,
   paid,
@@ -41,15 +45,19 @@ export function DividendGroupFilter({
   onReset,
 }: DividendGroupFilterProps) {
   const { t } = useTranslation()
+  const heading = useId()
+  const [search, setSearch] = useState('')
 
   if (groups.length === 0) return null
 
   const excludedSet = new Set(excludedGroups)
   const excludedCount = groups.filter((group) => excludedSet.has(group)).length
+  const term = groups.length > 12 ? search.trim().toLowerCase() : ''
+  const visible = groups.filter((group) => group.toLowerCase().includes(term))
 
   return (
     <section
-      aria-labelledby='dividend-group-filter-heading'
+      aria-labelledby={heading}
       className='bg-card rounded-xl border shadow-xs'
     >
       <div className='border-border/60 flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5'>
@@ -58,11 +66,10 @@ export function DividendGroupFilter({
             className='text-muted-foreground size-4 shrink-0'
             aria-hidden='true'
           />
-          <h3
-            id='dividend-group-filter-heading'
-            className='text-sm font-semibold tracking-tight'
-          >
-            {t('dividend.excludeGroups')}
+          <h3 id={heading} className='text-sm font-semibold tracking-tight'>
+            {models
+              ? t('temporary.excludeModels')
+              : t('dividend.excludeGroups')}
           </h3>
           <StatusBadge
             copyable={false}
@@ -98,21 +105,31 @@ export function DividendGroupFilter({
             className='text-muted-foreground hover:text-foreground h-7 cursor-pointer gap-1.5 px-2.5 text-xs'
           >
             <RotateCcw className='size-3.5' aria-hidden='true' />
-            {t('dividend.resetGroups')}
+            {t('Reset')}
           </Button>
         )}
       </div>
 
       <div className='px-4 py-3.5 sm:px-5 sm:py-4'>
-        {!paid && (
-          <p className='text-muted-foreground mb-3 text-xs'>
-            {t('dividend.excludeGroupsHint')}
-          </p>
+        {groups.length > 12 && (
+          <Input
+            type='search'
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className='mb-3 max-w-xs'
+            aria-label={t('Search')}
+            placeholder={t('Search')}
+          />
         )}
-        <div className='flex flex-wrap gap-2'>
-          {groups.map((group) => {
+        <div className='flex max-h-60 flex-wrap gap-2 overflow-y-auto p-1'>
+          {visible.length === 0 && (
+            <span className='text-muted-foreground text-sm'>
+              {t('No results found')}
+            </span>
+          )}
+          {visible.map((group) => {
             const isExcluded = excludedSet.has(group)
-            const displayName = group || t('billingAudit.unknownGroup')
+            const displayName = group || t('Unknown')
             return (
               <label
                 key={group}
@@ -146,7 +163,7 @@ export function DividendGroupFilter({
                 )}
                 <span
                   className={cn(
-                    'font-medium',
+                    'font-medium break-all',
                     isExcluded && 'decoration-destructive/60 line-through'
                   )}
                 >

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   Activity,
   Box,
+  Coins,
   CreditCard,
   Headset,
   FileText,
@@ -158,6 +159,11 @@ export function useSidebarData(): SidebarData {
             title: t('billingAudit.title'),
             url: '/billing-audit',
             icon: ReceiptText,
+          },
+          {
+            title: t('dividend.balance'),
+            url: '/temporary-quota',
+            icon: Coins,
           },
           {
             title: t('Invitation Codes'),

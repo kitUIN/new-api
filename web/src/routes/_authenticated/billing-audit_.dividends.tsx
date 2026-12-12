@@ -17,9 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { useAuthStore } from '@/stores/auth-store'
-import { ROLE } from '@/lib/roles'
-import { DividendPage } from '@/features/billing-audit/dividend-page'
 import {
   billingMonthSearch,
   currentAuditMonth,
@@ -29,23 +26,11 @@ export const Route = createFileRoute(
   '/_authenticated/billing-audit_/dividends'
 )({
   validateSearch: billingMonthSearch,
-  beforeLoad: () => {
-    const user = useAuthStore.getState().auth.user
-    if (!user || user.role < ROLE.ADMIN) throw redirect({ to: '/403' })
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: '/temporary-quota',
+      search: { month: search.month ?? currentAuditMonth() },
+      replace: true,
+    })
   },
-  component: DividendRoute,
 })
-
-function DividendRoute() {
-  const month = Route.useSearch().month ?? currentAuditMonth()
-  const navigate = Route.useNavigate()
-  return (
-    <DividendPage
-      key={month}
-      month={month}
-      onMonthChange={(nextMonth) => {
-        void navigate({ search: { month: nextMonth }, replace: true })
-      }}
-    />
-  )
-}

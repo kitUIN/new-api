@@ -54,6 +54,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		}
 		if wallet, ok := s.funding.(*WalletFunding); ok {
 			s.relayInfo.DividendCharged = wallet.dividend
+			s.relayInfo.TemporaryDebits = wallet.debits
 		}
 		s.fundingSettled = true
 	}
@@ -237,6 +238,7 @@ func (s *BillingSession) syncRelayInfo() {
 	info.BillingSource = s.funding.Source()
 	if wallet, ok := s.funding.(*WalletFunding); ok {
 		info.DividendCharged = wallet.dividend
+		info.TemporaryDebits = wallet.debits
 	}
 
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {

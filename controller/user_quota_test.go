@@ -88,6 +88,38 @@ func TestManageUserQuotaModes(t *testing.T) {
 	}
 }
 
+func TestManageTemporaryQuota(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	user := model.User{Id: 100, Username: "temporary-user", Role: common.RoleCommonUser, Quota: 20, AllowNegativeBalance: true}
+	require.NoError(t, db.Create(&user).Error)
+	manage := func(mode string, amount, days, role int) bool {
+		body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: mode, Value: amount, Description: "beta", ValidDays: days})
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/manage", bytes.NewReader(body))
+		ctx.Set("id", 1)
+		ctx.Set("role", role)
+		ManageUser(ctx)
+		var result struct{ Success bool }
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		return result.Success
+	}
+	require.False(t, manage("temporary", 30, 7, common.RoleCommonUser))
+	require.False(t, manage("temporary", 30, -1, common.RoleAdminUser))
+	require.True(t, manage("temporary", 30, 7, common.RoleAdminUser))
+	require.False(t, manage("refund", 21, 0, common.RoleAdminUser))
+	require.True(t, manage("refund", 20, 0, common.RoleAdminUser))
+	var updated model.User
+	require.NoError(t, db.First(&updated, user.Id).Error)
+	require.Zero(t, updated.Quota)
+	require.Equal(t, 30, updated.DividendQuota)
+	require.Len(t, updated.TemporaryLots, 1)
+	var log model.Log
+	require.NoError(t, db.Where("type = ?", model.LogTypeTemporaryQuota).First(&log).Error)
+	require.Contains(t, log.Content, "beta")
+}
+
 func TestUserNegativeBalancePermission(t *testing.T) {
 	db := setupUserQuotaTest(t)
 	user := model.User{Id: 100, Username: "wallet-user", Role: common.RoleCommonUser}

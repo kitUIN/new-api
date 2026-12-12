@@ -151,6 +151,7 @@ func main() {
 	}
 
 	if common.IsMasterNode {
+		gopool.Go(model.RunTemporaryQuotaMaintenance)
 		service.ProcessImageTaskFunc = controller.ProcessImageTask
 		service.StartImageTaskWorker()
 	}

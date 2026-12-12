@@ -113,9 +113,7 @@ export function BillingAudit() {
           {t('billingAudit.title')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
-          <Button
-            render={<Link to='/billing-audit/dividends' search={{ month }} />}
-          >
+          <Button render={<Link to='/temporary-quota' search={{ month }} />}>
             {t('dividend.title')}
           </Button>
           <Label htmlFor='audit-month'>{t('billingAudit.month')}</Label>

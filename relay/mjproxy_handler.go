@@ -253,6 +253,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		midjourneyTask.Quota = priceData.Quota
 		err := service.PostConsumeQuota(info, priceData.Quota, 0, true)
 		midjourneyTask.DividendCharged = info.DividendCharged
+		midjourneyTask.TemporaryDebits = info.TemporaryDebits
 		if err != nil {
 			common.SysLog("error consuming token remain quota: " + err.Error())
 		}
@@ -625,6 +626,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		midjourneyTask.Quota = priceData.Quota
 		err := service.PostConsumeQuota(relayInfo, priceData.Quota, 0, true)
 		midjourneyTask.DividendCharged = relayInfo.DividendCharged
+		midjourneyTask.TemporaryDebits = relayInfo.TemporaryDebits
 		if err != nil {
 			common.SysLog("error consuming token remain quota: " + err.Error())
 		}

@@ -375,7 +375,7 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 	} else {
 		// Wallet
 		var change int
-		change, err = model.AdjustWalletCharge(relayInfo.UserId, quota, preConsumedQuota, relayInfo.DividendCharged)
+		change, err = model.AdjustWalletCharge(relayInfo.UserId, quota, preConsumedQuota, relayInfo.DividendCharged, &relayInfo.TemporaryDebits)
 		if err != nil {
 			return err
 		}

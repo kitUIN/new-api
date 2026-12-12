@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { TemporaryQuotaFields } from '@/components/temporary-quota-fields'
 import { adjustUserQuota } from '../api'
 import type { QuotaAdjustMode } from '../types'
 
@@ -41,6 +42,7 @@ interface UserQuotaDialogProps {
   onOpenChange: (open: boolean) => void
   userId: number
   currentQuota: number
+  temporaryQuota: number
   onSuccess: () => void
 }
 
@@ -48,9 +50,12 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
+  const [description, setDescription] = useState('')
+  const [days, setDays] = useState('0')
   const [loading, setLoading] = useState(false)
   const modes: { value: QuotaAdjustMode; label: string }[] = [
     { value: 'add', label: t('Add') },
+    { value: 'temporary', label: t('dividend.balance') },
     { value: 'subtract', label: t('Subtract') },
     { value: 'override', label: t('Override') },
     { value: 'recharge', label: t('Recharge') },
@@ -63,11 +68,20 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
 
   const amountValue = parseFloat(amount) || 0
   const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
+  const invalidTemporary =
+    mode === 'temporary' &&
+    (!description.trim() ||
+      !/^\d+$/.test(days) ||
+      Number(days) > 36500 ||
+      amountValue <= 0 ||
+      quotaValue <= 0)
 
   const getPreviewText = () => {
     const current = props.currentQuota
     const val = quotaValue
     switch (mode) {
+      case 'temporary':
+        return `${t('dividend.balance')}: ${formatQuota(props.temporaryQuota)} + ${formatQuota(val)} = ${formatQuota(props.temporaryQuota + val)}`
       case 'add':
       case 'recharge':
         return `${t('Current quota')}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
@@ -84,7 +98,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   }
 
   const handleConfirm = async () => {
-    if (loading) return
+    if (loading || invalidTemporary) return
     if (!amount && mode !== 'override') return
     if (quotaValue <= 0 && mode !== 'override') return
 
@@ -96,13 +110,15 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         id: props.userId,
         action: 'add_quota',
         mode,
+        ...(mode === 'temporary' && {
+          description: description.trim(),
+          valid_days: Number(days),
+        }),
         value: mode === 'override' ? value : Math.abs(value),
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
-        setAmount('')
-        setMode('add')
-        props.onOpenChange(false)
+        handleCancel()
         props.onSuccess()
       } else {
         toast.error(result.message || t('Failed to adjust quota'))
@@ -116,6 +132,8 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
 
   const handleCancel = () => {
     setAmount('')
+    setDays('0')
+    setDescription('')
     setMode('add')
     props.onOpenChange(false)
   }
@@ -125,7 +143,12 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     : t('Enter amount in {{currency}}', { currency: currencyLabel })
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open && !loading) handleCancel()
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('Adjust Quota')}</DialogTitle>
@@ -174,16 +197,28 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleConfirm()
+                if (e.key === 'Enter' && mode !== 'temporary') handleConfirm()
               }}
             />
           </div>
+          {mode === 'temporary' && (
+            <TemporaryQuotaFields
+              days={days}
+              description={description}
+              onDescriptionChange={setDescription}
+              onDaysChange={setDays}
+              disabled={loading}
+            />
+          )}
         </div>
         <DialogFooter>
           <Button variant='outline' onClick={handleCancel}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={loading}>
+          <Button
+            onClick={handleConfirm}
+            disabled={loading || invalidTemporary}
+          >
             {loading ? t('Processing...') : t('Confirm')}
           </Button>
         </DialogFooter>

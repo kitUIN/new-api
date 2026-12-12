@@ -92,7 +92,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
 		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
-	change, err := model.AdjustWalletCharge(task.UserId, delta, task.Quota, task.PrivateData.DividendCharged)
+	change, err := model.AdjustWalletCharge(task.UserId, delta, task.Quota, task.PrivateData.DividendCharged, &task.PrivateData.TemporaryDebits)
 	if err == nil {
 		task.PrivateData.DividendCharged += change
 	}

@@ -192,7 +192,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
       cell: ({ row }) => {
         const user = row.original
         const used = user.used_quota
-        const remaining = user.quota
+        const remaining = user.quota + (user.dividend_quota ?? 0)
         const total = used + remaining
         const percentage =
           total > 0 ? (Math.max(0, remaining) / total) * 100 : 0
@@ -232,6 +232,13 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 </div>
                 <div>
                   {t('Remaining:')} {formatQuota(remaining)}
+                </div>
+                <div>
+                  {t('dividend.ordinary', { amount: formatQuota(user.quota) })}
+                </div>
+                <div>
+                  {t('dividend.balance')}{' '}
+                  {formatQuota(user.dividend_quota ?? 0)}
                 </div>
                 <div>
                   {t('Total:')} {formatQuota(total)}

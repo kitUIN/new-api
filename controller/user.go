@@ -449,6 +449,9 @@ func GetSelf(c *gin.Context) {
 		"group":             user.Group,
 		"quota":             user.Quota + user.DividendQuota,
 		"dividend_quota":    user.DividendQuota,
+		"temporary_quota":   user.DividendQuota,
+		"temporary_lots":    user.TemporaryLots,
+		"wallet_timestamp":  common.GetTimestamp(),
 		"used_quota":        user.UsedQuota,
 		"request_count":     user.RequestCount,
 		"aff_code":          user.AffCode,
@@ -933,10 +936,12 @@ func CreateUser(c *gin.Context) {
 }
 
 type ManageRequest struct {
-	Id     int    `json:"id"`
-	Action string `json:"action"`
-	Value  int    `json:"value"`
-	Mode   string `json:"mode"`
+	Description string `json:"description"`
+	ValidDays   int    `json:"valid_days"`
+	Id          int    `json:"id"`
+	Action      string `json:"action"`
+	Value       int    `json:"value"`
+	Mode        string `json:"mode"`
 }
 
 // ManageUser Only admin user can do this
@@ -1009,6 +1014,14 @@ func ManageUser(c *gin.Context) {
 		}
 		user.Role = common.RoleCommonUser
 	case "add_quota":
+		if req.Mode == "temporary" {
+			if err := model.GrantTemporaryQuota(user.Id, req.Value, req.Description, req.ValidDays, c.GetInt("id")); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
+			return
+		}
 		adminName := c.GetString("username")
 		adminId := c.GetInt("id")
 		adminInfo := map[string]interface{}{
@@ -1047,7 +1060,12 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
 			return
 		}
-		oldQuota, err := model.AdjustQuotaByAdmin(user.Id, value, override)
+		var oldQuota int
+		if req.Mode == "refund" {
+			oldQuota, err = model.RefundQuotaByAdmin(user.Id, req.Value)
+		} else {
+			oldQuota, err = model.AdjustQuotaByAdmin(user.Id, value, override)
+		}
 		if errors.Is(err, model.ErrNegativeBalanceDisabled) {
 			common.ApiErrorI18n(c, i18n.MsgUserNegativeBalanceDisabled)
 			return

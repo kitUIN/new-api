@@ -60,16 +60,6 @@ func GetPendingWalletRefundCount() (int64, error) {
 	return count, err
 }
 
-func walletRefundReserve() (int64, error) {
-	// The system's nominal USD balance is CNY: one balance unit is one yuan.
-	// Protect one whole unit regardless of the display exchange-rate setting.
-	unit := common.QuotaPerUnit
-	if unit <= 0 || math.IsNaN(unit) || math.IsInf(unit, 0) {
-		return 0, errors.New("余额单位配置无效")
-	}
-	return decimal.NewFromFloat(unit).Ceil().IntPart(), nil
-}
-
 func refundableTopUps(tx *gorm.DB, userID int) *gorm.DB {
 	return tx.Where("user_id = ? AND payment_method = ? AND credited_quota > 0 AND provider_frozen = ? AND wallet_refund_id = 0 AND status IN ?", userID, PaymentMethodXznPay, false, []string{common.TopUpStatusSuccess, common.TopUpStatusPartialRefund}).Order("id ASC")
 }
@@ -111,21 +101,17 @@ func allocateWalletRefund(topUps []TopUp, quota, requested int64) ([]WalletRefun
 }
 
 func GetWalletRefundQuote(userID int) (*WalletRefundQuote, error) {
-	reserve, err := walletRefundReserve()
-	if err != nil {
-		return nil, err
-	}
 	var user User
-	if err = DB.Select("id, quota").First(&user, userID).Error; err != nil {
+	if err := DB.Select("id, quota").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 	var orders []TopUp
-	if err = refundableTopUps(DB, userID).Find(&orders).Error; err != nil {
+	if err := refundableTopUps(DB, userID).Find(&orders).Error; err != nil {
 		return nil, err
 	}
-	_, maximum := allocateWalletRefund(orders, int64(user.Quota)-reserve, math.MaxInt64)
-	quote := &WalletRefundQuote{MaxAmountCents: maximum, ReservedQuota: reserve}
-	err = DB.Model(&WalletRefund{}).Where("user_id = ? AND status IN ?", userID, []string{RefundPending, RefundProcessing, RefundUnknown, RefundFailed}).Select("COALESCE(SUM(amount_cents), 0)").Scan(&quote.FrozenAmountCents).Error
+	_, maximum := allocateWalletRefund(orders, int64(user.Quota), math.MaxInt64)
+	quote := &WalletRefundQuote{MaxAmountCents: maximum}
+	err := DB.Model(&WalletRefund{}).Where("user_id = ? AND status IN ?", userID, []string{RefundPending, RefundProcessing, RefundUnknown, RefundFailed}).Select("COALESCE(SUM(amount_cents), 0)").Scan(&quote.FrozenAmountCents).Error
 	return quote, err
 }
 
@@ -133,12 +119,8 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 	if cents <= 0 || len(requestKey) < 16 || len(requestKey) > 64 {
 		return nil, errors.New("退款金额或请求标识无效")
 	}
-	reserve, err := walletRefundReserve()
-	if err != nil {
-		return nil, err
-	}
 	var parts []WalletRefund
-	err = DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		application := WalletRefundApplication{UserID: userID, RequestKey: requestKey, AmountCents: cents}
 		if err := tx.Create(&application).Error; err != nil {
 			return err
@@ -152,9 +134,9 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 			return err
 		}
 		var total int64
-		parts, total = allocateWalletRefund(orders, int64(user.Quota)-reserve, cents)
+		parts, total = allocateWalletRefund(orders, int64(user.Quota), cents)
 		if total != cents {
-			return errors.New("可退款余额不足：需保留 1 元，且仅支持有可退原订单的普通余额")
+			return errors.New("可退款余额不足：仅支持有可退原订单的普通余额")
 		}
 		var frozen int64
 		for index := range parts {
@@ -174,7 +156,7 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 			}
 			frozen += part.Quota
 		}
-		result := tx.Model(&User{}).Where("id = ? AND quota >= ?", userID, frozen+reserve).UpdateColumn("quota", gorm.Expr("quota - ?", frozen))
+		result := tx.Model(&User{}).Where("id = ? AND quota >= ?", userID, frozen).UpdateColumn("quota", gorm.Expr("quota - ?", frozen))
 		if result.Error != nil {
 			return result.Error
 		}

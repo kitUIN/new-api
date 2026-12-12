@@ -24,7 +24,7 @@ import type {
   BillingUserTopUp,
   CostAction,
   CostInput,
-  DividendFilters,
+  DistributionInput,
   DividendPlan,
 } from './types'
 
@@ -114,15 +114,12 @@ export async function saveBillingCost(action: CostAction, input: CostInput) {
   )
 }
 
-export async function getDividendPreview(
-  month: string,
-  filters: DividendFilters
-) {
+export async function getDividendPreview(input: DistributionInput) {
   return unwrap(
     (
       await api.post<Response<DividendPlan>>(
         '/api/billing-audit/dividends/preview',
-        { month, ...filters }
+        input
       )
     ).data
   )
@@ -135,6 +132,13 @@ export async function confirmDividend(plan: DividendPlan) {
         '/api/billing-audit/dividends/confirm',
         {
           month: plan.month,
+          request_key: plan.request_key,
+          amount_usd: plan.amount_usd,
+          description: plan.description,
+          valid_days: plan.valid_days,
+          start_time: plan.start_time,
+          end_time: plan.end_time,
+          excluded_models: plan.excluded_models,
           excluded_groups: plan.excluded_groups,
           excluded_users: plan.excluded_users,
           preview_id: plan.preview_id,

@@ -89,7 +89,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     setOpen('delete')
   }
 
-  const handleManage = async (action: Exclude<ManageUserAction, 'delete' | 'add_quota'>) => {
+  const handleManage = async (
+    action: Exclude<ManageUserAction, 'delete' | 'add_quota'>
+  ) => {
     try {
       const result = await manageUser(user.id, action)
       if (result.success) {
@@ -408,6 +410,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         onOpenChange={setQuotaDialogOpen}
         userId={user.id}
         currentQuota={user.quota}
+        temporaryQuota={user.dividend_quota ?? 0}
         onSuccess={triggerRefresh}
       />
 

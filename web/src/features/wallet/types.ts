@@ -250,6 +250,11 @@ export interface UserWalletData {
   quota: number
   /** Total used quota */
   dividend_quota?: number
+  temporary_quota?: number
+  wallet_timestamp?: number
+  temporary_lots?:
+    | { quota: number; expires_at: number; description: string }[]
+    | null
   used_quota: number
   /** Total request count */
   request_count: number

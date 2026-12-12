@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -21,53 +22,56 @@ const UserNameMaxLength = 20
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id               int            `json:"id"`
-	Username         string         `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password         string         `json:"password" gorm:"not null;" validate:"min=8,max=20"`
-	OriginalPassword string         `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
-	DisplayName      string         `json:"display_name" gorm:"index" validate:"max=20"`
-	Role             int            `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status           int            `json:"status" gorm:"type:int;default:1"` // enabled, disabled
-	Email            string         `json:"email" gorm:"index" validate:"max=50"`
-	GitHubId         string         `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId        string         `json:"discord_id" gorm:"column:discord_id;index"`
-	OidcId           string         `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId         string         `json:"wechat_id" gorm:"column:wechat_id;index"`
-	QQId             string         `json:"qq_id" gorm:"column:qq_id;index"`
-	TelegramId       string         `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode string         `json:"verification_code" gorm:"-:all"`                                    // this field is only for Email verification, don't save it to database!
-	AccessToken      *string        `json:"access_token" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int            `json:"quota" gorm:"type:int;default:0"`
-	DividendQuota    int            `json:"dividend_quota" gorm:"type:bigint;not null;default:0"`
-	UsedQuota        int            `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount     int            `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	CreatedTime      int64          `json:"created_time" gorm:"bigint;default:0"`
-	AccessedTime     int64          `json:"accessed_time" gorm:"bigint;default:0"`
-	Group            string         `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode          string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount         int            `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int            `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int            `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId        int            `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
-	DeletedAt        gorm.DeletedAt `gorm:"index"`
-	LinuxDOId        string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting          string         `json:"setting" gorm:"type:text;column:setting"`
-	Remark           string         `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
-	StripeCustomer   string         `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
+	Id               int                 `json:"id"`
+	Username         string              `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password         string              `json:"password" gorm:"not null;" validate:"min=8,max=20"`
+	OriginalPassword string              `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	DisplayName      string              `json:"display_name" gorm:"index" validate:"max=20"`
+	Role             int                 `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status           int                 `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Email            string              `json:"email" gorm:"index" validate:"max=50"`
+	GitHubId         string              `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId        string              `json:"discord_id" gorm:"column:discord_id;index"`
+	OidcId           string              `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId         string              `json:"wechat_id" gorm:"column:wechat_id;index"`
+	QQId             string              `json:"qq_id" gorm:"column:qq_id;index"`
+	TelegramId       string              `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode string              `json:"verification_code" gorm:"-:all"`                                    // this field is only for Email verification, don't save it to database!
+	AccessToken      *string             `json:"access_token" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
+	Quota            int                 `json:"quota" gorm:"type:int;default:0"`
+	DividendQuota    int                 `json:"dividend_quota" gorm:"type:bigint;not null;default:0"`
+	TemporaryLots    types.TemporaryLots `json:"-" gorm:"type:text"`
+	NextQuotaExpiry  int64               `json:"-" gorm:"not null;default:0;index"`
+	UsedQuota        int                 `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	RequestCount     int                 `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	CreatedTime      int64               `json:"created_time" gorm:"bigint;default:0"`
+	AccessedTime     int64               `json:"accessed_time" gorm:"bigint;default:0"`
+	Group            string              `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode          string              `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount         int                 `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota         int                 `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota  int                 `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId        int                 `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	DeletedAt        gorm.DeletedAt      `gorm:"index"`
+	LinuxDOId        string              `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting          string              `json:"setting" gorm:"type:text;column:setting"`
+	Remark           string              `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	StripeCustomer   string              `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
 
 	AllowNegativeBalance bool `json:"allow_negative_balance" gorm:"not null;default:false"`
 }
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:       user.Id,
-		Group:    user.Group,
-		Quota:    user.Quota + user.DividendQuota,
-		Status:   user.Status,
-		Username: user.Username,
-		QQId:     user.QQId,
-		Setting:  user.Setting,
-		Email:    user.Email,
+		Id:              user.Id,
+		Group:           user.Group,
+		Quota:           user.Quota + user.DividendQuota,
+		NextQuotaExpiry: user.NextQuotaExpiry,
+		Status:          user.Status,
+		Username:        user.Username,
+		QQId:            user.QQId,
+		Setting:         user.Setting,
+		Email:           user.Email,
 	}
 	return cache
 }
@@ -307,6 +311,9 @@ func GetUserById(id int, selectAll bool) (*User, error) {
 	} else {
 		err = DB.Omit("password").First(&user, "id = ?", id).Error
 	}
+	if err == nil && user.quotaDue(common.GetTimestamp()) {
+		err = refreshTemporaryQuota(&user)
+	}
 	return &user, err
 }
 
@@ -343,7 +350,7 @@ func inviteUser(inviterId int) (err error) {
 	user.AffCount++
 	user.AffQuota += common.QuotaForInviter
 	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Omit("AllowNegativeBalance", "DividendQuota").Save(user).Error
+	return DB.Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -375,7 +382,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	user.Quota += quota
 
 	// 保存用户状态
-	if err := tx.Omit("AllowNegativeBalance", "DividendQuota").Save(user).Error; err != nil {
+	if err := tx.Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error; err != nil {
 		return err
 	}
 
@@ -384,68 +391,16 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 }
 
 func (user *User) Insert(inviterId int) error {
-	var err error
-	if user.Password != "" {
-		user.Password, err = common.Password2Hash(user.Password)
-		if err != nil {
-			return err
-		}
+	if err := DB.Transaction(func(tx *gorm.DB) error { return user.InsertWithTx(tx, inviterId) }); err != nil {
+		return err
 	}
-	user.DividendQuota = 0
-	user.Quota = common.QuotaForNewUser
-	if user.CreatedTime == 0 {
-		user.CreatedTime = common.GetTimestamp()
-	}
-	//user.SetAccessToken(common.GetUUID())
-	user.AffCode = common.GetRandomString(4)
-
-	// 初始化用户设置，包括默认的边栏配置
-	if user.Setting == "" {
-		defaultSetting := dto.UserSetting{}
-		// 这里暂时不设置SidebarModules，因为需要在用户创建后根据角色设置
-		user.SetSetting(defaultSetting)
-	}
-
-	result := DB.Create(user)
-	if result.Error != nil {
-		return result.Error
-	}
-
-	// 用户创建成功后，根据角色初始化边栏配置
-	// 需要重新获取用户以确保有正确的ID和Role
-	var createdUser User
-	if err := DB.Where("username = ?", user.Username).First(&createdUser).Error; err == nil {
-		// 生成基于角色的默认边栏配置
-		defaultSidebarConfig := generateDefaultSidebarConfigForRole(createdUser.Role)
-		if defaultSidebarConfig != "" {
-			currentSetting := createdUser.GetSetting()
-			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
-			common.SysLog(fmt.Sprintf("为新用户 %s (角色: %d) 初始化边栏配置", createdUser.Username, createdUser.Role))
-		}
-	}
-
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
-	}
-	if inviterId != 0 {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
-		}
-		if common.QuotaForInviter > 0 {
-			//_ = IncreaseUserQuota(inviterId, common.QuotaForInviter)
-			RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(common.QuotaForInviter)))
-			_ = inviteUser(inviterId)
-		}
-	}
+	user.FinalizeCreation(inviterId)
 	return nil
 }
 
 // InsertWithTx inserts a new user within an existing transaction.
 // This is used for OAuth registration where user creation and binding need to be atomic.
-// Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
+// Both signup gifts and their logs must commit with the account.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	var err error
 	if user.Password != "" {
@@ -454,8 +409,8 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			return err
 		}
 	}
-	user.DividendQuota = 0
-	user.Quota = common.QuotaForNewUser
+	user.Quota, user.DividendQuota = 0, 0
+	user.NextQuotaExpiry, user.TemporaryLots = 0, nil
 	if user.CreatedTime == 0 {
 		user.CreatedTime = common.GetTimestamp()
 	}
@@ -467,9 +422,20 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		user.SetSetting(defaultSetting)
 	}
 
-	result := tx.Create(user)
-	if result.Error != nil {
-		return result.Error
+	if err := tx.Create(user).Error; err != nil {
+		return err
+	}
+	now := common.GetTimestamp()
+	grant := func(amount int, description string) error {
+		return creditTemporaryQuota(tx, user, types.TemporaryLot{Quota: amount, Description: description, ExpiresAt: temporaryExpiry(now, 7)}, now, 0, "")
+	}
+	if gift := common.QuotaForNewUser; gift > 0 {
+		if err := grant(gift, "新用户注册赠送"); err != nil {
+			return err
+		}
+	}
+	if gift := common.QuotaForInvitee; inviterId != 0 && gift > 0 {
+		return grant(gift, "使用邀请码赠送")
 	}
 
 	return nil
@@ -490,18 +456,9 @@ func (user *User) FinalizeCreation(inviterId int) {
 		}
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
-	}
-	if inviterId != 0 {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
-		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(common.QuotaForInviter)))
-			_ = inviteUser(inviterId)
-		}
+	if inviterId != 0 && common.QuotaForInviter > 0 {
+		RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(common.QuotaForInviter)))
+		_ = inviteUser(inviterId)
 	}
 }
 
@@ -520,7 +477,7 @@ func (user *User) Update(updatePassword bool) error {
 	}
 	newUser := *user
 	DB.First(&user, user.Id)
-	if err = DB.Model(user).Omit("AllowNegativeBalance", "DividendQuota").Updates(newUser).Error; err != nil {
+	if err = DB.Model(user).Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Updates(newUser).Error; err != nil {
 		return err
 	}
 
@@ -863,12 +820,16 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 		// Don't return error - fall through to DB
 	}
 	fromDB = true
-	err = DB.Model(&User{}).Where("id = ?", id).Select("quota + dividend_quota").Find(&quota).Error
-	if err != nil {
+	var wallet User
+	if err = DB.Select("id", "quota", "dividend_quota", "next_quota_expiry").First(&wallet, id).Error; err != nil {
 		return 0, err
 	}
-
-	return quota, nil
+	if wallet.quotaDue(common.GetTimestamp()) {
+		if err = refreshTemporaryQuota(&wallet); err != nil {
+			return 0, err
+		}
+	}
+	return wallet.Quota + wallet.DividendQuota, nil
 }
 
 // CheckWalletQuota reads the admin permission from the database only when the
@@ -991,7 +952,7 @@ func DecreaseUserQuota(id int, quota int, db bool) error {
 	if quota < 0 {
 		return errors.New("negative wallet debit")
 	}
-	_, err := AdjustWalletCharge(id, quota, 0, 0)
+	_, err := AdjustWalletCharge(id, quota, 0, 0, nil)
 	return err
 }
 
@@ -1000,6 +961,17 @@ var ErrNegativeBalanceDisabled = errors.New("negative wallet balance is disabled
 // AdjustQuotaByAdmin checks the saved permission and updates the wallet under
 // the same row lock. The previous balance is returned for the management log.
 func AdjustQuotaByAdmin(id, value int, override bool) (previous int, err error) {
+	return adjustOrdinaryQuota(id, value, override, false)
+}
+
+func RefundQuotaByAdmin(id, amount int) (int, error) {
+	if amount <= 0 {
+		return 0, errors.New("退款额度须大于零")
+	}
+	return adjustOrdinaryQuota(id, -amount, false, true)
+}
+
+func adjustOrdinaryQuota(id, value int, override, refund bool) (previous int, err error) {
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -1012,6 +984,9 @@ func AdjustQuotaByAdmin(id, value int, override bool) (previous int, err error) 
 				return ErrNegativeBalanceDisabled
 			}
 			return tx.Model(&user).Update("quota", value).Error
+		}
+		if refund && user.Quota < -value {
+			return errors.New("普通余额不足")
 		}
 		if value < 0 && user.Quota < -value && !user.AllowNegativeBalance {
 			return ErrNegativeBalanceDisabled
