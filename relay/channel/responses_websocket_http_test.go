@@ -98,7 +98,11 @@ func TestResponsesWebSocketHTTPBridge(t *testing.T) {
 					assert.Equal(t, "9007199254740993", gjson.GetBytes(payload, "custom.id").Raw)
 					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte("{\n\"type\":\"response.created\",\n\"response\":{\"id\":\"resp_test\"}\n}")))
 					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_text.delta","delta":"hello"}`)))
-					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(completedResponse)))
+					terminal := strings.Replace(completedResponse, `"type":`, `"sub2api":{"account_id":7,"seven_day_window_id":"final"},"type":`, 1)
+					if stream {
+						terminal = strings.Replace(terminal, "response.completed", "response.done", 1)
+					}
+					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(terminal)))
 					// The bridge must terminate on the terminal event, not wait for EOF.
 					_, _, _ = conn.ReadMessage()
 				}))
@@ -111,6 +115,9 @@ func TestResponsesWebSocketHTTPBridge(t *testing.T) {
 				usage, apiErr := adaptor.DoResponse(c, resp, info)
 				require.Nil(t, apiErr)
 				require.Equal(t, 11, usage.(*dto.Usage).TotalTokens)
+				accountID, windowID := info.UpstreamWindow()
+				require.EqualValues(t, 7, accountID)
+				require.Equal(t, "final", windowID)
 				require.Equal(t, 3, usage.(*dto.Usage).PromptTokensDetails.CachedTokens)
 				require.Equal(t, types.RelayTransportHTTP, info.Transport)
 				require.Equal(t, types.RelayTransportWebSocket, info.UpstreamTransport)
@@ -133,6 +140,8 @@ func TestResponsesWebSocketHTTPBridgeLeavesOtherRequestsOnHTTP(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
 				assert.False(t, websocket.IsWebSocketUpgrade(r))
+				w.Header().Set("X-Sub2API-Account-ID", "17")
+				w.Header().Set("X-Sub2API-7d-Window-ID", "http-week")
 				_, _ = w.Write([]byte(`{"id":"http-response"}`))
 			}))
 			defer server.Close()
@@ -151,6 +160,10 @@ func TestResponsesWebSocketHTTPBridgeLeavesOtherRequestsOnHTTP(t *testing.T) {
 			resp := upstream.(*http.Response)
 			defer resp.Body.Close()
 			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Empty(t, resp.Header.Get("X-Sub2API-7d-Window-ID"))
+			accountID, windowID := info.UpstreamWindow()
+			require.EqualValues(t, 17, accountID)
+			require.Equal(t, "http-week", windowID)
 		})
 	}
 }

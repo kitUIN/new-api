@@ -40,7 +40,8 @@ export function AccountGrid(props: { provider: UsageProvider }) {
       !keyword ||
       account.email?.toLowerCase().includes(keyword) ||
       String(account.id).includes(keyword) ||
-      String(account.account_id).includes(keyword)
+      String(account.account_id).includes(keyword) ||
+      account.usage?.seven_day?.window_id?.toLowerCase().includes(keyword)
   )
   const pages = Math.ceil(accounts.length / pageSize)
   const current = Math.min(page, pages)

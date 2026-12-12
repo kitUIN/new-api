@@ -20,6 +20,8 @@ import (
 )
 
 type Log struct {
+	UpstreamWindow *UpstreamWindow `json:"-" gorm:"embedded;embeddedPrefix:upstream_"`
+
 	LiveID              string  `json:"live_id,omitempty" gorm:"-"`
 	LifecycleID         *string `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
 	Id                  int     `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
@@ -321,6 +323,10 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		Ip:                  c.ClientIP(),
 		RequestId:           requestId,
 		Other:               otherStr,
+	}
+	if info := params.RelayInfo; info != nil && info.ChannelMeta != nil {
+		accountID, windowID := info.UpstreamWindow()
+		log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, accountID, windowID)
 	}
 	log.classifyInterruption()
 	handled, err := completePendingLog(c, log)

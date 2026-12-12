@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export type UsageWindow = {
-  utilization: number
+  window_id?: string
+  utilization: number | null
+  utilization_unknown?: boolean
   resets_at: string
   remaining_seconds: number
   window_stats: {

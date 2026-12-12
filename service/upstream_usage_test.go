@@ -25,7 +25,7 @@ func setupUpstreamUsageDB(t *testing.T) {
 	oldDB := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = oldDB; _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}))
+	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}))
 }
 
 func TestUpstreamUsageMissingRequestsStayAbsent(t *testing.T) {
@@ -180,4 +180,79 @@ func TestUpstreamUsageDoesNotFollowRedirects(t *testing.T) {
 	_, err := fetchUpstreamAccountUsage(context.Background(), &model.UpstreamUsageProvider{BaseURL: server.URL}, 1, &canRefresh)
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "302"))
+}
+
+func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
+	setupUpstreamUsageDB(t)
+	logs, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := logs.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	oldLogDB := model.LOG_DB
+	model.LOG_DB = logs
+	t.Cleanup(func() { model.LOG_DB = oldLogDB; _ = sqlDB.Close() })
+	require.NoError(t, logs.AutoMigrate(&model.Log{}))
+
+	week := `{"window_id":"7d_A","utilization":20}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/admin/accounts" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"id":7}],"total":1,"page":1,"pages":1}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"seven_day":` + week + `}}`))
+	}))
+	defer server.Close()
+	id, err := SaveUpstreamUsage(0, model.UpstreamUsageProviderInput{BaseURL: server.URL + "/", AccessToken: "token", RefreshToken: "refresh", IntervalMinutes: 5})
+	require.NoError(t, err)
+	poll := func() { require.NoError(t, PollUpstreamUsage(context.Background(), id, false)) }
+	poll()
+	week = `{"window_id":"7d_A","utilization":90,"window_stats":{"requests":42,"tokens":1000,"cost":2}}`
+	poll()
+	week = `{"window_id":"7d_a","utilization":0,"utilization_unknown":true}`
+	poll()
+	var count int64
+	require.NoError(t, model.DB.Model(&model.UpstreamWindowSnapshot{}).Count(&count).Error)
+	require.EqualValues(t, 2, count)
+	old := model.NewUpstreamWindow(server.URL, 7, "7d_A")
+	current := model.NewUpstreamWindow(server.URL, 7, "7d_a")
+	other := model.NewUpstreamWindow(server.URL+"/other", 7, "7d_A")
+	otherID := model.NewUpstreamWindow(server.URL, 8, "7d_A")
+	require.NoError(t, logs.Create(&[]model.Log{
+		{Type: model.LogTypeConsume, UpstreamWindow: old, CreatedAt: 10, Username: "alice", Quota: 3, PromptTokens: 5},
+		{Type: model.LogTypeConsume, UpstreamWindow: old, CreatedAt: 20, Username: "alice", Quota: 7, CompletionTokens: 4},
+		{Type: model.LogTypeConsume, UpstreamWindow: old, CreatedAt: 21, Username: "bob", Quota: 30},
+		{Type: model.LogTypeConsume, UpstreamWindow: current, CreatedAt: 22, Username: "alice"},
+		{Type: model.LogTypeConsume, UpstreamWindow: other, CreatedAt: 23, Username: "alice"},
+		{Type: model.LogTypeConsume, UpstreamWindow: otherID, CreatedAt: 24, Username: "alice"},
+		{Type: model.LogTypeError, UpstreamWindow: current, CreatedAt: 25, Username: "alice"},
+		{Type: model.LogTypeConsume, CreatedAt: 25, Username: "alice"},
+	}).Error)
+	rows, err := GetUpstreamWindowStats(20, 25, "alice")
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	for _, row := range rows[:2] {
+		require.Equal(t, "unmatched", row.Status)
+		require.Nil(t, row.Snapshot)
+		require.Zero(t, row.LocalAccountID)
+	}
+	require.Equal(t, "current", rows[2].Status)
+	require.Nil(t, rows[2].Snapshot.Utilization)
+	require.EqualValues(t, 1, rows[2].Requests)
+	require.Equal(t, "historical", rows[3].Status)
+	require.Equal(t, 90.0, *rows[3].Snapshot.Utilization)
+	require.EqualValues(t, 42, *rows[3].Snapshot.WindowStats.Requests)
+	require.EqualValues(t, 2, rows[3].Requests)
+	require.EqualValues(t, 10, rows[3].Quota)
+	require.EqualValues(t, 9, rows[3].PromptTokens+rows[3].CompletionTokens)
+	week = `{"utilization":1}`
+	poll()
+	rows, err = GetUpstreamWindowStats(22, 22, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "stale", rows[0].Status, "missing ID is not evidence of a reset")
+	require.Nil(t, rows[0].Snapshot.Utilization)
+	require.NoError(t, DeleteUpstreamUsage(id))
+	require.NoError(t, model.DB.Model(&model.UpstreamWindowSnapshot{}).Count(&count).Error)
+	require.Zero(t, count)
 }

@@ -490,6 +490,7 @@ const (
 
 // ResponsesStreamResponse 用于处理 /v1/responses 流式响应
 type ResponsesStreamResponse struct {
+	Sub2API         json.RawMessage          `json:"sub2api,omitempty"`
 	Type            string                   `json:"type"`
 	Error           *types.OpenAIError       `json:"error,omitempty"`
 	Status          int                      `json:"status,omitempty"`

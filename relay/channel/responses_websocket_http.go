@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/sjson"
 )
 
 // UseResponsesWebSocket selects the upstream transport independently of the
@@ -87,7 +88,7 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 		}
 		return nil, err
 	}
-	body := newResponsesWebSocketBody(c.Request.Context(), conn)
+	body := newResponsesWebSocketBody(c.Request.Context(), conn, info)
 	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	if err = conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 		_ = body.Close()
@@ -181,6 +182,7 @@ func isResponsesWebSocketTerminal(eventType string) bool {
 // responsesWebSocketBody exposes one WebSocket response as an SSE response body.
 // Reads provide backpressure; Close and context cancellation interrupt ReadMessage.
 type responsesWebSocketBody struct {
+	info        *relaycommon.RelayInfo
 	conn        *websocket.Conn
 	cancel      context.CancelFunc
 	closeOnce   sync.Once
@@ -189,7 +191,7 @@ type responsesWebSocketBody struct {
 	idleTimeout time.Duration
 }
 
-func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn) *responsesWebSocketBody {
+func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn, info *relaycommon.RelayInfo) *responsesWebSocketBody {
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if common.RelayTimeout > 0 {
@@ -201,7 +203,7 @@ func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn) *re
 	if idleTimeout <= 0 {
 		idleTimeout = helper.DefaultStreamingTimeout
 	}
-	body := &responsesWebSocketBody{conn: conn, cancel: cancel, idleTimeout: idleTimeout}
+	body := &responsesWebSocketBody{info: info, conn: conn, cancel: cancel, idleTimeout: idleTimeout}
 	conn.SetReadLimit(16 << 20)
 	go func() {
 		ticker := time.NewTicker(25 * time.Second)
@@ -240,9 +242,22 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	if err = common.Unmarshal(data, &event); err != nil || event.Type == "" {
 		return nil, event, errors.New("upstream Responses WebSocket returned an invalid event")
 	}
+	data, err = relaycommon.StripUpstreamWindowEvent(data, event)
+	if err != nil {
+		return nil, event, err
+	}
+	// Existing HTTP/SSE consumers use the Responses API's completed event.
+	if event.Type == "response.done" {
+		event.Type = "response.completed"
+		data, err = sjson.SetBytes(data, "type", event.Type)
+		if err != nil {
+			return nil, event, err
+		}
+	}
 	if (event.Type == "response.completed" || event.Type == "response.incomplete") && event.Response == nil {
 		return nil, event, errors.New("upstream Responses WebSocket terminal event has no response")
 	}
+	b.info.CaptureUpstreamWindowEvent(event)
 	// WebSocket messages can contain pretty-printed JSON. SSE requires each
 	// JSON payload on one data line for the existing stream scanner.
 	// Use RawMessage via the common wrapper rather than changing numeric values.

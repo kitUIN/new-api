@@ -65,6 +65,14 @@ func getGroupUpstreamUsage(c *gin.Context, includeAccountDetails bool) {
 	groups := map[string][]groupUpstreamUsage{}
 	for _, provider := range providers {
 		for _, account := range provider.Accounts {
+			// Only the admin inventory and window analytics need the opaque IDs.
+			if account.Usage != nil {
+				for _, window := range []*service.UpstreamUsageWindow{account.Usage.FiveHour, account.Usage.SevenDay} {
+					if window != nil {
+						window.WindowID = ""
+					}
+				}
+			}
 			view := groupUpstreamUsage{
 				ID: account.ID, AccountID: account.AccountID, FetchedAt: account.FetchedAt,
 				LastError: account.LastError, Groups: []string{}, Usage: account.Usage, Available: account.Available,
@@ -155,4 +163,23 @@ func RefreshUpstreamUsage(c *gin.Context) {
 		return
 	}
 	GetUpstreamUsage(c)
+}
+
+func GetUpstreamWindowStats(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	start, startErr := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	end, endErr := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	if startErr != nil || endErr != nil || start < 0 || end < start {
+		common.ApiErrorMsg(c, "invalid time range")
+		return
+	}
+	rows, err := service.GetUpstreamWindowStats(start, end, c.Query("username"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	for i := range rows {
+		rows[i].Email = groupUsageEmail(rows[i].Email)
+	}
+	common.ApiSuccess(c, rows)
 }

@@ -127,7 +127,14 @@ function WindowDetails(props: {
 }) {
   const { t, i18n } = useTranslation()
   const window = props.window
-  if (!window || !Number.isFinite(window.utilization)) return null
+  if (!window) return null
+  if (window.utilization == null || !Number.isFinite(window.utilization)) {
+    return (
+      <p className='text-muted-foreground text-xs'>
+        {props.label} · {t('Unknown')}
+      </p>
+    )
+  }
 
   const remaining = Math.min(100, Math.max(0, 100 - window.utilization))
   const tone = usageTone(remaining)
@@ -504,6 +511,14 @@ export function UsageDetails(props: {
             label={t('upstreamUsage.weeklyLimit')}
             window={account.usage.seven_day}
           />
+          {variant === 'embedded' && account.usage.seven_day?.window_id && (
+            <div className='text-muted-foreground flex items-baseline gap-2 text-xs'>
+              <span className='shrink-0'>{t('dashboardWindows.id')}</span>
+              <code className='break-all select-all'>
+                {account.usage.seven_day.window_id}
+              </code>
+            </div>
+          )}
         </div>
       )}
 

@@ -331,6 +331,8 @@ export function Dashboard() {
               <FadeIn delay={0.15}>
                 <Suspense fallback={<ModelChartsFallback />}>
                   <LazyModelCharts
+                    key={chartPreferences.modelAnalyticsChart}
+                    adminFilters={isAdmin ? modelFilters : undefined}
                     data={modelData}
                     loading={dataLoading}
                     defaultChartTab={chartPreferences.modelAnalyticsChart}

@@ -17,7 +17,7 @@ import (
 
 func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}, &model.Log{}))
 	oldRateLimit := common.GlobalApiRateLimitEnable
 	common.GlobalApiRateLimitEnable = false
 	t.Cleanup(func() { common.GlobalApiRateLimitEnable = oldRateLimit })
@@ -46,6 +46,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/upstream-usage"},
+		{"GET", "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100"},
 		{"GET", "/api/upstream-usage/groups"},
 		{"POST", "/api/upstream-usage"},
 		{"PUT", "/api/upstream-usage/1"},
@@ -67,8 +68,8 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		{AccountID: 22},
 	}
 	require.NoError(t, model.SyncUpstreamUsageAccounts(providers[0].ID, accounts))
-	usage := `{"five_hour":{"utilization":0,"window_stats":{"requests":0}},"seven_day":{"utilization":25,"window_stats":{"requests":3998,"user_cost":100}}}`
-	require.NoError(t, model.SaveUpstreamUsageResult(accounts[0].ID, usage, time.Now().Unix(), ""))
+	usage := `{"five_hour":{"utilization":0,"window_stats":{"requests":0}},"seven_day":{"window_id":"private-window","utilization":25,"window_stats":{"requests":3998,"user_cost":100}}}`
+	require.NoError(t, model.SaveUpstreamUsageResult(accounts[0].ID, usage, time.Now().Unix(), "", nil))
 	path := "/api/upstream-usage/" + strconv.Itoa(providers[0].ID) + "/accounts/" + strconv.Itoa(accounts[0].ID) + "/groups"
 	require.Contains(t, request("PUT", path, `{}`, common.RoleAdminUser), `"success":false`)
 	require.Contains(t, request("PUT", path, `{"groups":["shared"," shared "]}`, common.RoleAdminUser), `"success":true`)
@@ -76,6 +77,16 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.Contains(t, adminView, "private-upstream.example")
 	require.NotContains(t, adminView, "secret")
 	require.Contains(t, adminView, "private@example.com")
+	require.Contains(t, adminView, "private-window")
+	window := model.NewUpstreamWindow(providers[0].BaseURL, 11, "private-window")
+	require.NoError(t, model.LOG_DB.Create(&model.Log{Type: model.LogTypeConsume, UpstreamWindow: window, CreatedAt: 30, Quota: 123}).Error)
+	stats := request("GET", "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100", "", common.RoleAdminUser)
+	for _, value := range []string{"private-window", `"status":"current"`, `"quota":123`, "pr***@example.com", `"requests":3998`} {
+		require.Contains(t, stats, value)
+	}
+	for _, value := range []string{"private@example.com", "secret", "user_cost"} {
+		require.NotContains(t, stats, value)
+	}
 	require.Contains(t, adminView, `"groups":["shared"]`)
 	details := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
 	require.Contains(t, details, `"email":"pr***@example.com"`)
@@ -89,7 +100,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		require.Contains(t, view, `"groups":[]`)
 		require.Contains(t, view, `"requests":0`)
 		require.Contains(t, view, `"requests":3998`)
-		for _, value := range []string{`"account_id":22`, "private-upstream", "access_token", "refresh_token", "secret", "user_cost", "private@example.com"} {
+		for _, value := range []string{`"account_id":22`, "private-window", "private-upstream", "access_token", "refresh_token", "secret", "user_cost", "private@example.com"} {
 			require.NotContains(t, view, value)
 		}
 	}

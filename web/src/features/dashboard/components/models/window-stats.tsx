@@ -1,0 +1,323 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import dayjs from '@/lib/dayjs'
+import {
+  formatNumber,
+  formatPercent,
+  formatQuota,
+  formatTimestamp,
+} from '@/lib/format'
+import { computeTimeRange } from '@/lib/time'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { getUpstreamWindowStats } from '@/features/dashboard/api'
+import { getDefaultDays } from '@/features/dashboard/lib/filters'
+import type {
+  DashboardFilters,
+  UpstreamWindowStat,
+} from '@/features/dashboard/types'
+
+const pageSize = 10
+
+function WindowRow(props: { row: UpstreamWindowStat; usd: Intl.NumberFormat }) {
+  const { t } = useTranslation()
+  const row = props.row
+  const snapshot = row.snapshot
+  const stats = snapshot?.window_stats
+  const reset = snapshot?.resets_at ? dayjs(snapshot.resets_at) : null
+  const statusLabels = {
+    current: t('Current'),
+    historical: t('dashboardWindows.historical'),
+    stale: t('dashboardWindows.stale'),
+    unmatched: t('dashboardWindows.unmatched'),
+  }
+  return (
+    <TableRow>
+      <TableCell className='pl-4'>
+        <div className='flex max-w-60 flex-col gap-0.5'>
+          <span
+            className='truncate font-medium'
+            title={row.provider_name || row.base_url}
+          >
+            {row.provider_name || row.base_url}
+          </span>
+          {row.provider_name && (
+            <span
+              className='text-muted-foreground truncate'
+              title={row.base_url}
+            >
+              {row.base_url}
+            </span>
+          )}
+          <span>
+            {t('upstreamUsage.remoteId')} #{row.account_id}
+            {row.local_account_id && (
+              <span className='text-muted-foreground'>
+                {' '}
+                · {t('upstreamUsage.localId')} #{row.local_account_id}
+              </span>
+            )}
+          </span>
+          {row.email && (
+            <span className='text-muted-foreground truncate'>{row.email}</span>
+          )}
+        </div>
+      </TableCell>
+      <TableCell>
+        <div className='flex flex-col gap-1'>
+          <div className='flex items-center gap-2'>
+            <Badge variant={row.status === 'current' ? 'secondary' : 'outline'}>
+              {statusLabels[row.status]}
+            </Badge>
+            <span
+              className='text-muted-foreground'
+              title={`${t('Last Used')}: ${formatTimestamp(row.last_call)}`}
+            >
+              {dayjs.unix(row.last_call).format('MM-DD HH:mm')}
+            </span>
+          </div>
+          <code className='max-w-[24ch] break-all whitespace-normal select-all'>
+            {row.window_id}
+          </code>
+        </div>
+      </TableCell>
+      <TableCell>
+        <div>{t('Local')}</div>
+        <div
+          className='text-muted-foreground'
+          title={
+            row.fetched_at
+              ? `${t('upstreamUsage.fetchedAt')}: ${formatTimestamp(row.fetched_at)}`
+              : undefined
+          }
+        >
+          {t('Upstream')}
+        </div>
+      </TableCell>
+      <TableCell className='text-right'>
+        <div>{formatNumber(row.requests)}</div>
+        <div className='text-muted-foreground'>
+          {stats?.requests == null ? '—' : formatNumber(stats.requests)}
+        </div>
+      </TableCell>
+      <TableCell className='text-right'>
+        <div
+          title={`${t('Input')}: ${formatNumber(row.prompt_tokens)} · ${t('Output')}: ${formatNumber(row.completion_tokens)}`}
+        >
+          {formatNumber(row.prompt_tokens + row.completion_tokens)}
+        </div>
+        <div className='text-muted-foreground'>
+          {stats?.tokens == null ? '—' : formatNumber(stats.tokens)}
+        </div>
+      </TableCell>
+      <TableCell className='text-right'>
+        <div>{formatQuota(row.quota)}</div>
+        <div className='text-muted-foreground'>
+          {stats?.cost == null ? '—' : props.usd.format(stats.cost)}
+        </div>
+      </TableCell>
+      <TableCell className='pr-4 text-right'>
+        <div>
+          {snapshot?.utilization == null
+            ? '—'
+            : formatPercent(snapshot.utilization)}
+        </div>
+        <div
+          className='text-muted-foreground'
+          title={
+            reset?.isValid() ? reset.format('YYYY-MM-DD HH:mm:ss') : undefined
+          }
+        >
+          {reset?.isValid() ? reset.format('MM-DD HH:mm') : '—'}
+        </div>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+export default function WindowStats(props: { filters: DashboardFilters }) {
+  const { t, i18n } = useTranslation()
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const params = useMemo(
+    () => ({
+      ...computeTimeRange(
+        getDefaultDays(props.filters.time_granularity),
+        props.filters.start_timestamp,
+        props.filters.end_timestamp
+      ),
+      username: props.filters.username || undefined,
+    }),
+    [props.filters]
+  )
+  const query = useQuery({
+    queryKey: ['dashboard', 'admin', 'seven-day-windows', params],
+    queryFn: () => getUpstreamWindowStats(params),
+    gcTime: 0,
+  })
+  const usd = useMemo(
+    () =>
+      new Intl.NumberFormat(i18n.language, {
+        style: 'currency',
+        currency: 'USD',
+        maximumFractionDigits: 4,
+      }),
+    [i18n.language]
+  )
+  const keyword = search.trim().toLowerCase()
+  const rows = useMemo(
+    () =>
+      (query.data ?? []).filter(
+        (row) =>
+          !keyword ||
+          [
+            row.base_url,
+            row.provider_name,
+            row.email,
+            row.account_id,
+            row.local_account_id,
+            row.window_id,
+          ].some(
+            (value) =>
+              value != null && String(value).toLowerCase().includes(keyword)
+          )
+      ),
+    [keyword, query.data]
+  )
+  const pages = Math.ceil(rows.length / pageSize)
+  const current = Math.min(page, pages)
+  if (query.isPending) return <Skeleton className='m-4 h-48' />
+  if (query.isError)
+    return (
+      <div
+        role='alert'
+        className='flex items-center justify-center gap-3 p-8 text-sm'
+      >
+        {t('Failed to load')}
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => void query.refetch()}
+        >
+          {t('Retry')}
+        </Button>
+      </div>
+    )
+  return (
+    <div>
+      <div className='flex flex-wrap items-center gap-2 border-b px-4 py-3'>
+        <p className='text-muted-foreground min-w-52 flex-1 text-xs leading-relaxed'>
+          {t('dashboardWindows.hint')}
+        </p>
+        <div className='flex w-full items-center gap-2 sm:w-auto'>
+          <Input
+            type='search'
+            className='min-w-0 flex-1 sm:w-64 sm:flex-none'
+            aria-label={t('dashboardWindows.search')}
+            placeholder={t('dashboardWindows.search')}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value)
+              setPage(1)
+            }}
+          />
+          <Button
+            variant='outline'
+            size='icon-sm'
+            disabled={query.isFetching}
+            aria-label={t('Refresh')}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw />
+          </Button>
+        </div>
+      </div>
+      {!rows.length ? (
+        <p
+          className='text-muted-foreground p-8 text-center text-sm'
+          role='status'
+        >
+          {keyword ? t('No results found') : t('dashboardWindows.empty')}
+        </p>
+      ) : (
+        <Table aria-label={t('dashboardWindows.title')}>
+          <TableHeader>
+            <TableRow>
+              <TableHead className='pl-4'>{t('upstreamUsage.title')}</TableHead>
+              <TableHead>{t('dashboardWindows.id')}</TableHead>
+              <TableHead>{t('Source')}</TableHead>
+              <TableHead className='text-right'>
+                {t('upstreamUsage.requests')}
+              </TableHead>
+              <TableHead className='text-right'>{t('Total Tokens')}</TableHead>
+              <TableHead className='text-right'>{t('Cost')}</TableHead>
+              <TableHead className='pr-4 text-right'>
+                {t('upstreamUsage.usedShort')} / {t('upstreamUsage.resetsAt')}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows
+              .slice((current - 1) * pageSize, current * pageSize)
+              .map((row) => (
+                <WindowRow key={row.window_key} row={row} usd={usd} />
+              ))}
+          </TableBody>
+        </Table>
+      )}
+      {pages > 1 && (
+        <div className='flex items-center justify-end gap-2 border-t px-4 py-2 text-xs tabular-nums'>
+          <Button
+            variant='outline'
+            size='icon-sm'
+            aria-label={t('Previous page')}
+            disabled={current === 1}
+            onClick={() => setPage(current - 1)}
+          >
+            <ChevronLeft />
+          </Button>
+          {current} / {pages}
+          <Button
+            variant='outline'
+            size='icon-sm'
+            aria-label={t('Next page')}
+            disabled={current === pages}
+            onClick={() => setPage(current + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

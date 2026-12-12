@@ -605,6 +605,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, errors.New("resp is nil")
 	}
 	info.MarkUpstreamResponseHeader()
+	info.CaptureUpstreamWindowHeaders(resp.Header)
 
 	if resp.Body != nil {
 		resp.Body = &assetResponseBody{ReadCloser: resp.Body, release: cleanupEncoding}

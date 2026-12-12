@@ -21,6 +21,7 @@ import type {
   GroupQuotaDataItem,
   GroupQuotaUserItem,
   QuotaDataItem,
+  UpstreamWindowStat,
   UptimeGroupResult,
 } from './types'
 
@@ -31,6 +32,20 @@ import type {
 // ----------------------------------------------------------------------------
 // Quota & Usage Data
 // ----------------------------------------------------------------------------
+
+export async function getUpstreamWindowStats(params: {
+  start_timestamp: number
+  end_timestamp: number
+  username?: string
+}): Promise<UpstreamWindowStat[]> {
+  const { data } = await api.get<{
+    success: boolean
+    message: string
+    data: UpstreamWindowStat[]
+  }>('/api/data/seven_day_windows', { params })
+  if (!data.success) throw new Error(data.message)
+  return data.data
+}
 
 // Get user quota data within a time range
 // Admin users get all users' data by default (matching classic frontend behavior)

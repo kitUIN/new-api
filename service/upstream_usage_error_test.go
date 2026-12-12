@@ -89,7 +89,7 @@ func TestUpstreamUsageExhaustedClientMessage(t *testing.T) {
 		}
 		usage, marshalErr := common.Marshal(UpstreamUsageData{SevenDay: &UpstreamUsageWindow{Utilization: &used, ResetsAt: reset.Format(time.RFC3339)}})
 		require.NoError(t, marshalErr)
-		require.NoError(t, model.SaveUpstreamUsageResult(account.ID, string(usage), time.Now().Unix(), ""))
+		require.NoError(t, model.SaveUpstreamUsageResult(account.ID, string(usage), time.Now().Unix(), "", nil))
 	}
 	message := "No available accounts: no available accounts"
 	rawBody := `{"error":{"type":"api_error","message":"` + message + `"}}`

@@ -274,7 +274,7 @@ func (p *pendingUsageLog) release(log *Log) error {
 	last, hadLease := runningRelays.LoadAndDelete(l.id)
 	body := ""
 	if log != nil && p.record {
-		encoded, _ := common.Marshal(log)
+		encoded, _ := common.Marshal(relayLogEvent{Log: *log, Window: log.UpstreamWindow})
 		body = string(encoded)
 	}
 	// Cleanup must survive client cancellation.

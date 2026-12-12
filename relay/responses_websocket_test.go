@@ -293,3 +293,29 @@ func TestResponsesWebSocketSequentialWarmupRounds(t *testing.T) {
 	require.JSONEq(t, `"resp_1"`, string(received[1]["previous_response_id"]))
 	require.JSONEq(t, `"gpt-4o"`, string(received[1]["model"]))
 }
+
+func TestResponsesWebSocketWindowIsPerAcceptedRound(t *testing.T) {
+	c, connection := newResponsesWebSocketTestContext(t)
+	session := &responsesWebSocketSession{c: c, connectionInfo: connection}
+	for _, tc := range []struct{ kind, meta, want string }{
+		{"response.completed", `{"account_id":7,"seven_day_window_id":"first"}`, "first"},
+		{"response.done", `{"account_id":7}`, ""},
+		{"response.done", `{"account_id":7,"seven_day_window_id":"second"}`, "second"},
+	} {
+		// A zero-usage warmup exercises the native completion path without billing.
+		round := &relaycommon.RelayInfo{ResponsesWebSocketWarmup: true}
+		session.round, session.state = round, responsesWebSocketStateWarming
+		session.steering.responseID = "accepted"
+		var event dto.ResponsesStreamResponse
+		require.NoError(t, common.UnmarshalJsonStr(`{"type":"`+tc.kind+`","response":{"id":"wrong","usage":{}},"sub2api":`+tc.meta+`}`, &event))
+		session.handleUpstreamEvent(event)
+		require.Same(t, round, session.round)
+		_, window := round.UpstreamWindow()
+		require.Empty(t, window)
+		event.Response.ID = "accepted"
+		session.handleUpstreamEvent(event)
+		require.Nil(t, session.round)
+		_, window = round.UpstreamWindow()
+		require.Equal(t, tc.want, window)
+	}
+}

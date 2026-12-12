@@ -68,7 +68,7 @@ func (input *UpstreamUsageProviderInput) Validate() error {
 
 func ListUpstreamUsageProviders() ([]UpstreamUsageProvider, error) {
 	providers := []UpstreamUsageProvider{}
-	err := DB.Preload("Accounts", func(db *gorm.DB) *gorm.DB { return db.Order("account_id") }).Order("id").Find(&providers).Error
+	err := DB.Omit("access_token", "refresh_token").Preload("Accounts", func(db *gorm.DB) *gorm.DB { return db.Order("account_id") }).Order("id").Find(&providers).Error
 	return providers, err
 }
 
@@ -113,6 +113,9 @@ func SaveUpstreamUsageProvider(id int, input UpstreamUsageProviderInput) (int, e
 			return errors.New("access_token and refresh_token are required for a new base_url")
 		}
 		if id > 0 && baseChanged {
+			if err := tx.Where("provider_id = ?", id).Delete(&UpstreamWindowSnapshot{}).Error; err != nil {
+				return err
+			}
 			// Remote IDs and their bindings must not carry over to another server.
 			if err := tx.Where("provider_id = ?", id).Delete(&UpstreamUsageAccount{}).Error; err != nil {
 				return err
@@ -192,6 +195,9 @@ func SetUpstreamAccountGroups(providerID, id int, groups []string) error {
 
 func DeleteUpstreamUsageProvider(id int) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("provider_id = ?", id).Delete(&UpstreamWindowSnapshot{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("provider_id = ?", id).Delete(&UpstreamUsageAccount{}).Error; err != nil {
 			return err
 		}
@@ -207,11 +213,20 @@ func MarkUpstreamUsagePolled(id int, timestamp int64, message string) error {
 	return DB.Model(&UpstreamUsageProvider{}).Where("id = ?", id).Updates(map[string]interface{}{"last_polled_at": timestamp, "last_sync_error": message}).Error
 }
 
-func SaveUpstreamUsageResult(id int, usage string, fetchedAt int64, message string) error {
+func SaveUpstreamUsageResult(id int, usage string, fetchedAt int64, message string, window *UpstreamWindowSnapshot) error {
 	values := map[string]interface{}{"last_error": message}
 	if message == "" {
 		values["usage_json"] = usage
 		values["fetched_at"] = fetchedAt
 	}
-	return DB.Model(&UpstreamUsageAccount{}).Where("id = ?", id).Updates(values).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&UpstreamUsageAccount{}).Where("id = ?", id).Updates(values).Error; err != nil {
+			return err
+		}
+		if message == "" && window != nil {
+			window.LocalAccountID, window.FetchedAt, window.UsageJSON = id, fetchedAt, usage
+			return window.save(tx)
+		}
+		return nil
+	})
 }

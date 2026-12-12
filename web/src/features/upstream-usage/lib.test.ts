@@ -58,6 +58,15 @@ function account(id: number, five: number, seven: number): UsageAccount {
 }
 
 describe('upstream usage battery', () => {
+  test('a known window with unknown utilization is not an unused window', () => {
+    const entry = account(1, 50, 0)
+    const week = entry.usage!.seven_day!
+    week.utilization = null
+    week.window_id = 'opaque'
+    assert.equal(remainingUsage([entry], 'seven_day'), null)
+    assert.equal(remainingUsage([entry], 'five_hour'), 50)
+    assert.equal(estimateUsageCapacity(week), null)
+  })
   test('reset countdown uses days/hours or hours/minutes and clamps elapsed resets', () => {
     const now = Date.parse('2026-09-28T00:00:00Z')
     assert.equal(formatResetCountdown(now + 49 * 3600000, now), '2d 1h')

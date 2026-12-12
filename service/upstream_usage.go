@@ -22,10 +22,12 @@ type UpstreamUsageStats struct {
 }
 
 type UpstreamUsageWindow struct {
-	Utilization      *float64            `json:"utilization"`
-	ResetsAt         string              `json:"resets_at"`
-	RemainingSeconds int64               `json:"remaining_seconds"`
-	WindowStats      *UpstreamUsageStats `json:"window_stats"`
+	WindowID           string              `json:"window_id,omitempty"`
+	UtilizationUnknown bool                `json:"utilization_unknown,omitempty"`
+	Utilization        *float64            `json:"utilization"`
+	ResetsAt           string              `json:"resets_at"`
+	RemainingSeconds   int64               `json:"remaining_seconds"`
+	WindowStats        *UpstreamUsageStats `json:"window_stats"`
 }
 
 type UpstreamUsageData struct {
@@ -208,11 +210,19 @@ func fetchUpstreamAccountUsage(ctx context.Context, p *model.UpstreamUsageProvid
 	if response.Code == nil || *response.Code != 0 || response.Data == nil {
 		return nil, errors.New("upstream usage unavailable")
 	}
-	if response.Data.SevenDay == nil || response.Data.SevenDay.Utilization == nil {
+	if response.Data.SevenDay == nil {
 		return nil, errors.New("upstream seven-day usage missing")
 	}
 	for _, window := range []*UpstreamUsageWindow{response.Data.FiveHour, response.Data.SevenDay} {
-		if window != nil && (window.Utilization == nil || *window.Utilization < 0 || *window.Utilization > 100) {
+		if window == nil {
+			continue
+		}
+		if window.UtilizationUnknown || (window.Utilization == nil && window.WindowID != "") {
+			window.UtilizationUnknown = true
+			window.Utilization = nil
+			continue
+		}
+		if !validUpstreamUsageWindow(window) {
 			return nil, errors.New("invalid upstream utilization")
 		}
 	}
@@ -255,6 +265,7 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 			return err
 		}
 		usage, fetchErr := fetchUpstreamAccountUsage(ctx, p, account.AccountID, &canRefresh)
+		var snapshot *model.UpstreamWindowSnapshot
 		message, data := "", ""
 		if fetchErr != nil {
 			message = fetchErr.Error()
@@ -264,8 +275,11 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 				return err
 			}
 			data = string(encoded)
+			if window := model.NewUpstreamWindow(p.BaseURL, account.AccountID, usage.SevenDay.WindowID); window != nil {
+				snapshot = &model.UpstreamWindowSnapshot{WindowKey: window.WindowKey, ProviderID: p.ID}
+			}
 		}
-		if err := model.SaveUpstreamUsageResult(account.ID, data, time.Now().Unix(), message); err != nil {
+		if err := model.SaveUpstreamUsageResult(account.ID, data, time.Now().Unix(), message, snapshot); err != nil {
 			return err
 		}
 	}

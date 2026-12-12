@@ -13,6 +13,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// Private fields travel with the durable event but never in public Log JSON.
+// Embedding keeps existing in-flight stream entries readable.
+type relayLogEvent struct {
+	Log
+	Window *UpstreamWindow `json:"upstream_window,omitempty"`
+}
+
 const relayLogGroup = "usage-log-writers"
 const relayFlushInterval = 200 * time.Millisecond
 
@@ -93,11 +100,13 @@ func commitRelayEvents(ctx context.Context, events []redis.XMessage) error {
 			continue
 		}
 		if kind == "finished" || kind == "expired" {
-			var log Log
-			if err := common.UnmarshalJsonStr(fmt.Sprint(event.Values["data"]), &log); err != nil || log.UserId != uid {
+			var payload relayLogEvent
+			if err := common.UnmarshalJsonStr(fmt.Sprint(event.Values["data"]), &payload); err != nil || payload.UserId != uid {
 				common.SysError("invalid relay snapshot " + event.ID)
 				continue // keep invalid entries pending, without blocking other events
 			}
+			log := payload.Log
+			log.UpstreamWindow = payload.Window
 			log.Id, log.LifecycleID = 0, &id
 			if kind == "expired" {
 				log.Type, log.Status, log.FinishedAt = LogTypeInterrupted, "interrupted", time.Now().Unix()

@@ -26,6 +26,7 @@ export function estimateUsageCapacity(window: UsageWindow): {
   const stats = window.window_stats
   if (
     !stats ||
+    window.utilization == null ||
     !Number.isFinite(window.utilization) ||
     window.utilization <= 0 ||
     window.utilization > 100 ||
@@ -48,16 +49,13 @@ export function remainingUsage(
 ): number | null {
   if (!accounts.length || accounts.some((account) => !account.available))
     return null
-  const windows = accounts.map((account) => account.usage?.[window])
-  if (windows.some((value) => !value || !Number.isFinite(value.utilization)))
-    return null
-  return (
-    windows.reduce(
-      (sum, value) =>
-        sum + 100 - Math.min(100, Math.max(0, value!.utilization)),
-      0
-    ) / windows.length
-  )
+  let remaining = 0
+  for (const account of accounts) {
+    const value = account.usage?.[window]?.utilization
+    if (value == null || !Number.isFinite(value)) return null
+    remaining += 100 - Math.min(100, Math.max(0, value))
+  }
+  return remaining / accounts.length
 }
 
 export function usageColor(remaining: number | null): string {

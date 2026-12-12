@@ -55,6 +55,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["upstream_model_name"] = info.UpstreamModelName
 	}
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
+		RelayInfo:     info,
 		DividendQuota: info.DividendCharged,
 		ChannelId:     info.ChannelId,
 		ModelName:     info.OriginModelName,

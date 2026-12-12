@@ -284,6 +284,7 @@ func migrateDB() error {
 		&GroupJuiceHistory{},
 		&UpstreamUsageProvider{},
 		&UpstreamUsageAccount{},
+		&UpstreamWindowSnapshot{},
 		&Midjourney{},
 		&TopUp{},
 		&BillingCost{},
@@ -338,7 +339,7 @@ func migrateDB() error {
 
 func migrateDBFast() error {
 	// These related tables must migrate together before parallel migrations.
-	if err := DB.AutoMigrate(&UpstreamUsageProvider{}, &UpstreamUsageAccount{}); err != nil {
+	if err := DB.AutoMigrate(&UpstreamUsageProvider{}, &UpstreamUsageAccount{}, &UpstreamWindowSnapshot{}); err != nil {
 		return err
 	}
 	if err := migratePerfMetricBucketTestRequestCount(); err != nil {

@@ -438,6 +438,10 @@ func (s *responsesWebSocketSession) handleUpstreamFrame(messageType int, data []
 	if err := common.Unmarshal(data, &event); err != nil {
 		logger.LogError(s.c, "failed to parse Responses WebSocket upstream event: "+err.Error())
 	} else {
+		data, err = relaycommon.StripUpstreamWindowEvent(data, event.ResponsesStreamResponse)
+		if err != nil {
+			return err
+		}
 		// Admit automatic successors before exposing response.created to the
 		// client. A pricing/quota failure terminates the upstream connection.
 		if apiErr := s.observeResponseCreated(event.ResponsesStreamResponse); apiErr != nil {
@@ -511,10 +515,11 @@ func (s *responsesWebSocketSession) observeFirstToken(event dto.ResponsesStreamR
 func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStreamResponse) {
 	s.observeBuiltInTool(event)
 	switch event.Type {
-	case "response.completed", "response.incomplete":
+	case "response.completed", "response.done", "response.incomplete":
 		if event.Response != nil && event.Response.ID != "" && s.steering.responseID != "" && event.Response.ID != s.steering.responseID {
 			return
 		}
+		s.round.CaptureUpstreamWindowEvent(event)
 		s.steering.waitingForInput = responsesWebSocketNeedsClientInput(event.Response)
 		s.completeRound(event.Response)
 	case "response.failed", "error":

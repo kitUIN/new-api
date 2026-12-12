@@ -17,6 +17,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TimeGranularity } from '@/lib/time'
+import type { UsageWindow } from '@/features/upstream-usage/types'
+
+export interface UpstreamWindowStat {
+  window_key: string
+  base_url: string
+  provider_name?: string
+  account_id: number
+  local_account_id?: number
+  email?: string
+  window_id: string
+  status: 'current' | 'historical' | 'stale' | 'unmatched'
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  quota: number
+  last_call: number
+  fetched_at?: number
+  snapshot?: UsageWindow
+}
 
 // ============================================================================
 // Quota & Usage Data Types

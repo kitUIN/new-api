@@ -666,6 +666,7 @@ func testChannelWithOptions(channel *model.Channel, testModel string, endpointTy
 		usageLogModel = info.OriginModelName
 	}
 	model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{
+		RelayInfo:        info,
 		ChannelId:        channel.Id,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
