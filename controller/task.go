@@ -67,32 +67,25 @@ func GetUserTask(c *gin.Context) {
 }
 
 func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
-	var userIdMap map[int]*model.UserBase
+	var profiles map[int]model.LogUserProfile
 	if fillUser {
-		userIdMap = make(map[int]*model.UserBase)
 		userIds := types.NewSet[int]()
 		for _, task := range tasks {
 			userIds.Add(task.UserId)
 		}
-		for _, userId := range userIds.Items() {
-			cacheUser, err := model.GetUserCache(userId)
-			if err == nil {
-				userIdMap[userId] = cacheUser
-			}
+		var err error
+		profiles, err = model.GetLogUserProfiles(userIds.Items())
+		if err != nil {
+			common.SysError("failed to load task log users: " + err.Error())
 		}
 	}
 	result := make([]*dto.TaskDto, len(tasks))
 	for i, task := range tasks {
-		if fillUser {
-			if user, ok := userIdMap[task.UserId]; ok {
-				task.Username = user.Username
-			}
-		}
 		result[i] = relay.TaskModel2Dto(task)
-		if fillUser {
-			if user, ok := userIdMap[task.UserId]; ok {
-				result[i].QQId = user.QQId
-			}
+		if user, ok := profiles[task.UserId]; ok {
+			result[i].Username = user.Username
+			result[i].DisplayName = user.DisplayName
+			result[i].QQId = user.QQId
 		}
 	}
 	return result

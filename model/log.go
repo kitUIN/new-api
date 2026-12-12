@@ -37,6 +37,7 @@ type Log struct {
 	IsStream            bool   `json:"is_stream"`
 	ChannelId           int    `json:"channel" gorm:"index"`
 	ChannelName         string `json:"channel_name" gorm:"->"`
+	DisplayName         string `json:"display_name,omitempty" gorm:"-"`
 	QQId                string `json:"qq_id,omitempty" gorm:"-"`
 	TokenId             int    `json:"token_id" gorm:"default:0;index"`
 	Group               string `json:"group" gorm:"index"`
@@ -433,15 +434,40 @@ func channelAffinityLogLikePattern(input string) (string, error) {
 	return "%" + input + "%", nil
 }
 
-func applyChannelAffinityLogFilter(tx *gorm.DB, channelAffinityKey string) (*gorm.DB, error) {
-	if channelAffinityKey == "" {
-		return tx, nil
+type UsageLogFilter struct {
+	UserID             int
+	Username           string
+	RequestClient      string
+	ChannelAffinityKey string
+}
+
+func (filter UsageLogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
+	if filter.UserID > 0 {
+		tx = tx.Where("logs.user_id = ?", filter.UserID)
+	} else if filter.Username != "" {
+		tx = tx.Where("logs.username = ?", filter.Username)
 	}
-	pattern, err := channelAffinityLogLikePattern(channelAffinityKey)
-	if err != nil {
-		return nil, err
+	if filter.RequestClient != "" {
+		// Extract only the top-level ID. The log DB may use a different dialect from the main DB.
+		var clientExpr string
+		switch tx.Dialector.Name() {
+		case "postgres":
+			clientExpr = "NULLIF(logs.other, '')::json ->> 'request_client'"
+		case "mysql":
+			clientExpr = "CASE WHEN JSON_VALID(logs.other) THEN JSON_UNQUOTE(JSON_EXTRACT(logs.other, '$.request_client')) END"
+		default: // SQLite
+			clientExpr = "CASE WHEN json_valid(logs.other) THEN json_extract(logs.other, '$.request_client') END"
+		}
+		tx = tx.Where(clientExpr+" = ?", filter.RequestClient)
 	}
-	return tx.Where("logs.other LIKE ? ESCAPE '!'", pattern), nil
+	if filter.ChannelAffinityKey != "" {
+		pattern, err := channelAffinityLogLikePattern(filter.ChannelAffinityKey)
+		if err != nil {
+			return nil, err
+		}
+		tx = tx.Where("logs.other LIKE ? ESCAPE '!'", pattern)
+	}
+	return tx, nil
 }
 
 // Older releases stored all non-billable failures and interruptions as type 5.
@@ -475,14 +501,11 @@ func filterUsageLogType(tx *gorm.DB, logType int) *gorm.DB {
 	return tx.Where(match)
 }
 
-func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, channelAffinityKey string) (logs []*Log, total int64, err error) {
+func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, channel int, group string, requestId string, filter UsageLogFilter) (logs []*Log, total int64, err error) {
 	tx := filterUsageLogType(LOG_DB, logType)
 
 	if modelName != "" {
 		tx = tx.Where("logs.model_name like ?", modelName)
-	}
-	if username != "" {
-		tx = tx.Where("logs.username = ?", username)
 	}
 	if tokenName != "" {
 		tx = tx.Where("logs.token_name = ?", tokenName)
@@ -502,7 +525,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	if group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", group)
 	}
-	tx, err = applyChannelAffinityLogFilter(tx, channelAffinityKey)
+	tx, err = filter.apply(tx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -518,7 +541,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	if err = fillLogChannelNames(logs); err != nil {
 		return logs, total, err
 	}
-	if err = fillLogQQIds(logs); err != nil {
+	if err = fillLogUserProfiles(logs); err != nil {
 		return logs, total, err
 	}
 
@@ -570,7 +593,7 @@ func fillLogChannelNames(logs []*Log) error {
 
 const logSearchCountLimit = 10000
 
-func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, channelAffinityKey string) (logs []*Log, total int64, err error) {
+func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, filter UsageLogFilter) (logs []*Log, total int64, err error) {
 	tx := filterUsageLogType(LOG_DB.Where("logs.user_id = ?", userId), logType)
 
 	if modelName != "" {
@@ -595,7 +618,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	if group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", group)
 	}
-	tx, err = applyChannelAffinityLogFilter(tx, channelAffinityKey)
+	tx, err = filter.apply(tx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -610,36 +633,50 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 		return nil, 0, errors.New("查询日志失败")
 	}
 
-	if err = fillLogQQIds(logs); err != nil {
+	if err = fillLogUserProfiles(logs); err != nil {
 		return nil, 0, err
 	}
 	return logs, total, err
 }
 
-func fillLogQQIds(logs []*Log) error {
+type LogUserProfile struct {
+	ID          int
+	Username    string
+	DisplayName string
+	QQId        string `gorm:"column:qq_id"`
+}
+
+// Read current profiles from the main DB even when logs are stored separately.
+func GetLogUserProfiles(ids []int) (map[int]LogUserProfile, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var profiles []LogUserProfile
+	if err := DB.Model(&User{}).Select("id, username, display_name, qq_id").Where("id IN ?", ids).Find(&profiles).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[int]LogUserProfile, len(profiles))
+	for _, profile := range profiles {
+		byID[profile.ID] = profile
+	}
+	return byID, nil
+}
+
+func fillLogUserProfiles(logs []*Log) error {
 	userIds := types.NewSet[int]()
 	for _, log := range logs {
 		if log.UserId > 0 {
 			userIds.Add(log.UserId)
 		}
 	}
-	if userIds.Len() == 0 {
-		return nil
-	}
-
-	var users []struct {
-		Id   int    `gorm:"column:id"`
-		QQId string `gorm:"column:qq_id"`
-	}
-	if err := DB.Model(&User{}).Select("id, qq_id").Where("id IN ?", userIds.Items()).Find(&users).Error; err != nil {
+	profiles, err := GetLogUserProfiles(userIds.Items())
+	if err != nil {
 		return err
 	}
-	qqByUserID := make(map[int]string, len(users))
-	for _, user := range users {
-		qqByUserID[user.Id] = user.QQId
-	}
 	for _, log := range logs {
-		log.QQId = qqByUserID[log.UserId]
+		profile := profiles[log.UserId]
+		log.DisplayName = profile.DisplayName
+		log.QQId = profile.QQId
 	}
 	return nil
 }
@@ -654,16 +691,12 @@ type Stat struct {
 	CacheCreationTokens int `json:"cache_creation_tokens"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, channelAffinityKey string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, channel int, group string, filter UsageLogFilter) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("sum(quota) quota, sum(prompt_tokens) prompt_tokens, sum(completion_tokens) completion_tokens, sum(cache_tokens) cache_tokens, sum(cache_creation_tokens) cache_creation_tokens")
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, sum(prompt_tokens) + sum(completion_tokens) tpm")
 
-	if username != "" {
-		tx = tx.Where("username = ?", username)
-		rpmTpmQuery = rpmTpmQuery.Where("username = ?", username)
-	}
 	if tokenName != "" {
 		tx = tx.Where("token_name = ?", tokenName)
 		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
@@ -690,11 +723,11 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		tx = tx.Where(logGroupCol+" = ?", group)
 		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
 	}
-	tx, err = applyChannelAffinityLogFilter(tx, channelAffinityKey)
+	tx, err = filter.apply(tx)
 	if err != nil {
 		return stat, err
 	}
-	rpmTpmQuery, err = applyChannelAffinityLogFilter(rpmTpmQuery, channelAffinityKey)
+	rpmTpmQuery, err = filter.apply(rpmTpmQuery)
 	if err != nil {
 		return stat, err
 	}

@@ -58,6 +58,7 @@ import {
   getChannelAffinitySessionKey,
   getLogTypeConfig,
   getLogRequestModeLabel,
+  getLogUserName,
   getUsageLogSessionKeyInfo,
   isDisplayableLogType,
   isTimingLogType,
@@ -133,9 +134,11 @@ function getCommonLogCell(
         : undefined
       return joinLines([channel, name, chain])
     }
-    case 'user':
-      if (!log.username) return ''
-      return context.sensitiveVisible ? log.username : '••••'
+    case 'user': {
+      const name = getLogUserName(log)
+      if (!name) return ''
+      return context.sensitiveVisible ? name : '••••'
+    }
     case 'session_key': {
       if (!displayable) return ''
       const affinity = other?.admin_info?.channel_affinity
@@ -318,7 +321,7 @@ function getTaskLogCell(
     case 'channel_id':
       return log.channel_id ? `#${log.channel_id}` : '-'
     case 'user': {
-      const name = log.username || String(log.user_id || '?')
+      const name = getLogUserName(log)
       return context.sensitiveVisible ? name : '••••'
     }
     case 'task_id':

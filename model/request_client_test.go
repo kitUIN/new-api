@@ -3,6 +3,7 @@ package model
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
@@ -23,7 +24,7 @@ func TestRecordLogsPreservesRequestClient(t *testing.T) {
 		} else {
 			RecordErrorLog(ctx, 42, 7, "test-model", "", "error", 0, 1, false, "", nil)
 		}
-		logs, _, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", "")
+		logs, _, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 		require.NoError(t, err)
 		require.Len(t, logs, 1)
 		var other map[string]interface{}
@@ -40,6 +41,43 @@ func TestRecordLogsPreservesRequestClient(t *testing.T) {
 		ctx.Request.Header.Del("User-Agent")
 		require.NotContains(t, appendRequestLogInfo(ctx, other), "user_agent")
 	}
+}
+
+func TestUsageLogClientFilter(t *testing.T) {
+	truncateTables(t)
+	now := time.Now().Unix()
+	rows := []Log{
+		{UserId: 42, Username: "before", Type: LogTypeConsume, CreatedAt: now, Other: `{"request_client":"my_app","session":"key-01"}`, Quota: 12, PromptTokens: 8, CompletionTokens: 3},
+		{UserId: 42, Username: "after", Type: LogTypeError, CreatedAt: now, Other: `{"request_client": "my_app"}`},
+		{UserId: 99, Username: "after", Type: LogTypeConsume, CreatedAt: now, Other: `{"request_client":"my_app"}`, Quota: 77},
+		{UserId: 42, Type: LogTypeConsume, CreatedAt: now, Other: `{"request_client":"my_app_pro"}`, Quota: 10},
+		{UserId: 42, Type: LogTypeConsume, CreatedAt: now, Other: `{"request_client":"myXapp"}`, Quota: 10},
+		{UserId: 42, Type: LogTypeConsume, CreatedAt: now, Other: `{"body":{"request_client":"my_app"}}`, Quota: 10},
+		{UserId: 42, Type: LogTypeConsume, CreatedAt: now, Quota: 10},
+	}
+	require.NoError(t, LOG_DB.Create(&rows).Error)
+	filter := UsageLogFilter{RequestClient: "my_app"}
+	logs, total, err := GetUserLogs(42, 0, 0, 0, "", "", 1, 1, "", "", filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, logs, 1)
+	require.Equal(t, rows[0].Id, logs[0].Id)
+
+	filter.UserID, filter.Username = 42, "after"
+	logs, total, err = GetAllLogs(0, 0, 0, "", "", 0, 10, 0, "", "", filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, logs, 2)
+	require.Equal(t, rows[1].Id, logs[0].Id)
+	require.Equal(t, rows[0].Id, logs[1].Id)
+	stat, err := SumUsedQuota(0, now-1, now, "", "", 0, "", filter)
+	require.NoError(t, err)
+	require.Equal(t, Stat{Quota: 12, PromptTokens: 8, CompletionTokens: 3, Rpm: 1, Tpm: 11}, stat)
+
+	filter.ChannelAffinityKey = "key-01"
+	_, total, err = GetAllLogs(0, 0, 0, "", "", 0, 10, 0, "", "", filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
 }
 
 func TestRequestClientOptionRejectsInvalidUpdate(t *testing.T) {

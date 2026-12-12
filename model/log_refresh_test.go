@@ -34,12 +34,20 @@ func TestRefreshLogsPreservesAdminChannelAndUserMetadata(t *testing.T) {
 	oldMemoryCache := common.MemoryCacheEnabled
 	common.MemoryCacheEnabled = false
 	t.Cleanup(func() { common.MemoryCacheEnabled = oldMemoryCache })
-	require.NoError(t, DB.Create(&User{Id: 42, Username: "refresh-user", QQId: "12345"}).Error)
+	require.NoError(t, DB.Create(&User{Id: 42, Username: "refresh-user", DisplayName: "Nickname", QQId: "12345"}).Error)
 	require.NoError(t, DB.Create(&Channel{Id: 8, Name: "Refresh channel"}).Error)
-	log := &Log{UserId: 42, ChannelId: 8, Type: LogTypeConsume}
+	log := &Log{UserId: 42, Username: "original", ChannelId: 8, Type: LogTypeConsume}
 	require.NoError(t, LOG_DB.Create(log).Error)
+	page, total, err := GetAllLogs(0, 0, 0, "", "", 0, 10, 0, "", "", UsageLogFilter{Username: "original"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Equal(t, "Nickname", page[0].DisplayName)
+	require.Equal(t, "original", page[0].Username)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 42).Update("display_name", "Renamed").Error)
 	logs, err := GetLogsByIDs(0, []int{log.Id})
 	require.NoError(t, err)
+	require.Equal(t, "Renamed", logs[0].DisplayName)
+	require.Equal(t, "original", logs[0].Username)
 	require.Equal(t, "Refresh channel", logs[0].ChannelName)
 	require.Equal(t, "12345", logs[0].QQId)
 }

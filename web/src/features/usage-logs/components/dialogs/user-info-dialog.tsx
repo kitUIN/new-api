@@ -16,103 +16,105 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Filter } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-import { formatQuota, formatCompactNumber } from '@/lib/format'
+import {
+  formatCompactNumber,
+  formatLogQuota,
+  formatNumber,
+  formatQuota,
+} from '@/lib/format'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
-import { getUserInfo } from '../../api'
-import type { UserInfo } from '../../types'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
+import { getLogStats, getUserInfo } from '../../api'
+import { buildTodayUserStatsParams, getLogUserName } from '../../lib/utils'
 
 interface UserInfoDialogProps {
   userId: number | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  onFilterUser?: (userId: number) => void
 }
 
-export function UserInfoDialog({
-  userId,
-  open,
-  onOpenChange,
-}: UserInfoDialogProps) {
-  const { t } = useTranslation()
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-
-  const fetchUserInfo = useCallback(
-    async (id: number) => {
-      setIsLoading(true)
-      try {
-        const result = await getUserInfo(id)
-        if (result.success) {
-          setUserInfo(result.data || null)
-        } else {
-          toast.error(result.message || t('Failed to fetch user information'))
-        }
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error('Failed to fetch user info:', error)
-        toast.error(t('Failed to fetch user information'))
-      } finally {
-        setIsLoading(false)
-      }
-    },
-    [t]
+function InfoItem(props: { label: string; value: ReactNode }) {
+  return (
+    <dl className='flex min-w-0 flex-col gap-1.5'>
+      <dt className='text-muted-foreground text-xs'>{props.label}</dt>
+      <dd className='text-sm font-semibold break-words tabular-nums'>
+        {props.value}
+      </dd>
+    </dl>
   )
+}
 
-  useEffect(() => {
-    if (open && userId) {
-      fetchUserInfo(userId)
-    }
-  }, [open, userId, fetchUserInfo])
-
-  const InfoItem = ({
-    label,
-    value,
-  }: {
-    label: string
-    value: string | number
-  }) => (
-    <div className='space-y-1.5'>
-      <Label className='text-muted-foreground text-xs'>{label}</Label>
-      <div className='text-sm font-semibold'>{value}</div>
-    </div>
+export function UserInfoDialog(props: UserInfoDialogProps) {
+  const { t } = useTranslation()
+  const userId = props.userId ?? 0
+  const enabled = props.open && userId > 0
+  const userQuery = useQuery({
+    queryKey: ['usage-log-user', userId],
+    queryFn: () => getUserInfo(userId),
+    enabled,
+    staleTime: 0,
+  })
+  const userInfo = userQuery.data?.success ? userQuery.data.data : undefined
+  const todayParams = buildTodayUserStatsParams(userId)
+  const statsQuery = useQuery({
+    queryKey: ['usage-logs-stats', 'today', todayParams],
+    queryFn: () => getLogStats(todayParams),
+    enabled: enabled && !!userInfo,
+    staleTime: 0,
+  })
+  const today = statsQuery.data?.success ? statsQuery.data.data : undefined
+  const pendingStat = statsQuery.isLoading ? (
+    <Skeleton className='h-5 w-20' />
+  ) : (
+    t('Not available')
   )
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-lg'>
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
         <DialogHeader>
           <DialogTitle>{t('User Information')}</DialogTitle>
           <DialogDescription>
-            {t(
-              'View detailed information about this user including balance, usage statistics, and invitation details.'
-            )}
+            {t('User ID')}: {userId}
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading ? (
+        {userQuery.isLoading && (
           <div className='flex items-center justify-center py-8'>
-            <Loader2 className='text-muted-foreground size-6 animate-spin' />
+            <Spinner />
           </div>
-        ) : userInfo ? (
-          <div className='space-y-4 py-4'>
+        )}
+        {!userQuery.isLoading && !userInfo && (
+          <div className='text-muted-foreground py-8 text-center text-sm'>
+            {userQuery.data?.message || t('Failed to fetch user information')}
+          </div>
+        )}
+        {userInfo && (
+          <div className='flex flex-col gap-4 py-1'>
             {/* Basic Info */}
             <div className='grid grid-cols-2 gap-4'>
-              <InfoItem label={t('Username')} value={userInfo.username} />
-              {userInfo.display_name && (
-                <InfoItem
-                  label={t('Display Name')}
-                  value={userInfo.display_name}
-                />
+              <InfoItem
+                label={
+                  userInfo.display_name?.trim() ? t('Nickname') : t('Username')
+                }
+                value={getLogUserName(userInfo)}
+              />
+              {userInfo.group && (
+                <InfoItem label={t('User Group')} value={userInfo.group} />
               )}
             </div>
 
@@ -134,56 +136,42 @@ export function UserInfoDialog({
                 label={t('Request Count')}
                 value={formatCompactNumber(userInfo.request_count)}
               />
-              {userInfo.group && (
-                <InfoItem label={t('User Group')} value={userInfo.group} />
+              {userInfo.aff_quota !== undefined && userInfo.aff_quota > 0 && (
+                <InfoItem
+                  label={t('Invitation Quota')}
+                  value={formatQuota(userInfo.aff_quota)}
+                />
               )}
             </div>
 
-            {/* Invitation Info */}
-            {(userInfo.aff_code ||
-              userInfo.aff_count !== undefined ||
-              (userInfo.aff_quota !== undefined && userInfo.aff_quota > 0)) && (
-              <>
-                <div className='grid grid-cols-2 gap-4'>
-                  {userInfo.aff_code && (
-                    <InfoItem
-                      label={t('Invitation Code')}
-                      value={userInfo.aff_code}
-                    />
-                  )}
-                  {userInfo.aff_count !== undefined && (
-                    <InfoItem
-                      label={t('Invited Users')}
-                      value={formatCompactNumber(userInfo.aff_count)}
-                    />
-                  )}
-                </div>
-
-                {userInfo.aff_quota !== undefined && userInfo.aff_quota > 0 && (
-                  <InfoItem
-                    label={t('Invitation Quota')}
-                    value={formatQuota(userInfo.aff_quota)}
-                  />
-                )}
-              </>
-            )}
+            <div className='grid grid-cols-2 gap-4 border-t pt-4'>
+              <InfoItem
+                label={t('usageLogs.todayCost')}
+                value={today ? formatLogQuota(today.quota) : pendingStat}
+              />
+              <InfoItem
+                label={t('usageLogs.todayUsage')}
+                value={
+                  today
+                    ? `${formatNumber(today.prompt_tokens + today.completion_tokens)} ${t('Tokens')}`
+                    : pendingStat
+                }
+              />
+            </div>
 
             {/* Remark */}
             {userInfo.remark && (
-              <div className='space-y-1.5'>
-                <Label className='text-muted-foreground text-xs'>
-                  {t('Remark')}
-                </Label>
-                <div className='text-sm leading-relaxed font-semibold break-words'>
-                  {userInfo.remark}
-                </div>
-              </div>
+              <InfoItem label={t('Remark')} value={userInfo.remark} />
             )}
           </div>
-        ) : (
-          <div className='text-muted-foreground py-8 text-center text-sm'>
-            {t('No user information available')}
-          </div>
+        )}
+        {userInfo && props.onFilterUser && (
+          <DialogFooter>
+            <Button type='button' onClick={() => props.onFilterUser?.(userId)}>
+              <Filter data-icon='inline-start' aria-hidden='true' />
+              {t('usageLogs.onlyThisUser')}
+            </Button>
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>

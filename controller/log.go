@@ -10,19 +10,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func usageLogFilter(c *gin.Context) model.UsageLogFilter {
+	return model.UsageLogFilter{
+		RequestClient:      c.Query("request_client"),
+		ChannelAffinityKey: c.Query("channel_affinity_key"),
+	}
+}
+
+func adminUsageLogFilter(c *gin.Context) model.UsageLogFilter {
+	filter := usageLogFilter(c)
+	filter.UserID, _ = strconv.Atoi(c.Query("user_id"))
+	filter.Username = c.Query("username")
+	return filter
+}
+
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	username := c.Query("username")
 	tokenName := c.Query("token_name")
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
 	requestId := c.Query("request_id")
-	channelAffinityKey := c.Query("channel_affinity_key")
-	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, channelAffinityKey)
+	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, adminUsageLogFilter(c))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -43,8 +55,7 @@ func GetUserLogs(c *gin.Context) {
 	modelName := c.Query("model_name")
 	group := c.Query("group")
 	requestId := c.Query("request_id")
-	channelAffinityKey := c.Query("channel_affinity_key")
-	logs, total, err := model.GetUserLogs(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), group, requestId, channelAffinityKey)
+	logs, total, err := model.GetUserLogs(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), group, requestId, usageLogFilter(c))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -100,17 +111,14 @@ func GetLogsStat(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	tokenName := c.Query("token_name")
-	username := c.Query("username")
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	channelAffinityKey := c.Query("channel_affinity_key")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, channelAffinityKey)
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, tokenName, channel, group, adminUsageLogFilter(c))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, "")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -128,7 +136,12 @@ func GetLogsStat(c *gin.Context) {
 }
 
 func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
+	filter := usageLogFilter(c)
+	filter.UserID = c.GetInt("id")
+	if filter.UserID <= 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
@@ -136,13 +149,11 @@ func GetLogsSelfStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	channelAffinityKey := c.Query("channel_affinity_key")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, channelAffinityKey)
+	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, tokenName, channel, group, filter)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, tokenName)
 	c.JSON(200, gin.H{
 		"success": true,
 		"message": "",
@@ -154,7 +165,6 @@ func GetLogsSelfStat(c *gin.Context) {
 			"completion_tokens":     quotaNum.CompletionTokens,
 			"cache_tokens":          quotaNum.CacheTokens,
 			"cache_creation_tokens": quotaNum.CacheCreationTokens,
-			//"token": tokenNum,
 		},
 	})
 	return

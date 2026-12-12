@@ -20,11 +20,14 @@ import { useState, useCallback, useMemo, type ReactNode } from 'react'
 import { hashKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import { type Table } from '@tanstack/react-table'
-import { Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { useMediaQuery } from '@/hooks'
+import { Eye, EyeOff, RefreshCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { useIsAdmin } from '@/hooks/use-admin'
+import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   Select,
   SelectContent,
@@ -60,9 +63,66 @@ function isLogTypeValue(value: string): value is LogTypeValue {
   return (logTypeValues as readonly string[]).includes(value)
 }
 
+function LogFilterSelect(props: {
+  label: string
+  value: string
+  items: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  const isMobile = useMediaQuery('(max-width: 640px)')
+  // A portaled menu outside the mobile drawer cannot receive pointer events.
+  if (isMobile) {
+    return (
+      <NativeSelect
+        className='w-full'
+        aria-label={props.label}
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
+      >
+        {props.items.map((item) => (
+          <NativeSelectOption key={item.value} value={item.value}>
+            {item.label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    )
+  }
+  return (
+    <LogsFilterField>
+      <Select
+        items={props.items}
+        value={props.value}
+        onValueChange={(value) => props.onChange(value ?? '')}
+      >
+        <SelectTrigger aria-label={props.label}>
+          <SelectValue className='min-w-0'>
+            <span className='truncate'>
+              {props.items.find((item) => item.value === props.value)?.label ??
+                props.value}
+            </span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent
+          alignItemWithTrigger={false}
+          className='w-auto max-w-[calc(100vw-2rem)] min-w-(--anchor-width)'
+        >
+          <SelectGroup>
+            {props.items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
+}
+
 interface CommonLogsFilterBarProps<TData> {
   table: Table<TData>
   actions?: ReactNode
+  filteredUserName?: string
 }
 
 export function CommonLogsFilterBar<TData>(
@@ -73,6 +133,7 @@ export function CommonLogsFilterBar<TData>(
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const isAdmin = useIsAdmin()
+  const { status } = useStatus()
   const {
     sensitiveVisible,
     setSensitiveVisible,
@@ -96,6 +157,8 @@ export function CommonLogsFilterBar<TData>(
     searchParams.token,
     searchParams.group,
     searchParams.username,
+    searchParams.userId,
+    searchParams.requestClient,
     searchParams.requestId,
     searchParams.upstreamRequestId,
     searchParams.sessionKey,
@@ -115,6 +178,8 @@ export function CommonLogsFilterBar<TData>(
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
+      userId: searchParams.userId,
+      requestClient: searchParams.requestClient || undefined,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
       sessionKey: searchParams.sessionKey || undefined,
@@ -131,8 +196,15 @@ export function CommonLogsFilterBar<TData>(
   }
 
   const handleChange = useCallback(
-    (field: keyof CommonLogFilters, value: Date | string | undefined) => {
-      setFilters((prev) => ({ ...prev, [field]: value }))
+    (
+      field: Exclude<keyof CommonLogFilters, 'userId'>,
+      value: Date | string | undefined
+    ) => {
+      setFilters((prev) => ({
+        ...prev,
+        [field]: value,
+        ...(field === 'username' && { userId: undefined }),
+      }))
     },
     []
   )
@@ -195,26 +267,29 @@ export function CommonLogsFilterBar<TData>(
     [handleApply]
   )
 
-  const hasExpandedFilters =
-    !!filters.token ||
-    !!filters.username ||
-    !!filters.channel ||
-    !!filters.requestId ||
-    !!filters.upstreamRequestId ||
-    !!filters.sessionKey
-
-  const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
-  const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
-
   const expandedFilterCount = [
     filters.token,
-    isAdmin ? filters.username : undefined,
+    isAdmin ? filters.username || filters.userId : undefined,
     isAdmin ? filters.channel : undefined,
     filters.requestId,
     filters.upstreamRequestId,
     filters.sessionKey,
   ].filter(Boolean).length
+  const primaryFilterCount = [
+    filters.model,
+    filters.group,
+    filters.requestClient,
+    logType !== LOG_TYPE_ALL_VALUE,
+  ].filter(Boolean).length
+  const filterCount = primaryFilterCount + expandedFilterCount
+  const clientItems = [
+    { value: '', label: t('usageLogs.allClients') },
+    ...(status?.request_clients ?? []).map((client) => ({
+      value: client.id,
+      label: client.name,
+    })),
+  ]
+  const activeUser = props.filteredUserName || `#${searchParams.userId}`
   const sensitiveType = sensitiveVisible ? 'text' : 'password'
   const logTypeItems = useMemo(
     () =>
@@ -224,11 +299,35 @@ export function CommonLogsFilterBar<TData>(
       })),
     [t]
   )
-  const logTypeLabel =
-    logTypeItems.find((type) => type.value === logType)?.label ?? t('All Types')
 
   const statsBar = (
     <div className='flex flex-wrap items-center gap-2'>
+      {isAdmin && searchParams.userId && (
+        <Button
+          type='button'
+          variant='secondary'
+          size='sm'
+          aria-label={`${t('Remove filter')}: ${t('User')}`}
+          onClick={() => {
+            markManualRefresh()
+            void navigate({
+              to: '/usage-logs/$section',
+              params: { section: 'common' },
+              search: (prev) => ({
+                ...prev,
+                userId: undefined,
+                username: undefined,
+                page: 1,
+              }),
+            })
+          }}
+        >
+          <span className='max-w-48 truncate'>
+            {t('User')}: {sensitiveVisible ? activeUser : '••••'}
+          </span>
+          <X data-icon='inline-end' aria-hidden='true' />
+        </Button>
+      )}
       <CommonLogsStats />
       <Tooltip>
         <TooltipTrigger
@@ -285,30 +384,22 @@ export function CommonLogsFilterBar<TData>(
     </LogsFilterField>
   )
   const typeFilter = (
-    <LogsFilterField>
-      <Select
-        items={logTypeItems}
-        value={logType}
-        onValueChange={(value) => {
-          setLogType(
-            value !== null && isLogTypeValue(value) ? value : LOG_TYPE_ALL_VALUE
-          )
-        }}
-      >
-        <SelectTrigger>
-          <SelectValue>{logTypeLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            {LOG_TYPE_FILTERS.map((type) => (
-              <SelectItem key={type.value} value={type.value}>
-                {t(type.label)}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </LogsFilterField>
+    <LogFilterSelect
+      label={t('Log Type')}
+      items={logTypeItems}
+      value={logType}
+      onChange={(value) =>
+        setLogType(isLogTypeValue(value) ? value : LOG_TYPE_ALL_VALUE)
+      }
+    />
+  )
+  const clientFilter = (
+    <LogFilterSelect
+      label={t('usageLogs.client')}
+      items={clientItems}
+      value={filters.requestClient ?? ''}
+      onChange={(value) => handleChange('requestClient', value || undefined)}
+    />
   )
   const advancedFilters = (
     <>
@@ -409,6 +500,7 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {clientFilter}
         </>
       }
       advancedFilters={advancedFilters}
@@ -418,16 +510,14 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {clientFilter}
           {advancedFilters}
         </>
       }
-      mobileFilterCount={
-        [filters.model, filters.group, hasTypeFilter].filter(Boolean).length +
-        expandedFilterCount
-      }
-      hasAdvancedActiveFilters={hasExpandedFilters}
+      mobileFilterCount={filterCount}
+      hasAdvancedActiveFilters={expandedFilterCount > 0}
       advancedFilterCount={expandedFilterCount}
-      hasActiveFilters={hasAdditionalFilters}
+      hasActiveFilters={filterCount > 0}
       onSearch={handleApply}
       searchLoading={searching}
       onReset={handleReset}

@@ -33,6 +33,7 @@ import { DataTableColumnHeader } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { getLogUserName } from '../../lib/utils'
 import type { TaskLog } from '../../types'
 import {
   AudioPreviewDialog,
@@ -141,7 +142,7 @@ function createTaskLogsColumns(
         const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
           useUsageLogsContext()
         const log = row.original
-        const displayName = log.username || String(log.user_id || '?')
+        const displayName = getLogUserName(log)
         const qqAvatarUrl = sensitiveVisible
           ? getQQAvatarUrl(log.qq_id)
           : undefined
@@ -149,7 +150,7 @@ function createTaskLogsColumns(
         return (
           <button
             type='button'
-            className='flex items-center gap-1.5 text-left'
+            className='flex max-w-full items-center gap-1.5 text-left'
             onClick={(e) => {
               e.stopPropagation()
               setSelectedUserId(log.user_id)
@@ -172,13 +173,16 @@ function createTaskLogsColumns(
                 {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
               </AvatarFallback>
             </Avatar>
-            <span className='text-muted-foreground truncate text-sm hover:underline'>
+            <span
+              className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline'
+              title={sensitiveVisible ? displayName : undefined}
+            >
               {sensitiveVisible ? displayName : '••••'}
             </span>
           </button>
         )
       },
-      meta: { label: t('User'), mobileHidden: true },
+      meta: { label: t('User') },
     })
   }
 

@@ -18,12 +18,68 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { buildSearchParams } from './filter'
 import {
+  buildApiParams,
+  buildTodayUserStatsParams,
   formatChannelAffinitySessionKey,
   getChannelAffinitySessionKey,
   getLogTypeConfig,
+  getLogUserName,
   getUsageLogSessionKeyInfo,
 } from './utils'
+
+test('logs prefer the nickname and fall back to username, then user ID', () => {
+  const user = { user_id: 42, username: 'account' }
+  assert.equal(getLogUserName({ ...user, display_name: '  Nick  ' }), 'Nick')
+  assert.equal(getLogUserName({ ...user, display_name: '  ' }), 'account')
+  assert.equal(getLogUserName(user), 'account')
+  assert.equal(getLogUserName({ user_id: 42 }), '#42')
+  assert.equal(getLogUserName({ user_id: 0 }), '')
+})
+
+test('common logs keep the selected client and only admins can filter by user ID', () => {
+  const searchParams = buildSearchParams(
+    { userId: 42, username: 'after', requestClient: 'my_app', model: 'test' },
+    'common'
+  )
+  const config = {
+    searchParams,
+    columnFilters: [{ id: 'username', value: 'before' }],
+    page: 1,
+    pageSize: 20,
+  }
+  const admin = buildApiParams({ ...config, isAdmin: true })
+  assert.equal(admin.user_id, 42)
+  assert.equal(admin.username, undefined)
+  assert.equal(admin.request_client, 'my_app')
+  assert.equal(admin.model_name, 'test')
+  const self = buildApiParams({ ...config, isAdmin: false })
+  assert.equal(self.user_id, undefined)
+  assert.equal(self.username, undefined)
+  assert.equal(self.request_client, 'my_app')
+  const reset = buildApiParams({
+    page: 1,
+    pageSize: 20,
+    searchParams: buildSearchParams({ username: 'manual' }, 'common'),
+    isAdmin: true,
+  })
+  assert.equal(reset.username, 'manual')
+  assert.equal(reset.user_id, undefined)
+  assert.equal(reset.request_client, undefined)
+})
+
+test('user summary includes only the selected user and the current local day', () => {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const next = new Date(start)
+  next.setDate(start.getDate() + 1)
+  assert.deepEqual(buildTodayUserStatsParams(42), {
+    user_id: 42,
+    start_timestamp: start.getTime() / 1000,
+    end_timestamp: next.getTime() / 1000 - 1,
+  })
+})
 
 test('usage log labels distinguish client, stream and unattributed interruptions', () => {
   assert.equal(

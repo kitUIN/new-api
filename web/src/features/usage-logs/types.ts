@@ -39,6 +39,7 @@ export interface UsageLog {
   type: number
   content?: string
   username?: string
+  display_name?: string
   token_name?: string
   model_name: string
   quota: number
@@ -91,6 +92,8 @@ export interface CommonLogFilters extends CommonFilters {
   token?: string
   group?: string
   username?: string
+  userId?: number
+  requestClient?: string
   requestId?: string
   upstreamRequestId?: string
   sessionKey?: string
@@ -344,6 +347,7 @@ export interface TaskLog {
   id: number
   user_id: number
   username?: string
+  display_name?: string
   qq_id?: string
   platform: string // suno, kling, runway, etc.
   task_id: string
@@ -370,6 +374,8 @@ export interface GetLogsParams {
   page_size?: number
   type?: number
   username?: string
+  user_id?: number
+  request_client?: string
   token_name?: string
   model_name?: string
   start_timestamp?: number
@@ -427,19 +433,7 @@ export interface GetRequestDetailResponse {
   data?: RequestDetail
 }
 
-export interface GetLogStatsParams {
-  type?: number
-  username?: string
-  token_name?: string
-  model_name?: string
-  start_timestamp?: number
-  end_timestamp?: number
-  channel?: number
-  group?: string
-  request_id?: string
-  upstream_request_id?: string
-  channel_affinity_key?: string
-}
+export type GetLogStatsParams = Omit<GetLogsParams, 'p' | 'page_size'>
 
 export interface GetLogStatsResponse {
   success: boolean
@@ -501,8 +495,6 @@ export interface UserInfo {
   used_quota: number
   request_count: number
   group?: string
-  aff_code?: string
-  aff_count?: number
   aff_quota?: number
   remark?: string
 }

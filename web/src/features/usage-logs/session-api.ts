@@ -22,6 +22,7 @@ export interface RelaySession {
   id: string
   user_id: number
   username: string
+  display_name?: string
   token_id: number
   token_name: string
   session_key: string

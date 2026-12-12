@@ -47,6 +47,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getLogUserName } from '../lib/utils'
 import { getRelaySessions, type RelaySession } from '../session-api'
 import { SessionGroupDialog } from './dialogs/session-group-dialog'
 
@@ -134,7 +135,7 @@ export function ActiveSessions() {
               <TableHead>{t('usageLogs.sessions.session')}</TableHead>
               {isAdmin && (
                 <TableHead className='hidden md:table-cell'>
-                  {t('Username')}
+                  {t('User')}
                 </TableHead>
               )}
               <TableHead className='hidden md:table-cell'>
@@ -165,7 +166,7 @@ export function ActiveSessions() {
                   <div className='text-muted-foreground mt-1 flex max-w-36 flex-col gap-1 text-xs md:hidden'>
                     {isAdmin && (
                       <span className='truncate'>
-                        {session.username || `#${session.user_id}`}
+                        {getLogUserName(session)}
                       </span>
                     )}
                     <span className='truncate'>
@@ -183,9 +184,9 @@ export function ActiveSessions() {
                   <TableCell className='hidden md:table-cell'>
                     <span
                       className='block max-w-40 truncate'
-                      title={session.username}
+                      title={getLogUserName(session)}
                     >
-                      {session.username || `#${session.user_id}`}
+                      {getLogUserName(session)}
                     </span>
                   </TableCell>
                 )}

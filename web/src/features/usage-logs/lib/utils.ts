@@ -35,6 +35,7 @@ import {
 } from '../constants'
 import type {
   GetLogsParams,
+  GetLogStatsParams,
   GetLogsResponse,
   FetchLogsConfig,
   GetMidjourneyLogsParams,
@@ -121,6 +122,28 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
  */
 function timestampToSeconds(ms: number): number {
   return Math.floor(ms / 1000)
+}
+
+export function getLogUserName(user: {
+  display_name?: string
+  username?: string
+  user_id?: number
+}): string {
+  return (
+    user.display_name?.trim() ||
+    user.username?.trim() ||
+    (user.user_id ? `#${user.user_id}` : '')
+  )
+}
+
+export function buildTodayUserStatsParams(userId: number): GetLogStatsParams {
+  const { start, end } = getDefaultTimeRange()
+  return {
+    user_id: userId,
+    start_timestamp: timestampToSeconds(start.getTime()),
+    // The log API uses an inclusive upper bound.
+    end_timestamp: timestampToSeconds(end.getTime()) - 1,
+  }
 }
 
 /**
@@ -257,10 +280,16 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
+    ...(searchParams.requestClient
+      ? { request_client: String(searchParams.requestClient) }
+      : {}),
     ...(isAdmin && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),
-    ...(isAdmin && searchParams.username
+    ...(isAdmin && searchParams.userId
+      ? { user_id: Number(searchParams.userId) }
+      : {}),
+    ...(isAdmin && !searchParams.userId && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
     ...(searchParams.requestId
@@ -295,9 +324,6 @@ export function buildApiParams(config: {
           break
         case 'channel':
           if (isAdmin) params.channel = Number(value) || 0
-          break
-        case 'username':
-          if (isAdmin) params.username = String(value)
           break
         case 'session_key':
           params.channel_affinity_key = String(value)

@@ -65,6 +65,7 @@ function UsageLogsContent() {
     selectedUserId,
     userInfoDialogOpen,
     setUserInfoDialogOpen,
+    markManualRefresh,
     affinityTarget,
     affinityDialogOpen,
     setAffinityDialogOpen,
@@ -113,6 +114,16 @@ function UsageLogsContent() {
   const showTaskSwitcher =
     activeCategory !== 'common' && visibleSections.length > 1
 
+  const filterByUser = (userId: number) => {
+    setUserInfoDialogOpen(false)
+    markManualRefresh()
+    void navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'common' },
+      search: (prev) => ({ ...prev, userId, username: undefined, page: 1 }),
+    })
+  }
+
   return (
     <>
       <SectionPageLayout>
@@ -158,6 +169,7 @@ function UsageLogsContent() {
         userId={selectedUserId}
         open={userInfoDialogOpen}
         onOpenChange={setUserInfoDialogOpen}
+        onFilterUser={activeCategory === 'common' ? filterByUser : undefined}
       />
 
       <CacheStatsDialog

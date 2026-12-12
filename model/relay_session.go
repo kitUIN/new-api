@@ -16,6 +16,7 @@ type RelaySession struct {
 	ID             string `json:"id" gorm:"primaryKey;size:64"`
 	UserID         int    `json:"user_id" gorm:"index:idx_relay_session_user_seen,priority:1"`
 	Username       string `json:"username" gorm:"size:64"`
+	DisplayName    string `json:"display_name,omitempty" gorm:"->;-:migration"`
 	TokenID        int    `json:"token_id"`
 	TokenName      string `json:"token_name" gorm:"size:255"`
 	SessionKey     string `json:"session_key" gorm:"type:text"`
@@ -52,20 +53,29 @@ func GetActiveRelaySession(id string) (*RelaySession, error) {
 }
 
 func GetActiveRelaySessions(userID int, search string, offset, limit int) ([]RelaySession, int64, error) {
-	query := DB.Model(&RelaySession{}).Where("last_seen_at > ?", time.Now().Unix()-RelaySessionIdleSeconds)
+	query := DB.Model(&RelaySession{}).Where("relay_sessions.last_seen_at > ?", time.Now().Unix()-RelaySessionIdleSeconds)
 	if userID > 0 {
 		query = query.Where("user_id = ?", userID)
+	} else {
+		query = query.Joins("LEFT JOIN users ON users.id = relay_sessions.user_id AND users.deleted_at IS NULL")
 	}
 	if search != "" {
 		pattern := "%" + search + "%"
-		query = query.Where("(session_key LIKE ? OR username LIKE ? OR token_name LIKE ? OR model_name LIKE ? OR last_group LIKE ? OR override_group LIKE ?)", pattern, pattern, pattern, pattern, pattern, pattern)
+		match := DB.Where("session_key LIKE ? OR relay_sessions.username LIKE ? OR token_name LIKE ? OR model_name LIKE ? OR last_group LIKE ? OR override_group LIKE ?", pattern, pattern, pattern, pattern, pattern, pattern)
+		if userID == 0 {
+			match = match.Or("users.display_name LIKE ?", pattern)
+		}
+		query = query.Where(match)
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	sessions := make([]RelaySession, 0)
-	err := query.Order("last_seen_at DESC").Order("id").Offset(offset).Limit(limit).Find(&sessions).Error
+	if userID == 0 {
+		query = query.Select("relay_sessions.*, users.display_name AS display_name")
+	}
+	err := query.Order("relay_sessions.last_seen_at DESC").Order("relay_sessions.id").Offset(offset).Limit(limit).Find(&sessions).Error
 	return sessions, total, err
 }
 

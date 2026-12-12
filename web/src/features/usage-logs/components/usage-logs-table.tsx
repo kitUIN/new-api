@@ -47,7 +47,7 @@ import { useColumnsByCategory } from '../lib/columns'
 import { exportUsageLogsToExcel } from '../lib/export'
 import { shareLogPage, type LogPage } from '../lib/live-snapshot'
 import { getUsageLogRowClassName } from '../lib/row-style'
-import { fetchLogsByCategory } from '../lib/utils'
+import { fetchLogsByCategory, getLogUserName } from '../lib/utils'
 import type { LogCategory, UsageLog } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
@@ -114,11 +114,6 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
             {
               columnId: 'channel',
               searchKey: 'channel',
-              type: 'string' as const,
-            },
-            {
-              columnId: 'username',
-              searchKey: 'username',
               type: 'string' as const,
             },
             {
@@ -231,6 +226,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     snapshot.hasUpdates,
   ])
   const logs = data?.items || DEFAULT_LOGS_DATA.items
+  const filteredUser =
+    isAdmin && isCommon && searchParams.userId
+      ? logs.find((log) => log.user_id === searchParams.userId)
+      : undefined
   const columns = useColumnsByCategory(logCategory, isAdmin)
   const isLoadingData = query.isLoading
 
@@ -369,7 +368,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         }
         toolbar={
           isCommon ? (
-            <CommonLogsFilterBar table={table} actions={exportAction} />
+            <CommonLogsFilterBar
+              table={table}
+              actions={exportAction}
+              filteredUserName={filteredUser && getLogUserName(filteredUser)}
+            />
           ) : (
             <TaskLogsFilterBar
               table={table}

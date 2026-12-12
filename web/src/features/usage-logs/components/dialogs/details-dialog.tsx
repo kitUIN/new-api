@@ -508,6 +508,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     return `ID: ${id}`
   })()
 
+  const requestPath = other?.request_path
   const conversionChain =
     other && Array.isArray(other.request_conversion)
       ? other.request_conversion.filter(Boolean)
@@ -519,7 +520,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showConversion =
     props.isAdmin &&
     props.log.type !== 6 &&
-    (other?.request_path || conversionChain.length > 0)
+    (requestPath || conversionChain.length > 0)
 
   const useChannel = other?.admin_info?.use_channel
   const channelChain =
@@ -774,39 +775,33 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {/* Request conversion (admin only, not for refund) */}
             {showConversion && (
               <DetailSection label={t('Request Conversion')}>
-                <div className='relative min-w-0'>
-                  <Button
-                    variant='ghost'
-                    size='sm'
-                    className='absolute top-0 right-0 h-5 w-5 p-0'
-                    onClick={() => copyToClipboard(conversionLabel)}
-                    title={t('Copy to clipboard')}
-                    aria-label={t('Copy to clipboard')}
-                  >
-                    {copiedText === conversionLabel ? (
-                      <Check className='size-3 text-green-600' />
-                    ) : (
-                      <Copy className='size-3' />
-                    )}
-                  </Button>
-                  <div className='min-w-0 space-y-1 pr-6'>
-                    {other?.request_path && (
-                      <DetailRow
-                        label={t('Path')}
-                        value={other.request_path}
-                        mono
-                      />
-                    )}
-                    <div className='flex min-w-0 items-center gap-1.5 text-xs'>
-                      <Route
-                        className='text-muted-foreground size-3'
-                        aria-hidden='true'
-                      />
-                      <span className='min-w-0 break-all sm:break-words'>
-                        {conversionLabel}
-                      </span>
-                    </div>
+                {requestPath && (
+                  <div className='relative min-w-0 pr-6'>
+                    <DetailRow label={t('Path')} value={requestPath} mono />
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      className='absolute top-0 right-0 size-5 p-0'
+                      onClick={() => copyToClipboard(requestPath)}
+                      title={`${t('Copy')}: ${t('Path')}`}
+                      aria-label={`${t('Copy')}: ${t('Path')}`}
+                    >
+                      {copiedText === requestPath ? (
+                        <Check className='size-3 text-green-600' />
+                      ) : (
+                        <Copy className='size-3' />
+                      )}
+                    </Button>
                   </div>
+                )}
+                <div className='flex min-w-0 items-center gap-1.5 text-xs'>
+                  <Route
+                    className='text-muted-foreground size-3'
+                    aria-hidden='true'
+                  />
+                  <span className='min-w-0 break-all sm:break-words'>
+                    {conversionLabel}
+                  </span>
                 </div>
               </DetailSection>
             )}

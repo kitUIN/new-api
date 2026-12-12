@@ -38,7 +38,9 @@ func TestRelaySessionActivityPreservesOverrideAndExpires(t *testing.T) {
 }
 
 func TestRelaySessionListScopesBeforeSearchAndPagination(t *testing.T) {
+	truncateTables(t)
 	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
+	require.NoError(t, DB.Create(&User{Id: 17, Username: "owner", DisplayName: "Session Nickname"}).Error)
 	now := time.Now().Unix()
 	sessions := []RelaySession{
 		{ID: "scope-owner", UserID: 17, SessionKey: "same", LastSeenAt: now},
@@ -58,4 +60,9 @@ func TestRelaySessionListScopesBeforeSearchAndPagination(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, items, 1)
+	items, total, err = GetActiveRelaySessions(0, "Nickname", 0, 20)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, items, 1)
+	require.Equal(t, "Session Nickname", items[0].DisplayName)
 }

@@ -80,6 +80,7 @@ import {
   isTimingLogType,
   getLogTypeConfig,
   getLogRequestModeLabel,
+  getLogUserName,
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData, UsageLog } from '../../types'
@@ -116,7 +117,9 @@ function renderFastModeIcon(
       title={label}
     >
       <Zap className='size-3 fill-current' aria-hidden='true' />
-      {isUltrafast && <Zap className='size-3 fill-current' aria-hidden='true' />}
+      {isUltrafast && (
+        <Zap className='size-3 fill-current' aria-hidden='true' />
+      )}
     </span>
   )
 }
@@ -1000,15 +1003,16 @@ function createCommonLogsColumns(
             useUsageLogsContext()
           const log = row.original
 
-          if (!log.username) return null
+          const displayName = getLogUserName(log)
+          if (!displayName) return null
           const qqAvatarUrl = sensitiveVisible
-            ? getQQAvatarUrl((log as { qq_id?: string }).qq_id)
+            ? getQQAvatarUrl(log.qq_id)
             : undefined
 
           return (
             <button
               type='button'
-              className='flex items-center gap-1.5 text-left'
+              className='flex max-w-full items-center gap-1.5 text-left'
               onClick={(e) => {
                 e.stopPropagation()
                 setSelectedUserId(log.user_id)
@@ -1017,7 +1021,7 @@ function createCommonLogsColumns(
             >
               <Avatar className='ring-border/60 size-6 ring-1'>
                 {qqAvatarUrl && (
-                  <AvatarImage src={qqAvatarUrl} alt={log.username} />
+                  <AvatarImage src={qqAvatarUrl} alt={displayName} />
                 )}
                 <AvatarFallback
                   className={cn(
@@ -1026,11 +1030,11 @@ function createCommonLogsColumns(
                   )}
                   style={
                     sensitiveVisible
-                      ? getUserAvatarStyle(log.username)
+                      ? getUserAvatarStyle(displayName)
                       : undefined
                   }
                 >
-                  {sensitiveVisible ? getUserAvatarFallback(log.username) : '•'}
+                  {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
                 </AvatarFallback>
               </Avatar>
               <TooltipProvider delay={300}>
@@ -1040,17 +1044,17 @@ function createCommonLogsColumns(
                       <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
                     }
                   >
-                    {sensitiveVisible ? log.username : '••••'}
+                    {sensitiveVisible ? displayName : '••••'}
                   </TooltipTrigger>
-                  {sensitiveVisible && log.username.length > 12 && (
-                    <TooltipContent side='top'>{log.username}</TooltipContent>
+                  {sensitiveVisible && displayName.length > 6 && (
+                    <TooltipContent side='top'>{displayName}</TooltipContent>
                   )}
                 </Tooltip>
               </TooltipProvider>
             </button>
           )
         },
-        meta: { label: t('User'), mobileHidden: true },
+        meta: { label: t('User') },
       },
       sessionKeyColumn,
       {

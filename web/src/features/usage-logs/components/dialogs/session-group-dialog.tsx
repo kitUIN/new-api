@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { getLogUserName } from '../../lib/utils'
 import {
   getRelaySessionGroups,
   updateRelaySessionGroup,
@@ -92,7 +93,7 @@ export function SessionGroupDialog(props: SessionGroupDialogProps) {
         <DialogHeader>
           <DialogTitle>{t('usageLogs.sessions.changeGroup')}</DialogTitle>
           <DialogDescription className='break-all'>
-            {props.session.username} / {props.session.session_key}
+            {getLogUserName(props.session)} / {props.session.session_key}
           </DialogDescription>
         </DialogHeader>
         <form

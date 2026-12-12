@@ -45,6 +45,8 @@ const usageLogsSearchSchema = z.object({
   channel: z.string().optional().catch(''),
   group: z.string().optional().catch(''),
   username: z.string().optional().catch(''),
+  userId: z.number().int().positive().optional().catch(undefined),
+  requestClient: z.string().optional().catch(''),
   requestId: z.string().optional().catch(''),
   upstreamRequestId: z.string().optional().catch(''),
   sessionKey: z.string().optional().catch(''),

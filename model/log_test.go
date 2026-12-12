@@ -42,7 +42,7 @@ func TestRecordLogsPreservesGroupCombination(t *testing.T) {
 					RecordErrorLog(ctx, 42, 7, "test-model", "test-token", "error", 9, 1, false, tc.group, tc.other)
 				}
 
-				logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", "")
+				logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 				require.NoError(t, err)
 				require.EqualValues(t, 1, total)
 				require.Len(t, logs, 1)
@@ -84,7 +84,7 @@ func TestRecordLogsPreservesRequestHost(t *testing.T) {
 				} else {
 					RecordErrorLog(ctx, 42, 7, "test-model", "", "error", 0, 1, false, "", nil)
 				}
-				logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", "")
+				logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 				require.NoError(t, err)
 				require.EqualValues(t, 1, total)
 				require.Len(t, logs, 1)
@@ -114,7 +114,7 @@ func TestRecordLogsPreservesRequestBodyInfo(t *testing.T) {
 			} else {
 				RecordErrorLog(ctx, 42, 7, "test-model", "", "error", 0, 1, false, "", nil)
 			}
-			logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", "")
+			logs, total, err := GetUserLogs(42, logType, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total)
 			var other struct {
@@ -159,7 +159,7 @@ func TestGetUserLogsPreservesErrorDetails(t *testing.T) {
 	}
 	require.NoError(t, LOG_DB.Create(log).Error)
 
-	logs, total, err := GetUserLogs(42, LogTypeError, 0, 0, "", "", 0, 10, "", "", "")
+	logs, total, err := GetUserLogs(42, LogTypeError, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, logs, 1)

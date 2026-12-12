@@ -29,7 +29,7 @@ func GetLogsByIDs(userID int, ids []int) ([]*Log, error) {
 			return nil, err
 		}
 	}
-	if err := fillLogQQIds(logs); err != nil {
+	if err := fillLogUserProfiles(logs); err != nil {
 		return nil, err
 	}
 	return logs, nil
