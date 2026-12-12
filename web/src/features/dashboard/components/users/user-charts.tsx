@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { VChart } from '@visactor/react-vchart'
 import { Users, Loader2 } from 'lucide-react'
@@ -27,123 +27,34 @@ import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { CompactDateTimeRangePicker } from '@/components/compact-date-time-range-picker'
 import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
+import { TIME_GRANULARITY_OPTIONS } from '@/features/dashboard/constants'
 import {
-  DASHBOARD_STATS_ALL_RANGE_VALUE,
-  DASHBOARD_STATS_CUSTOM_RANGE_VALUE,
-  TIME_GRANULARITY_OPTIONS,
-  TIME_RANGE_PRESETS,
-} from '@/features/dashboard/constants'
-import {
-  getAllUnixTimeRange,
-  getDefaultDays,
-  getPresetDateRange,
-  getPresetUnixTimeRange,
-  saveGranularity,
-  getSavedGranularity,
-  toUnixTimeRange,
+  getUserTrendGranularity,
   processUserChartData,
+  saveUserTrendGranularity,
 } from '@/features/dashboard/lib'
-import type { ProcessedUserChartData } from '@/features/dashboard/types'
+import { StatsFilterBar, type StatsPanelProps } from '../stats-filter-bar'
 import { UserConsumptionRanking } from './user-consumption-ranking'
 
 let themeManagerPromise: Promise<
   (typeof import('@visactor/vchart'))['ThemeManager']
 > | null = null
 
-const USER_CHARTS: {
-  value: string
-  labelKey: string
-  specKey: keyof ProcessedUserChartData
-}[] = [
-  {
-    value: 'rank',
-    labelKey: 'User Consumption Ranking',
-    specKey: 'spec_user_rank',
-  },
-  {
-    value: 'trend',
-    labelKey: 'User Consumption Trend',
-    specKey: 'spec_user_trend',
-  },
-]
+const TOP_USER_LIMIT_OPTIONS = [5, 10, 20, 50, 'all'] as const
 
-const TOP_USER_LIMIT_OPTIONS = [5, 10, 20, 50]
-
-export function UserCharts() {
+export function UserCharts(props: StatsPanelProps) {
   const { t } = useTranslation()
   const { resolvedTheme } = useTheme()
   const { customization } = useThemeCustomization()
   const [themeReady, setThemeReady] = useState(false)
-  const themeManagerRef = useRef<
-    (typeof import('@visactor/vchart'))['ThemeManager'] | null
-  >(null)
+  const timeRange = props.filters.timeRange
+  const selectedUserId = props.filters.user?.user_id
 
-  const [timeGranularity, setTimeGranularity] = useState<TimeGranularity>(() =>
-    getSavedGranularity()
+  const [timeGranularity, setTimeGranularity] = useState(
+    getUserTrendGranularity
   )
-  const [selectedRange, setSelectedRange] = useState<string>(() =>
-    String(getDefaultDays(timeGranularity))
-  )
-  const [topUserLimit, setTopUserLimit] = useState(10)
-  const [customRange, setCustomRange] = useState<{
-    start?: Date
-    end?: Date
-  }>(() => getPresetDateRange(getDefaultDays(timeGranularity)))
-  const [timeRange, setTimeRange] = useState(() => {
-    return getPresetUnixTimeRange(getDefaultDays(timeGranularity))
-  })
-
-  const handleRangeChange = useCallback(
-    (value: string) => {
-      setSelectedRange(value)
-
-      if (value === DASHBOARD_STATS_ALL_RANGE_VALUE) {
-        setTimeRange(getAllUnixTimeRange())
-        return
-      }
-
-      if (value === DASHBOARD_STATS_CUSTOM_RANGE_VALUE) {
-        if (customRange.start && customRange.end) {
-          setTimeRange(
-            toUnixTimeRange({ start: customRange.start, end: customRange.end })
-          )
-        }
-        return
-      }
-
-      setTimeRange(getPresetUnixTimeRange(Number(value)))
-    },
-    [customRange.end, customRange.start]
-  )
-
-  const handleCustomRangeChange = useCallback(
-    (range: { start?: Date; end?: Date }) => {
-      setSelectedRange(DASHBOARD_STATS_CUSTOM_RANGE_VALUE)
-      setCustomRange(range)
-      if (range.start && range.end) {
-        setTimeRange(toUnixTimeRange({ start: range.start, end: range.end }))
-      }
-    },
-    []
-  )
-
-  const handleGranularityChange = useCallback(
-    (g: TimeGranularity) => {
-      setTimeGranularity(g)
-      saveGranularity(g)
-      const days = getDefaultDays(g)
-      if (
-        selectedRange !== DASHBOARD_STATS_ALL_RANGE_VALUE &&
-        selectedRange !== DASHBOARD_STATS_CUSTOM_RANGE_VALUE &&
-        String(days) !== selectedRange
-      ) {
-        handleRangeChange(String(days))
-      }
-    },
-    [selectedRange, handleRangeChange]
-  )
+  const [topUserLimit, setTopUserLimit] = useState<number | 'all'>(10)
 
   useEffect(() => {
     const updateTheme = async () => {
@@ -154,170 +65,140 @@ export function UserCharts() {
         )
       }
       const ThemeManager = await themeManagerPromise
-      themeManagerRef.current = ThemeManager
       ThemeManager.setCurrentTheme(resolvedTheme === 'dark' ? 'dark' : 'light')
       setThemeReady(true)
     }
     updateTheme()
   }, [resolvedTheme])
 
-  const { data: userData, isLoading } = useQuery({
+  const {
+    data: userData,
+    isLoading,
+    isFetching,
+  } = useQuery({
     queryKey: ['dashboard', 'user-quota', timeRange],
     queryFn: () => getUserQuotaDataByUsers(timeRange),
     select: (res) => (res.success ? res.data : []),
     staleTime: 60_000,
+    enabled: props.isAdmin,
   })
 
   const chartData = useMemo(
     () =>
       processUserChartData(
-        isLoading ? [] : (userData ?? []),
+        userData ?? [],
         timeGranularity,
         t,
         topUserLimit,
-        customization.preset
+        customization.preset,
+        selectedUserId
       ),
     [
       userData,
-      isLoading,
       timeGranularity,
       t,
       topUserLimit,
       customization.preset,
-      customization.radius,
+      selectedUserId,
     ]
   )
 
   return (
     <div className='space-y-3'>
-      <div className='flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2'>
-        <Tabs
-          value={selectedRange}
-          onValueChange={handleRangeChange}
-          className='shrink-0'
-        >
-          <TabsList>
-            <TabsTrigger
-              value={DASHBOARD_STATS_ALL_RANGE_VALUE}
-              className='px-2.5 text-xs'
+      <div className='flex flex-wrap items-center gap-1.5 pb-1 sm:gap-2'>
+        <StatsFilterBar {...props} users={chartData.users}>
+          <Tabs
+            value={String(topUserLimit)}
+            onValueChange={(value) =>
+              setTopUserLimit(value === 'all' ? 'all' : Number(value))
+            }
+            className='max-w-full'
+          >
+            <TabsList
+              aria-label={t('Top Users')}
+              className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
             >
-              {t('All')}
-            </TabsTrigger>
-            {TIME_RANGE_PRESETS.map((preset) => (
-              <TabsTrigger
-                key={preset.days}
-                value={String(preset.days)}
-                className='px-2.5 text-xs'
-              >
-                {t(preset.label)}
-              </TabsTrigger>
-            ))}
-            <TabsTrigger
-              value={DASHBOARD_STATS_CUSTOM_RANGE_VALUE}
-              className='px-2.5 text-xs'
-            >
-              {t('Custom')}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {selectedRange === DASHBOARD_STATS_CUSTOM_RANGE_VALUE && (
-          <CompactDateTimeRangePicker
-            start={customRange.start}
-            end={customRange.end}
-            onChange={handleCustomRangeChange}
-            className='h-8 w-[min(26rem,calc(100vw-2rem))] text-xs'
-          />
-        )}
-
-        <Tabs
-          value={timeGranularity}
-          onValueChange={(value) =>
-            handleGranularityChange(value as TimeGranularity)
-          }
-          className='shrink-0'
-        >
-          <TabsList>
-            {TIME_GRANULARITY_OPTIONS.map((opt) => (
-              <TabsTrigger
-                key={opt.value}
-                value={opt.value}
-                className='px-2.5 text-xs'
-              >
-                {t(opt.label)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        <Tabs
-          value={String(topUserLimit)}
-          onValueChange={(value) => setTopUserLimit(Number(value))}
-          className='shrink-0'
-        >
-          <TabsList>
-            <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap'>
-              {t('Top Users')}
-            </span>
-            {TOP_USER_LIMIT_OPTIONS.map((limit) => (
-              <TabsTrigger
-                key={limit}
-                value={String(limit)}
-                className='px-2.5 text-xs'
-              >
-                {t('Top {{count}}', { count: limit })}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        {isLoading && (
+              <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap'>
+                {t('Top Users')}
+              </span>
+              {TOP_USER_LIMIT_OPTIONS.map((limit) => (
+                <TabsTrigger
+                  key={limit}
+                  value={String(limit)}
+                  className='h-8 px-1.5 text-xs sm:h-7 sm:px-2.5'
+                >
+                  {limit === 'all'
+                    ? t('All')
+                    : t('Top {{count}}', { count: limit })}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </StatsFilterBar>
+        {isFetching && (
           <Loader2 className='text-muted-foreground size-4 animate-spin' />
         )}
       </div>
 
-      <div className='grid gap-3'>
-        {USER_CHARTS.map((chart) => {
-          const spec = chartData[chart.specKey]
+      <div className='overflow-hidden rounded-lg border'>
+        <div className='flex items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
+          <Users className='text-muted-foreground/60 size-4' />
+          <h3 className='text-sm font-semibold'>
+            {t('User Consumption Ranking')}
+          </h3>
+        </div>
+        <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
+          {isLoading ? (
+            <Skeleton className='h-full w-full' />
+          ) : (
+            <UserConsumptionRanking rows={chartData.ranking} />
+          )}
+        </div>
+      </div>
 
-          return (
-            <div
-              key={chart.value}
-              className='overflow-hidden rounded-lg border'
-            >
-              <div className='flex w-full items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
-                <Users className='text-muted-foreground/60 size-4' />
-                <div className='text-sm font-semibold'>{t(chart.labelKey)}</div>
-              </div>
-
-              <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
-                {isLoading ? (
-                  <Skeleton className='h-full w-full' />
-                ) : (
-                  <>
-                    {chart.value === 'rank' && (
-                      <UserConsumptionRanking
-                        data={userData ?? []}
-                        limit={topUserLimit}
-                      />
-                    )}
-                    {chart.value !== 'rank' && themeReady && spec && (
-                      <VChart
-                        key={`user-${chart.value}-${topUserLimit}-${resolvedTheme}-${customization.preset}`}
-                        spec={{
-                          ...spec,
-                          theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                          background: 'transparent',
-                        }}
-                        option={VCHART_OPTION}
-                      />
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )
-        })}
+      <div className='overflow-hidden rounded-lg border'>
+        <div className='flex flex-wrap items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
+          <Users className='text-muted-foreground/60 size-4' />
+          <h3 className='text-sm font-semibold'>
+            {t('User Consumption Trend')}
+          </h3>
+          <Tabs
+            value={timeGranularity}
+            onValueChange={(value) => {
+              const granularity = value as TimeGranularity
+              setTimeGranularity(granularity)
+              saveUserTrendGranularity(granularity)
+            }}
+            className='ml-auto'
+          >
+            <TabsList aria-label={t('Time Granularity')}>
+              {TIME_GRANULARITY_OPTIONS.map((opt) => (
+                <TabsTrigger
+                  key={opt.value}
+                  value={opt.value}
+                  className='px-2.5 text-xs'
+                >
+                  {t(opt.label)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
+        <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
+          {isLoading || !themeReady ? (
+            <Skeleton className='h-full w-full' />
+          ) : (
+            <VChart
+              key={`user-trend-${topUserLimit}-${resolvedTheme}-${customization.preset}`}
+              spec={{
+                ...chartData.spec_user_trend,
+                theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+                background: 'transparent',
+              }}
+              option={VCHART_OPTION}
+            />
+          )}
+        </div>
       </div>
     </div>
   )

@@ -52,9 +52,16 @@ export const TIME_RANGE_PRESETS = [
   { label: '29 Days', days: 29 },
 ] as const
 
-export const DASHBOARD_STATS_ALL_RANGE_VALUE = 'all'
-export const DASHBOARD_STATS_CUSTOM_RANGE_VALUE = 'custom'
-export const DASHBOARD_STATS_ALL_START_TIMESTAMP = 0
+export const STATS_PERIODS = [
+  { value: 'all', labelKey: 'All' },
+  { value: 'today', labelKey: 'Today' },
+  { value: 'yesterday', labelKey: 'Yesterday' },
+  { value: 'week', labelKey: 'This Week' },
+  { value: 'last_week', labelKey: 'Last Week' },
+  { value: 'month', labelKey: 'This Month' },
+  { value: 'last_month', labelKey: 'Last Month' },
+  { value: 'custom', labelKey: 'Custom' },
+] as const
 
 export const CONSUMPTION_DISTRIBUTION_CHART_OPTIONS = [
   { value: 'bar', labelKey: 'Bar Chart' },

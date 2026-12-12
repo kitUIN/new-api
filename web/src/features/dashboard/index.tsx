@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/auth-store'
@@ -31,9 +32,12 @@ import { OverviewDashboard } from './components/overview/overview-dashboard'
 import { DEFAULT_TIME_GRANULARITY } from './constants'
 import {
   buildDefaultDashboardFilters,
+  getPresetDateRange,
   getSavedChartPreferences,
+  getStatsTimeRange,
   saveChartPreferences,
 } from './lib'
+import type { StatsFilters } from './lib/filters'
 import {
   type DashboardSectionId,
   DASHBOARD_DEFAULT_SECTION,
@@ -92,6 +96,37 @@ const LazyGroupHealthGrid = lazy(() =>
 const LazyUpstreamUsage = lazy(() =>
   import('../upstream-usage').then((m) => ({ default: m.UpstreamUsage }))
 )
+
+function UsageStats(props: { section: 'users' | 'groups'; isAdmin: boolean }) {
+  // AnimatedOutlet remounts Dashboard when the section path changes.
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const client = useQueryClient()
+  const queryKey = ['dashboard', 'stats-filters', userId, props.isAdmin]
+  const { data: filters } = useQuery({
+    queryKey,
+    queryFn: skipToken,
+    gcTime: 60_000,
+    initialData: (): StatsFilters => ({
+      period: 'all',
+      timeRange: getStatsTimeRange('all'),
+      customRange: getPresetDateRange(7),
+    }),
+  })
+  if (!filters) return <ModelChartsFallback />
+
+  const Panel = props.section === 'users' ? LazyUserCharts : LazyGroupStatsTable
+  return (
+    <FadeIn>
+      <Suspense fallback={<ModelChartsFallback />}>
+        <Panel
+          isAdmin={props.isAdmin}
+          filters={filters}
+          onChange={(next) => client.setQueryData(queryKey, next)}
+        />
+      </Suspense>
+    </FadeIn>
+  )
+}
 
 function LogStatCardsFallback() {
   return (
@@ -315,19 +350,9 @@ export function Dashboard() {
               </FadeIn>
             </>
           )}
-          {activeSection === 'users' && (
-            <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyUserCharts />
-              </Suspense>
-            </FadeIn>
-          )}
-          {activeSection === 'groups' && (
-            <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyGroupStatsTable isAdmin={isAdmin} />
-              </Suspense>
-            </FadeIn>
+          {(activeSection === 'groups' ||
+            (activeSection === 'users' && isAdmin)) && (
+            <UsageStats section={activeSection} isAdmin={isAdmin} />
           )}
           {activeSection === 'upstream-usage' && isAdmin && (
             <Suspense fallback={<ModelChartsFallback />}>

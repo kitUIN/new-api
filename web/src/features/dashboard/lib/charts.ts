@@ -17,15 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { dataScheme as vchartDefaultDataScheme } from '@visactor/vchart/esm/theme/color-scheme/builtin/default'
+import { startOfDay, startOfHour, startOfWeek } from 'date-fns'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
-import { getQuotaDataTokenBreakdown } from './stats'
 import type {
   QuotaDataItem,
   ProcessedChartData,
   ProcessedUserChartData,
+  UserConsumptionRow,
 } from '@/features/dashboard/types'
+import { getQuotaDataTokenBreakdown } from './stats'
+import { getUserDisplayName } from './stats-user'
 
 type TFunction = (key: string) => string
 type TooltipLineItem = {
@@ -304,9 +307,11 @@ export function processChartData(
       count: totalExisting.count + count,
       tokens: totalExisting.tokens + tokens.tokenUsed,
       promptTokens: totalExisting.promptTokens + tokens.promptTokens,
-      completionTokens: totalExisting.completionTokens + tokens.completionTokens,
+      completionTokens:
+        totalExisting.completionTokens + tokens.completionTokens,
       cacheReadTokens: totalExisting.cacheReadTokens + tokens.cacheReadTokens,
-      cacheWriteTokens: totalExisting.cacheWriteTokens + tokens.cacheWriteTokens,
+      cacheWriteTokens:
+        totalExisting.cacheWriteTokens + tokens.cacheWriteTokens,
     })
   })
 
@@ -790,183 +795,120 @@ const USER_COLOR_FALLBACKS = [
   '#5D7092',
 ]
 
+function userKey(row: Pick<QuotaDataItem, 'user_id' | 'username'>) {
+  return row.user_id || row.username || 'unknown'
+}
+
+function getUserTotals(data: QuotaDataItem[]): UserConsumptionRow[] {
+  const users = new Map<number | string, UserConsumptionRow>()
+  for (const item of data) {
+    const key = userKey(item)
+    let user = users.get(key)
+    if (!user) {
+      user = {
+        user_id: item.user_id ?? 0,
+        username: item.username ?? '',
+        display_name: item.display_name,
+        qq_id: item.qq_id,
+        quota: 0,
+      }
+      users.set(key, user)
+    }
+    user.quota += Number(item.quota) || 0
+    if (!user.display_name?.trim()) user.display_name = item.display_name
+  }
+  return Array.from(users.values()).sort(
+    (a, b) => b.quota - a.quota || a.username.localeCompare(b.username)
+  )
+}
+
+function getUserSeriesNames(ranking: UserConsumptionRow[]) {
+  const names = ranking.map((user) =>
+    getUserDisplayName(user.display_name, user.username, user.user_id)
+  )
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const series = new Map<number | string, string>()
+  ranking.forEach((user, index) => {
+    const name = names[index]
+    const key = userKey(user)
+    series.set(key, counts.get(name) === 1 ? name : `${name} #${key}`)
+  })
+  return series
+}
+
+function getUserTimeBucket(timestamp: number, granularity: TimeGranularity) {
+  const date = new Date(timestamp * 1000)
+  if (granularity === 'hour') return startOfHour(date).getTime() / 1000
+  if (granularity === 'week')
+    return startOfWeek(date, { weekStartsOn: 1 }).getTime() / 1000
+  return startOfDay(date).getTime() / 1000
+}
+
 export function processUserChartData(
   data: QuotaDataItem[],
   timeGranularity: TimeGranularity = 'day',
   t?: TFunction,
-  limit = 10,
-  themeKey?: string
+  limit: number | 'all' = 10,
+  themeKey?: string,
+  selectedUserId?: number
 ): ProcessedUserChartData {
   const tt: TFunction = t ?? ((x) => x)
-  const { config } = getCurrencyDisplay()
-  const quotaPerUnit = config.quotaPerUnit
   const themeUserColors = getThemeChartColors(themeKey)
-  const userColorRange =
-    themeUserColors.length > 0
-      ? Array.from(
-          { length: Math.max(limit, themeUserColors.length) },
-          (_, index) => themeUserColors[index % themeUserColors.length]
-        )
-      : USER_COLOR_FALLBACKS
-
+  const userColorRange = themeUserColors.length
+    ? themeUserColors
+    : USER_COLOR_FALLBACKS
   const formatVal = (raw: number) => renderQuotaCompat(raw, 2)
-
-  const emptyResult: ProcessedUserChartData = {
-    spec_user_rank: {
-      type: 'bar',
-      data: [{ id: 'userRankData', values: [] }],
-      xField: 'rawQuota',
-      yField: 'User',
-      seriesField: 'User',
-      direction: 'horizontal',
-      title: {
-        visible: true,
-        text: tt('User Consumption Ranking'),
-        subtext: tt('No data available'),
-      },
-      legends: { visible: false },
-      color: { type: 'ordinal', range: userColorRange },
-      background: { fill: 'transparent' },
-    },
-    spec_user_trend: {
-      type: 'area',
-      data: [{ id: 'userTrendData', values: [] }],
-      xField: 'Time',
-      yField: 'rawQuota',
-      seriesField: 'User',
-      title: {
-        visible: true,
-        text: tt('User Consumption Trend'),
-        subtext: tt('No data available'),
-      },
-      legends: { visible: true, selectMode: 'single' },
-      color: { type: 'ordinal', range: userColorRange },
-      point: { visible: false },
-      background: { fill: 'transparent' },
-    },
+  const users = getUserTotals(data)
+  const eligible = users.filter(
+    (user) =>
+      user.quota > 0 &&
+      (selectedUserId === undefined || user.user_id === selectedUserId)
+  )
+  const ranking = limit === 'all' ? eligible : eligible.slice(0, limit)
+  const totalQuota = ranking.reduce((sum, user) => sum + user.quota, 0)
+  const series = getUserSeriesNames(ranking)
+  const buckets = new Map<number, Map<string, number>>()
+  for (const item of data) {
+    const name = series.get(userKey(item))
+    if (!name) continue
+    const time = getUserTimeBucket(item.created_at, timeGranularity)
+    const bucket = buckets.get(time) ?? new Map<string, number>()
+    bucket.set(name, (bucket.get(name) ?? 0) + (Number(item.quota) || 0))
+    buckets.set(time, bucket)
   }
 
-  if (!data || data.length === 0) return emptyResult
-
-  const userQuotaTotal = new Map<string, number>()
-  data.forEach((item) => {
-    const username = item.username || 'unknown'
-    const prev = userQuotaTotal.get(username) || 0
-    userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
-  })
-
-  const sorted = Array.from(userQuotaTotal.entries()).sort(
-    (a, b) => b[1] - a[1]
-  )
-  const topUsers = sorted.slice(0, limit).map(([u]) => u)
-  const topUserSet = new Set(topUsers)
-  const totalQuota = sorted.slice(0, limit).reduce((s, [, q]) => s + q, 0)
-
-  const rankValues = sorted.slice(0, limit).map(([username, quota]) => ({
-    User: username,
-    rawQuota: quota,
-    Usage: Number((quota / quotaPerUnit).toFixed(4)),
-  }))
-
-  const userColorMap = topUsers.reduce<Record<string, string>>(
-    (acc, user, i) => {
-      acc[user] = userColorRange[i % userColorRange.length]
-      return acc
-    },
-    {}
-  )
-
-  const timeUserMap = new Map<string, Map<string, number>>()
-  const allTimePoints = new Set<string>()
-
-  data.forEach((item) => {
-    const ts = Number(item.created_at)
-    const timeKey = formatChartTime(ts, timeGranularity)
-    allTimePoints.add(timeKey)
-    const user = item.username || 'unknown'
-    if (!topUserSet.has(user)) return
-    if (!timeUserMap.has(timeKey)) timeUserMap.set(timeKey, new Map())
-    const map = timeUserMap.get(timeKey)!
-    map.set(user, (map.get(user) || 0) + (Number(item.quota) || 0))
-  })
-
-  const sortedTimePoints = Array.from(allTimePoints).sort()
-  const trendValues: Array<{
-    Time: string
-    User: string
-    rawQuota: number
-    Usage: number
-  }> = []
-
-  sortedTimePoints.forEach((time) => {
-    topUsers.forEach((user) => {
-      const q = timeUserMap.get(time)?.get(user) || 0
+  const times = Array.from(buckets.keys()).sort((a, b) => a - b)
+  const showYear =
+    times.length > 1 &&
+    new Date(times[0] * 1000).getFullYear() !==
+      new Date(times[times.length - 1] * 1000).getFullYear()
+  const trendValues: { Time: string; User: string; rawQuota: number }[] = []
+  times.forEach((time, index) => {
+    const year = showYear ? `${new Date(time * 1000).getFullYear()}-` : ''
+    const label = year + formatChartTime(time, timeGranularity)
+    const bucket = buckets.get(time)!
+    // Bound zero filling for an unbounded ranking to the edges of inactive spans.
+    const names =
+      series.size > 50
+        ? new Set([
+            ...(buckets.get(times[index - 1])?.keys() ?? []),
+            ...bucket.keys(),
+            ...(buckets.get(times[index + 1])?.keys() ?? []),
+          ])
+        : series.values()
+    for (const name of names) {
       trendValues.push({
-        Time: time,
-        User: user,
-        rawQuota: q,
-        Usage: Number((q / quotaPerUnit).toFixed(4)),
+        Time: label,
+        User: name,
+        rawQuota: bucket.get(name) ?? 0,
       })
-    })
+    }
   })
 
   return {
-    spec_user_rank: {
-      type: 'bar',
-      data: [{ id: 'userRankData', values: rankValues }],
-      xField: 'rawQuota',
-      yField: 'User',
-      seriesField: 'User',
-      direction: 'horizontal',
-      title: {
-        visible: true,
-        text: tt('User Consumption Ranking'),
-        subtext: `${tt('Total:')} ${formatVal(totalQuota)}`,
-      },
-      legends: { visible: false },
-      bar: {
-        state: { hover: { stroke: '#000', lineWidth: 1 } },
-      },
-      label: {
-        visible: true,
-        position: 'outside',
-        formatMethod: (value: number) => formatVal(value),
-        style: { fontSize: 11 },
-      },
-      axes: [
-        { orient: 'left', type: 'band' },
-        { orient: 'bottom', type: 'linear', visible: false },
-      ],
-      tooltip: {
-        mark: {
-          content: [
-            {
-              key: (datum: Record<string, unknown>) => datum?.User,
-              value: (datum: Record<string, unknown>) =>
-                formatVal(Number(datum?.rawQuota) || 0),
-            },
-          ],
-          updateContent: (
-            array: Array<{
-              key: string
-              value: string | number
-              datum?: Record<string, unknown>
-            }>
-          ) => {
-            for (let i = 0; i < array.length; i++) {
-              const rawQuota = array[i].datum?.rawQuota
-              const value =
-                rawQuota === undefined ? array[i].value : Number(rawQuota)
-              array[i].value = formatVal(Number(value) || 0)
-            }
-            return array
-          },
-        },
-      },
-      color: { specified: userColorMap },
-      background: { fill: 'transparent' },
-      animation: true,
-    },
+    users,
+    ranking,
     spec_user_trend: {
       type: 'area',
       data: [{ id: 'userTrendData', values: trendValues }],
@@ -976,8 +918,9 @@ export function processUserChartData(
       stack: false,
       title: {
         visible: true,
-        text: tt('User Consumption Trend'),
-        subtext: `${tt('Total:')} ${formatVal(totalQuota)}`,
+        subtext: ranking.length
+          ? `${tt('Total:')} ${formatVal(totalQuota)}`
+          : tt('No data available'),
       },
       legends: { visible: true, selectMode: 'single' },
       axes: [
@@ -1043,8 +986,8 @@ export function processUserChartData(
           curveType: 'monotone',
         },
       },
-      point: { visible: false },
-      color: { specified: userColorMap },
+      point: { visible: times.length === 1 },
+      color: { type: 'ordinal', range: userColorRange },
       background: { fill: 'transparent' },
       animation: true,
     },

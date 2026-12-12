@@ -17,13 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  startOfMonth,
+  startOfWeek,
+  subDays,
+  subMonths,
+  subSeconds,
+} from 'date-fns'
+import {
   getEndOfDay,
   getRollingDateRange,
   getStartOfDay,
   type TimeGranularity,
 } from '@/lib/time'
 import {
-  DASHBOARD_STATS_ALL_START_TIMESTAMP,
+  type STATS_PERIODS,
   DASHBOARD_CHART_PREFERENCES_STORAGE_KEY,
   DEFAULT_DASHBOARD_CHART_PREFERENCES,
   EMPTY_DASHBOARD_FILTERS,
@@ -35,6 +42,7 @@ import type {
   ConsumptionDistributionChartType,
   DashboardChartPreferences,
   DashboardFilters,
+  GroupQuotaUserItem,
   ModelAnalyticsChartTab,
 } from '@/features/dashboard/types'
 
@@ -81,12 +89,15 @@ export function getSavedGranularity(
   return getSavedChartPreferences().defaultTimeGranularity
 }
 
-export function saveGranularity(granularity: TimeGranularity): void {
+export function getUserTrendGranularity(): TimeGranularity {
+  const saved =
+    typeof window !== 'undefined' &&
+    localStorage.getItem(TIME_GRANULARITY_STORAGE_KEY)
+  return isTimeGranularity(saved) ? saved : getSavedGranularity()
+}
+
+export function saveUserTrendGranularity(granularity: TimeGranularity): void {
   if (typeof window === 'undefined') return
-  saveChartPreferences({
-    ...getSavedChartPreferences(),
-    defaultTimeGranularity: granularity,
-  })
   localStorage.setItem(TIME_GRANULARITY_STORAGE_KEY, granularity)
 }
 
@@ -167,20 +178,47 @@ export function toUnixTimeRange(range: { start: Date; end: Date }): {
   }
 }
 
-export function getPresetUnixTimeRange(days: number): {
-  start_timestamp: number
-  end_timestamp: number
-} {
-  return toUnixTimeRange(getPresetDateRange(days))
+type StatsPeriod = (typeof STATS_PERIODS)[number]['value']
+
+export interface StatsFilters {
+  period: StatsPeriod
+  timeRange: ReturnType<typeof toUnixTimeRange>
+  customRange: { start: Date; end: Date }
+  user?: GroupQuotaUserItem
 }
 
-export function getAllUnixTimeRange(): {
-  start_timestamp: number
-  end_timestamp: number
-} {
-  return {
-    start_timestamp: DASHBOARD_STATS_ALL_START_TIMESTAMP,
-    end_timestamp: Math.floor(Date.now() / 1000),
+export function getStatsTimeRange(
+  period: Exclude<StatsPeriod, 'custom'>,
+  now = new Date()
+): StatsFilters['timeRange'] {
+  const today = getStartOfDay(now)
+  const week = startOfWeek(now, { weekStartsOn: 1 })
+  const month = startOfMonth(now)
+  // Both quota endpoints include the final second of the range.
+  switch (period) {
+    case 'all':
+      return toUnixTimeRange({ start: new Date(0), end: now })
+    case 'today':
+      return toUnixTimeRange({ start: today, end: now })
+    case 'yesterday':
+      return toUnixTimeRange({
+        start: subDays(today, 1),
+        end: subSeconds(today, 1),
+      })
+    case 'week':
+      return toUnixTimeRange({ start: week, end: now })
+    case 'last_week':
+      return toUnixTimeRange({
+        start: subDays(week, 7),
+        end: subSeconds(week, 1),
+      })
+    case 'month':
+      return toUnixTimeRange({ start: month, end: now })
+    case 'last_month':
+      return toUnixTimeRange({
+        start: subMonths(month, 1),
+        end: subSeconds(month, 1),
+      })
   }
 }
 

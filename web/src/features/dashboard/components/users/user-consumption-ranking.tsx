@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   getQQAvatarUrl,
@@ -25,30 +24,13 @@ import {
 } from '@/lib/avatar'
 import { formatQuota } from '@/lib/format'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import type { QuotaDataItem } from '@/features/dashboard/types'
+import { getUserDisplayName } from '@/features/dashboard/lib/stats-user'
+import type { UserConsumptionRow } from '@/features/dashboard/types'
 
-export function UserConsumptionRanking(props: {
-  data: QuotaDataItem[]
-  limit: number
-}) {
+export function UserConsumptionRanking(props: { rows: UserConsumptionRow[] }) {
   const { t } = useTranslation()
-  const rows = useMemo(() => {
-    const users = new Map<string, QuotaDataItem & { quota: number }>()
-    for (const item of props.data) {
-      const key = item.user_id
-        ? String(item.user_id)
-        : item.username || 'unknown'
-      const previous = users.get(key)
-      users.set(key, {
-        ...item,
-        quota: (previous?.quota ?? 0) + (Number(item.quota) || 0),
-      })
-    }
-    return Array.from(users.values())
-      .sort((a, b) => b.quota - a.quota)
-      .slice(0, props.limit)
-  }, [props.data, props.limit])
-  const maxQuota = Math.max(0, ...rows.map((row) => row.quota))
+  const rows = props.rows
+  const maxQuota = rows[0]?.quota ?? 0
   const totalQuota = rows.reduce((total, row) => total + row.quota, 0)
 
   if (rows.length === 0) {
@@ -66,8 +48,11 @@ export function UserConsumptionRanking(props: {
       </div>
       <ol className='divide-y'>
         {rows.map((row, index) => {
-          const name =
-            row.display_name?.trim() || row.username || `#${row.user_id}`
+          const name = getUserDisplayName(
+            row.display_name,
+            row.username,
+            row.user_id
+          )
           return (
             <li
               key={row.user_id || row.username}

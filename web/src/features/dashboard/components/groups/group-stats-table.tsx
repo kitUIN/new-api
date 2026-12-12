@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ChevronRight,
@@ -28,16 +28,9 @@ import {
   Users,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Combobox } from '@/components/ui/combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -48,26 +41,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { CompactDateTimeRangePicker } from '@/components/compact-date-time-range-picker'
 import { getGroupQuotaData, getGroupQuotaUsers } from '@/features/dashboard/api'
-import {
-  DASHBOARD_STATS_ALL_RANGE_VALUE,
-  DASHBOARD_STATS_CUSTOM_RANGE_VALUE,
-  TIME_RANGE_PRESETS,
-} from '@/features/dashboard/constants'
-import {
-  getAllUnixTimeRange,
-  getPresetDateRange,
-  getPresetUnixTimeRange,
-  toUnixTimeRange,
-} from '@/features/dashboard/lib'
 import { buildGroupStatsRows } from '@/features/dashboard/lib/group-stats'
 import type { GroupQuotaDataItem } from '@/features/dashboard/types'
 import {
   formatLatency,
   formatThroughput,
 } from '@/features/performance-metrics/lib/format'
+import { formatUserLabel } from '../../lib/stats-user'
+import { StatsFilterBar, type StatsPanelProps } from '../stats-filter-bar'
+import { UserIdentity } from '../stats-user'
 
 type GroupBreakdownDimension = 'model' | 'user'
 
@@ -146,38 +129,6 @@ function normalizeModel(model?: string) {
   return trimmed || 'Unknown'
 }
 
-function getUserDisplayName(
-  displayName?: string,
-  username?: string,
-  userId?: number
-) {
-  const nickname = displayName?.trim()
-  const trimmed = username?.trim()
-  return nickname || trimmed || (userId ? `#${userId}` : 'Unknown')
-}
-
-function formatUserSecondary(
-  displayName?: string,
-  username?: string,
-  userId?: number
-) {
-  const nickname = displayName?.trim()
-  const trimmed = username?.trim()
-  const usernameLabel = trimmed && trimmed !== nickname ? trimmed : ''
-  const idLabel = userId ? `#${userId}` : ''
-  return [usernameLabel, idLabel].filter(Boolean).join(' / ')
-}
-
-function formatUserLabel(
-  displayName?: string,
-  username?: string,
-  userId?: number
-) {
-  const primary = getUserDisplayName(displayName, username, userId)
-  const secondary = formatUserSecondary(displayName, username, userId)
-  return secondary ? `${primary} (${secondary})` : primary
-}
-
 function getTokenTotal(item: GroupQuotaDataItem) {
   const promptTokens = Number(item.prompt_tokens) || 0
   const completionTokens = Number(item.completion_tokens) || 0
@@ -186,8 +137,6 @@ function getTokenTotal(item: GroupQuotaDataItem) {
   const tokenUsed = Number(item.token_used) || 0
   return tokenUsed > 0 ? tokenUsed : breakdownTotal
 }
-
-const ALL_USERS_VALUE = 'all'
 
 function emptyDetailStats(key: string, label: string): GroupDetailStats {
   return {
@@ -436,180 +385,22 @@ function TableSkeletonRows({ columnCount }: { columnCount: number }) {
   )
 }
 
-function UserAvatar(props: {
-  displayName?: string
-  username?: string
-  userId?: number
-  qqId?: string
-  className?: string
-}) {
-  const avatarName = getUserDisplayName(
-    props.displayName,
-    props.username,
-    props.userId
-  )
-  const avatarUrl = getQQAvatarUrl(props.qqId)
-
-  return (
-    <Avatar className={cn('ring-border/60 size-6 ring-1', props.className)}>
-      {avatarUrl && <AvatarImage src={avatarUrl} alt={avatarName} />}
-      <AvatarFallback
-        className='text-[10px] font-semibold text-white'
-        style={getUserAvatarStyle(avatarName)}
-      >
-        {getUserAvatarFallback(avatarName)}
-      </AvatarFallback>
-    </Avatar>
-  )
-}
-
-function UserIdentity(props: {
-  displayName?: string
-  username?: string
-  userId?: number
-  qqId?: string
-}) {
-  const primary = getUserDisplayName(
-    props.displayName,
-    props.username,
-    props.userId
-  )
-  const secondary = formatUserSecondary(
-    props.displayName,
-    props.username,
-    props.userId
-  )
-
-  return (
-    <div className='flex max-w-80 min-w-0 items-center gap-2'>
-      <UserAvatar
-        displayName={props.displayName}
-        username={props.username}
-        userId={props.userId}
-        qqId={props.qqId}
-      />
-      <div className='min-w-0'>
-        <div className='truncate font-medium'>{primary}</div>
-        {secondary && (
-          <div className='text-muted-foreground truncate text-xs'>
-            {secondary}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-interface GroupStatsTableProps {
-  isAdmin?: boolean
-}
-
-export function GroupStatsTable({ isAdmin = false }: GroupStatsTableProps) {
+export function GroupStatsTable(props: StatsPanelProps) {
   const { t } = useTranslation()
-  const [selectedRange, setSelectedRange] = useState<string>('7')
-  const [selectedUserId, setSelectedUserId] = useState(ALL_USERS_VALUE)
+  const isAdmin = props.isAdmin
+  const timeRange = props.filters.timeRange
+  const selectedUserId = isAdmin ? props.filters.user?.user_id : undefined
   const [breakdownDimension, setBreakdownDimension] =
     useState<GroupBreakdownDimension>('model')
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
-  const [customRange, setCustomRange] = useState<{
-    start?: Date
-    end?: Date
-  }>(() => getPresetDateRange(7))
-  const [timeRange, setTimeRange] = useState(() => {
-    return getPresetUnixTimeRange(7)
-  })
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
-  const handleRangeChange = useCallback(
-    (value: string) => {
-      setSelectedRange(value)
-
-      if (value === DASHBOARD_STATS_ALL_RANGE_VALUE) {
-        setTimeRange(getAllUnixTimeRange())
-        return
-      }
-
-      if (value === DASHBOARD_STATS_CUSTOM_RANGE_VALUE) {
-        if (customRange.start && customRange.end) {
-          setTimeRange(
-            toUnixTimeRange({ start: customRange.start, end: customRange.end })
-          )
-        }
-        return
-      }
-
-      setTimeRange(getPresetUnixTimeRange(Number(value)))
-    },
-    [customRange.end, customRange.start]
-  )
-
-  const handleCustomRangeChange = useCallback(
-    (range: { start?: Date; end?: Date }) => {
-      setSelectedRange(DASHBOARD_STATS_CUSTOM_RANGE_VALUE)
-      setCustomRange(range)
-      if (range.start && range.end) {
-        setTimeRange(toUnixTimeRange({ start: range.start, end: range.end }))
-      }
-    },
-    []
-  )
-
-  const {
-    data: quotaUsersData,
-    isFetching: isUsersFetching,
-    isLoading: isUsersLoading,
-  } = useQuery({
+  const { data: quotaUsersData, isFetching: isUsersFetching } = useQuery({
     queryKey: ['dashboard', 'group-quota-users', timeRange],
     queryFn: () => getGroupQuotaUsers(timeRange),
     select: (res) => (res.success ? res.data : []),
     staleTime: 60_000,
     enabled: isAdmin,
   })
-
-  const userOptions = useMemo(
-    () => [
-      {
-        value: ALL_USERS_VALUE,
-        label: t('All users'),
-        icon: <Users className='text-muted-foreground size-4' />,
-      },
-      ...(quotaUsersData ?? [])
-        .slice()
-        .sort(
-          (a, b) =>
-            (Number(b.quota) || 0) - (Number(a.quota) || 0) ||
-            a.username.localeCompare(b.username)
-        )
-        .map((user) => ({
-          value: String(user.user_id),
-          label: formatUserLabel(
-            user.display_name,
-            user.username,
-            user.user_id
-          ),
-          icon: (
-            <UserAvatar
-              displayName={user.display_name}
-              username={user.username}
-              userId={user.user_id}
-              qqId={user.qq_id}
-              className='size-5'
-            />
-          ),
-        })),
-    ],
-    [quotaUsersData, t]
-  )
-
-  useEffect(() => {
-    if (
-      !isUsersLoading &&
-      quotaUsersData !== undefined &&
-      selectedUserId !== ALL_USERS_VALUE &&
-      !userOptions.some((option) => option.value === selectedUserId)
-    ) {
-      setSelectedUserId(ALL_USERS_VALUE)
-    }
-  }, [isUsersLoading, quotaUsersData, selectedUserId, userOptions])
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
@@ -624,9 +415,7 @@ export function GroupStatsTable({ isAdmin = false }: GroupStatsTableProps) {
       getGroupQuotaData(
         {
           ...timeRange,
-          ...(isAdmin && selectedUserId !== ALL_USERS_VALUE
-            ? { user_id: Number(selectedUserId) }
-            : {}),
+          user_id: selectedUserId,
           ...(isAdmin ? { dimension: breakdownDimension } : {}),
         },
         isAdmin
@@ -645,17 +434,12 @@ export function GroupStatsTable({ isAdmin = false }: GroupStatsTableProps) {
   )
 
   const showUserBreakdown = isAdmin && breakdownDimension === 'user'
-  const showPerformance =
-    !showUserBreakdown && (!isAdmin || selectedUserId === ALL_USERS_VALUE)
+  const showPerformance = !showUserBreakdown && selectedUserId === undefined
   const columnCount =
     7 + (showUserBreakdown ? 1 : 0) + (showPerformance ? 3 : 0)
 
-  useEffect(() => {
-    setExpandedGroups(new Set(rows.map((row) => row.key)))
-  }, [rows])
-
   const toggleGroup = useCallback((group: string) => {
-    setExpandedGroups((current) => {
+    setCollapsedGroups((current) => {
       const next = new Set(current)
       if (next.has(group)) {
         next.delete(group)
@@ -669,85 +453,34 @@ export function GroupStatsTable({ isAdmin = false }: GroupStatsTableProps) {
   return (
     <div className='space-y-3'>
       <div className='flex flex-wrap items-center gap-1.5 pb-1 sm:gap-2'>
-        <Tabs
-          value={selectedRange}
-          onValueChange={handleRangeChange}
-          className='shrink-0'
-        >
-          <TabsList>
-            <TabsTrigger
-              value={DASHBOARD_STATS_ALL_RANGE_VALUE}
-              className='px-2.5 text-xs'
-            >
-              {t('All')}
-            </TabsTrigger>
-            {TIME_RANGE_PRESETS.map((preset) => (
-              <TabsTrigger
-                key={preset.days}
-                value={String(preset.days)}
-                className='px-2.5 text-xs'
-              >
-                {t(preset.label)}
-              </TabsTrigger>
-            ))}
-            <TabsTrigger
-              value={DASHBOARD_STATS_CUSTOM_RANGE_VALUE}
-              className='px-2.5 text-xs'
-            >
-              {t('Custom')}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {selectedRange === DASHBOARD_STATS_CUSTOM_RANGE_VALUE && (
-          <CompactDateTimeRangePicker
-            start={customRange.start}
-            end={customRange.end}
-            onChange={handleCustomRangeChange}
-            className='h-8 w-[min(26rem,calc(100vw-2rem))] text-xs'
-          />
-        )}
-
+        <StatsFilterBar
+          {...props}
+          users={quotaUsersData}
+          onChange={(filters) => {
+            setCollapsedGroups(new Set())
+            props.onChange(filters)
+          }}
+        />
         {isAdmin && (
-          <>
-            <div className='flex items-center gap-2'>
-              <label
-                htmlFor='group-user-filter'
-                className='text-xs font-medium whitespace-nowrap'
-              >
-                {t('User')}
-              </label>
-              <Combobox
-                id='group-user-filter'
-                options={userOptions}
-                value={selectedUserId}
-                onValueChange={(value) =>
-                  setSelectedUserId(value ?? ALL_USERS_VALUE)
-                }
-                searchPlaceholder={t('Select user')}
-                emptyText={t('No users found')}
-                className='h-8 w-56 text-xs'
-              />
-            </div>
-            <label
-              htmlFor='group-user-dimension'
-              className='flex h-8 cursor-pointer items-center gap-2 px-1 text-xs font-medium whitespace-nowrap'
-            >
-              <Users
-                className='text-muted-foreground size-4'
-                aria-hidden='true'
-              />
-              {t('User dimension')}
-              <Switch
-                id='group-user-dimension'
-                checked={breakdownDimension === 'user'}
-                onCheckedChange={(checked) =>
-                  setBreakdownDimension(checked ? 'user' : 'model')
-                }
-                aria-label={t('User dimension')}
-              />
-            </label>
-          </>
+          <label
+            htmlFor='group-user-dimension'
+            className='flex h-8 cursor-pointer items-center gap-2 px-1 text-xs font-medium whitespace-nowrap'
+          >
+            <Users
+              className='text-muted-foreground size-4'
+              aria-hidden='true'
+            />
+            {t('User dimension')}
+            <Switch
+              id='group-user-dimension'
+              checked={breakdownDimension === 'user'}
+              onCheckedChange={(checked) => {
+                setCollapsedGroups(new Set())
+                setBreakdownDimension(checked ? 'user' : 'model')
+              }}
+              aria-label={t('User dimension')}
+            />
+          </label>
         )}
 
         {(isFetching || isUsersFetching) && (
@@ -824,7 +557,7 @@ export function GroupStatsTable({ isAdmin = false }: GroupStatsTableProps) {
             ) : (
               rows.map((row) => {
                 const group = row.stats
-                const expanded = expandedGroups.has(row.key)
+                const expanded = !collapsedGroups.has(row.key)
 
                 return (
                   <Fragment key={row.key}>

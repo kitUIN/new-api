@@ -161,8 +161,11 @@ export interface ProcessedChartData {
   totalTokensDisplay: string
 }
 
+export type UserConsumptionRow = GroupQuotaUserItem & { quota: number }
+
 export interface ProcessedUserChartData {
-  spec_user_rank: VChartSpec
+  users: UserConsumptionRow[]
+  ranking: UserConsumptionRow[]
   spec_user_trend: VChartSpec
 }
 
