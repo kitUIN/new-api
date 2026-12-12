@@ -1079,7 +1079,12 @@ function createCommonLogsColumns(
       let group = log.group
       if (!group) group = other?.group || ''
 
-      const groupRatio = getGroupRatioValue(other)
+      const subscriptionPricing =
+        other?.subscription_model_ratio != null
+          ? getLogGroupPricing(other)
+          : undefined
+      const groupRatio =
+        subscriptionPricing?.effective ?? getGroupRatioValue(other)
       const combinationGroup = other?.group_combination
       const combinationLabel = t('usageLogs.routedFromGroup', {
         group: sensitiveVisible ? combinationGroup : '••••',
@@ -1133,8 +1138,11 @@ function createCommonLogsColumns(
               )}
               {groupRatio != null && (
                 <RatioBadge
+                  ratio={subscriptionPricing?.original}
                   displayRatio={groupRatio}
                   timed={other?.timed_group_ratio}
+                  timedStarPosition='left'
+                  subscriptionRatio={subscriptionPricing?.subscription}
                   className='h-4 px-1.5 text-[11px]'
                 />
               )}

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /* eslint-disable react-refresh/only-export-components */
-import { Star } from 'lucide-react'
+import { Crown, Star } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TimedRatioSnapshot } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -95,6 +95,9 @@ type RatioBadgeProps = {
   /** A computed total to show instead of the group or timed ratio. */
   displayRatio?: number
   timed?: TimedRatioSnapshot | null
+  timedStarPosition?: 'left' | 'right'
+  /** When present, ratio is the original rate and displayRatio is the billed rate. */
+  subscriptionRatio?: number
   /** Combination groups: members currently on a timed ratio. */
   timedMembers?: TimedRatioMember[]
   className?: string
@@ -118,10 +121,7 @@ function TimedMembersDetails(props: { members: TimedRatioMember[] }) {
   )
 }
 
-/**
- * Unified ratio badge: green `1x` normally; gold with a star in the top-right
- * corner when a timed ratio is active, showing the window on hover.
- */
+/** Timed and subscription markers share a single hover card when both apply. */
 export function RatioBadge(props: RatioBadgeProps) {
   const { t } = useTranslation()
   const timed = props.timed
@@ -129,8 +129,11 @@ export function RatioBadge(props: RatioBadgeProps) {
   const ratio = props.displayRatio ?? timed?.ratio ?? props.ratio
   if (ratio == null || ratio === '') return null
   const label = formatRatioLabel(ratio)
+  const hasTimed = !!timed || timedMembers.length > 0
+  const subscription = props.subscriptionRatio
+  const hasSubscription = subscription != null && subscription !== 1
 
-  if (!timed && timedMembers.length === 0) {
+  if (!hasTimed && !hasSubscription) {
     return (
       <StatusBadge
         label={label}
@@ -141,30 +144,54 @@ export function RatioBadge(props: RatioBadgeProps) {
     )
   }
 
-  const timedBadge = (
+  const badge = (
     <>
       <StatusBadge
         label={label}
         copyable={false}
         className={cn(
           'font-mono tabular-nums',
-          TIMED_RATIO_CLASS,
+          hasTimed
+            ? TIMED_RATIO_CLASS
+            : 'bg-violet-500/10 text-violet-700 ring-1 ring-violet-500/30 ring-inset dark:text-violet-300',
           props.className
         )}
       />
-      <Star
-        className='absolute -top-1 -right-1 size-3 fill-amber-400 text-amber-500'
-        aria-hidden='true'
-      />
+      {hasTimed && (
+        <Star
+          className={cn(
+            'absolute -top-1 size-3 fill-amber-400 text-amber-500',
+            props.timedStarPosition === 'left' || hasSubscription
+              ? '-left-1'
+              : '-right-1'
+          )}
+          aria-hidden='true'
+        />
+      )}
+      {hasSubscription && (
+        <Crown
+          className='absolute -top-1 -right-1 size-3 fill-violet-500 text-violet-600 dark:fill-violet-400 dark:text-violet-300'
+          aria-hidden='true'
+        />
+      )}
     </>
   )
   const wrapperClass = 'relative inline-flex w-fit shrink-0'
-  const ariaLabel = `${t('timedRatio.title')} ${label}`
+  const subscriptionLabel = hasSubscription
+    ? `${t('subscriptionModelRatio.title')}: ${subscription}x`
+    : ''
+  const ariaLabel = [
+    label,
+    hasTimed && t('timedRatio.title'),
+    subscriptionLabel,
+  ]
+    .filter(Boolean)
+    .join(', ')
 
   if (props.disableTooltip) {
     return (
       <span className={wrapperClass} aria-label={ariaLabel}>
-        {timedBadge}
+        {badge}
       </span>
     )
   }
@@ -177,16 +204,34 @@ export function RatioBadge(props: RatioBadgeProps) {
             <span
               className={cn(wrapperClass, 'cursor-help')}
               aria-label={ariaLabel}
+              tabIndex={0}
             />
           }
         >
-          {timedBadge}
+          {badge}
         </TooltipTrigger>
         <TooltipContent className='block max-w-sm'>
-          {timed ? (
-            <TimedRatioDetails snapshot={timed} />
-          ) : (
+          {timed && <TimedRatioDetails snapshot={timed} />}
+          {!timed && timedMembers.length > 0 && (
             <TimedMembersDetails members={timedMembers} />
+          )}
+          {hasSubscription && (
+            <div
+              className={cn(
+                'space-y-1',
+                hasTimed && 'border-background/20 mt-2 border-t pt-2'
+              )}
+            >
+              <p className='flex items-center gap-1 font-medium'>
+                <Crown className='size-3 text-violet-400' aria-hidden='true' />
+                {subscriptionLabel}
+              </p>
+              {typeof props.ratio === 'number' && (
+                <p className='font-mono tabular-nums'>
+                  {props.ratio}×{subscription}={label}
+                </p>
+              )}
+            </div>
           )}
         </TooltipContent>
       </Tooltip>
