@@ -97,7 +97,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			} else {
 				logger.LogError(c, "relay error: "+newAPIError.Error())
 			}
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			if newAPIError.GetErrorCode() != types.ErrorCodeRelayConcurrency {
+				newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			}
 			if newAPIError.ResponseMessage != "" {
 				newAPIError.ResponseMessage = common.MessageWithRequestId(newAPIError.ResponseMessage, requestId)
 			}
@@ -137,8 +139,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
-	service.BeginRelayLog(c, relayInfo)
 	defer func() { model.FinishRequestLog(c, relayInfo, newAPIError) }()
+	if newAPIError = service.BeginRelayLog(c, relayInfo); newAPIError != nil {
+		return
+	}
 	if received := relayInfo.RequestBodyReceivedTime; received.After(decodeStart) {
 		decodeStart = received
 	}
@@ -390,6 +394,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if err := helper.RefreshPricingForSelectedGroup(c, info, selectGroup); err != nil {
 		return nil, types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithSkipRetry())
 	}
+	if apiErr := model.RebindRelayGroup(c, info); apiErr != nil {
+		return nil, apiErr
+	}
 
 	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
 	if newAPIError != nil {
@@ -579,12 +586,15 @@ func RelayMidjourney(c *gin.Context) {
 		mjErr = relay.RelayMidjourneyTask(c, relayInfo.RelayMode)
 	case relayconstant.RelayModeMidjourneyTaskImageSeed:
 		mjErr = relay.RelayMidjourneyTaskImageSeed(c)
-	case relayconstant.RelayModeSwapFace:
-		service.BeginRelayLog(c, relayInfo)
-		mjErr = relay.RelaySwapFace(c, relayInfo)
 	default:
-		service.BeginRelayLog(c, relayInfo)
-		mjErr = relay.RelayMidjourneySubmit(c, relayInfo)
+		if apiErr := service.BeginRelayLog(c, relayInfo); apiErr != nil {
+			statusCode = apiErr.StatusCode
+			mjErr = &dto.MidjourneyResponse{Description: apiErr.Error(), Code: 4}
+		} else if relayInfo.RelayMode == relayconstant.RelayModeSwapFace {
+			mjErr = relay.RelaySwapFace(c, relayInfo)
+		} else {
+			mjErr = relay.RelayMidjourneySubmit(c, relayInfo)
+		}
 	}
 	//err = relayMidjourneySubmit(c, relayMode)
 	mjCompleted = true
@@ -661,7 +671,6 @@ func RelayTask(c *gin.Context) {
 
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
-	service.BeginRelayLog(c, relayInfo)
 	defer func() {
 		var apiErr *types.NewAPIError
 		if taskErr != nil {
@@ -678,6 +687,11 @@ func RelayTask(c *gin.Context) {
 		}
 	}()
 
+	if apiErr := service.BeginRelayLog(c, relayInfo); apiErr != nil {
+		taskErr = service.TaskErrorWrapperLocal(apiErr, string(types.ErrorCodeRelayConcurrency), apiErr.StatusCode)
+		respondTaskError(c, taskErr)
+		return
+	}
 	retryParam := &service.RetryParam{
 		Ctx:        c,
 		TokenGroup: relayInfo.TokenGroup,
@@ -700,6 +714,10 @@ func RelayTask(c *gin.Context) {
 			var channelErr *types.NewAPIError
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 			if channelErr != nil {
+				if channelErr.GetErrorCode() == types.ErrorCodeRelayConcurrency {
+					taskErr = service.TaskErrorWrapperLocal(channelErr, string(types.ErrorCodeRelayConcurrency), channelErr.StatusCode)
+					break
+				}
 				logger.LogError(c, channelErr.Error())
 				taskErr = service.TaskErrorWrapperLocal(channelErr.Err, "get_channel_failed", http.StatusInternalServerError)
 				statsErr := channelErr
@@ -802,7 +820,7 @@ func RelayTask(c *gin.Context) {
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
-	if taskErr.StatusCode == http.StatusTooManyRequests {
+	if taskErr.StatusCode == http.StatusTooManyRequests && taskErr.Code != string(types.ErrorCodeRelayConcurrency) {
 		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
 	}
 	taskErr.Message = types.LimitErrorMessageForResponse(taskErr.Message)

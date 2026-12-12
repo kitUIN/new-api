@@ -59,6 +59,8 @@ For group timed pricing, use `ratio_setting.ResolveGroupRatioAt` for effective b
 
 For upstream Responses WebSocket transport, keep `use_responses_websocket` independent from the client's transport and `supports_responses_websocket`. Preserve HTTP/SSE response formats and billing when bridging requests. See `docs/responses-websocket.md` for channel settings and conversion limits.
 
+For relay concurrency, admit against the routed group and user before billing, rebind on group changes, and release on every terminal path even when logging is disabled. Redis Streams workers persist logs only, never billing. See `docs/live-usage-logs.md`.
+
 ### Rule 1: JSON Package — Use `common/json.go`
 
 All JSON marshal/unmarshal operations MUST use the wrapper functions in `common/json.go`:

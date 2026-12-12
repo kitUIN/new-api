@@ -64,8 +64,48 @@ const isValidJSON = (value: string | undefined) => {
   }
 }
 
+const maxConcurrency = 100000000
+
+function validOverrides(value: string, users: boolean) {
+  try {
+    const parsed: unknown = JSON.parse(value.trim() || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return false
+    return Object.entries(parsed).every(([key, limit]) => {
+      if (!key || key !== key.trim()) return false
+      if (users && !/^[1-9]\d*$/.test(key)) return false
+      return Number.isInteger(limit) && limit >= 0 && limit <= maxConcurrency
+    })
+  } catch {
+    return false
+  }
+}
+
+function concurrencyFields(value: string) {
+  const parsed = JSON.parse(value || '{}') as {
+    group_default?: number
+    user_default?: number
+    groups?: Record<string, number>
+    users?: Record<string, number>
+  }
+  return {
+    groupDefault: parsed.group_default ?? 0,
+    userDefault: parsed.user_default ?? 0,
+    groups: JSON.stringify(parsed.groups ?? {}, null, 2),
+    users: JSON.stringify(parsed.users ?? {}, null, 2),
+  }
+}
+
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
+    groupDefault: z.number().int().min(0).max(maxConcurrency),
+    userDefault: z.number().int().min(0).max(maxConcurrency),
+    groups: z.string().refine((v) => validOverrides(v, false), {
+      message: t('Invalid JSON format or values out of allowed range'),
+    }),
+    users: z.string().refine((v) => validOverrides(v, true), {
+      message: t('Invalid JSON format or values out of allowed range'),
+    }),
     ModelRequestRateLimitEnabled: z.boolean(),
     ModelRequestRateLimitDurationMinutes: z.number().min(0),
     ModelRequestRateLimitCount: z.number().min(0).max(100000000),
@@ -81,7 +121,15 @@ const createRateLimitSchema = (t: (key: string) => string) =>
 type RateLimitFormValues = z.infer<ReturnType<typeof createRateLimitSchema>>
 
 type RateLimitSectionProps = {
-  defaultValues: RateLimitFormValues
+  defaultValues: Omit<RateLimitFormValues, ReturnTypeKeys> & {
+    RelayConcurrency: string
+  }
+}
+type ReturnTypeKeys = keyof ReturnType<typeof concurrencyFields>
+
+function formValues(defaults: RateLimitSectionProps['defaultValues']) {
+  const { RelayConcurrency, ...rate } = defaults
+  return { ...rate, ...concurrencyFields(RelayConcurrency) }
 }
 
 export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
@@ -94,18 +142,33 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
   const form = useForm<RateLimitFormValues>({
     resolver: zodResolver(rateLimitSchema),
     mode: 'onChange', // Enable real-time validation
-    defaultValues,
+    defaultValues: formValues(defaultValues),
   })
 
   useEffect(() => {
-    form.reset(defaultValues)
+    form.reset(formValues(defaultValues))
   }, [defaultValues, form])
 
   const onSubmit = async (values: RateLimitFormValues) => {
-    const updates = Object.entries(values).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof RateLimitFormValues]
+    const { groupDefault, userDefault, groups, users, ...rate } = values
+    const policy = JSON.stringify({
+      group_default: groupDefault,
+      user_default: userDefault,
+      groups: JSON.parse(groups.trim() || '{}'),
+      users: JSON.parse(users.trim() || '{}'),
+    })
+    const updates = Object.entries(rate).filter(
+      ([key, value]) => value !== defaultValues[key as keyof typeof rate]
     )
+
+    if (
+      policy !== defaultValues.RelayConcurrency &&
+      (['groups', 'users', 'groupDefault', 'userDefault'] as const).some(
+        (key) => form.getFieldState(key).isDirty
+      )
+    ) {
+      await updateOption.mutateAsync({ key: 'RelayConcurrency', value: policy })
+    }
 
     for (const [key, value] of updates) {
       await updateOption.mutateAsync({ key, value: value ?? '' })
@@ -310,6 +373,76 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               </FormItem>
             )}
           />
+          <fieldset className='flex min-w-0 flex-col gap-4 border-t pt-5'>
+            <legend className='pe-3 text-sm font-semibold'>
+              {t('concurrency.title')}
+            </legend>
+            <p className='text-muted-foreground text-sm'>
+              {t('concurrency.capacity')}
+            </p>
+            <div className='grid gap-4 md:grid-cols-2'>
+              {(['groupDefault', 'userDefault'] as const).map((name) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {name === 'groupDefault'
+                          ? t('concurrency.groupDefault')
+                          : t('concurrency.userDefault')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={0}
+                          max={maxConcurrency}
+                          step={1}
+                          {...field}
+                          onChange={(event) =>
+                            field.onChange(Number(event.target.value))
+                          }
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ))}
+              {(['groups', 'users'] as const).map((name) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {name === 'groups'
+                          ? t('concurrency.groups')
+                          : t('concurrency.users')}
+                      </FormLabel>
+                      <FormControl>
+                        <Textarea
+                          rows={4}
+                          spellCheck={false}
+                          className='font-mono text-sm'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('Example:')}{' '}
+                        {name === 'groups'
+                          ? '{"default": 10, "vip": 20}'
+                          : '{"42": 4, "123": 0}'}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ))}
+            </div>
+          </fieldset>
         </SettingsForm>
       </Form>
     </SettingsSection>

@@ -24,10 +24,12 @@ export interface UsageLog {
   [key: string]: unknown
 
   id: number
+  live_id?: string
   user_id: number
   created_at: number
   status?:
     | 'in_progress'
+    | 'queued'
     | 'completed'
     | 'failed'
     | 'interrupted'
@@ -220,6 +222,7 @@ export interface LogOtherData {
   frt?: number
   request_start_at?: string
   relay_timing_version?: number
+  concurrency_queue_ms?: number
   upstream_request_start_at?: string
   upstream_response_header_at?: string
   upstream_first_byte_at?: string

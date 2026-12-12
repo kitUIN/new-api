@@ -46,6 +46,7 @@ export function RelayTimingSection(props: { other: LogOtherData | null }) {
   const [hoveredSegment, setHoveredSegment] = useState<number | null>(null)
   const other = props.other
   if (!other) return null
+  const queueMs = duration(other.concurrency_queue_ms)
 
   // Prefer measured durations; timestamps also support older logs.
   function offset(value: number | null, at?: string): number | null {
@@ -105,10 +106,11 @@ export function RelayTimingSection(props: { other: LogOtherData | null }) {
   ) {
     ;[events[3], events[4]] = [events[4], events[3]]
   }
-  if (
-    !other.request_start_at &&
-    !events.slice(1).some((event) => event.value !== null || event.at)
-  ) {
+  const hasTimeline = Boolean(
+    other.request_start_at ||
+    events.slice(1).some((event) => event.value !== null || event.at)
+  )
+  if (!hasTimeline && queueMs === null) {
     return null
   }
 
@@ -149,7 +151,13 @@ export function RelayTimingSection(props: { other: LogOtherData | null }) {
         {t('Relay Timing')}
       </h3>
       <div className='bg-muted/30 flex flex-col gap-3 rounded-md border p-3'>
-        {segments.length > 0 && (
+        {queueMs !== null && (
+          <div className='flex items-center justify-between gap-2 text-xs'>
+            <span>{t('usageLogs.concurrencyQueueTime')}</span>
+            <span className='font-mono tabular-nums'>{queueMs}ms</span>
+          </div>
+        )}
+        {hasTimeline && segments.length > 0 && (
           <>
             <p className='text-muted-foreground text-xs'>
               {t('Relay Timing Timeline Hint')}
@@ -246,7 +254,7 @@ export function RelayTimingSection(props: { other: LogOtherData | null }) {
             </ol>
           </>
         )}
-        {timestamps.length > 0 && (
+        {hasTimeline && timestamps.length > 0 && (
           <details className='border-t pt-2'>
             <summary className='text-muted-foreground cursor-pointer rounded-sm text-xs focus-visible:outline-2'>
               {t('Timing Timestamps')}

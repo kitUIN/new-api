@@ -1,0 +1,335 @@
+package model
+
+import (
+	"context"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+func setupRelayRedis(t *testing.T, policy string) *miniredis.Miniredis {
+	t.Helper()
+	truncateTables(t)
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	oldDB, oldEnabled, oldPolicy, oldLogs := common.RDB, common.RedisEnabled, setting.RelayConcurrencyJSON(), common.LogConsumeEnabled
+	common.RDB, common.RedisEnabled = client, true
+	t.Cleanup(func() {
+		common.RDB, common.RedisEnabled, common.LogConsumeEnabled = oldDB, oldEnabled, oldLogs
+		_ = setting.UpdateRelayConcurrency(oldPolicy)
+		_ = client.Close()
+		runningRelays.Clear()
+	})
+	require.NoError(t, setting.UpdateRelayConcurrency(policy))
+	require.NoError(t, ensureRelayStream(context.Background()))
+	return server
+}
+
+func relayRequest(uid int, group string) (*gin.Context, *relaycommon.RelayInfo) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Set(common.RequestIdKey, "client-same")
+	return c, &relaycommon.RelayInfo{UserId: uid, RequestId: "client-same", StartTime: time.Now(), UsingGroup: group, OriginModelName: "test-model"}
+}
+
+func TestRedisRelayLifecycle(t *testing.T) {
+	setupRelayRedis(t, `{"user_default":1}`)
+	ctx := context.Background()
+	c, info := relayRequest(42, "g")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	var count int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Count(&count).Error)
+	require.Zero(t, count)
+	live, total, err := GetUserLogs(42, 0, 0, 0, "%model", "", 0, 10, "g", "", UsageLogFilter{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, live, 1)
+	require.NotEmpty(t, live[0].LiveID)
+	rows, err := RefreshUsageLogs(32, nil, []string{live[0].LiveID})
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	changes, unsubscribe := SubscribeUsageLogs(42)
+	defer unsubscribe()
+	require.NoError(t, flushRelayEvents(ctx, true))
+	require.Len(t, changes, 1)
+	RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 33, ModelName: "test-model"})
+	FinishRequestLog(c, info, nil)
+	require.Zero(t, common.RDB.ZCard(ctx, relayAll).Val())
+	batch, err := common.RDB.XRange(ctx, relayEvents, "-", "+").Result()
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	require.NoError(t, flushRelayEvents(ctx, false))
+	require.NoError(t, commitRelayEvents(ctx, batch))
+	require.Zero(t, common.RDB.XLen(ctx, relayEvents).Val())
+	require.NoError(t, LOG_DB.Model(&Log{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	rows, err = RefreshUsageLogs(42, nil, []string{live[0].LiveID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, live[0].Id, rows[0].Id)
+	require.Equal(t, 33, rows[0].Quota)
+}
+
+func TestRedisRelayQueueBoundaries(t *testing.T) {
+	for _, groupFirst := range []bool{false, true} {
+		t.Run(strconv.FormatBool(groupFirst), func(t *testing.T) {
+			policy := `{"users":{"42":4}}`
+			if groupFirst {
+				policy = `{"users":{"42":4},"groups":{"g":4}}`
+			}
+			setupRelayRedis(t, policy)
+			var running []*gin.Context
+			for i := 0; i < 4; i++ {
+				c, info := relayRequest(42, "g")
+				require.Nil(t, BeginRequestLog(c, info, nil))
+				running = append(running, c)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan *types.NewAPIError, 4)
+			for i := 0; i < 4; i++ {
+				c, info := relayRequest(42, "g")
+				c.Request = c.Request.WithContext(ctx)
+				go func() {
+					err := BeginRequestLog(c, info, nil)
+					if err == nil {
+						RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 1})
+					}
+					FinishRequestLog(c, info, err)
+					done <- err
+				}()
+			}
+			require.Eventually(t, func() bool { return common.RDB.HLen(ctx, relayQueued).Val() == 4 }, 2*time.Second, 10*time.Millisecond)
+			c, info := relayRequest(42, "g")
+			err := BeginRequestLog(c, info, nil)
+			require.NotNil(t, err)
+			require.Equal(t, 429, err.StatusCode)
+			if groupFirst {
+				require.Equal(t, "“g”分组并发达到限制上限4/4", err.Error())
+			} else {
+				require.Equal(t, "用户并发限制达到上限4/4", err.Error())
+			}
+			FinishRequestLog(c, info, err)
+			RecordConsumeLog(running[0], 42, RecordConsumeLogParams{Quota: 30})
+			for range 4 {
+				select {
+				case err := <-done:
+					require.Nil(t, err)
+				case <-time.After(3 * time.Second):
+					t.Fatal("queue stalled")
+				}
+			}
+			for _, c := range running[1:] {
+				RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 30})
+			}
+			require.NoError(t, flushRelayEvents(ctx, false))
+			var rows []Log
+			require.NoError(t, LOG_DB.Find(&rows).Error)
+			require.Len(t, rows, 9)
+			var queued, limited int
+			for _, log := range rows {
+				if log.Type == LogTypeRateLimited {
+					limited++
+				}
+				if log.Quota == 1 {
+					queued++
+					require.Positive(t, gjson.Get(log.Other, "concurrency_queue_ms").Int())
+				}
+			}
+			require.Equal(t, 4, queued)
+			require.Equal(t, 1, limited)
+		})
+	}
+}
+
+func TestRedisRelayRerouteAndCancelWithoutLogs(t *testing.T) {
+	setupRelayRedis(t, `{"groups":{"first":1,"final":1},"user_default":1}`)
+	common.LogConsumeEnabled = false
+	c, info := relayRequest(42, "combo")
+	common.SetContextKey(c, constant.ContextKeyAutoGroup, "first")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	old := pendingLog(c).lease.scopes()
+	info.UsingGroup = "final"
+	require.Nil(t, RebindRelayGroup(c, info))
+	keys := pendingLog(c).lease.scopes()
+	ctx := context.Background()
+	require.Zero(t, common.RDB.ZCard(ctx, old[0]+":run").Val())
+	require.EqualValues(t, 1, common.RDB.ZCard(ctx, keys[0]+":run").Val())
+	waiter, other := relayRequest(43, "final")
+	timeout, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	waiter.Request = waiter.Request.WithContext(timeout)
+	apiErr := BeginRequestLog(waiter, other, nil)
+	require.NotNil(t, apiErr)
+	FinishRequestLog(waiter, other, apiErr)
+	FinishRequestLog(c, info, nil)
+	require.Zero(t, common.RDB.ZCard(ctx, keys[0]+":wait").Val())
+	require.Zero(t, common.RDB.ZCard(ctx, keys[1]+":run").Val())
+	require.Zero(t, common.RDB.XLen(ctx, relayEvents).Val())
+}
+
+func TestRedisRelayExpiredThenLateSettlement(t *testing.T) {
+	server := setupRelayRedis(t, `{"user_default":1}`)
+	ctx := context.Background()
+	now := time.Now()
+	server.SetTime(now)
+	c, info := relayRequest(42, "g")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	server.SetTime(now.Add(90 * time.Second))
+	require.NoError(t, maintainRelayLeases(ctx))
+	runningRelays.Delete(pendingLog(c).lease.id)
+	server.SetTime(now.Add(125 * time.Second))
+	require.NoError(t, maintainRelayLeases(ctx))
+	require.EqualValues(t, 1, common.RDB.ZCard(ctx, relayAll).Val())
+	server.SetTime(now.Add(220 * time.Second))
+	require.NoError(t, maintainRelayLeases(ctx))
+	require.Zero(t, common.RDB.ZCard(ctx, relayAll).Val())
+	require.NoError(t, flushRelayEvents(ctx, false))
+	var row Log
+	require.NoError(t, LOG_DB.First(&row).Error)
+	require.Equal(t, LogTypeInterrupted, row.Type)
+	RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 25})
+	require.NoError(t, flushRelayEvents(ctx, false))
+	var rows []Log
+	require.NoError(t, LOG_DB.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, 25, rows[0].Quota)
+}
+
+func TestRedisRelayBatchWriter(t *testing.T) {
+	setupRelayRedis(t, `{"group_default":2,"user_default":1}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Optional integration run against a dedicated empty Redis instance.
+	if addr := os.Getenv("RELAY_TEST_REDIS_ADDR"); addr != "" {
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		defer client.Close()
+		count, err := client.DBSize(ctx).Result()
+		require.NoError(t, err)
+		require.Zero(t, count, "use a disposable empty Redis instance")
+		common.RDB = client
+	}
+	c, info := relayRequest(42, "target")
+	d, other := relayRequest(43, "target")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	require.Nil(t, BeginRequestLog(d, other, nil))
+	require.NoError(t, maintainRelayLeases(ctx))
+	logs, total, err := GetAllLogs(0, 0, 0, "", "", 0, 1, 0, "target", "", UsageLogFilter{})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	require.EqualValues(t, 2, total)
+	RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 7})
+	RecordConsumeLog(d, 43, RecordConsumeLogParams{Quota: 9})
+	count := func() int64 { var n int64; LOG_DB.Model(&Log{}).Count(&n); return n }
+	require.Zero(t, count())
+	done := make(chan struct{})
+	started := time.Now()
+	go func() { defer close(done); runRelayWriter(ctx) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return count() == 2 && common.RDB.XLen(ctx, relayEvents).Val() == 0 }, 4*time.Second, 10*time.Millisecond)
+	require.GreaterOrEqual(t, time.Since(started), 200*time.Millisecond)
+}
+
+func TestLocalRelayQueueAndCancel(t *testing.T) {
+	truncateTables(t)
+	oldPolicy := setting.RelayConcurrencyJSON()
+	t.Cleanup(func() { _ = setting.UpdateRelayConcurrency(oldPolicy) })
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"group_default":1}`))
+	c, info := relayRequest(10, "first")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	defer FinishRequestLog(c, info, nil)
+	w, waiting := relayRequest(11, "first")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.Request = w.Request.WithContext(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); e := BeginRequestLog(w, waiting, nil); FinishRequestLog(w, waiting, e) }()
+	require.Eventually(t, func() bool { var n int64; LOG_DB.Model(&Log{}).Where("status = ?", "queued").Count(&n); return n == 1 }, time.Second, 10*time.Millisecond)
+	r, refused := relayRequest(12, "first")
+	apiErr := BeginRequestLog(r, refused, nil)
+	require.NotNil(t, apiErr)
+	require.Equal(t, 429, apiErr.StatusCode)
+	FinishRequestLog(r, refused, apiErr)
+	cancel()
+	<-done
+	var row Log
+	require.NoError(t, LOG_DB.Where("user_id = ?", 11).First(&row).Error)
+	require.Equal(t, logUserInterrupted, row.Status)
+	require.Positive(t, gjson.Get(row.Other, "concurrency_queue_ms").Int())
+}
+
+func TestRedisRelayMixedPageAndReclaim(t *testing.T) {
+	server := setupRelayRedis(t, `{"groups":{"selected":1}}`)
+	now := time.Now()
+	server.SetTime(now)
+	ctx := context.Background()
+	old := &Log{UserId: 42, Type: LogTypeConsume, CreatedAt: now.Unix() - 5}
+	require.NoError(t, LOG_DB.Create(old).Error)
+	c, info := relayRequest(42, "selected")
+	info.StartTime = now
+	common.SetContextKey(c, constant.ContextKeyGroupCombination, "parent")
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	require.EqualValues(t, 1, common.RDB.ZCard(ctx, relayPrefix+"group:selected:run").Val())
+	require.Zero(t, common.RDB.ZCard(ctx, relayPrefix+"group:parent:run").Val())
+	for i := 0; i < 2; i++ {
+		page, total, err := GetUserLogs(42, 0, now.Unix()-10, now.Unix(), "", "", i, 1, "", "", UsageLogFilter{})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, total)
+		require.Len(t, page, 1)
+		if i == 0 {
+			require.Equal(t, LogTypePending, page[0].Type)
+		} else {
+			require.Equal(t, old.Id, page[0].Id)
+		}
+	}
+	_, total, err := GetUserLogs(42, LogTypePending, 0, now.Unix()-1, "", "", 0, 1, "", "", UsageLogFilter{})
+	require.NoError(t, err)
+	require.Zero(t, total)
+	RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 31})
+	_, err = common.RDB.XReadGroup(ctx, &redis.XReadGroupArgs{Group: relayLogGroup, Consumer: "dead-worker", Streams: []string{relayEvents, ">"}, Block: -1}).Result()
+	require.NoError(t, err)
+	server.SetTime(now.Add(31 * time.Second))
+	require.NoError(t, flushRelayEvents(ctx, true))
+	var n int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("quota = ?", 31).Count(&n).Error)
+	require.EqualValues(t, 1, n)
+}
+
+func TestRedisGroupQueueAcrossUsers(t *testing.T) {
+	setupRelayRedis(t, `{"group_default":1,"user_default":4}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, i := relayRequest(21, "g")
+	require.Nil(t, BeginRequestLog(c, i, nil))
+	defer FinishRequestLog(c, i, nil)
+	w, j := relayRequest(22, "g")
+	w.Request = w.Request.WithContext(ctx)
+	finished := make(chan struct{})
+	go func() { defer close(finished); err := BeginRequestLog(w, j, nil); FinishRequestLog(w, j, err) }()
+	defer func() { cancel(); <-finished }()
+	require.Eventually(t, func() bool { return common.RDB.HLen(ctx, relayQueued).Val() == 1 }, time.Second, 10*time.Millisecond)
+	r, k := relayRequest(23, "g")
+	refused := BeginRequestLog(r, k, nil)
+	require.NotNil(t, refused)
+	require.Equal(t, "“g”分组并发达到限制上限1/1", refused.Error())
+	FinishRequestLog(r, k, refused)
+	page, total, err := GetUserLogs(22, 7, 0, 0, "", "", 0, 1, "", "", UsageLogFilter{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, page, 1)
+	require.Equal(t, "queued", page[0].Status)
+	require.Positive(t, gjson.Get(page[0].Other, "concurrency_queue_ms").Int())
+}

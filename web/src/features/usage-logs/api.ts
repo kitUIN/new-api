@@ -76,7 +76,7 @@ export const getAllLogs = (params: GetLogsParams = {}) =>
   fetchLogs('/api/log', params, true)
 
 export async function refreshLogsByIDs(
-  ids: number[],
+  ids: (number | string)[],
   isAdmin: boolean
 ): Promise<UsageLog[]> {
   const path = isAdmin ? '/api/log/refresh' : '/api/log/self/refresh'

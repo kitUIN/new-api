@@ -600,6 +600,8 @@ export function buildDetailSegments(
   t: (key: string, opts?: Record<string, unknown>) => string
 ): DetailSegment[] {
   if (log.type === LOG_TYPE_ENUM.PENDING) {
+    if (log.status === 'queued')
+      return [{ text: t('usageLogs.queued'), muted: true }]
     return [{ text: t('usageLogs.inProgress'), muted: true }]
   }
   if (log.type === 6) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -125,9 +126,11 @@ func (log *Log) AfterFind(_ *gorm.DB) error {
 	return nil
 }
 
-// A context has one active request (or one Responses WebSocket round). Updates
-// use the database ID, never a client-supplied request ID, to isolate requests.
+// Each request (or WebSocket round) owns one lease, even with logging disabled.
 type pendingUsageLog struct {
+	lease     relayLease
+	record    bool
+	waited    time.Duration
 	log       Log
 	finished  bool
 	attempts  []map[string]interface{}
@@ -145,15 +148,20 @@ func pendingLog(c *gin.Context) *pendingUsageLog {
 	return pending
 }
 
-func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[string]interface{}) {
-	if !common.LogConsumeEnabled || LOG_DB == nil || info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
-		return
+func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[string]interface{}) *types.NewAPIError {
+	if info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
+		return nil
+	}
+	group := resolvedLogGroup(c, info)
+	record := common.LogConsumeEnabled && LOG_DB != nil
+	if !record && pendingLog(c) == nil && !setting.HasRelayConcurrency() {
+		return nil
 	}
 	now := time.Now().Unix()
 	log := Log{
 		UserId: info.UserId, Username: c.GetString("username"),
 		TokenId: info.TokenId, TokenName: c.GetString("token_name"),
-		ModelName: info.OriginModelName, Group: info.UsingGroup,
+		ModelName: info.OriginModelName, Group: group,
 		CreatedAt: now, HeartbeatAt: now, Type: LogTypePending, Status: "in_progress",
 		RequestId: info.RequestId, IsStream: info.IsStream, Ip: c.ClientIP(),
 		Other: common.MapToJsonStr(appendRequestLogInfo(c, other)),
@@ -163,25 +171,46 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	}
 	if info.ChannelMeta != nil {
 		log.ChannelId = info.ChannelId
+	} else {
+		log.ChannelId = c.GetInt("channel_id")
 	}
 	// The first WebSocket round adopts the placeholder created before dialing
 	// the upstream. Later rounds create their own rows after the previous one ends.
 	if pending := pendingLog(c); pending != nil && !pending.finished {
 		log.Id, log.CreatedAt = pending.log.Id, pending.log.CreatedAt
-		if err := LOG_DB.Model(&Log{}).Where("id = ? AND user_id = ?", log.Id, log.UserId).
-			Select("request_id", "model_name", "group", "channel_id", "is_stream", "other").Updates(&log).Error; err != nil {
-			common.SysError("failed to update usage log round: " + err.Error())
-		}
 		pending.log = log
-		NotifyUsageLogChanged(log.UserId)
+		if pending.lease.distributed || pending.lease.group != group {
+			old := pending.lease
+			if apiErr := pending.admit(c, group, &old); apiErr != nil || pending.lease.distributed {
+				return apiErr
+			}
+		}
+		pending.saveLocalSnapshot("in_progress")
+		return nil
+	}
+	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
+	c.Set(pendingLogContextKey, p)
+	return p.admit(c, group, nil)
+}
+
+func (p *pendingUsageLog) saveLocalSnapshot(status string) {
+	if !p.record || p.lease.distributed {
 		return
 	}
-	if err := LOG_DB.Create(&log).Error; err != nil {
-		common.SysError("failed to start usage log: " + err.Error())
-		return
+	log := p.log
+	log.Status = status
+	p.addQueueTiming(&log, 0)
+	if log.Id == 0 {
+		if err := LOG_DB.Create(&log).Error; err != nil {
+			common.SysError("failed to start usage log: " + err.Error())
+			return
+		}
+		p.log.Id = log.Id
+		activeUsageLogs.Store(log.Id, log.UserId)
+	} else if err := LOG_DB.Model(&Log{}).Where("id = ? AND user_id = ?", log.Id, log.UserId).
+		Select("request_id", "model_name", "group", "channel_id", "is_stream", "other", "status").Updates(&log).Error; err != nil {
+		common.SysError("failed to update usage log: " + err.Error())
 	}
-	c.Set(pendingLogContextKey, &pendingUsageLog{log: log})
-	activeUsageLogs.Store(log.Id, log.UserId)
 	NotifyUsageLogChanged(log.UserId)
 }
 
@@ -189,7 +218,7 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 // the first failed channel. Bound retained errors for long failover chains.
 func recordPendingLogAttempt(c *gin.Context, log *Log) bool {
 	pending := pendingLog(c)
-	if pending == nil || pending.finished || pending.log.UserId != log.UserId {
+	if pending == nil || !pending.record || pending.finished || pending.log.UserId != log.UserId {
 		return false
 	}
 	pending.lastError = log
@@ -239,13 +268,21 @@ func completePendingLog(c *gin.Context, log *Log) (bool, error) {
 		log.Status = "completed"
 	}
 	appendPendingAttempts(pending, log)
+	pending.addQueueTiming(log, 0)
+	pending.finished = true
+	if err := pending.release(log); err != nil {
+		return true, err
+	}
+	if pending.lease.distributed || !pending.record {
+		return true, nil
+	}
+	if log.Id == 0 {
+		return true, LOG_DB.Create(log).Error
+	}
 	// Select all writable fields so explicit zero usage/false values replace
 	// the placeholder. A late completion may repair an expired lease.
 	err := LOG_DB.Model(&Log{}).Where("id = ? AND user_id = ?", log.Id, log.UserId).
 		Select("*").Omit("id", "channel_name", "qq_id").Updates(log).Error
-	if err == nil {
-		pending.finished = true
-	}
 	activeUsageLogs.Delete(log.Id)
 	return true, err
 }
@@ -290,11 +327,11 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 	if info.ChannelMeta != nil {
 		log.ChannelId = info.ChannelId
 	}
-	log.Group = info.UsingGroup
+	log.Group = pending.lease.group
 	log.UseTime = int(time.Since(info.StartTime).Seconds())
 	if _, err := completePendingLog(c, &log); err != nil {
 		common.SysError("failed to finish usage log: " + err.Error())
-	} else {
+	} else if !pending.lease.distributed && pending.record {
 		NotifyUsageLogChanged(log.UserId)
 	}
 }
@@ -306,12 +343,18 @@ func DiscardRequestLog(c *gin.Context, info *relaycommon.RelayInfo) {
 	if pending == nil || pending.finished || info == nil || pending.log.RequestId != info.RequestId {
 		return
 	}
+	pending.finished = true
+	if err := pending.release(nil); err != nil {
+		common.SysError("failed to release relay: " + err.Error())
+	}
+	if pending.lease.distributed || !pending.record {
+		return
+	}
 	if err := LOG_DB.Where("id = ? AND user_id = ? AND type = ?", pending.log.Id, pending.log.UserId, LogTypePending).
 		Delete(&Log{}).Error; err != nil {
 		common.SysError("failed to remove non-billable usage placeholder: " + err.Error())
 		return
 	}
-	pending.finished = true
 	activeUsageLogs.Delete(pending.log.Id)
 	NotifyUsageLogChanged(pending.log.UserId)
 }
@@ -340,6 +383,9 @@ func maintainUsageLogLeases(now int64) error {
 }
 
 func StartUsageLogMaintenance(ctx context.Context) {
+	if redisRelays() {
+		startRelayWorkers(ctx)
+	}
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()

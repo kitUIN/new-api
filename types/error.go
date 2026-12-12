@@ -72,6 +72,7 @@ const (
 	ErrorCodeConvertRequestFailed  ErrorCode = "convert_request_failed"
 	ErrorCodeAccessDenied          ErrorCode = "access_denied"
 	ErrorCodeGroupNotOpen          ErrorCode = "group_not_open"
+	ErrorCodeRelayConcurrency      ErrorCode = "relay_concurrency_limit"
 	ErrorCodeClaudeCodeNotAllowed  ErrorCode = "claude_code_not_allowed"
 	ErrorCodeClientNotAllowed      ErrorCode = "client_not_allowed"
 

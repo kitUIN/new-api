@@ -407,7 +407,10 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 		round.BillingRequestInput = &billingInput
 	}
 	generate := event.Generate == nil || *event.Generate
-	service.BeginRelayLog(s.c, round)
+	if apiErr = service.BeginRelayLog(s.c, round); apiErr != nil {
+		model.FinishRequestLog(s.c, round, apiErr)
+		return nil, apiErr
+	}
 	if apiErr = preConsumeResponsesWebSocketRound(s.c, round, generate); apiErr != nil {
 		model.FinishRequestLog(s.c, round, apiErr)
 		return nil, apiErr
@@ -583,6 +586,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 	responsesWebSocketStats.rounds.Add(1)
 	responsesWebSocketStats.successfulRounds.Add(1)
 	service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
+	model.FinishRequestLog(s.c, s.round, nil)
 	s.round = nil
 	s.state = responsesWebSocketStateIdle
 	s.connectionInfo.ResponsesWebSocketState = s.state

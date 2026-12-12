@@ -177,13 +177,13 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       const returnedIDs = new Set(page.items.map((item) => item.id))
       const missingIDs = displayed.items
         .filter((item) => !returnedIDs.has(item.id))
-        .map((item) => item.id)
+        .map((item) => item.live_id ?? item.id)
       // Refresh pinned rows that no longer occur in this offset page.
       const updates: UsageLog[] = []
-      for (let offset = 0; offset < missingIDs.length; offset += 1000) {
+      for (let offset = 0; offset < missingIDs.length; offset += 100) {
         updates.push(
           ...(await refreshLogsByIDs(
-            missingIDs.slice(offset, offset + 1000),
+            missingIDs.slice(offset, offset + 100),
             isAdmin
           ))
         )
