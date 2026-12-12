@@ -294,7 +294,6 @@
     "upstreamUsage.accountLabel": "アカウント #{{id}}",
     "upstreamUsage.usedShort": "使用済み",
     "upstreamUsage.estimatedShort": "推定上限",
-    "upstreamUsage.totalRequests": "総リクエスト数",
     "upstreamUsage.subscriptionExpires": "契約期限",
     "upstreamUsage.subscriptionExpired": "期限切れ",
     "upstreamUsage.subscriptionExpiresToday": "本日期限",

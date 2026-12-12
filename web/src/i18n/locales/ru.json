@@ -294,7 +294,6 @@
     "upstreamUsage.accountLabel": "Аккаунт #{{id}}",
     "upstreamUsage.usedShort": "Использовано",
     "upstreamUsage.estimatedShort": "Оценка лимита",
-    "upstreamUsage.totalRequests": "Всего запросов",
     "upstreamUsage.subscriptionExpires": "Истекает",
     "upstreamUsage.subscriptionExpired": "Истёк",
     "upstreamUsage.subscriptionExpiresToday": "Истекает сегодня",

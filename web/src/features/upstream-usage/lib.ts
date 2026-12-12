@@ -94,27 +94,27 @@ export function usageTone(remaining: number | null): UsageTone {
     return {
       text: 'text-muted-foreground',
       bar: 'bg-muted-foreground/40',
-      pill: 'bg-muted/60 text-muted-foreground border-border/60',
+      pill: 'bg-muted text-muted-foreground',
     }
   }
   if (remaining < 10) {
     return {
       text: 'text-rose-600 dark:text-rose-400',
       bar: 'bg-rose-500 dark:bg-rose-400',
-      pill: 'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300 dark:border-rose-400/25',
+      pill: 'bg-rose-500/10 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300',
     }
   }
   if (remaining <= 30) {
     return {
-      text: 'text-amber-600 dark:text-amber-400',
+      text: 'text-amber-700 dark:text-amber-400',
       bar: 'bg-amber-500 dark:bg-amber-400',
-      pill: 'bg-amber-500/10 text-amber-700 border-amber-500/25 dark:text-amber-300 dark:border-amber-400/25',
+      pill: 'bg-amber-500/12 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
     }
   }
   return {
-    text: 'text-emerald-600 dark:text-emerald-400',
+    text: 'text-emerald-700 dark:text-emerald-400',
     bar: 'bg-emerald-500 dark:bg-emerald-400',
-    pill: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300 dark:border-emerald-400/25',
+    pill: 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
   }
 }
 

@@ -56,8 +56,6 @@ export type UsageAccount = {
   subscription_tier?: string | null
   /** Operational status, e.g. "normal", "rate_limited", "error", "expired". */
   status?: AccountUsageStatus | null
-  /** Total request count for this upstream account. */
-  total_requests?: number | null
   /** Subscription expiration time (ISO string or Unix timestamp in seconds/ms). */
   subscription_expires_at?: string | number | null
   usage: {

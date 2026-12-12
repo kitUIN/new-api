@@ -294,7 +294,6 @@
     "upstreamUsage.accountLabel": "Compte #{{id}}",
     "upstreamUsage.usedShort": "Utilisé",
     "upstreamUsage.estimatedShort": "Total estimé",
-    "upstreamUsage.totalRequests": "Total des requêtes",
     "upstreamUsage.subscriptionExpires": "Expiration",
     "upstreamUsage.subscriptionExpired": "Expiré",
     "upstreamUsage.subscriptionExpiresToday": "Expire aujourd’hui",

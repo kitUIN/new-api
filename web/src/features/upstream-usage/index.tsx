@@ -123,9 +123,9 @@ export function UpstreamUsage() {
             {provider.accounts.map((account) => (
               <div
                 key={account.id}
-                className='bg-card/60 flex flex-col gap-3 rounded-xl border p-3.5 transition-colors'
+                className='bg-card overflow-hidden rounded-lg border shadow-xs'
               >
-                <div className='flex items-center justify-between gap-2 border-b pb-2.5'>
+                <div className='border-border/70 flex items-center justify-between gap-2 border-b px-4 py-2.5'>
                   <div className='flex min-w-0 flex-wrap items-center gap-1'>
                     {account.groups.length > 0 ? (
                       account.groups.map((group) => (
@@ -147,7 +147,9 @@ export function UpstreamUsage() {
                     accounts={[{ ...account, base_url: provider.base_url }]}
                   />
                 </div>
-                <UsageDetails account={account} variant='embedded' />
+                <div className='px-4 py-3.5'>
+                  <UsageDetails account={account} variant='embedded' />
+                </div>
               </div>
             ))}
           </div>

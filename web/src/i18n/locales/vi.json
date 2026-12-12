@@ -294,7 +294,6 @@
     "upstreamUsage.accountLabel": "Tài khoản #{{id}}",
     "upstreamUsage.usedShort": "Đã dùng",
     "upstreamUsage.estimatedShort": "Ước tính tổng",
-    "upstreamUsage.totalRequests": "Tổng yêu cầu",
     "upstreamUsage.subscriptionExpires": "Hết hạn",
     "upstreamUsage.subscriptionExpired": "Đã hết hạn",
     "upstreamUsage.subscriptionExpiresToday": "Hết hạn hôm nay",

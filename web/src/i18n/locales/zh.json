@@ -294,7 +294,6 @@
     "upstreamUsage.accountLabel": "账号 #{{id}}",
     "upstreamUsage.usedShort": "已用",
     "upstreamUsage.estimatedShort": "预估总额",
-    "upstreamUsage.totalRequests": "总请求数",
     "upstreamUsage.subscriptionExpires": "订阅到期",
     "upstreamUsage.subscriptionExpired": "已过期",
     "upstreamUsage.subscriptionExpiresToday": "今日到期",

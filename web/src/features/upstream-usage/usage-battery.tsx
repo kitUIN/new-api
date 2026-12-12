@@ -171,49 +171,49 @@ export function UsageBattery(props: {
       >
         {indicator}
       </PopoverTrigger>
-      <PopoverContent className='w-[min(27rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0'>
-        <div className='bg-muted/25 border-b px-4 pt-3.5 pb-3'>
+      <PopoverContent className='w-[min(26.5rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0 shadow-lg'>
+        <div className='border-border/70 border-b px-4 pt-3.5 pb-3'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <div className='flex min-w-0 items-center gap-2'>
               <PopoverTitle className='truncate text-sm font-semibold tracking-tight'>
                 {t('upstreamUsage.details')}
               </PopoverTitle>
               {props.accounts.length > 1 && (
-                <span className='bg-background/80 border-border/70 text-muted-foreground shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums'>
+                <span className='bg-muted text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums'>
                   {t('upstreamUsage.accountCount', {
                     count: props.accounts.length,
                   })}
                 </span>
               )}
             </div>
-            <div className='flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-semibold tabular-nums'>
+            <div className='flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums'>
               {fiveHour !== null && (
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5',
-                    fiveHourTone.pill
-                  )}
-                >
-                  <span className='opacity-75'>5h</span>
-                  {Number(fiveHour.toFixed(1))}%
+                <span className='inline-flex items-baseline gap-1'>
+                  <span className='text-muted-foreground text-[11px]'>5h</span>
+                  <strong className={cn('font-semibold', fiveHourTone.text)}>
+                    {Number(fiveHour.toFixed(1))}%
+                  </strong>
                 </span>
               )}
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5',
-                  sevenDayTone.pill
-                )}
-              >
-                <span className='opacity-75'>7d</span>
-                {Number(sevenDay.toFixed(1))}%
+              {fiveHour !== null && (
+                <span
+                  className='bg-border h-3 w-px shrink-0'
+                  aria-hidden='true'
+                />
+              )}
+              <span className='inline-flex items-baseline gap-1'>
+                <span className='text-muted-foreground text-[11px]'>7d</span>
+                <strong className={cn('font-semibold', sevenDayTone.text)}>
+                  {Number(sevenDay.toFixed(1))}%
+                </strong>
               </span>
             </div>
           </div>
-          <p className='text-muted-foreground mt-1 text-[11px] leading-relaxed'>
+          <p className='text-muted-foreground mt-1 text-xs leading-relaxed'>
             {t('upstreamUsage.averageHint')}
           </p>
         </div>
-        <div className='max-h-[min(62vh,28rem)] space-y-2.5 overflow-y-auto p-3'>
+        <div className='divide-border/70 max-h-[min(64vh,30rem)] divide-y overflow-y-auto'>
           {props.accounts.map((account) => (
             <UsageDetails
               key={account.id}
