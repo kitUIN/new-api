@@ -48,6 +48,7 @@ export type AccountUsageStatus =
 export type UsageAccount = {
   id: number
   account_id: number
+  name?: string
   groups: string[]
   fetched_at: number
   last_error: string

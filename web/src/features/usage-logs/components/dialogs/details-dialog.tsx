@@ -102,6 +102,7 @@ import { PendingLogTiming } from '../pending-log-timing'
 import { ReasoningEffortAutoIcon } from '../reasoning-effort-auto-icon'
 import { ReasoningEffortBadge } from '../reasoning-effort-badge'
 import { RequestClientIcon } from '../request-client-icon'
+import { useUsageLogsContext } from '../usage-logs-provider'
 import { DetailList, DetailRow, DetailSection } from './detail-section'
 import { RelayTimingSection } from './relay-timing-section'
 import { RequestBodySection } from './request-body-section'
@@ -641,6 +642,8 @@ interface DetailsDialogProps {
 export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { status } = useStatus()
+  const { sensitiveVisible } = useUsageLogsContext()
+  const upstreamAccount = props.isAdmin ? props.log.upstream_account : undefined
   const details = props.log.content ?? ''
   const other = parseLogOther(props.log.other)
   const typeConfig = getLogTypeConfig(props.log.type, props.log.status)
@@ -898,6 +901,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const hasBasicInfo = Boolean(
     props.log.request_id ||
     props.log.upstream_request_id ||
+    upstreamAccount ||
     (props.isAdmin && props.log.channel > 0) ||
     (props.isAdmin && sessionKeyDisplay) ||
     (props.isAdmin && sessionKeyInfo?.rule_name) ||
@@ -1263,6 +1267,39 @@ export function DetailsDialog(props: DetailsDialogProps) {
                             </span>
                           )}
                         </span>
+                      }
+                    />
+                  )}
+                  {upstreamAccount && (
+                    <DetailRow
+                      label={t('usageLogs.upstreamAccount')}
+                      copyValue={
+                        sensitiveVisible
+                          ? String(upstreamAccount.account_id)
+                          : undefined
+                      }
+                      value={
+                        sensitiveVisible ? (
+                          <span className='inline-flex flex-wrap items-baseline gap-x-2'>
+                            {upstreamAccount.name && (
+                              <span className='font-medium break-all'>
+                                {upstreamAccount.name}
+                              </span>
+                            )}
+                            <span className='text-muted-foreground tabular-nums'>
+                              {t('upstreamUsage.remoteId')} #
+                              {upstreamAccount.account_id}
+                            </span>
+                            {upstreamAccount.id && (
+                              <span className='text-muted-foreground tabular-nums'>
+                                {t('upstreamUsage.localId')} #
+                                {upstreamAccount.id}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          '••••'
+                        )
                       }
                     />
                   )}

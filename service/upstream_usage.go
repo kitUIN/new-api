@@ -275,7 +275,7 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 				return err
 			}
 			data = string(encoded)
-			if window := model.NewUpstreamWindow(p.BaseURL, account.AccountID, usage.SevenDay.WindowID); window != nil {
+			if window := model.NewUpstreamWindow(p.BaseURL, account.AccountID, usage.SevenDay.WindowID); window != nil && window.WindowKey != "" {
 				snapshot = &model.UpstreamWindowSnapshot{WindowKey: window.WindowKey, ProviderID: p.ID}
 			}
 		}

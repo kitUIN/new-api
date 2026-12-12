@@ -12,13 +12,17 @@ import (
 )
 
 // The streamed HTTP bridge reads upstream frames concurrently with settlement.
-// Only retain a complete pair on this attempt/round, never on the connection.
+// Account attribution survives a missing 7d window, but never a retry or round change.
 func (info *RelayInfo) setUpstreamWindow(accountID int64, windowID string) {
 	info.upstreamTimingMu.Lock()
 	defer info.upstreamTimingMu.Unlock()
 	info.upstreamAccountID, info.upstreamWindowID = 0, ""
-	if accountID > 0 && len(windowID) <= 512 && strings.TrimSpace(windowID) != "" && utf8.ValidString(windowID) && !strings.ContainsRune(windowID, 0) {
-		info.upstreamAccountID, info.upstreamWindowID = accountID, windowID
+	if accountID <= 0 {
+		return
+	}
+	info.upstreamAccountID = accountID
+	if len(windowID) <= 512 && strings.TrimSpace(windowID) != "" && utf8.ValidString(windowID) && !strings.ContainsRune(windowID, 0) {
+		info.upstreamWindowID = windowID
 	}
 }
 
@@ -43,13 +47,17 @@ func (info *RelayInfo) CaptureUpstreamWindowHeaders(h http.Header) {
 		}
 		delete(h, name)
 	}
-	if len(accounts) == 1 && len(windows) == 1 {
-		if accountID, err := strconv.ParseInt(accounts[0], 10, 64); err == nil {
-			info.setUpstreamWindow(accountID, windows[0])
-			return
+	var accountID int64
+	var windowID string
+	if len(accounts) == 1 {
+		if id, err := strconv.ParseInt(accounts[0], 10, 64); err == nil {
+			accountID = id
 		}
 	}
-	info.setUpstreamWindow(0, "")
+	if len(windows) == 1 {
+		windowID = windows[0]
+	}
+	info.setUpstreamWindow(accountID, windowID)
 }
 
 func (info *RelayInfo) CaptureUpstreamWindowEvent(event dto.ResponsesStreamResponse) {

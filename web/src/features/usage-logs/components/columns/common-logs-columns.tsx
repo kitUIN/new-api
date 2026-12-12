@@ -80,6 +80,7 @@ import {
   isTimingLogType,
   getLogTypeConfig,
   getLogRequestModeLabel,
+  getLogUpstreamAccountLabel,
   getLogUserName,
   isPerCallBilling,
 } from '../../lib/utils'
@@ -925,6 +926,33 @@ function createCommonLogsColumns(
           )
         },
         meta: { label: t('Channel'), mobileHidden: true },
+      },
+      {
+        id: 'upstream_account',
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title={t('usageLogs.upstreamAccount')}
+          />
+        ),
+        cell: function UpstreamAccountCell({ row }) {
+          const { sensitiveVisible } = useUsageLogsContext()
+          const label = getLogUpstreamAccountLabel(
+            row.original.upstream_account,
+            sensitiveVisible
+          )
+          if (!label) return null
+          return (
+            <span
+              className='block max-w-40 truncate text-xs font-medium'
+              title={label}
+            >
+              {label}
+            </span>
+          )
+        },
+        meta: { label: t('usageLogs.upstreamAccount') },
+        size: 132,
       },
       {
         id: 'user',

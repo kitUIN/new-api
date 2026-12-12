@@ -58,6 +58,7 @@ import {
   getChannelAffinitySessionKey,
   getLogTypeConfig,
   getLogRequestModeLabel,
+  getLogUpstreamAccountLabel,
   getLogUserName,
   getUsageLogSessionKeyInfo,
   isDisplayableLogType,
@@ -121,6 +122,11 @@ function getCommonLogCell(
         formatTimestampToDate(log.created_at),
         context.t(getLogTypeConfig(log.type, log.status).label),
       ])
+    case 'upstream_account':
+      return getLogUpstreamAccountLabel(
+        log.upstream_account,
+        context.sensitiveVisible
+      )
     case 'channel': {
       if (!displayable) return ''
       const name = log.channel_name

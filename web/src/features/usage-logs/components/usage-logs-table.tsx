@@ -236,6 +236,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const table = useReactTable({
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
+    initialState: { columnVisibility: { upstream_account: false } },
     state: {
       columnFilters,
       pagination,

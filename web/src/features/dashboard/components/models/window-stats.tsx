@@ -79,6 +79,11 @@ function WindowRow(props: { row: UpstreamWindowStat; usd: Intl.NumberFormat }) {
               {row.base_url}
             </span>
           )}
+          {row.account_name && (
+            <span className='truncate font-medium' title={row.account_name}>
+              {row.account_name}
+            </span>
+          )}
           <span>
             {t('upstreamUsage.remoteId')} #{row.account_id}
             {row.local_account_id && (
@@ -88,7 +93,7 @@ function WindowRow(props: { row: UpstreamWindowStat; usd: Intl.NumberFormat }) {
               </span>
             )}
           </span>
-          {row.email && (
+          {row.email && row.email !== row.account_name && (
             <span className='text-muted-foreground truncate'>{row.email}</span>
           )}
         </div>
@@ -203,6 +208,7 @@ export default function WindowStats(props: { filters: DashboardFilters }) {
           [
             row.base_url,
             row.provider_name,
+            row.account_name,
             row.email,
             row.account_id,
             row.local_account_id,

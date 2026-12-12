@@ -13,6 +13,7 @@ import (
 // proxy details and large model mappings that must never be stored or returned.
 type upstreamAccountItem struct {
 	ID          int64  `json:"id"`
+	Name        string `json:"name"`
 	Status      string `json:"status"`
 	Credentials struct {
 		Email                 string `json:"email"`
@@ -65,7 +66,7 @@ func fetchUpstreamAccounts(ctx context.Context, p *model.UpstreamUsageProvider, 
 				email = strings.TrimSpace(item.Extra.Email)
 			}
 			accounts = append(accounts, model.UpstreamUsageAccount{
-				AccountID: item.ID, Email: email, Status: strings.TrimSpace(item.Status),
+				AccountID: item.ID, Name: strings.TrimSpace(item.Name), Email: email, Status: strings.TrimSpace(item.Status),
 				SubscriptionTier:      strings.TrimSpace(item.Credentials.PlanType),
 				SubscriptionExpiresAt: strings.TrimSpace(item.Credentials.SubscriptionExpiresAt),
 			})

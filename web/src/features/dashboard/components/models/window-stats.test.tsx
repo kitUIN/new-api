@@ -36,6 +36,7 @@ test('window stats compare whole-window totals and keep unknown usage distinct f
     base_url: 'https://upstream.example',
     provider_name: 'Provider',
     account_id: 77,
+    account_name: 'Aurora',
     local_account_id: 3,
     window_id: '7d_opaque',
     status: 'historical',
@@ -73,6 +74,7 @@ test('window stats compare whole-window totals and keep unknown usage distinct f
   for (const text of [
     '7d_opaque',
     '历史窗口',
+    'Aurora',
     '上游 ID #77',
     '本地 ID #3',
     'https://upstream.example',

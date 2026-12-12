@@ -51,6 +51,11 @@ export interface UsageLog {
   is_stream?: boolean
   channel: number
   channel_name?: string
+  upstream_account?: {
+    id?: number
+    account_id: number
+    name?: string
+  }
   qq_id?: string
   token_id?: number
   group?: string

@@ -25,9 +25,21 @@ import {
   formatChannelAffinitySessionKey,
   getChannelAffinitySessionKey,
   getLogTypeConfig,
+  getLogUpstreamAccountLabel,
   getLogUserName,
   getUsageLogSessionKeyInfo,
 } from './utils'
+
+test('log and export labels use the upstream nickname, or the remote ID, and honor masking', () => {
+  const account = { id: 42, account_id: 7, name: '  Aurora  ' }
+  assert.equal(getLogUpstreamAccountLabel(account, true), 'Aurora')
+  assert.equal(
+    getLogUpstreamAccountLabel({ ...account, name: ' ' }, true),
+    '#7'
+  )
+  assert.equal(getLogUpstreamAccountLabel(account, false), '••••')
+  assert.equal(getLogUpstreamAccountLabel(undefined, true), '')
+})
 
 test('logs prefer the nickname and fall back to username, then user ID', () => {
   const user = { user_id: 42, username: 'account' }

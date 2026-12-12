@@ -2,7 +2,6 @@ package controller
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -28,23 +27,11 @@ type groupUpstreamUsage struct {
 	Groups                []string                   `json:"groups"`
 	Usage                 *service.UpstreamUsageData `json:"usage"`
 	Available             bool                       `json:"available"`
+	Name                  string                     `json:"name,omitempty"`
 	Email                 string                     `json:"email,omitempty"`
 	SubscriptionTier      string                     `json:"subscription_tier,omitempty"`
 	SubscriptionExpiresAt string                     `json:"subscription_expires_at,omitempty"`
 	Status                string                     `json:"status,omitempty"`
-}
-
-// Keep a short prefix so accounts at the same domain remain distinguishable.
-func groupUsageEmail(email string) string {
-	local, domain, ok := strings.Cut(email, "@")
-	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
-		return ""
-	}
-	prefix := []rune(local)
-	if len(prefix) <= 2 {
-		return string(prefix[:1]) + "***@" + domain
-	}
-	return string(prefix[:2]) + "***@" + domain
 }
 
 func GetGroupUpstreamUsage(c *gin.Context) {
@@ -78,7 +65,8 @@ func getGroupUpstreamUsage(c *gin.Context, includeAccountDetails bool) {
 				LastError: account.LastError, Groups: []string{}, Usage: account.Usage, Available: account.Available,
 			}
 			if includeAccountDetails {
-				view.Email = groupUsageEmail(account.Email)
+				view.Name = account.DisplayName()
+				view.Email = model.MaskedUpstreamEmail(account.Email)
 				view.SubscriptionTier = account.SubscriptionTier
 				view.SubscriptionExpiresAt = account.SubscriptionExpiresAt
 				view.Status = account.Status
@@ -179,7 +167,7 @@ func GetUpstreamWindowStats(c *gin.Context) {
 		return
 	}
 	for i := range rows {
-		rows[i].Email = groupUsageEmail(rows[i].Email)
+		rows[i].Email = model.MaskedUpstreamEmail(rows[i].Email)
 	}
 	common.ApiSuccess(c, rows)
 }

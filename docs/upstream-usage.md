@@ -4,13 +4,13 @@
 
 1. 填写 Base URL、access_token、refresh_token 和采集间隔（1–1440 分钟，默认 5 分钟）。
 2. 保存会触发主节点自动同步，不需要逐个填写账号 ID。也可点击「立即同步」。
-3. 在当前上游下按邮箱、本地 ID、上游 ID 或 7d 窗口 ID 搜索。点击账号卡片的「绑定分组」，可选择多个本地分组。
+3. 在当前上游下按昵称、邮箱、本地 ID、上游 ID 或 7d 窗口 ID 搜索。点击账号卡片的「绑定分组」，可选择多个本地分组。
 
 后台每 15 秒检查一次到期配置，最多同时采集 4 个上游。同一个上游的请求顺序执行；单次 HTTP 请求超时为 30 秒。
 
 ## 同步流程
 
-- 先请求 `GET {base_url}/api/v1/admin/accounts?page=1&page_size=20&platform=&status=&type=&privacy_mode=&group=&search=&lite=1&include_scheduler_score=0&sort_by=name&sort_order=asc&timezone=Asia%2FHong_Kong`，递增 `page` 直到取齐 `data.total` 个账号。无状态过滤。只提取 `id`、`credentials.email`（为空时用 `extra.email`）、`credentials.plan_type`、`credentials.subscription_expires_at` 和 `status`。不把令牌有效期 `credentials.expires_at` 当作订阅到期时间。
+- 先请求 `GET {base_url}/api/v1/admin/accounts?page=1&page_size=20&platform=&status=&type=&privacy_mode=&group=&search=&lite=1&include_scheduler_score=0&sort_by=name&sort_order=asc&timezone=Asia%2FHong_Kong`，递增 `page` 直到取齐 `data.total` 个账号。无状态过滤。只提取 `id`、`name`（账号昵称）、`credentials.email`（为空时用 `extra.email`）、`credentials.plan_type`、`credentials.subscription_expires_at` 和 `status`。不把令牌有效期 `credentials.expires_at` 当作订阅到期时间。
 - 本地 `id` 为数据库自增主键；以 `(provider_id, account_id)` 匹配上游账号。同一上游重复同步和旧版手动添加的账号沿用原本地 ID、分组和最近成功用量。不同上游的相同 `account_id` 互不影响。
 - 全部分页成功后在事务中更新清单，移除该上游已不存在的账号及绑定。分页失败、数量不符或 ID 重复时，保留原清单和快照，标记本次同步失败。仅完整的空列表会清空本上游的全部账号。
 - 再逐个请求 `GET {base_url}/api/v1/admin/accounts/{account_id}/usage?timezone=Asia%2FShanghai`。单个账号用量失败不影响后续账号，并保留其最近成功快照。
@@ -33,12 +33,18 @@
 
 「5h / 7d 用量详情」按权限读取已绑定账号，并分开缓存：
 
-- 管理员使用 `GET /api/upstream-usage/groups`，额外显示脱敏邮箱（如 `al***@example.com`）、订阅层级、订阅到期时间和账号状态。完整邮箱仅在管理员的上游账号页提供。
-- 公开只读接口 `GET /api/perf-metrics/upstream-usage` 仅返回已绑定账号的用量，不返回上游名称、地址、邮箱、订阅资料、账号状态或任何令牌。
+- 管理员使用 `GET /api/upstream-usage/groups`，额外显示账号昵称、脱敏邮箱（如 `al***@example.com`）、订阅层级、订阅到期时间和账号状态。完整邮箱仅在管理员的上游账号页提供。
+- 公开只读接口 `GET /api/perf-metrics/upstream-usage` 仅返回已绑定账号的用量，不返回上游名称、地址、账号昵称、邮箱、订阅资料、账号状态或任何令牌。
+
+## 日志中的上游账号
+
+- 管理员在使用日志详情中可看到请求实际命中的账号昵称、上游 ID 及匹配到的本地 ID。「上游账号」列默认隐藏，可在列设置中开启。列和 Excel 导出优先显示昵称，未匹配或昵称为空时显示上游 ID。个人日志和令牌查询不返回这些字段。
+- 日志按请求当时的渠道 Base URL 和上游账号 ID 匹配当前账号清单，不用分组绑定猜测，重试只看最终尝试。已有这两个字段的历史日志也能显示最近同步的昵称。昵称使用邮箱时，除管理员账号清单外按邮箱脱敏显示。
+- 只有账号 ID、没有有效 7d 窗口 ID 时，日志仍保存规范化地址和账号 ID，但不生成窗口统计或快照。
 
 ## 7d 窗口对账
 
-管理员在「模型调用分析 → 7d 窗口统计」按上游、账号或窗口 ID 查找记录。上游账号卡片显示最近一次成功采集的 `seven_day.window_id`。窗口标识只用于相等性比较，不按自然周、请求时间或重置时间推算。
+管理员在「模型调用分析 → 7d 窗口统计」按上游、账号昵称、账号 ID 或窗口 ID 查找记录。上游账号卡片显示最近一次成功采集的 `seven_day.window_id`。窗口标识只用于相等性比较，不按自然周、请求时间或重置时间推算。
 
 - HTTP / SSE 从上游响应头 `X-Sub2API-Account-ID` 和 `X-Sub2API-7d-Window-ID` 取值。Responses WebSocket（含 HTTP / SSE 桥接）只取每轮 `response.completed` 或 `response.done` 顶层 `sub2api.account_id` 和 `sub2api.seven_day_window_id`，不使用握手、`response.created` 或上一轮的值。
 - 只有两个 ID 都有效时，才随最终消费日志保存 **渠道 Base URL + 上游账号 ID + 7d 窗口 ID**。匹配时统一主机名大小写、默认端口、末尾斜线和 WS/HTTP 协议，保留路径区别，不记录 URL 的认证信息、查询参数或片段。窗口 ID 区分大小写。上游私有响应头、事件元数据不透传给客户端；普通日志和公开分组用量不返回窗口标识。

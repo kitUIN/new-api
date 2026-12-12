@@ -18,7 +18,7 @@ import (
 func TestUpstreamUsageAccountSync(t *testing.T) {
 	setupUpstreamUsageDB(t)
 	const expiry = "2026-12-16T18:07:19+00:00"
-	const first = `{"code":0,"data":{"page":1,"pages":2,"total":2,"items":[{"id":17,"status":"active","credentials":{"email":"a@example.org","plan_type":"pro","expires_at":"wrong","subscription_expires_at":"` + expiry + `","access_token":"ignored"},"extra":{"email":"fallback@example.org"}}]}}`
+	const first = `{"code":0,"data":{"page":1,"pages":2,"total":2,"items":[{"id":17,"name":"  Aurora  ","status":"active","credentials":{"email":"a@example.org","plan_type":"pro","expires_at":"wrong","subscription_expires_at":"` + expiry + `","access_token":"ignored"},"extra":{"email":"fallback@example.org"}}]}}`
 	const second = `{"code":0,"data":{"page":2,"pages":2,"total":2,"items":[{"id":18,"status":"disabled","credentials":{"plan_type":"prolite"},"extra":{"email":"b@example.org"}}]}}`
 	pages := []string{first, second}
 	var refreshes int
@@ -63,6 +63,7 @@ func TestUpstreamUsageAccountSync(t *testing.T) {
 	require.Len(t, views[0].Accounts, 2)
 	a := views[0].Accounts[0]
 	require.True(t, a.Available)
+	require.Equal(t, "Aurora", a.Name)
 	require.Equal(t, "a@example.org", a.Email)
 	require.Equal(t, "pro", a.SubscriptionTier)
 	require.Equal(t, expiry, a.SubscriptionExpiresAt)
@@ -98,6 +99,7 @@ func TestUpstreamUsageAccountSync(t *testing.T) {
 	require.Empty(t, views[0].LastSyncError)
 	require.Equal(t, a.ID, views[0].Accounts[0].ID)
 	require.Equal(t, "paused", views[0].Accounts[0].Status)
+	require.Empty(t, views[0].Accounts[0].Name)
 	require.Empty(t, views[0].Accounts[0].Email)
 	require.Equal(t, []string{"shared"}, views[0].Accounts[0].Groups)
 	require.Empty(t, views[1].Accounts[0].Groups)

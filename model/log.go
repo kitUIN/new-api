@@ -20,7 +20,8 @@ import (
 )
 
 type Log struct {
-	UpstreamWindow *UpstreamWindow `json:"-" gorm:"embedded;embeddedPrefix:upstream_"`
+	UpstreamWindow  *UpstreamWindow     `json:"-" gorm:"embedded;embeddedPrefix:upstream_"`
+	UpstreamAccount *LogUpstreamAccount `json:"upstream_account,omitempty" gorm:"-"`
 
 	LiveID              string  `json:"live_id,omitempty" gorm:"-"`
 	LifecycleID         *string `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
@@ -232,6 +233,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	log.classifyInterruption()
 	if len(relayInfo) > 0 && relayInfo[0] != nil {
 		info := relayInfo[0]
+		log.setUpstreamAccount(info)
 		if info.LastError.IsRateLimited() {
 			log.Type, log.Status = LogTypeRateLimited, logRateLimited
 		} else if status := RelayInterruptionStatus(c, info, info.LastError); status != "" {
@@ -324,10 +326,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		RequestId:           requestId,
 		Other:               otherStr,
 	}
-	if info := params.RelayInfo; info != nil && info.ChannelMeta != nil {
-		accountID, windowID := info.UpstreamWindow()
-		log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, accountID, windowID)
-	}
+	log.setUpstreamAccount(params.RelayInfo)
 	log.classifyInterruption()
 	handled, err := completePendingLog(c, log)
 	if !handled {
@@ -568,7 +567,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		return nil, 0, err
 	}
 
-	if err = fillLogChannelNames(logs); err != nil {
+	if err = fillAdminLogDetails(logs); err != nil {
 		return logs, total, err
 	}
 	if err = fillLogUserProfiles(logs); err != nil {
@@ -576,6 +575,13 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	}
 
 	return logs, total, err
+}
+
+func fillAdminLogDetails(logs []*Log) error {
+	if err := fillLogChannelNames(logs); err != nil {
+		return err
+	}
+	return fillLogUpstreamAccounts(logs)
 }
 
 func fillLogChannelNames(logs []*Log) error {

@@ -332,6 +332,7 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 	} else if info.ChannelMeta != nil {
 		log.ChannelId = info.ChannelId
 	}
+	log.setUpstreamAccount(info)
 	log.Group = pending.lease.group
 	log.refreshRouteTrace(c)
 	log.UseTime = int(time.Since(info.StartTime).Seconds())

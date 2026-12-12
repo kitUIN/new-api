@@ -124,6 +124,15 @@ function timestampToSeconds(ms: number): number {
   return Math.floor(ms / 1000)
 }
 
+export function getLogUpstreamAccountLabel(
+  account: UsageLog['upstream_account'],
+  sensitiveVisible: boolean
+): string {
+  if (!account) return ''
+  if (!sensitiveVisible) return '••••'
+  return account.name?.trim() || `#${account.account_id}`
+}
+
 export function getLogUserName(user: {
   display_name?: string
   username?: string

@@ -61,7 +61,7 @@ func RefreshUsageLogs(userID int, ids []int, live []string) ([]*Log, error) {
 		}
 	}
 	if userID == 0 {
-		if err := fillLogChannelNames(logs); err != nil {
+		if err := fillAdminLogDetails(logs); err != nil {
 			return nil, err
 		}
 	} else {

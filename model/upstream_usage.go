@@ -26,7 +26,8 @@ type UpstreamUsageProvider struct {
 type UpstreamUsageAccount struct {
 	ID                    int    `json:"id"` // Stable local key; AccountID is only unique within a provider.
 	ProviderID            int    `json:"-" gorm:"uniqueIndex:idx_upstream_usage_account"`
-	AccountID             int64  `json:"account_id" gorm:"uniqueIndex:idx_upstream_usage_account"`
+	AccountID             int64  `json:"account_id" gorm:"uniqueIndex:idx_upstream_usage_account;index"`
+	Name                  string `json:"name" gorm:"type:text"`
 	Email                 string `json:"email" gorm:"type:text"`
 	SubscriptionTier      string `json:"subscription_tier" gorm:"type:text"`
 	SubscriptionExpiresAt string `json:"subscription_expires_at" gorm:"type:text"`
@@ -35,6 +36,28 @@ type UpstreamUsageAccount struct {
 	UsageJSON             string `json:"-" gorm:"type:text"`
 	FetchedAt             int64  `json:"fetched_at"`
 	LastError             string `json:"last_error" gorm:"type:text"`
+}
+
+// Keep a short prefix so accounts at the same domain remain distinguishable.
+func MaskedUpstreamEmail(email string) string {
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
+		return ""
+	}
+	prefix := []rune(local)
+	if len(prefix) <= 2 {
+		return string(prefix[:1]) + "***@" + domain
+	}
+	return string(prefix[:2]) + "***@" + domain
+}
+
+// Some upstreams use the login email as the account name. Only the admin
+// inventory may expose that address unmasked.
+func (a UpstreamUsageAccount) DisplayName() string {
+	if strings.Contains(a.Name, "@") {
+		return MaskedUpstreamEmail(a.Name)
+	}
+	return a.Name
 }
 
 type UpstreamUsageProviderInput struct {
@@ -75,7 +98,7 @@ func ListUpstreamUsageProviders() ([]UpstreamUsageProvider, error) {
 func ListBoundUpstreamUsageProviders(includeAccountDetails bool) ([]UpstreamUsageProvider, error) {
 	columns := []string{"id", "provider_id", "account_id", "groups_json", "usage_json", "fetched_at", "last_error"}
 	if includeAccountDetails {
-		columns = append(columns, "email", "subscription_tier", "subscription_expires_at", "status")
+		columns = append(columns, "name", "email", "subscription_tier", "subscription_expires_at", "status")
 	}
 	var providers []UpstreamUsageProvider
 	err := DB.Select("id", "interval_minutes", "last_sync_error").Preload("Accounts", func(db *gorm.DB) *gorm.DB {
@@ -162,8 +185,8 @@ func SyncUpstreamUsageAccounts(providerID int, accounts []UpstreamUsageAccount) 
 			}
 			delete(existing, a.AccountID)
 			a.ID = old.ID
-			if old.Email != a.Email || old.SubscriptionTier != a.SubscriptionTier || old.SubscriptionExpiresAt != a.SubscriptionExpiresAt || old.Status != a.Status {
-				if err := tx.Model(a).Select("email", "subscription_tier", "subscription_expires_at", "status").Updates(a).Error; err != nil {
+			if old.Name != a.Name || old.Email != a.Email || old.SubscriptionTier != a.SubscriptionTier || old.SubscriptionExpiresAt != a.SubscriptionExpiresAt || old.Status != a.Status {
+				if err := tx.Model(a).Select("name", "email", "subscription_tier", "subscription_expires_at", "status").Updates(a).Error; err != nil {
 					return err
 				}
 			}

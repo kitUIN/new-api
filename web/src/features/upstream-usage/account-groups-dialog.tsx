@@ -70,7 +70,8 @@ export function AccountGroupsDialog(props: {
           <DialogTitle>{t('upstreamUsage.bindGroups')}</DialogTitle>
           <DialogDescription className='break-all'>
             {t('upstreamUsage.localId')} #{props.account.id} ·{' '}
-            {props.account.email ||
+            {props.account.name ||
+              props.account.email ||
               t('upstreamUsage.accountLabel', { id: props.account.account_id })}
           </DialogDescription>
         </DialogHeader>

@@ -13,22 +13,24 @@ func TestUpstreamWindowHeadersAndRetry(t *testing.T) {
 	info := &RelayInfo{}
 	for _, tt := range []struct {
 		account, window string
-		valid           bool
+		wantAccount     int64
+		wantWindow      string
 	}{
-		{"42", "opaque", true}, {"42", "", false}, {"", "opaque", false}, {"-1", "opaque", false}, {"wrong", "opaque", false},
+		{"42", "opaque", 42, "opaque"}, {"42", "", 42, ""}, {"42", "  ", 42, ""},
+		{"", "opaque", 0, ""}, {"-1", "opaque", 0, ""}, {"wrong", "opaque", 0, ""},
 	} {
 		h := http.Header{}
 		h["x-sub2api-account-id"] = []string{tt.account}
-		h.Set("X-Sub2API-7d-Window-ID", tt.window)
+		if tt.window != "" {
+			h.Set("X-Sub2API-7d-Window-ID", tt.window)
+		}
 		info.CaptureUpstreamWindowHeaders(h)
 		require.Empty(t, h)
 		account, window := info.UpstreamWindow()
-		if tt.valid {
-			require.EqualValues(t, 42, account)
-			require.Equal(t, "opaque", window)
-			info.MarkUpstreamRequestStart()
-			account, window = info.UpstreamWindow()
-		}
+		require.Equal(t, tt.wantAccount, account)
+		require.Equal(t, tt.wantWindow, window)
+		info.MarkUpstreamRequestStart()
+		account, window = info.UpstreamWindow()
 		require.Zero(t, account)
 		require.Empty(t, window)
 	}
@@ -36,12 +38,15 @@ func TestUpstreamWindowHeadersAndRetry(t *testing.T) {
 
 func TestUpstreamWindowCompletionOnly(t *testing.T) {
 	info := &RelayInfo{}
-	for _, tt := range []struct{ kind, meta, want string }{
-		{"response.created", `{"account_id":7,"seven_day_window_id":"preview"}`, ""},
-		{"response.completed", `{"account_id":7,"seven_day_window_id":"A"}`, "A"},
-		{"response.done", `{"account_id":7}`, ""},
-		{"response.done", `{"account_id":7,"seven_day_window_id":"B"}`, "B"},
-		{"response.completed", `{"account_id":"bad","seven_day_window_id":"B"}`, ""},
+	for _, tt := range []struct {
+		kind, meta, want string
+		accountID        int64
+	}{
+		{"response.created", `{"account_id":7,"seven_day_window_id":"preview"}`, "", 0},
+		{"response.completed", `{"account_id":7,"seven_day_window_id":"A"}`, "A", 7},
+		{"response.done", `{"account_id":9}`, "", 9},
+		{"response.done", `{"account_id":7,"seven_day_window_id":"B"}`, "B", 7},
+		{"response.completed", `{"account_id":"bad","seven_day_window_id":"B"}`, "", 0},
 	} {
 		data := []byte(`{"type":"` + tt.kind + `","response":{"id":"r","usage":{"total_tokens":3}},"sub2api":` + tt.meta + `,"custom":9007199254740993}`)
 		var event dto.ResponsesStreamResponse
@@ -49,7 +54,7 @@ func TestUpstreamWindowCompletionOnly(t *testing.T) {
 		info.CaptureUpstreamWindowEvent(event)
 		account, window := info.UpstreamWindow()
 		require.Equal(t, tt.want, window)
-		require.Equal(t, tt.want != "", account == 7)
+		require.Equal(t, tt.accountID, account)
 		out, err := StripUpstreamWindowEvent(data, event)
 		require.NoError(t, err)
 		require.NotContains(t, string(out), "sub2api")

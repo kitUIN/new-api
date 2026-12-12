@@ -65,7 +65,16 @@ function AccountDetails(props: { accounts: GroupUsageAccount[] }) {
               value={account.id}
               className='data-active:bg-popover dark:data-active:bg-popover flex-auto px-3 text-xs tabular-nums after:hidden data-active:font-semibold'
             >
-              {t('upstreamUsage.accountLabel', { id: account.account_id })}
+              {account.name ? (
+                <>
+                  <span className='max-w-28 truncate' title={account.name}>
+                    {account.name}
+                  </span>
+                  <span>#{account.account_id}</span>
+                </>
+              ) : (
+                t('upstreamUsage.accountLabel', { id: account.account_id })
+              )}
               {showLocalId && (
                 <span className='text-muted-foreground'>· #{account.id}</span>
               )}

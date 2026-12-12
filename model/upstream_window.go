@@ -43,13 +43,18 @@ func UpstreamWindowBaseURL(raw string) string {
 	return strings.TrimRight(u.String(), "/")
 }
 
+// A log can identify the account before the upstream has an active window.
+// Only a complete pair receives a key for snapshots and aggregation.
 func NewUpstreamWindow(rawURL string, accountID int64, windowID string) *UpstreamWindow {
-	if accountID <= 0 || strings.TrimSpace(windowID) == "" {
+	if accountID <= 0 {
 		return nil
 	}
 	baseURL := UpstreamWindowBaseURL(rawURL)
 	if baseURL == "" {
 		return nil
+	}
+	if strings.TrimSpace(windowID) == "" {
+		return &UpstreamWindow{BaseURL: baseURL, AccountID: accountID}
 	}
 	key := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s", baseURL, accountID, windowID)))
 	return &UpstreamWindow{WindowKey: fmt.Sprintf("%x", key), BaseURL: baseURL, AccountID: accountID, WindowID: windowID}
@@ -99,7 +104,7 @@ type UpstreamWindowTotals struct {
 // constraint on both queries so a user filter cannot include other users' usage.
 func GetUpstreamWindowTotals(start, end int64, username string) ([]UpstreamWindowTotals, error) {
 	consumption := func() *gorm.DB {
-		q := LOG_DB.Model(&Log{}).Where("type = ? AND upstream_window_key IS NOT NULL", LogTypeConsume)
+		q := LOG_DB.Model(&Log{}).Where("type = ? AND upstream_window_key <> ''", LogTypeConsume)
 		if username != "" {
 			q = q.Where("username = ?", username)
 		}

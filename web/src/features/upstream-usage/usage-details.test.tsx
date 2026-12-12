@@ -47,13 +47,25 @@ const account: UsageAccount = {
   },
 }
 
-function render(overrides: Partial<UsageAccount> = {}) {
+function render(
+  overrides: Partial<UsageAccount> = {},
+  variant: 'embedded' | 'card' = 'embedded'
+) {
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
-      <UsageDetails account={{ ...account, ...overrides }} variant='embedded' />
+      <UsageDetails account={{ ...account, ...overrides }} variant={variant} />
     </I18nextProvider>
   )
 }
+
+test('account inventory and battery keep the nickname alongside the appropriate email and ID', () => {
+  const data = { name: 'Aurora', email: 'private@example.org' }
+  assert.match(render(data), /Aurora.*private@example.org/)
+  const battery = render(data, 'card')
+  assert.match(battery, /Aurora.*#104.*pr\*\*\*@example.org/)
+  assert.doesNotMatch(battery, /private@example.org/)
+  assert.match(render({ name: 'Aurora' }, 'card'), /Aurora.*#104/)
+})
 
 test('one error covers both historical windows, not the account or window ID', () => {
   const html = render()

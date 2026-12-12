@@ -25,6 +25,7 @@ export interface UpstreamWindowStat {
   provider_name?: string
   account_id: number
   local_account_id?: number
+  account_name?: string
   email?: string
   window_id: string
   status: 'current' | 'historical' | 'stale' | 'unmatched'

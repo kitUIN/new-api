@@ -64,7 +64,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
 	accounts := []model.UpstreamUsageAccount{
-		{AccountID: 11, Email: "private@example.com", SubscriptionTier: "prolite", SubscriptionExpiresAt: "2027-01-01T00:00:00Z", Status: "active"},
+		{AccountID: 11, Name: "Aurora", Email: "private@example.com", SubscriptionTier: "prolite", SubscriptionExpiresAt: "2027-01-01T00:00:00Z", Status: "active"},
 		{AccountID: 22},
 	}
 	require.NoError(t, model.SyncUpstreamUsageAccounts(providers[0].ID, accounts))
@@ -76,12 +76,13 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	adminView := request("GET", "/api/upstream-usage", "", common.RoleAdminUser)
 	require.Contains(t, adminView, "private-upstream.example")
 	require.NotContains(t, adminView, "secret")
+	require.Contains(t, adminView, `"name":"Aurora"`)
 	require.Contains(t, adminView, "private@example.com")
 	require.Contains(t, adminView, "private-window")
 	window := model.NewUpstreamWindow(providers[0].BaseURL, 11, "private-window")
 	require.NoError(t, model.LOG_DB.Create(&model.Log{Type: model.LogTypeConsume, UpstreamWindow: window, CreatedAt: 30, Quota: 123}).Error)
 	stats := request("GET", "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100", "", common.RoleAdminUser)
-	for _, value := range []string{"private-window", `"status":"current"`, `"quota":123`, "pr***@example.com", `"requests":3998`} {
+	for _, value := range []string{"private-window", `"account_name":"Aurora"`, `"status":"current"`, `"quota":123`, "pr***@example.com", `"requests":3998`} {
 		require.Contains(t, stats, value)
 	}
 	for _, value := range []string{"private@example.com", "secret", "user_cost"} {
@@ -89,6 +90,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	}
 	require.Contains(t, adminView, `"groups":["shared"]`)
 	details := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
+	require.Contains(t, details, `"name":"Aurora"`)
 	require.Contains(t, details, `"email":"pr***@example.com"`)
 	require.Contains(t, details, `"subscription_tier":"prolite"`)
 	require.Contains(t, details, `"subscription_expires_at":"2027-01-01T00:00:00Z"`)
@@ -104,7 +106,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 			require.NotContains(t, view, value)
 		}
 	}
-	for _, value := range []string{`"email"`, "example.com", "subscription_tier", "prolite", "subscription_expires_at", `"status"`} {
+	for _, value := range []string{`"name"`, "Aurora", `"email"`, "example.com", "subscription_tier", "prolite", "subscription_expires_at", `"status"`} {
 		require.NotContains(t, publicView, value)
 	}
 }

@@ -9,6 +9,7 @@ type UpstreamWindowStat struct {
 	model.UpstreamWindowTotals
 	ProviderName   string               `json:"provider_name,omitempty"`
 	LocalAccountID int                  `json:"local_account_id,omitempty"`
+	AccountName    string               `json:"account_name,omitempty"`
 	Email          string               `json:"email,omitempty"`
 	Status         string               `json:"status"`
 	FetchedAt      int64                `json:"fetched_at,omitempty"`
@@ -52,7 +53,7 @@ func GetUpstreamWindowStats(start, end int64, username string) ([]UpstreamWindow
 	for _, row := range totals {
 		account := accounts[accountKey{row.BaseURL, row.AccountID}]
 		stat := UpstreamWindowStat{UpstreamWindowTotals: row, ProviderName: names[row.BaseURL],
-			LocalAccountID: account.ID, Email: account.Email, Status: "unmatched"}
+			LocalAccountID: account.ID, AccountName: account.DisplayName(), Email: account.Email, Status: "unmatched"}
 		var current *UpstreamUsageWindow
 		if account.Usage != nil {
 			current = account.Usage.SevenDay

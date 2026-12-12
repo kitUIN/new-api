@@ -326,6 +326,7 @@ export function UsageDetails(props: {
   const account = props.account
   const variant = props.variant ?? 'card'
 
+  const nickname = account.name?.trim()
   const email =
     variant === 'embedded' ? account.email : maskEmail(account.email)
   const tier = parseSubscriptionTier(account.subscription_tier)
@@ -368,12 +369,13 @@ export function UsageDetails(props: {
           <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
             <span
               className='text-foreground max-w-full truncate font-mono text-[13px] font-semibold tracking-tight'
-              title={email ?? undefined}
+              title={nickname || email || undefined}
             >
-              {email ||
+              {nickname ||
+                email ||
                 t('upstreamUsage.accountLabel', { id: account.account_id })}
             </span>
-            {email && variant === 'card' && (
+            {(nickname || email) && variant === 'card' && (
               <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
                 #{account.account_id}
               </span>
@@ -403,6 +405,11 @@ export function UsageDetails(props: {
             )}
           </div>
 
+          {nickname && email && nickname !== email && (
+            <p className='text-muted-foreground truncate text-xs' title={email}>
+              {email}
+            </p>
+          )}
           {props.baseURL && (
             <p
               className='text-muted-foreground flex items-center gap-1 truncate text-xs'

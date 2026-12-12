@@ -38,6 +38,7 @@ export function AccountGrid(props: { provider: UsageProvider }) {
   const accounts = props.provider.accounts.filter(
     (account) =>
       !keyword ||
+      account.name?.toLowerCase().includes(keyword) ||
       account.email?.toLowerCase().includes(keyword) ||
       String(account.id).includes(keyword) ||
       String(account.account_id).includes(keyword) ||
