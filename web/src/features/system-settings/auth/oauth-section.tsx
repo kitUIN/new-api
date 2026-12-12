@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import * as z from 'zod'
 import axios from 'axios'
 import { useForm } from 'react-hook-form'
@@ -49,58 +49,107 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const oauthSchema = z.object({
   GitHubOAuthEnabled: z.boolean(),
-  GitHubClientId: z.string().optional(),
-  GitHubClientSecret: z.string().optional(),
-  'discord.enabled': z.boolean(),
-  'discord.client_id': z.string().optional(),
-  'discord.client_secret': z.string().optional(),
-  'oidc.enabled': z.boolean(),
-  'oidc.client_id': z.string().optional(),
-  'oidc.client_secret': z.string().optional(),
-  'oidc.well_known': z.string().optional(),
-  'oidc.authorization_endpoint': z.string().optional(),
-  'oidc.token_endpoint': z.string().optional(),
-  'oidc.user_info_endpoint': z.string().optional(),
+  GitHubClientId: z.string(),
+  GitHubClientSecret: z.string(),
+  discord: z.object({
+    enabled: z.boolean(),
+    client_id: z.string(),
+    client_secret: z.string(),
+  }),
+  oidc: z.object({
+    enabled: z.boolean(),
+    client_id: z.string(),
+    client_secret: z.string(),
+    well_known: z.string(),
+    authorization_endpoint: z.string(),
+    token_endpoint: z.string(),
+    user_info_endpoint: z.string(),
+  }),
   TelegramOAuthEnabled: z.boolean(),
-  TelegramBotToken: z.string().optional(),
-  TelegramBotName: z.string().optional(),
+  TelegramBotToken: z.string(),
+  TelegramBotName: z.string(),
   LinuxDOOAuthEnabled: z.boolean(),
-  LinuxDOClientId: z.string().optional(),
-  LinuxDOClientSecret: z.string().optional(),
-  LinuxDOMinimumTrustLevel: z.string().optional(),
+  LinuxDOClientId: z.string(),
+  LinuxDOClientSecret: z.string(),
+  LinuxDOMinimumTrustLevel: z.string(),
   WeChatAuthEnabled: z.boolean(),
-  WeChatServerAddress: z.string().optional(),
-  WeChatServerToken: z.string().optional(),
-  WeChatAccountQRCodeImageURL: z.string().optional(),
+  WeChatServerAddress: z.string(),
+  WeChatServerToken: z.string(),
+  WeChatAccountQRCodeImageURL: z.string(),
   QQAuthEnabled: z.boolean(),
-  QQCallbackAddress: z.string().optional(),
-  QQCallbackAccessToken: z.string().optional(),
-  QQNumber: z.string().optional(),
-  QQAdminNumber: z.string().optional(),
-  QQNotificationGroup: z.string().optional(),
-  QQFriendLink: z.string().optional(),
-  'qq_group_change_notify_setting.group_ratio_change_enabled': z.boolean(),
-  'qq_group_change_notify_setting.group_ratio_change_target': z.string(),
-  'qq_group_change_notify_setting.binding_change_enabled': z.boolean(),
-  'qq_group_change_notify_setting.binding_change_target': z.string(),
-  'qq_group_change_notify_setting.user_usable_group_change_enabled':
-    z.boolean(),
-  'qq_group_change_notify_setting.user_usable_group_change_target': z.string(),
+  QQCallbackAddress: z.string(),
+  QQCallbackAccessToken: z.string(),
+  QQNumber: z.string(),
+  QQAdminNumber: z.string(),
+  QQNotificationGroup: z.string(),
+  QQFriendLink: z.string(),
+  qq_group_change_notify_setting: z.object({
+    group_ratio_change_enabled: z.boolean(),
+    group_ratio_change_target: z.string(),
+    binding_change_enabled: z.boolean(),
+    binding_change_target: z.string(),
+    user_usable_group_change_enabled: z.boolean(),
+    user_usable_group_change_target: z.string(),
+  }),
 })
 
 const oauthTabContentClassName =
   'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2 [&>[data-slot=form-item]]:min-w-0 lg:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-2'
 
-const nestedOptionNamespaces = [
-  'oidc',
-  'discord',
-  'qq_group_change_notify_setting',
-] as const
+const deferredEnableOptionKeys = new Set([
+  'GitHubOAuthEnabled',
+  'discord.enabled',
+  'oidc.enabled',
+  'TelegramOAuthEnabled',
+  'LinuxDOOAuthEnabled',
+  'WeChatAuthEnabled',
+  'QQAuthEnabled',
+])
 
 type OAuthFormValues = z.infer<typeof oauthSchema>
 
+type OAuthDefaultValues = {
+  GitHubOAuthEnabled: boolean
+  GitHubClientId?: string
+  GitHubClientSecret?: string
+  'discord.enabled': boolean
+  'discord.client_id'?: string
+  'discord.client_secret'?: string
+  'oidc.enabled': boolean
+  'oidc.client_id'?: string
+  'oidc.client_secret'?: string
+  'oidc.well_known'?: string
+  'oidc.authorization_endpoint'?: string
+  'oidc.token_endpoint'?: string
+  'oidc.user_info_endpoint'?: string
+  TelegramOAuthEnabled: boolean
+  TelegramBotToken?: string
+  TelegramBotName?: string
+  LinuxDOOAuthEnabled: boolean
+  LinuxDOClientId?: string
+  LinuxDOClientSecret?: string
+  LinuxDOMinimumTrustLevel?: string
+  WeChatAuthEnabled: boolean
+  WeChatServerAddress?: string
+  WeChatServerToken?: string
+  WeChatAccountQRCodeImageURL?: string
+  QQAuthEnabled: boolean
+  QQCallbackAddress?: string
+  QQCallbackAccessToken?: string
+  QQNumber?: string
+  QQAdminNumber?: string
+  QQNotificationGroup?: string
+  QQFriendLink?: string
+  'qq_group_change_notify_setting.group_ratio_change_enabled': boolean
+  'qq_group_change_notify_setting.group_ratio_change_target': string
+  'qq_group_change_notify_setting.binding_change_enabled': boolean
+  'qq_group_change_notify_setting.binding_change_target': string
+  'qq_group_change_notify_setting.user_usable_group_change_enabled': boolean
+  'qq_group_change_notify_setting.user_usable_group_change_target': string
+}
+
 type OAuthSectionProps = {
-  defaultValues: OAuthFormValues
+  defaultValues: OAuthDefaultValues
 }
 
 const qqNotifyTargetOptions = [
@@ -140,10 +189,7 @@ function QQNotifyTargetField({
       className='flex flex-wrap justify-end gap-2'
     >
       {qqNotifyTargetOptions.map((option) => (
-        <ToggleGroupItem
-          key={option.value}
-          value={option.value}
-        >
+        <ToggleGroupItem key={option.value} value={option.value}>
           {t(option.labelKey)}
         </ToggleGroupItem>
       ))}
@@ -151,29 +197,117 @@ function QQNotifyTargetField({
   )
 }
 
-function flattenNestedOptionValues(values: Record<string, unknown>) {
-  const flattenedData: Record<string, unknown> = {}
+function toOAuthFormValues(values: OAuthDefaultValues): OAuthFormValues {
+  return {
+    GitHubOAuthEnabled: values.GitHubOAuthEnabled,
+    GitHubClientId: values.GitHubClientId ?? '',
+    GitHubClientSecret: values.GitHubClientSecret ?? '',
+    discord: {
+      enabled: values['discord.enabled'],
+      client_id: values['discord.client_id'] ?? '',
+      client_secret: values['discord.client_secret'] ?? '',
+    },
+    oidc: {
+      enabled: values['oidc.enabled'],
+      client_id: values['oidc.client_id'] ?? '',
+      client_secret: values['oidc.client_secret'] ?? '',
+      well_known: values['oidc.well_known'] ?? '',
+      authorization_endpoint: values['oidc.authorization_endpoint'] ?? '',
+      token_endpoint: values['oidc.token_endpoint'] ?? '',
+      user_info_endpoint: values['oidc.user_info_endpoint'] ?? '',
+    },
+    TelegramOAuthEnabled: values.TelegramOAuthEnabled,
+    TelegramBotToken: values.TelegramBotToken ?? '',
+    TelegramBotName: values.TelegramBotName ?? '',
+    LinuxDOOAuthEnabled: values.LinuxDOOAuthEnabled,
+    LinuxDOClientId: values.LinuxDOClientId ?? '',
+    LinuxDOClientSecret: values.LinuxDOClientSecret ?? '',
+    LinuxDOMinimumTrustLevel: values.LinuxDOMinimumTrustLevel ?? '',
+    WeChatAuthEnabled: values.WeChatAuthEnabled,
+    WeChatServerAddress: values.WeChatServerAddress ?? '',
+    WeChatServerToken: values.WeChatServerToken ?? '',
+    WeChatAccountQRCodeImageURL: values.WeChatAccountQRCodeImageURL ?? '',
+    QQAuthEnabled: values.QQAuthEnabled,
+    QQCallbackAddress: values.QQCallbackAddress ?? '',
+    QQCallbackAccessToken: values.QQCallbackAccessToken ?? '',
+    QQNumber: values.QQNumber ?? '',
+    QQAdminNumber: values.QQAdminNumber ?? '',
+    QQNotificationGroup: values.QQNotificationGroup ?? '',
+    QQFriendLink: values.QQFriendLink ?? '',
+    qq_group_change_notify_setting: {
+      group_ratio_change_enabled:
+        values['qq_group_change_notify_setting.group_ratio_change_enabled'],
+      group_ratio_change_target: normalizeQQNotifyTarget(
+        values['qq_group_change_notify_setting.group_ratio_change_target']
+      ),
+      binding_change_enabled:
+        values['qq_group_change_notify_setting.binding_change_enabled'],
+      binding_change_target: normalizeQQNotifyTarget(
+        values['qq_group_change_notify_setting.binding_change_target']
+      ),
+      user_usable_group_change_enabled:
+        values[
+          'qq_group_change_notify_setting.user_usable_group_change_enabled'
+        ],
+      user_usable_group_change_target: normalizeQQNotifyTarget(
+        values['qq_group_change_notify_setting.user_usable_group_change_target']
+      ),
+    },
+  }
+}
 
-  Object.entries(values).forEach(([key, value]) => {
-    if (
-      nestedOptionNamespaces.includes(
-        key as (typeof nestedOptionNamespaces)[number]
-      ) &&
-      typeof value === 'object' &&
-      value !== null
-    ) {
-      Object.entries(value as Record<string, unknown>).forEach(
-        ([nestedKey, nestedValue]) => {
-          flattenedData[`${key}.${nestedKey}`] = nestedValue
-        }
-      )
-      return
-    }
-
-    flattenedData[key] = value
-  })
-
-  return flattenedData
+function toFlatOAuthOptions(values: OAuthFormValues): OAuthDefaultValues {
+  return {
+    GitHubOAuthEnabled: values.GitHubOAuthEnabled,
+    GitHubClientId: values.GitHubClientId,
+    GitHubClientSecret: values.GitHubClientSecret,
+    'discord.enabled': values.discord.enabled,
+    'discord.client_id': values.discord.client_id,
+    'discord.client_secret': values.discord.client_secret,
+    'oidc.enabled': values.oidc.enabled,
+    'oidc.client_id': values.oidc.client_id,
+    'oidc.client_secret': values.oidc.client_secret,
+    'oidc.well_known': values.oidc.well_known,
+    'oidc.authorization_endpoint': values.oidc.authorization_endpoint,
+    'oidc.token_endpoint': values.oidc.token_endpoint,
+    'oidc.user_info_endpoint': values.oidc.user_info_endpoint,
+    TelegramOAuthEnabled: values.TelegramOAuthEnabled,
+    TelegramBotToken: values.TelegramBotToken,
+    TelegramBotName: values.TelegramBotName,
+    LinuxDOOAuthEnabled: values.LinuxDOOAuthEnabled,
+    LinuxDOClientId: values.LinuxDOClientId,
+    LinuxDOClientSecret: values.LinuxDOClientSecret,
+    LinuxDOMinimumTrustLevel: values.LinuxDOMinimumTrustLevel,
+    WeChatAuthEnabled: values.WeChatAuthEnabled,
+    WeChatServerAddress: values.WeChatServerAddress,
+    WeChatServerToken: values.WeChatServerToken,
+    WeChatAccountQRCodeImageURL: values.WeChatAccountQRCodeImageURL,
+    QQAuthEnabled: values.QQAuthEnabled,
+    QQCallbackAddress: values.QQCallbackAddress,
+    QQCallbackAccessToken: values.QQCallbackAccessToken,
+    QQNumber: values.QQNumber,
+    QQAdminNumber: values.QQAdminNumber,
+    QQNotificationGroup: values.QQNotificationGroup,
+    QQFriendLink: values.QQFriendLink,
+    'qq_group_change_notify_setting.group_ratio_change_enabled':
+      values.qq_group_change_notify_setting.group_ratio_change_enabled,
+    'qq_group_change_notify_setting.group_ratio_change_target':
+      normalizeQQNotifyTarget(
+        values.qq_group_change_notify_setting.group_ratio_change_target
+      ),
+    'qq_group_change_notify_setting.binding_change_enabled':
+      values.qq_group_change_notify_setting.binding_change_enabled,
+    'qq_group_change_notify_setting.binding_change_target':
+      normalizeQQNotifyTarget(
+        values.qq_group_change_notify_setting.binding_change_target
+      ),
+    'qq_group_change_notify_setting.user_usable_group_change_enabled':
+      values.qq_group_change_notify_setting.user_usable_group_change_enabled,
+    'qq_group_change_notify_setting.user_usable_group_change_target':
+      normalizeQQNotifyTarget(
+        values.qq_group_change_notify_setting.user_usable_group_change_target
+      ),
+  }
 }
 
 export function OAuthSection({ defaultValues }: OAuthSectionProps) {
@@ -181,91 +315,49 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
   const updateOption = useUpdateOption()
   const [activeTab, setActiveTab] = useState('github')
 
-  // Normalize empty strings for optional fields (only at mount)
-  const normalizedDefaults: OAuthFormValues = {
-    ...defaultValues,
-    GitHubClientId: defaultValues.GitHubClientId ?? '',
-    GitHubClientSecret: defaultValues.GitHubClientSecret ?? '',
-    'discord.client_id': defaultValues['discord.client_id'] ?? '',
-    'discord.client_secret': defaultValues['discord.client_secret'] ?? '',
-    'oidc.client_id': defaultValues['oidc.client_id'] ?? '',
-    'oidc.client_secret': defaultValues['oidc.client_secret'] ?? '',
-    'oidc.well_known': defaultValues['oidc.well_known'] ?? '',
-    'oidc.authorization_endpoint':
-      defaultValues['oidc.authorization_endpoint'] ?? '',
-    'oidc.token_endpoint': defaultValues['oidc.token_endpoint'] ?? '',
-    'oidc.user_info_endpoint': defaultValues['oidc.user_info_endpoint'] ?? '',
-    TelegramBotToken: defaultValues.TelegramBotToken ?? '',
-    TelegramBotName: defaultValues.TelegramBotName ?? '',
-    LinuxDOClientId: defaultValues.LinuxDOClientId ?? '',
-    LinuxDOClientSecret: defaultValues.LinuxDOClientSecret ?? '',
-    LinuxDOMinimumTrustLevel: defaultValues.LinuxDOMinimumTrustLevel ?? '',
-    WeChatServerAddress: defaultValues.WeChatServerAddress ?? '',
-    WeChatServerToken: defaultValues.WeChatServerToken ?? '',
-    WeChatAccountQRCodeImageURL:
-      defaultValues.WeChatAccountQRCodeImageURL ?? '',
-    QQCallbackAddress: defaultValues.QQCallbackAddress ?? '',
-    QQCallbackAccessToken: defaultValues.QQCallbackAccessToken ?? '',
-    QQNumber: defaultValues.QQNumber ?? '',
-    QQAdminNumber: defaultValues.QQAdminNumber ?? '',
-    QQNotificationGroup: defaultValues.QQNotificationGroup ?? '',
-    QQFriendLink: defaultValues.QQFriendLink ?? '',
-    'qq_group_change_notify_setting.group_ratio_change_target':
-      normalizeQQNotifyTarget(
-        defaultValues[
-          'qq_group_change_notify_setting.group_ratio_change_target'
-        ]
-      ),
-    'qq_group_change_notify_setting.binding_change_target':
-      normalizeQQNotifyTarget(
-        defaultValues['qq_group_change_notify_setting.binding_change_target']
-      ),
-    'qq_group_change_notify_setting.user_usable_group_change_target':
-      normalizeQQNotifyTarget(
-        defaultValues[
-          'qq_group_change_notify_setting.user_usable_group_change_target'
-        ]
-      ),
-  }
+  // Normalize flat option keys into nested form values (only at mount) so
+  // React Hook Form's defaultValues match the nested paths created by dotted
+  // field names (discord.*, oidc.*, qq_group_change_notify_setting.*).
+  const initialDefaults = toOAuthFormValues(defaultValues)
+  const savedBaselineRef = useRef<OAuthFormValues>(initialDefaults)
 
   const form = useForm<OAuthFormValues>({
     resolver: zodResolver(oauthSchema),
-    defaultValues: normalizedDefaults,
+    defaultValues: initialDefaults,
   })
 
-  const onSubmit = async () => {
-    // Get raw form values directly
-    // React Hook Form treats dotted option keys as nested paths, so flatten them.
-    const rawData = form.getValues() as Record<string, unknown>
-    const flattenedData = flattenNestedOptionValues(rawData)
+  const onSubmit = async (submittedData: OAuthFormValues) => {
+    const nextValues: OAuthFormValues = {
+      ...submittedData,
+      discord: { ...submittedData.discord },
+      oidc: { ...submittedData.oidc },
+      qq_group_change_notify_setting: {
+        ...submittedData.qq_group_change_notify_setting,
+      },
+    }
 
-    const finalData = flattenedData as OAuthFormValues
-
-    if (finalData['oidc.well_known'] && finalData['oidc.well_known'] !== '') {
+    if (nextValues.oidc.well_known && nextValues.oidc.well_known !== '') {
       if (
-        !finalData['oidc.well_known'].startsWith('http://') &&
-        !finalData['oidc.well_known'].startsWith('https://')
+        !nextValues.oidc.well_known.startsWith('http://') &&
+        !nextValues.oidc.well_known.startsWith('https://')
       ) {
         toast.error(t('Well-Known URL must start with http:// or https://'))
         return
       }
 
       try {
-        const res = await axios.create().get(finalData['oidc.well_known'])
+        const res = await axios.create().get(nextValues.oidc.well_known)
         const authEndpoint = res.data['authorization_endpoint'] || ''
         const tokenEndpoint = res.data['token_endpoint'] || ''
         const userInfoEndpoint = res.data['userinfo_endpoint'] || ''
 
-        finalData['oidc.authorization_endpoint'] = authEndpoint
-        finalData['oidc.token_endpoint'] = tokenEndpoint
-        finalData['oidc.user_info_endpoint'] = userInfoEndpoint
+        nextValues.oidc.authorization_endpoint = authEndpoint
+        nextValues.oidc.token_endpoint = tokenEndpoint
+        nextValues.oidc.user_info_endpoint = userInfoEndpoint
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        form.setValue('oidc.authorization_endpoint' as any, authEndpoint)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        form.setValue('oidc.token_endpoint' as any, tokenEndpoint)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        form.setValue('oidc.user_info_endpoint' as any, userInfoEndpoint)
+        form.setValue('oidc.authorization_endpoint', authEndpoint)
+        form.setValue('oidc.token_endpoint', tokenEndpoint)
+        form.setValue('oidc.user_info_endpoint', userInfoEndpoint)
 
         toast.success(t('OIDC configuration fetched successfully'))
       } catch (err) {
@@ -280,73 +372,69 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
       }
     }
 
-    // Find changed fields by comparing to initial values
-    const updates = Object.entries(finalData).filter(
-      ([key, value]) =>
-        value !== normalizedDefaults[key as keyof OAuthFormValues]
+    const baselineFlat = toFlatOAuthOptions(savedBaselineRef.current)
+    const nextFlat = toFlatOAuthOptions(nextValues)
+
+    // Find changed fields by comparing to last saved values
+    const updates = Object.entries(nextFlat).filter(
+      ([key, value]) => value !== baselineFlat[key as keyof OAuthDefaultValues]
     )
 
     if (updates.length === 0) {
       toast.info(t('No changes to save'))
+      form.reset(savedBaselineRef.current)
       return
     }
 
     const orderedUpdates = [...updates].sort(([leftKey], [rightKey]) => {
-      if (leftKey === 'QQAuthEnabled') return 1
-      if (rightKey === 'QQAuthEnabled') return -1
-      return 0
+      const leftDeferred = deferredEnableOptionKeys.has(leftKey)
+      const rightDeferred = deferredEnableOptionKeys.has(rightKey)
+      if (leftDeferred === rightDeferred) return 0
+      return leftDeferred ? 1 : -1
     })
 
-    // Save all changed fields. QQAuthEnabled is submitted last because the
-    // backend validates the QQ service fields before allowing it to be enabled.
-    for (const [key, value] of orderedUpdates) {
-      await updateOption.mutateAsync({ key, value: value ?? '' })
+    // Save all changed fields. Enable toggles are submitted last because the
+    // backend validates provider credentials before allowing them to be enabled.
+    const updatedBaselineFlat: Record<string, string | boolean | undefined> = {
+      ...baselineFlat,
+    }
+    let hasFailure = false
+
+    try {
+      for (const [key, value] of orderedUpdates) {
+        const result = await updateOption.mutateAsync({
+          key,
+          value: value ?? '',
+        })
+        if (result.success) {
+          updatedBaselineFlat[key] = value ?? ''
+        } else {
+          hasFailure = true
+        }
+      }
+    } catch {
+      hasFailure = true
+    }
+
+    const nextBaseline = toOAuthFormValues(
+      updatedBaselineFlat as OAuthDefaultValues
+    )
+    savedBaselineRef.current = nextBaseline
+
+    if (hasFailure) {
+      form.reset(nextBaseline, {
+        keepValues: true,
+        keepDirty: true,
+      })
+      return
     }
 
     // Reset form dirty state after successful save
-    form.reset(finalData)
+    form.reset(nextBaseline)
   }
 
   const handleReset = () => {
-    // React Hook Form auto-nests dotted option keys, so reset both nested and
-    // top-level fields against the normalized flat defaults.
-    const currentValues = form.getValues() as Record<string, unknown>
-
-    // Create reset values matching RHF's internal structure
-    const resetValues = { ...currentValues }
-
-    nestedOptionNamespaces.forEach((namespace) => {
-      if (
-        resetValues[namespace] &&
-        typeof resetValues[namespace] === 'object'
-      ) {
-        Object.keys(resetValues[namespace] as Record<string, unknown>).forEach(
-          (key) => {
-            const flatKey =
-              `${namespace}.${key}` as keyof typeof normalizedDefaults
-            if (flatKey in normalizedDefaults) {
-              ;(resetValues[namespace] as Record<string, unknown>)[key] =
-                normalizedDefaults[flatKey]
-            }
-          }
-        )
-      }
-    })
-
-    // Update top-level fields
-    Object.keys(resetValues).forEach((key) => {
-      if (
-        !nestedOptionNamespaces.includes(
-          key as (typeof nestedOptionNamespaces)[number]
-        ) &&
-        key in normalizedDefaults
-      ) {
-        resetValues[key] =
-          normalizedDefaults[key as keyof typeof normalizedDefaults]
-      }
-    })
-
-    form.reset(resetValues, {
+    form.reset(savedBaselineRef.current, {
       keepDirty: false,
       keepDirtyValues: false,
       keepErrors: false,
@@ -464,8 +552,7 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
 
                 <FormField
                   control={form.control}
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  name={'discord.client_id' as any}
+                  name='discord.client_id'
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Client ID')}</FormLabel>
@@ -525,8 +612,7 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
 
                 <FormField
                   control={form.control}
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  name={'oidc.client_id' as any}
+                  name='oidc.client_id'
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Client ID')}</FormLabel>
@@ -1052,7 +1138,9 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
                     render={({ field }) => (
                       <SettingsSwitchItem>
                         <SettingsSwitchContent>
-                          <FormLabel>{t('User group state change push')}</FormLabel>
+                          <FormLabel>
+                            {t('User group state change push')}
+                          </FormLabel>
                           <FormDescription>
                             {t(
                               'Push when groups are added, deleted, enabled, disabled, or descriptions change'
@@ -1097,7 +1185,9 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
                         />
                       </FormControl>
                       <FormDescription>
-                        {t('Used by the QQ binding dialog to open the add-friend link.')}
+                        {t(
+                          'Used by the QQ binding dialog to open the add-friend link.'
+                        )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
