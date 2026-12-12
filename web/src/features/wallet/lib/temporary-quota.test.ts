@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { expiryDuration, groupExpirations } from './temporary-quota'
+import { expiryDuration, upcomingExpirations } from './temporary-quota'
 
 test('expiry display changes precision strictly below three days and one day', () => {
   assert.deepEqual(expiryDuration(259200), {
@@ -44,21 +44,29 @@ test('expiry display changes precision strictly below three days and one day', (
     minutes: 1,
   })
 })
-test('merge identical expirations and omit expired and unlimited credits', () => {
-  assert.deepEqual(
-    groupExpirations(
-      [
-        { quota: 2, expires_at: 20 },
-        { quota: 3, expires_at: 10 },
-        { quota: 4, expires_at: 0 },
-        { quota: 5, expires_at: 20 },
-        { quota: 1, expires_at: 15 },
-      ],
-      10
-    ),
-    [
-      [15, 1],
-      [20, 7],
-    ]
-  )
+
+test('include the seven-day boundary and keep distinct lots in expiry order', () => {
+  const now = 1700000000
+  const week = { quota: 2, expires_at: now + 604800, description: 'signup' }
+  const first = { quota: 6, expires_at: now + 1, description: 'bonus' }
+  const second = { ...first, quota: 12, description: 'other' }
+  const lots = [week, first, second]
+  assert.deepEqual(upcomingExpirations(lots, now), {
+    lots: [first, second, week],
+    total: 20,
+  })
+  assert.equal(lots[0], week)
+})
+
+test('hide the badge for expired, unlimited, empty or later credits', () => {
+  const now = 1700000000
+  const lot = { quota: 1, expires_at: now, description: 'bonus' }
+  const lots = [
+    lot,
+    { ...lot, expires_at: now - 1 },
+    { ...lot, expires_at: 0 },
+    { ...lot, expires_at: now + 604801 },
+    { ...lot, expires_at: now + 1, quota: 0 },
+  ]
+  assert.deepEqual(upcomingExpirations(lots, now), { lots: [], total: 0 })
 })

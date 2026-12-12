@@ -64,6 +64,8 @@
     "temporary.custom": "Switch to custom grant",
     "temporary.paidDetails": "Granted credits by user",
     "temporary.irreversible": "Credits are added immediately and cannot be revoked.",
+    "temporary.expiringSoon": "{{amount}} expires soon",
+    "temporary.expiringWithinWeek": "Temporary credit expiring within 7 days",
     "temporary.expiryDays": "{{amount}} expires in {{days}} days",
     "temporary.expiryHours": "{{amount}} expires in {{hours}} hours",
     "temporary.expiryMinutes": "{{amount}} expires in {{hours}}h {{minutes}}m",

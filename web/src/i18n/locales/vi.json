@@ -64,6 +64,8 @@
     "temporary.custom": "Chuyển sang cấp tùy chỉnh",
     "temporary.paidDetails": "Hạn mức đã cấp theo người dùng",
     "temporary.irreversible": "Hạn mức được cấp ngay và không thể thu hồi.",
+    "temporary.expiringSoon": "{{amount}} sắp hết hạn",
+    "temporary.expiringWithinWeek": "Hạn mức tạm thời hết hạn trong 7 ngày tới",
     "temporary.expiryDays": "{{amount}} hết hạn sau {{days}} ngày",
     "temporary.expiryHours": "{{amount}} hết hạn sau {{hours}} giờ",
     "temporary.expiryMinutes": "{{amount}} hết hạn sau {{hours}} giờ {{minutes}} phút",

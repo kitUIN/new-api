@@ -64,6 +64,8 @@
     "temporary.custom": "Attribution personnalisée",
     "temporary.paidDetails": "Crédits attribués par utilisateur",
     "temporary.irreversible": "Attribution immédiate et irréversible.",
+    "temporary.expiringSoon": "{{amount}} expire bientôt",
+    "temporary.expiringWithinWeek": "Crédit temporaire expirant sous 7 jours",
     "temporary.expiryDays": "{{amount}} expire dans {{days}} j",
     "temporary.expiryHours": "{{amount}} expire dans {{hours}} h",
     "temporary.expiryMinutes": "{{amount}} expire dans {{hours}} h {{minutes}} min",

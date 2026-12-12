@@ -64,6 +64,8 @@
     "temporary.custom": "改为自定义发放",
     "temporary.paidDetails": "用户临时额度发放明细",
     "temporary.irreversible": "临时额度将立即入账，确认后无法撤销。",
+    "temporary.expiringSoon": "{{amount}}即将过期",
+    "temporary.expiringWithinWeek": "7 天内到期的临时额度",
     "temporary.expiryDays": "{{amount}} 将于{{days}}天后过期",
     "temporary.expiryHours": "{{amount}} 将于{{hours}}小时后过期",
     "temporary.expiryMinutes": "{{amount}} 将于{{hours}}小时{{minutes}}分钟后过期",

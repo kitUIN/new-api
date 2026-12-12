@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { UserWalletData } from '../types'
+
 export function expiryDuration(seconds: number) {
   if (seconds >= 3 * 86400)
     return { key: 'temporary.expiryDays', days: Math.floor(seconds / 86400) }
@@ -29,14 +31,18 @@ export function expiryDuration(seconds: number) {
   }
 }
 
-export function groupExpirations(
-  lots: { quota: number; expires_at: number }[],
+export function upcomingExpirations(
+  lots: NonNullable<UserWalletData['temporary_lots']>,
   now: number
 ) {
-  const groups = new Map<number, number>()
-  for (const lot of lots) {
-    if (lot.expires_at <= now || lot.quota <= 0) continue
-    groups.set(lot.expires_at, (groups.get(lot.expires_at) ?? 0) + lot.quota)
+  const cutoff = now + 7 * 86400
+  const upcoming = lots
+    .filter(
+      (lot) => lot.quota > 0 && lot.expires_at > now && lot.expires_at <= cutoff
+    )
+    .sort((a, b) => a.expires_at - b.expires_at)
+  return {
+    lots: upcoming,
+    total: upcoming.reduce((sum, lot) => sum + lot.quota, 0),
   }
-  return [...groups].sort(([a], [b]) => a - b)
 }

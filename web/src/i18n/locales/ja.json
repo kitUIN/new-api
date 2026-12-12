@@ -64,6 +64,8 @@
     "temporary.custom": "個別設定に切り替え",
     "temporary.paidDetails": "ユーザー別の付与明細",
     "temporary.irreversible": "即時に付与され、取り消せません。",
+    "temporary.expiringSoon": "{{amount}} がまもなく失効",
+    "temporary.expiringWithinWeek": "7 日以内に失効する一時クレジット",
     "temporary.expiryDays": "{{amount}} は {{days}} 日後に失効",
     "temporary.expiryHours": "{{amount}} は {{hours}} 時間後に失効",
     "temporary.expiryMinutes": "{{amount}} は {{hours}} 時間 {{minutes}} 分後に失効",

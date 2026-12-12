@@ -18,14 +18,72 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, BarChart3, Coins, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { formatQuota } from '@/lib/format'
+import { formatQuota, formatTimestamp } from '@/lib/format'
+import { Badge } from '@/components/ui/badge'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
-import { expiryDuration, groupExpirations } from '../lib/temporary-quota'
+import { expiryDuration, upcomingExpirations } from '../lib/temporary-quota'
 import type { UserWalletData } from '../types'
 
 interface WalletStatsCardProps {
   user: UserWalletData | null
   loading?: boolean
+}
+
+function TemporaryQuotaExpiry(props: Pick<WalletStatsCardProps, 'user'>) {
+  const { t } = useTranslation()
+  const now = props.user?.wallet_timestamp ?? 0
+  const { lots, total } = upcomingExpirations(
+    props.user?.temporary_lots ?? [],
+    now
+  )
+  if (!total) return t('dividend.priority')
+
+  return (
+    <Popover>
+      <Badge
+        variant='outline'
+        render={<PopoverTrigger openOnHover delay={150} />}
+        className='h-auto max-w-full cursor-pointer border-amber-500/60 whitespace-normal text-amber-800 tabular-nums hover:bg-amber-500/10 dark:text-amber-300'
+      >
+        {t('temporary.expiringSoon', { amount: formatQuota(total) })}
+      </Badge>
+      <PopoverContent className='max-h-[min(22rem,var(--available-height))] max-w-[calc(100vw-2rem)] gap-0 p-3'>
+        <PopoverTitle className='pb-2 text-sm'>
+          {t('temporary.expiringWithinWeek')}
+        </PopoverTitle>
+        <ul className='divide-y overflow-y-auto text-xs tabular-nums'>
+          {lots.map((lot) => {
+            const duration = expiryDuration(lot.expires_at - now)
+            return (
+              <li
+                key={`${lot.expires_at}:${lot.description}`}
+                className='space-y-1 py-2 first:pt-0 last:pb-0'
+              >
+                <div className='font-medium'>
+                  {t(duration.key, {
+                    ...duration,
+                    amount: formatQuota(lot.quota),
+                  })}
+                </div>
+                <time
+                  className='text-muted-foreground block'
+                  dateTime={new Date(lot.expires_at * 1000).toISOString()}
+                >
+                  {formatTimestamp(lot.expires_at)}
+                </time>
+              </li>
+            )
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function WalletStatsCard(props: WalletStatsCardProps) {
@@ -48,8 +106,6 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
 
   const temporary =
     props.user?.temporary_quota ?? props.user?.dividend_quota ?? 0
-  const now = props.user?.wallet_timestamp ?? 0
-  const expirations = groupExpirations(props.user?.temporary_lots ?? [], now)
   const stats = [
     {
       label: t('Current Balance'),
@@ -62,22 +118,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
     {
       label: t('dividend.balance'),
       value: formatQuota(temporary),
-      description: expirations.length
-        ? expirations.map(([at, quota]) => {
-            const duration = expiryDuration(at - now)
-            const expiry = new Date(at * 1000)
-            return (
-              <time
-                className='block leading-5 tabular-nums'
-                key={at}
-                dateTime={expiry.toISOString()}
-                title={expiry.toLocaleString()}
-              >
-                {t(duration.key, { ...duration, amount: formatQuota(quota) })}
-              </time>
-            )
-          })
-        : t('dividend.priority'),
+      description: <TemporaryQuotaExpiry user={props.user} />,
       icon: Coins,
     },
     {

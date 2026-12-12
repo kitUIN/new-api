@@ -64,6 +64,8 @@
     "temporary.custom": "Настроить выдачу",
     "temporary.paidDetails": "Начисления по пользователям",
     "temporary.irreversible": "Средства зачисляются сразу. Действие необратимо.",
+    "temporary.expiringSoon": "{{amount}} скоро сгорит",
+    "temporary.expiringWithinWeek": "Временные средства, которые сгорят в течение 7 дней",
     "temporary.expiryDays": "{{amount}} сгорит через {{days}} дн.",
     "temporary.expiryHours": "{{amount}} сгорит через {{hours}} ч",
     "temporary.expiryMinutes": "{{amount}} сгорит через {{hours}} ч {{minutes}} мин",
