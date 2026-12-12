@@ -48,6 +48,7 @@ func ResolveDrawingChannel(c *gin.Context, group, modelName, size string) (*mode
 	if !ratio_setting.GroupSupportsDrawingResolution(group, resolution) {
 		return nil, group, fmt.Errorf("分组 %s 不支持 %s 绘图", group, resolution)
 	}
+	model.TraceGroup(c, "drawing", group)
 	return CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: group, ModelName: modelName})
 }
 

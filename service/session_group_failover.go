@@ -379,6 +379,7 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 		return
 	}
 	if !common.RedisEnabled || common.RDB == nil {
+		model.TraceGroup(c, "failover_inactive", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
 		return
 	}
 	rawGroups := common.GetContextKeyString(c, constant.ContextKeyTokenSessionFailoverGroups)
@@ -438,6 +439,9 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 		return
 	}
 	if switched {
+		for i := level; i < selectedLevel; i++ {
+			model.TraceGroup(c, "unavailable", groups[i])
+		}
 		level = selectedLevel
 		failureCount = 0
 		_, _, err := updateSessionGroupFailoverState(redisKey, func(current SessionGroupFailoverState, found bool) (SessionGroupFailoverState, bool) {
@@ -455,6 +459,7 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 		common.SysLog(fmt.Sprintf("api key group failover skipped unavailable group and selected P%d(%s) for model %s", level, groups[level], modelName))
 	}
 	selectedGroup := groups[level]
+	model.GroupRouteStep{Reason: "key_failover", Group: selectedGroup, Rank: level + 1}.Record(c)
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, selectedGroup)
 	common.SetContextKey(c, constant.ContextKeySessionGroupFailover, &SessionGroupFailoverContext{

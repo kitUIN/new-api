@@ -68,6 +68,7 @@ const (
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order("id desc").Limit(common.MaxRecentItems).Find(&logs).Error
+	hideChannelRoute(logs)
 	return logs, err
 }
 
@@ -197,7 +198,7 @@ func appendRequestLogInfo(c *gin.Context, other map[string]interface{}) map[stri
 		}
 		other["group_combination"] = group
 	}
-	return other
+	return appendRouteTrace(c, other)
 }
 
 func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string, tokenName string, content string, tokenId int, useTimeSeconds int,
@@ -669,6 +670,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	if err = fillLogUserProfiles(logs); err != nil {
 		return nil, 0, err
 	}
+	hideChannelRoute(logs)
 	return logs, total, err
 }
 

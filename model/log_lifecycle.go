@@ -330,6 +330,7 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 		log.ChannelId = info.ChannelId
 	}
 	log.Group = pending.lease.group
+	log.refreshRouteTrace(c)
 	log.UseTime = int(time.Since(info.StartTime).Seconds())
 	if _, err := completePendingLog(c, &log); err != nil {
 		common.SysError("failed to finish usage log: " + err.Error())

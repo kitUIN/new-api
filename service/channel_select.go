@@ -166,6 +166,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 			}
 		}
 
+		if previous := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup); previous != "" && startGroupIndex < len(autoGroups) && autoGroups[startGroupIndex] != previous {
+			model.TraceGroup(param.Ctx, "retry", previous)
+		}
 		for i := startGroupIndex; i < len(autoGroups); i++ {
 			autoGroup := autoGroups[i]
 			// Calculate priorityRetry for current group
@@ -183,6 +186,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 				return nil, autoGroup, err
 			}
 			if channel == nil {
+				model.TraceGroup(param.Ctx, "unavailable", autoGroup)
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
 				logger.LogDebug(param.Ctx, "No available channel in group %s for model %s at priorityRetry %d, trying next group", autoGroup, param.ModelName, priorityRetry)
@@ -195,6 +199,12 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 				continue
 			}
 			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, autoGroup)
+			step := model.GroupRouteStep{Reason: "auto_order", Group: autoGroup, Rank: i + 1}
+			if setting.GetAutoGroupOrderType() == setting.AutoGroupOrderTypeRatioAsc {
+				step.Reason = "auto_ratio"
+				step.Ratio = common.GetPointer(GetUserGroupRatio(userGroup, autoGroup))
+			}
+			step.Record(param.Ctx)
 			selectGroup = autoGroup
 			logger.LogDebug(param.Ctx, "Auto selected group: %s", autoGroup)
 

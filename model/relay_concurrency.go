@@ -254,6 +254,9 @@ func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Chan
 	}
 	old := p.lease
 	p.log.Group, p.log.ChannelId = info.UsingGroup, channel.Id
+	if p.record {
+		p.log.refreshRouteTrace(c)
+	}
 	return p.admit(c, channel.ConcurrencyLimit, &old)
 }
 

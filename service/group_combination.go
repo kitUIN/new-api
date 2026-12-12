@@ -40,6 +40,7 @@ type groupCombinationRuntime struct {
 	Source          string
 	BreakerScope    string
 	ConfigSignature string
+	OwnFallback     bool
 }
 
 func getGroupCombinationSessionCache() *cachex.HybridCache[string] {
@@ -121,7 +122,7 @@ func groupCombinationSessionState(c *gin.Context, rootGroup, modelName string, c
 	return cacheKey, ttlSeconds, currentIndex
 }
 
-func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelName string, candidates []ratio_setting.GroupCombinationMember, source, breakerScope, configSignature string) *groupCombinationRuntime {
+func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelName string, members, candidates []ratio_setting.GroupCombinationMember, source, breakerScope, configSignature string) *groupCombinationRuntime {
 	if c != nil {
 		if existing, ok := c.Get(ginKeyGroupCombinationRuntime); ok {
 			if runtime, ok := existing.(*groupCombinationRuntime); ok && runtime != nil && runtime.RootGroup == rootGroup && runtime.ModelName == modelName && runtime.Source == source {
@@ -130,18 +131,38 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 		}
 	}
 
+	if source == groupCombinationSourceSetting {
+		model.TraceGroup(c, "combination", rootGroup)
+	}
+	// Model filtering preserves member order. Log the difference from the
+	// configured list without rerunning matching or exposing the token scope.
+	ownFallback := false
+	matched := 0
+	for _, member := range members {
+		if matched == len(candidates) || candidates[matched].Group != member.Group {
+			model.TraceGroup(c, "model_mismatch", member.Group)
+			continue
+		}
+		matched++
+		if source == groupCombinationSourceSetting && member.Group == rootGroup && len(candidates) == 1 {
+			ownFallback = !ratio_setting.GroupCombinationMemberSupportsModel(member, modelName)
+		}
+	}
 	availableCandidates := make([]ratio_setting.GroupCombinationMember, 0, len(candidates))
 	for _, member := range candidates {
 		if !drawingMemberSupportsResolution(c, member.Group) {
+			model.TraceGroup(c, "resolution", member.Group)
 			continue
 		}
 		if isGroupCombinationRuntimeMemberSkipped(source, breakerScope, configSignature, member.Group) {
+			model.TraceGroup(c, "breaker", member.Group)
 			continue
 		}
 		availableCandidates = append(availableCandidates, member)
 	}
 	candidates = availableCandidates
 	runtime := &groupCombinationRuntime{
+		OwnFallback:     ownFallback,
 		RootGroup:       rootGroup,
 		ModelName:       modelName,
 		Members:         candidates,
@@ -155,6 +176,9 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 		runtime.CacheKey = cacheKey
 		runtime.TTLSeconds = ttlSeconds
 		runtime.CurrentIndex = currentIndex
+		if currentIndex > 0 {
+			model.TraceGroup(c, "resume", candidates[currentIndex].Group)
+		}
 	}
 	if c != nil {
 		c.Set(ginKeyGroupCombinationRuntime, runtime)
@@ -164,7 +188,7 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 
 func getGroupCombinationRuntime(c *gin.Context, group, modelName string, members []ratio_setting.GroupCombinationMember) *groupCombinationRuntime {
 	candidates := ratio_setting.GroupCombinationMembersForModel(group, modelName, members)
-	return getGroupCombinationRuntimeForCandidates(c, group, modelName, candidates, groupCombinationSourceSetting, "", "")
+	return getGroupCombinationRuntimeForCandidates(c, group, modelName, members, candidates, groupCombinationSourceSetting, "", "")
 }
 
 func persistGroupCombinationRuntime(runtime *groupCombinationRuntime) {
@@ -197,8 +221,14 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 				runtime.CurrentIndex = i
 				persistGroupCombinationRuntime(runtime)
 			}
+			if runtime.OwnFallback {
+				model.TraceGroup(c, "own_fallback", member.Group)
+			} else {
+				model.GroupRouteStep{Reason: "member", Group: member.Group, Rank: i + 1}.Record(c)
+			}
 			return channel, member.Group, nil
 		}
+		model.TraceGroup(c, "unavailable", member.Group)
 	}
 	return nil, "", fmt.Errorf("%s 的成员分组均没有模型 %s 的可用渠道", combinationName, modelName)
 }
@@ -244,6 +274,8 @@ func resolveGroupCombinationChannelWithContext(c *gin.Context, group, modelName 
 		if !model.ChannelExposesRequestedModel(channel, modelName) {
 			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 不支持模型 %s", group, channelID, modelName)
 		}
+		model.TraceGroup(c, "legacy", group)
+		model.ChannelRouteStep{Reason: "legacy", Group: group, Channel: channel.Id}.Record(c)
 		return channel, group, true, nil
 	}
 
@@ -285,6 +317,7 @@ func PrepareGroupCombinationFailover(c *gin.Context, retryParam *RetryParam) boo
 		return false
 	}
 	if runtime.SelectedIndex >= 0 && runtime.SelectedIndex < len(runtime.Members) {
+		model.TraceGroup(c, "retry", runtime.Members[runtime.SelectedIndex].Group)
 		recordGroupCombinationRuntimeMemberFailure(runtime, runtime.Members[runtime.SelectedIndex].Group)
 	}
 	runtime.CurrentIndex = nextIndex

@@ -64,6 +64,8 @@ func RefreshUsageLogs(userID int, ids []int, live []string) ([]*Log, error) {
 		if err := fillLogChannelNames(logs); err != nil {
 			return nil, err
 		}
+	} else {
+		hideChannelRoute(logs)
 	}
 	if err := fillLogUserProfiles(logs); err != nil {
 		return nil, err

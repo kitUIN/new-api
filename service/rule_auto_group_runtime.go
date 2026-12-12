@@ -27,6 +27,7 @@ type RuleAutoGroupState struct {
 	Candidates     []string `json:"candidates"`
 	Mode           string   `json:"mode"`
 	UpdatedAt      int64    `json:"updated_at"`
+	SwitchReason   string   `json:"switch_reason,omitempty"`
 }
 
 type RuleAutoGroupRuntimeContext struct {
@@ -107,6 +108,7 @@ func normalizeRuleAutoGroupState(state RuleAutoGroupState, candidates []string, 
 	}
 	if state.CandidateIndex < 0 || state.CandidateIndex >= len(candidates) {
 		state.CandidateIndex = 0
+		state.SwitchReason = ""
 		state.FailureCount = 0
 		state.SlowTTFTCount = 0
 	}
@@ -140,6 +142,7 @@ func nextRuleAutoGroupState(state RuleAutoGroupState, mode string, success bool,
 			state.SlowTTFTCount = 0
 			switched = true
 			reason = "slow_ttft"
+			state.SwitchReason = reason
 		}
 		return state, switched, reason
 	}
@@ -155,6 +158,7 @@ func nextRuleAutoGroupState(state RuleAutoGroupState, mode string, success bool,
 		state.FailureCount = 0
 		switched = true
 		reason = "consecutive_failures"
+		state.SwitchReason = reason
 	}
 	return state, switched, reason
 }
@@ -221,7 +225,18 @@ func ApplyRuleAutoGroup(c *gin.Context, modelName string) bool {
 	} else {
 		state = normalizeRuleAutoGroupState(state, candidates, mode)
 	}
+	if state.CandidateIndex > 0 && state.CandidateIndex < len(candidates) {
+		if previous, ok := GetRuleAutoGroupRuntime(c); !ok || previous.Switched {
+			reason := state.SwitchReason
+			if reason != "consecutive_failures" && reason != "slow_ttft" {
+				reason = "resume"
+			}
+			model.TraceGroup(c, reason, candidates[state.CandidateIndex])
+		}
+	}
 	for state.CandidateIndex < len(candidates) && !model.HasAvailableChannelForGroupModel(candidates[state.CandidateIndex], modelName) {
+		model.TraceGroup(c, "unavailable", candidates[state.CandidateIndex])
+		state.SwitchReason = ""
 		state.CandidateIndex++
 		state.FailureCount = 0
 		state.SlowTTFTCount = 0
@@ -253,6 +268,12 @@ func ApplyRuleAutoGroup(c *gin.Context, modelName string) bool {
 		TTL:           ttl,
 		SessionScoped: sessionScoped,
 	})
+	selected := candidates[state.CandidateIndex]
+	reason := "rule_ratio"
+	if mode == RuleAutoGroupModeBalanced {
+		reason = "rule_balanced"
+	}
+	model.GroupRouteStep{Reason: reason, Group: selected, Rank: state.CandidateIndex + 1, Ratio: common.GetPointer(GetUserGroupRatio(userGroup, selected))}.Record(c)
 	common.SetContextKey(c, constant.ContextKeyAutoGroup, candidates[state.CandidateIndex])
 	common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, state.CandidateIndex)
 	return true

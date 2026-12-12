@@ -40,6 +40,20 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
 			return
 		}
+		if shouldSelectChannel {
+			group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			switch {
+			case common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled):
+				// token.Group is only the first configured member, not a decision.
+				model.TraceGroup(c, "model_combination", "")
+			case strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") && modelRequest.Group != "":
+				model.TraceGroup(c, "playground", modelRequest.Group)
+			case common.GetContextKeyString(c, constant.ContextKeyTokenGroup) == "":
+				model.TraceGroup(c, "user", group)
+			default:
+				model.TraceGroup(c, "token", group)
+			}
+		}
 		if ok {
 			id, err := strconv.Atoi(channelId.(string))
 			if err != nil {
@@ -62,6 +76,8 @@ func Distribute() func(c *gin.Context) {
 					abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("组合分组 %s 的成员分组不包含渠道 #%d", usingGroup, channel.Id))
 					return
 				}
+				model.TraceGroup(c, "combination", usingGroup)
+				model.TraceGroup(c, "direct_member", selectedGroup)
 				common.SetContextKey(c, constant.ContextKeyGroupCombination, usingGroup)
 				common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
 			} else if common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) && modelRequest.Model != "" {
@@ -70,7 +86,9 @@ func Distribute() func(c *gin.Context) {
 					abortWithOpenAiMessage(c, http.StatusForbidden, resolveErr.Error())
 					return
 				}
+				model.TraceGroup(c, "direct_member", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
 			}
+			model.ChannelRouteStep{Reason: "specified", Group: common.GetContextKeyString(c, constant.ContextKeyUsingGroup), Channel: id}.Record(c)
 		} else {
 			// Select a channel for the user
 			// check token model mapping
@@ -108,7 +126,10 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 				usingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				if !manualSessionGroup {
+				if manualSessionGroup {
+					model.TraceGroup(c, "manual", usingGroup)
+					service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
+				} else {
 					// check path is /pg/chat/completions
 					if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") {
 						playgroundRequest := &dto.PlayGroundRequest{}
@@ -146,8 +167,6 @@ func Distribute() func(c *gin.Context) {
 							service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
 						}
 					}
-				} else {
-					service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
 				}
 
 				if channel == nil && ratio_setting.IsLegacyGroupCombination(usingGroup) {
@@ -159,6 +178,8 @@ func Distribute() func(c *gin.Context) {
 					}
 					if enabled && channel != nil {
 						common.SetContextKey(c, constant.ContextKeyGroupCombination, usingGroup)
+						model.TraceGroup(c, "legacy", usingGroup)
+						model.ChannelRouteStep{Reason: "legacy", Group: usingGroup, Channel: channel.Id}.Record(c)
 						// Legacy combinations are exact model-to-channel routes and must not retry elsewhere.
 						common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, strconv.Itoa(channel.Id))
 					}
@@ -183,6 +204,7 @@ func Distribute() func(c *gin.Context) {
 									if model.IsChannelEnabledForGroupModel(g, modelRequest.Model, preferred.Id) {
 										selectGroup = g
 										service.SetAutoGroupAffinityIndex(c, g, idx)
+										model.TraceGroup(c, "auto_session", g)
 										channel = preferred
 										service.MarkChannelAffinityUsed(c, g, preferred.Id)
 										break

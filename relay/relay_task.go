@@ -88,6 +88,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
 	}
 	info.LockedChannel = ch
+	model.ChannelRouteStep{Reason: "origin_task", Group: info.UsingGroup, Channel: ch.Id}.Record(c)
 	common.SetContextKey(c, constant.ContextKeyChannelConcurrency, ch.ConcurrencyLimit)
 
 	if originTask.ChannelId != info.ChannelId {

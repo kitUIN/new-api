@@ -315,6 +315,7 @@ func prepareModelGroupCombinationRuntime(c *gin.Context, modelName string) (*gro
 		c,
 		root,
 		modelName,
+		members,
 		candidates,
 		groupCombinationSourceToken,
 		scope,

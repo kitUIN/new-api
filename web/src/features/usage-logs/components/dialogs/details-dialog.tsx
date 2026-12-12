@@ -76,6 +76,7 @@ import { ReasoningEffortAutoIcon } from '../reasoning-effort-auto-icon'
 import { ReasoningEffortBadge } from '../reasoning-effort-badge'
 import { RelayTimingSection } from './relay-timing-section'
 import { RequestBodySection } from './request-body-section'
+import { RouteSection } from './route-section'
 
 function timingTextColorClass(
   variant: 'success' | 'warning' | 'danger'
@@ -761,6 +762,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
               )}
             </div>
 
+            <RouteSection
+              other={other}
+              model={props.log.model_name}
+              group={props.log.group || other?.group}
+              billed={isConsume && !isViolation}
+              isAdmin={props.isAdmin}
+            />
             <RelayTimingSection other={other} />
             <RequestBodySection other={other} />
 

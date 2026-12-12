@@ -146,8 +146,30 @@ export interface RequestBodyInfo {
   image_count?: number
 }
 
+export interface GroupRouteStep {
+  reason: string
+  group?: string
+  rank?: number
+  ratio?: number
+}
+
+export interface ChannelRouteStep {
+  reason: string
+  group: string
+  channel: number
+  priority: number
+  priority_retry?: number
+  candidates?: number
+  weight?: number
+  total_weight?: number
+  blocked?: number
+  matched_model?: string
+}
+
 export interface LogOtherData {
+  group_route?: GroupRouteStep[]
   admin_info?: {
+    channel_route?: ChannelRouteStep[]
     retry_errors?: Array<{
       channel: number
       status?: UsageLog['status']

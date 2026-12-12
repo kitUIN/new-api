@@ -105,9 +105,21 @@ func GetRandomSatisfiedChannel(group string, model string, retry int) (*Channel,
 }
 
 func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry int, excludedChannelIDs []int) (*Channel, error) {
+	return selectChannel(group, model, retry, excludedChannelIDs, &ChannelRouteStep{})
+}
+
+// SelectChannelWithTrace returns a decision for the caller to record only after
+// checking client restrictions. No extra query or random draw is made.
+func SelectChannelWithTrace(group, model string, retry int, excludedChannelIDs []int) (*Channel, ChannelRouteStep, error) {
+	step := ChannelRouteStep{Group: group, Reason: "priority", PriorityRetry: retry}
+	ch, err := selectChannel(group, model, retry, excludedChannelIDs, &step)
+	return ch, step, err
+}
+
+func selectChannel(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannelWithExclusions(group, model, retry, excludedChannelIDs)
+		return getChannelWithTrace(group, model, retry, excludedChannelIDs, step)
 	}
 
 	channelSyncLock.RLock()
@@ -120,6 +132,7 @@ func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry i
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.FormatMatchingModelName(model)
 		channels = group2model2channels[group][normalizedModel]
+		step.MatchedModel = normalizedModel
 	}
 
 	if len(channels) == 0 {
@@ -148,6 +161,7 @@ func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry i
 
 	if len(channels) == 1 {
 		if channel, ok := channelsIDM[channels[0]]; ok {
+			step.Channel, step.Priority, step.Candidates = channel.Id, channel.GetPriority(), 1
 			return channel, nil
 		}
 		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channels[0])
@@ -214,6 +228,14 @@ func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry i
 	for _, channel := range targetChannels {
 		randomWeight -= channel.GetWeight()*smoothingFactor + smoothingAdjustment
 		if randomWeight < 0 {
+			step.Channel, step.Priority, step.Candidates = channel.Id, targetPriority, len(targetChannels)
+			if step.Candidates > 1 {
+				if smoothingAdjustment != 0 {
+					step.Reason = "uniform"
+				} else {
+					step.Reason, step.Weight, step.TotalWeight = "weighted", channel.GetWeight(), sumWeight
+				}
+			}
 			return channel, nil
 		}
 	}

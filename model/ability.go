@@ -282,6 +282,10 @@ func GetChannel(group string, model string, retry int) (*Channel, error) {
 }
 
 func GetChannelWithExclusions(group string, model string, retry int, excludedChannelIDs []int) (*Channel, error) {
+	return getChannelWithTrace(group, model, retry, excludedChannelIDs, &ChannelRouteStep{})
+}
+
+func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep) (*Channel, error) {
 	var abilities []Ability
 
 	var err error = nil
@@ -311,6 +315,13 @@ func GetChannelWithExclusions(group string, model string, retry int, excludedCha
 			//log.Printf("weight: %d, ability weight: %d", weight, *ability_.Weight)
 			if weight <= 0 {
 				channel.Id = ability_.ChannelId
+				step.Channel, step.Candidates = channel.Id, len(abilities)
+				if ability_.Priority != nil {
+					step.Priority = *ability_.Priority
+				}
+				if step.Candidates > 1 {
+					step.Reason, step.Weight, step.TotalWeight = "weighted_db", int(ability_.Weight)+10, int(weightSum)
+				}
 				break
 			}
 		}

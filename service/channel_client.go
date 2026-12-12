@@ -81,9 +81,14 @@ func IsChannelBlockedForClient(c *gin.Context, channel *model.Channel) bool {
 func getRandomChannelForRequest(c *gin.Context, group, modelName string, retry int, excludedChannelIDs []int) (*model.Channel, error) {
 	excluded := append([]int(nil), excludedChannelIDs...)
 	for {
-		channel, err := model.GetRandomSatisfiedChannelWithExclusions(group, modelName, retry, excluded)
-		if err != nil || channel == nil || !IsChannelBlockedForClient(c, channel) {
+		channel, step, err := model.SelectChannelWithTrace(group, modelName, retry, excluded)
+		if err != nil || channel == nil {
 			return channel, err
+		}
+		if !IsChannelBlockedForClient(c, channel) {
+			step.Blocked = len(excluded) - len(excludedChannelIDs)
+			step.Record(c)
+			return channel, nil
 		}
 		excluded = append(excluded, channel.Id)
 	}
