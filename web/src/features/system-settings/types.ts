@@ -510,12 +510,22 @@ export type GroupQuerySourcesResponse = {
   data: GroupQuerySource[]
 }
 
+export type GroupChannelOverride = {
+  priority?: number
+  weight?: number
+  concurrency_limit?: number
+}
+
 export type GroupBoundChannel = {
   id: number
   name: string
   status: number
   models: string[]
+  overrides?: GroupChannelOverride
 }
+
+export type GroupChannelOption = GroupBoundChannel &
+  Required<GroupChannelOverride>
 
 export type ChannelGroupBindingsResponse = {
   success: boolean

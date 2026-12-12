@@ -16,21 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useId, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { MultiSelect } from '@/components/multi-select'
-import {
-  CHANNEL_STATUS,
-  CHANNEL_STATUS_CONFIG,
-} from '@/features/channels/constants'
+import { CHANNEL_STATUS } from '@/features/channels/constants'
 import { getGroupChannelOptions, setGroupChannels } from '../api'
 import { useSystemOptions } from '../hooks/use-system-options'
 import type { GroupBoundChannel } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
+import { AddGroupChannelDialog } from './add-group-channel-dialog'
+import {
+  groupChannelDraft,
+  groupChannelRows,
+  type GroupChannelDraft,
+} from './group-channel-draft'
+import { GroupChannelList } from './group-channel-list'
 
 type Props = {
   group: string
@@ -38,31 +41,20 @@ type Props = {
   isLoading: boolean
   isError: boolean
   disabled: boolean
-  draft?: string[]
-  onDraftChange: (value: string[] | undefined) => void
+  draft?: GroupChannelDraft[]
+  onDraftChange: (value: GroupChannelDraft[] | undefined) => void
 }
 
 export function GroupChannelsEditor(props: Props) {
   const { t } = useTranslation()
-  const id = useId()
   const queryClient = useQueryClient()
   const optionsQuery = useQuery({
     queryKey: ['group-channel-options'],
     queryFn: getGroupChannelOptions,
   })
   const options = useMemo(
-    () =>
-      (optionsQuery.data ?? [])
-        .filter((channel) => channel.status === CHANNEL_STATUS.ENABLED)
-        .map((channel) => ({
-          value: String(channel.id),
-          label: `${channel.name} #${channel.id} · ${t(CHANNEL_STATUS_CONFIG[CHANNEL_STATUS.ENABLED].label)}`,
-        })),
-    [optionsQuery.data, t]
-  )
-  const enabledChannelIds = useMemo(
-    () => new Set(options.map((option) => option.value)),
-    [options]
+    () => new Map(optionsQuery.data?.map((channel) => [channel.id, channel])),
+    [optionsQuery.data]
   )
   const { data: settings } = useSystemOptions()
   const savedRatios = safeJsonParse<Record<string, number>>(
@@ -71,8 +63,8 @@ export function GroupChannelsEditor(props: Props) {
   )
   const isSaved = Object.prototype.hasOwnProperty.call(savedRatios, props.group)
   const mutation = useMutation({
-    mutationFn: (ids: string[]) =>
-      setGroupChannels(props.group, ids.map(Number)),
+    mutationFn: (channels: Parameters<typeof setGroupChannels>[1]) =>
+      setGroupChannels(props.group, channels),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['channel-group-bindings'] }),
@@ -89,27 +81,31 @@ export function GroupChannelsEditor(props: Props) {
   const failed = props.isError || optionsQuery.isError
   const disabled =
     props.disabled || !isSaved || loading || failed || mutation.isPending
-  const selected =
-    props.draft ?? props.channels.map((channel) => String(channel.id))
+  const rows = props.draft ?? props.channels.map(groupChannelDraft)
+  const selected = new Set(rows.map((row) => row.id))
+  const available = (optionsQuery.data ?? []).filter(
+    (channel) =>
+      channel.status === CHANNEL_STATUS.ENABLED && !selected.has(channel.id)
+  )
+  const parsed = groupChannelRows.safeParse(rows)
+  const errors = new Set(
+    parsed.error?.issues.map((issue) => issue.path.map(String).join('.'))
+  )
 
   return (
-    <div className='space-y-3'>
-      <Label htmlFor={id}>{t('Select channels')}</Label>
-      <MultiSelect
-        id={id}
-        options={options}
-        selected={selected.filter((value) => enabledChannelIds.has(value))}
-        onChange={(values) => {
-          // Keep hidden bindings when editing the enabled channels.
-          const hiddenSelected = selected.filter(
-            (value) => !enabledChannelIds.has(value)
-          )
-          props.onDraftChange([...hiddenSelected, ...values])
-        }}
-        disabled={disabled}
-        maxVisibleChips={5}
-        placeholder={t('Search and select channels')}
-      />
+    <div className='space-y-2'>
+      <div className='flex items-center justify-between gap-2'>
+        <Label>
+          {t('Channels')} · {rows.length}
+        </Label>
+        <AddGroupChannelDialog
+          disabled={disabled}
+          available={available}
+          onAdd={(channel) =>
+            props.onDraftChange([...rows, groupChannelDraft(channel)])
+          }
+        />
+      </div>
       {loading && (
         <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
       )}
@@ -128,19 +124,42 @@ export function GroupChannelsEditor(props: Props) {
           {t('Save the group before assigning channels.')}
         </p>
       )}
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'Save channel selection separately. Other group memberships are preserved.'
-        )}
-      </p>
-      <Button
-        type='button'
-        variant='outline'
-        disabled={disabled || props.draft === undefined}
-        onClick={() => mutation.mutate(selected)}
-      >
-        {mutation.isPending ? t('Saving...') : t('Save channel selection')}
-      </Button>
+      {!loading && !failed && !props.disabled && (
+        <>
+          <GroupChannelList
+            rows={rows}
+            options={options}
+            disabled={disabled}
+            errors={errors}
+            onChange={props.onDraftChange}
+          />
+          <p className='text-muted-foreground text-xs leading-relaxed'>
+            {t('groupChannels.inherit')}
+          </p>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Save channel selection separately. Other group memberships are preserved.'
+              )}
+            </p>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={
+                disabled || props.draft === undefined || !parsed.success
+              }
+              onClick={() => {
+                if (parsed.success) mutation.mutate(parsed.data)
+              }}
+            >
+              {mutation.isPending
+                ? t('Saving...')
+                : t('Save channel selection')}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

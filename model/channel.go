@@ -61,6 +61,8 @@ type Channel struct {
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
 
+	GroupOverrides GroupChannelOverrides `json:"-" gorm:"type:text"`
+
 	// cache info
 	Keys     []string                `json:"-" gorm:"-"`
 	Provider *ChannelProviderSummary `json:"provider,omitempty" gorm:"-"`
@@ -352,14 +354,14 @@ func (channel *Channel) UpdateJuiceTestEnabled(enabled bool) error {
 }
 
 func (channel *Channel) Save() error {
-	return DB.Save(channel).Error
+	return DB.Omit("GroupOverrides").Save(channel).Error
 }
 
 func (channel *Channel) SaveWithoutKey() error {
 	if channel.Id == 0 {
 		return errors.New("channel ID is 0")
 	}
-	return DB.Omit("key").Save(channel).Error
+	return DB.Omit("key", "GroupOverrides").Save(channel).Error
 }
 
 func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool) ([]*Channel, error) {
@@ -604,7 +606,7 @@ func (channel *Channel) Update() error {
 		}
 	}
 	var err error
-	err = DB.Model(channel).Updates(channel).Error
+	err = DB.Model(channel).Omit("GroupOverrides").Updates(channel).Error
 	if err != nil {
 		return err
 	}
@@ -880,7 +882,8 @@ func DisableChannelByTag(tag string) error {
 
 func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string) error {
 	updateData := Channel{}
-	shouldReCreateAbilities := false
+	// A bulk priority/weight update must not replace group-specific values.
+	shouldReCreateAbilities := priority != nil || weight != nil
 	updatedTag := tag
 	// 如果 newTag 不为空且不等于 tag，则更新 tag
 	if newTag != nil && *newTag != tag {

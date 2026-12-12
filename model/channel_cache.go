@@ -42,7 +42,7 @@ func InitChannelCache() {
 		if channel.Status != common.ChannelStatusEnabled {
 			continue // skip disabled channels
 		}
-		groups := strings.Split(channel.Group, ",")
+		groups := channel.GetGroups()
 		models := strings.Split(channel.Models, ",")
 		for _, group := range groups {
 			// 与 AddAbilities 保持一致：跳过空分组（多余逗号、纯空白分组等）
@@ -65,7 +65,7 @@ func InitChannelCache() {
 	for group, model2channels := range newGroup2model2channels {
 		for model, channels := range model2channels {
 			sort.Slice(channels, func(i, j int) bool {
-				return newChannelId2channel[channels[i]].GetPriority() > newChannelId2channel[channels[j]].GetPriority()
+				return newChannelId2channel[channels[i]].groupPriority(group) > newChannelId2channel[channels[j]].groupPriority(group)
 			})
 			newGroup2model2channels[group][model] = channels
 		}
@@ -161,7 +161,7 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 
 	if len(channels) == 1 {
 		if channel, ok := channelsIDM[channels[0]]; ok {
-			step.Channel, step.Priority, step.Candidates = channel.Id, channel.GetPriority(), 1
+			step.Channel, step.Priority, step.Candidates = channel.Id, channel.groupPriority(group), 1
 			return channel, nil
 		}
 		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channels[0])
@@ -170,7 +170,7 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 	uniquePriorities := make(map[int]bool)
 	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
+			uniquePriorities[int(channel.groupPriority(group))] = true
 		} else {
 			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
 		}
@@ -191,8 +191,8 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 	var targetChannels []*Channel
 	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {
-			if channel.GetPriority() == targetPriority {
-				sumWeight += channel.GetWeight()
+			if channel.groupPriority(group) == targetPriority {
+				sumWeight += channel.groupWeight(group)
 				targetChannels = append(targetChannels, channel)
 			}
 		} else {
@@ -226,14 +226,14 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 
 	// Find a channel based on its weight
 	for _, channel := range targetChannels {
-		randomWeight -= channel.GetWeight()*smoothingFactor + smoothingAdjustment
+		randomWeight -= channel.groupWeight(group)*smoothingFactor + smoothingAdjustment
 		if randomWeight < 0 {
 			step.Channel, step.Priority, step.Candidates = channel.Id, targetPriority, len(targetChannels)
 			if step.Candidates > 1 {
 				if smoothingAdjustment != 0 {
 					step.Reason = "uniform"
 				} else {
-					step.Reason, step.Weight, step.TotalWeight = "weighted", channel.GetWeight(), sumWeight
+					step.Reason, step.Weight, step.TotalWeight = "weighted", channel.groupWeight(group), sumWeight
 				}
 			}
 			return channel, nil

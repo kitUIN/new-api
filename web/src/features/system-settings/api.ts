@@ -22,7 +22,8 @@ import type {
   ChannelGroupBindingsResponse,
   DeleteLogsResponse,
   FetchUpstreamRatiosRequest,
-  GroupBoundChannel,
+  GroupChannelOption,
+  GroupChannelOverride,
   GroupCombinationCircuitBreakersResponse,
   GroupQuerySourcesResponse,
   ResetGroupCombinationCircuitBreakerResponse,
@@ -120,6 +121,7 @@ export async function getChannelGroupBindings() {
   const res = await api.get<ChannelGroupBindingsResponse>(
     '/api/channel/group_bindings'
   )
+  if (!res.data.success) throw new Error(res.data.message)
   return res.data
 }
 
@@ -127,16 +129,25 @@ export async function getGroupChannelOptions() {
   const res = await api.get<{
     success: boolean
     message?: string
-    data: GroupBoundChannel[]
+    data: GroupChannelOption[]
   }>('/api/channel/group_options')
   if (!res.data.success) throw new Error(res.data.message)
   return res.data.data
 }
 
-export async function setGroupChannels(group: string, channelIds: number[]) {
+export async function setGroupChannels(
+  group: string,
+  channels: Array<{ id: number; overrides: GroupChannelOverride }>
+) {
   const res = await api.put<{ success: boolean; message?: string }>(
     '/api/channel/group_bindings',
-    { group, channel_ids: channelIds }
+    {
+      group,
+      channel_ids: channels.map((channel) => channel.id),
+      overrides: Object.fromEntries(
+        channels.map((channel) => [channel.id, channel.overrides])
+      ),
+    }
   )
   if (!res.data.success) throw new Error(res.data.message)
 }

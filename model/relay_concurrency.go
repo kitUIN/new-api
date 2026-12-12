@@ -38,6 +38,7 @@ var runningRelays sync.Map // internal id -> immutable relayLease for heartbeat
 type relayLease struct {
 	id, uid, group string
 	channelID      int
+	groupChannel   bool
 	distributed    bool
 	tracked        bool
 }
@@ -54,7 +55,12 @@ func (l relayLease) keys() []string {
 }
 
 func (l relayLease) scopes() [3]string {
-	return [3]string{relayPrefix + "group:" + l.group, relayPrefix + "user:" + l.uid, relayPrefix + "channel:" + strconv.Itoa(l.channelID)}
+	channel := relayPrefix + "channel:" + strconv.Itoa(l.channelID)
+	if l.groupChannel {
+		// Only explicit caps get an independent pool. Unset rows still share the channel.
+		channel = relayPrefix + "group-channel:" + strconv.Itoa(l.channelID) + ":" + l.group
+	}
+	return [3]string{relayPrefix + "group:" + l.group, relayPrefix + "user:" + l.uid, channel}
 }
 
 func (l relayLease) args(action, body string) []interface{} {
@@ -166,7 +172,13 @@ func (p *pendingUsageLog) addQueueTiming(log *Log) {
 	}
 }
 
-func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease) (apiErr *types.NewAPIError) {
+// Resolve the override only once the actual billing group is known, including auto routes.
+func (channel *Channel) SetConcurrencyContext(c *gin.Context) {
+	common.SetContextKey(c, constant.ContextKeyChannelConcurrency, channel.ConcurrencyLimit)
+	common.SetContextKey(c, constant.ContextKeyChannelGroupOverrides, channel.GroupOverrides)
+}
+
+func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides GroupChannelOverrides, previous *relayLease) (apiErr *types.NewAPIError) {
 	ctx := c.Request.Context()
 	l := p.lease
 	l.group, l.channelID = p.log.Group, p.log.ChannelId
@@ -174,7 +186,11 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 	if userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency); userLimit != nil && *userLimit >= 0 {
 		ul = *userLimit
 	}
-	if channelLimit != nil && *channelLimit >= 0 {
+	override := overrides[l.group].ConcurrencyLimit
+	l.groupChannel = override != nil
+	if l.groupChannel {
+		cl = *override
+	} else if channelLimit != nil && *channelLimit >= 0 {
 		cl = *channelLimit
 	}
 	if l.channelID <= 0 {
@@ -278,7 +294,7 @@ func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Chan
 	if p.record {
 		p.log.refreshRouteTrace(c)
 	}
-	return p.admit(c, channel.ConcurrencyLimit, &old)
+	return p.admit(c, channel.ConcurrencyLimit, channel.GroupOverrides, &old)
 }
 
 func (p *pendingUsageLog) release(log *Log) error {

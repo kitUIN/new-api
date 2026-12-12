@@ -89,7 +89,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	}
 	info.LockedChannel = ch
 	model.ChannelRouteStep{Reason: "origin_task", Group: info.UsingGroup, Channel: ch.Id}.Record(c)
-	common.SetContextKey(c, constant.ContextKeyChannelConcurrency, ch.ConcurrencyLimit)
+	ch.SetConcurrencyContext(c)
 
 	if originTask.ChannelId != info.ChannelId {
 		key, _, newAPIError := ch.GetNextEnabledKey()

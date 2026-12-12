@@ -36,8 +36,9 @@ func GetGroupChannelOptions(c *gin.Context) {
 
 func SetGroupChannels(c *gin.Context) {
 	var request struct {
-		Group      string `json:"group"`
-		ChannelIDs *[]int `json:"channel_ids"`
+		Group      string                             `json:"group"`
+		ChannelIDs *[]int                             `json:"channel_ids"`
+		Overrides  map[int]model.GroupChannelOverride `json:"overrides"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.ChannelIDs == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "group and channel_ids are required"})
@@ -49,7 +50,7 @@ func SetGroupChannels(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Save a standard billing group before assigning channels"})
 		return
 	}
-	if err := model.SetGroupChannels(request.Group, *request.ChannelIDs); err != nil {
+	if err := model.SetGroupChannelBindings(request.Group, *request.ChannelIDs, request.Overrides); err != nil {
 		common.ApiError(c, err)
 		return
 	}

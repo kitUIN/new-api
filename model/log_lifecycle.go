@@ -157,6 +157,7 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	group := resolvedLogGroup(c, info)
 	record := common.LogConsumeEnabled && LOG_DB != nil
 	channelLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
+	overrides, _ := common.GetContextKeyType[GroupChannelOverrides](c, constant.ContextKeyChannelGroupOverrides)
 	now := time.Now().Unix()
 	log := Log{
 		UserId: info.UserId, Username: c.GetString("username"),
@@ -181,17 +182,17 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 		pending.log = log
 		if pending.lease.group != group || pending.lease.channelID != log.ChannelId {
 			old := pending.lease
-			return pending.admit(c, channelLimit, &old)
+			return pending.admit(c, channelLimit, overrides, &old)
 		}
 		if pending.lease.distributed {
-			return pending.admit(c, channelLimit, nil)
+			return pending.admit(c, channelLimit, overrides, nil)
 		}
 		pending.saveLocalSnapshot("in_progress")
 		return nil
 	}
 	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
 	c.Set(pendingLogContextKey, p)
-	return p.admit(c, channelLimit, nil)
+	return p.admit(c, channelLimit, overrides, nil)
 }
 
 func (p *pendingUsageLog) saveLocalSnapshot(status string) {

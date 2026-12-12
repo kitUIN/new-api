@@ -79,6 +79,7 @@ import type {
   UpstreamGroupRatioBindingSourceType,
 } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
+import type { GroupChannelDraft } from './group-channel-draft'
 import { GroupChannelsEditor } from './group-channels-editor'
 import {
   GroupCombinationDialog,
@@ -87,8 +88,8 @@ import {
 } from './group-combination-dialog'
 import { GroupDrawingResolutionsEditor } from './group-drawing-resolutions-editor'
 import { GroupOpeningHoursEditor } from './group-opening-hours-editor'
-import { SubscriptionModelRatiosEditor } from './subscription-model-ratios-editor'
 import { GroupTimedRatiosEditor } from './group-timed-ratios-editor'
+import { SubscriptionModelRatiosEditor } from './subscription-model-ratios-editor'
 
 type GroupRatioVisualEditorProps = {
   groupRatio: string
@@ -303,7 +304,8 @@ function buildGroupPricingRows(
       usableMap[name] ?? usableMap[`${disabledDescriptionPrefix}${name}`] ?? ''
     ),
     type: (typesMap[name] === 'user' ? 'user' : 'billing') as
-      'billing' | 'user',
+      | 'billing'
+      | 'user',
     mode: Object.prototype.hasOwnProperty.call(combinationsMap, name)
       ? 'combination'
       : 'standard',
@@ -1029,7 +1031,7 @@ function GroupPricingTable({
   const [selectedRowID, setSelectedRowID] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [channelDrafts, setChannelDrafts] = useState<
-    Record<string, string[] | undefined>
+    Record<string, GroupChannelDraft[] | undefined>
   >({})
   const [bindingDialogRow, setBindingDialogRow] =
     useState<GroupPricingRow | null>(null)
@@ -1350,7 +1352,13 @@ function GroupPricingTable({
       </CardHeader>
       <CardContent>
         <div className='space-y-3'>
-          <div className='grid min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)] xl:grid-cols-[minmax(0,1.1fr)_minmax(440px,0.9fr)]'>
+          <div
+            className={
+              activeTab === 'billing'
+                ? 'grid min-h-0 gap-4 md:grid-cols-[minmax(232px,1fr)_minmax(0,2fr)]'
+                : 'grid min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)] xl:grid-cols-[minmax(0,1.1fr)_minmax(440px,0.9fr)]'
+            }
+          >
             <div className='flex max-h-[60dvh] min-h-0 min-w-0 flex-col gap-3 md:sticky md:top-4 md:max-h-[calc(100dvh-12rem)] md:self-start'>
               <Input
                 className='shrink-0'
@@ -1373,7 +1381,8 @@ function GroupPricingTable({
                     <button
                       type='button'
                       aria-pressed={selectedRow?._id === row._id}
-                      className='hover:bg-muted/50 aria-pressed:bg-muted flex min-w-0 flex-1 items-center justify-between gap-3 p-4 text-left'
+                      className='hover:bg-muted/50 aria-pressed:bg-muted flex min-w-0 flex-1 items-center justify-between gap-2 p-3 text-left'
+                      title={row.name}
                       onClick={() => setSelectedRowID(row._id)}
                     >
                       <span className='min-w-0'>
@@ -1389,10 +1398,12 @@ function GroupPricingTable({
                             )}
                         </span>
                       </span>
-                      <Badge variant='secondary'>
-                        {row.mode === 'combination'
-                          ? t('Member group ratios')
-                          : `${row.ratio}×`}
+                      <Badge variant='secondary' className='max-w-[45%]'>
+                        <span className='truncate'>
+                          {row.mode === 'combination'
+                            ? t('Member group ratios')
+                            : `${row.ratio}×`}
+                        </span>
                       </Badge>
                     </button>
                     <div className='flex shrink-0 items-center gap-1'>
@@ -1443,112 +1454,126 @@ function GroupPricingTable({
                   const finalRatio = calculateFinalRatio(source, binding)
 
                   return (
-                    <div key={row._id} className='space-y-5'>
-                      <div className='space-y-2'>
-                        <Label>{t('Group name')}</Label>
-                        <Input
-                          aria-label={t('Group name')}
-                          value={row.name}
-                          onChange={(event) =>
-                            updateRow(row._id, 'name', event.target.value)
-                          }
-                          aria-invalid={duplicateNames.includes(
-                            row.name.trim()
-                          )}
-                        />
-                      </div>
-                      <div className='space-y-2'>
-                        <Label>{t('Ratio')}</Label>
-                        {row.mode === 'combination' ? (
-                          <Badge variant='secondary'>
-                            {t('Member group ratios')}
-                          </Badge>
-                        ) : (
+                    <div key={row._id} className='@container space-y-5'>
+                      <div
+                        className={
+                          row.type === 'billing' && row.mode === 'standard'
+                            ? 'grid grid-cols-1 gap-4 @[30rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]'
+                            : 'space-y-5'
+                        }
+                      >
+                        <div className='space-y-2'>
+                          <Label>{t('Group name')}</Label>
                           <Input
-                            aria-label={t('Ratio')}
-                            type='number'
-                            min={0}
-                            step={0.1}
-                            value={String(row.ratio)}
-                            disabled={!!binding}
+                            aria-label={t('Group name')}
+                            value={row.name}
+                            onChange={(event) =>
+                              updateRow(row._id, 'name', event.target.value)
+                            }
+                            aria-invalid={duplicateNames.includes(
+                              row.name.trim()
+                            )}
+                          />
+                        </div>
+                        <div className='space-y-2'>
+                          <Label>{t('Ratio')}</Label>
+                          {row.mode === 'combination' ? (
+                            <Badge variant='secondary'>
+                              {t('Member group ratios')}
+                            </Badge>
+                          ) : (
+                            <Input
+                              aria-label={t('Ratio')}
+                              type='number'
+                              min={0}
+                              step={0.1}
+                              value={String(row.ratio)}
+                              disabled={!!binding}
+                              onChange={(event) =>
+                                updateRow(
+                                  row._id,
+                                  'ratio',
+                                  normalizeRatio(event.target.value)
+                                )
+                              }
+                            />
+                          )}
+                        </div>
+                        <div className='space-y-2'>
+                          <Label>{t('User selectable')}</Label>
+                          <div className='flex h-8 items-center'>
+                            <Checkbox
+                              checked={row.selectable}
+                              onCheckedChange={(checked) =>
+                                updateRow(
+                                  row._id,
+                                  'selectable',
+                                  checked === true
+                                )
+                              }
+                              aria-label={t('User selectable')}
+                            />
+                          </div>
+                        </div>
+                        <div className='space-y-2'>
+                          <Label>{t('Description')}</Label>
+                          <Input
+                            aria-label={t('Description')}
+                            value={row.description}
+                            placeholder={t('Group description')}
                             onChange={(event) =>
                               updateRow(
                                 row._id,
-                                'ratio',
-                                normalizeRatio(event.target.value)
+                                'description',
+                                event.target.value
                               )
                             }
                           />
-                        )}
-                      </div>
-                      <div className='space-y-2'>
-                        <Label>{t('User selectable')}</Label>
-                        <div className='flex'>
-                          <Checkbox
-                            checked={row.selectable}
-                            onCheckedChange={(checked) =>
-                              updateRow(row._id, 'selectable', checked === true)
-                            }
-                            aria-label={t('User selectable')}
-                          />
+                        </div>
+                        <div className='min-w-0 space-y-2 @[30rem]:col-span-2'>
+                          <Label>{t('Group mode')}</Label>
+                          <Select
+                            items={[
+                              { value: 'standard', label: t('Standard mode') },
+                              {
+                                value: 'combination',
+                                label: t('Combination mode'),
+                              },
+                            ]}
+                            value={row.mode}
+                            onValueChange={(value) => {
+                              if (
+                                value !== 'standard' &&
+                                value !== 'combination'
+                              ) {
+                                return
+                              }
+                              handleModeChange(row._id, value)
+                            }}
+                          >
+                            <SelectTrigger
+                              aria-label={t('Group mode')}
+                              className='w-full'
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                <SelectItem value='standard'>
+                                  {t('Standard mode')}
+                                </SelectItem>
+                                <SelectItem value='combination'>
+                                  {t('Combination mode')}
+                                </SelectItem>
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
                       <div className='space-y-2'>
-                        <Label>{t('Description')}</Label>
-                        <Input
-                          aria-label={t('Description')}
-                          value={row.description}
-                          placeholder={t('Group description')}
-                          onChange={(event) =>
-                            updateRow(
-                              row._id,
-                              'description',
-                              event.target.value
-                            )
-                          }
-                        />
-                      </div>
-                      <div className='space-y-2'>
-                        <Label>{t('Group mode')}</Label>
-                        <Select
-                          items={[
-                            { value: 'standard', label: t('Standard mode') },
-                            {
-                              value: 'combination',
-                              label: t('Combination mode'),
-                            },
-                          ]}
-                          value={row.mode}
-                          onValueChange={(value) => {
-                            if (
-                              value !== 'standard' &&
-                              value !== 'combination'
-                            ) {
-                              return
-                            }
-                            handleModeChange(row._id, value)
-                          }}
-                        >
-                          <SelectTrigger
-                            aria-label={t('Group mode')}
-                            className='w-full'
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              <SelectItem value='standard'>
-                                {t('Standard mode')}
-                              </SelectItem>
-                              <SelectItem value='combination'>
-                                {t('Combination mode')}
-                              </SelectItem>
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className='space-y-2'>
-                        <Label>{t('Channels')}</Label>
+                        {row.mode === 'combination' && (
+                          <Label>{t('Channels')}</Label>
+                        )}
                         {row.mode === 'combination' ? (
                           <div className='flex items-center justify-between gap-2'>
                             <div className='min-w-0'>
