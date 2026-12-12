@@ -111,6 +111,8 @@ type PerfGroupHealth struct {
 	RatioRange          *PerfGroupRatioRange           `json:"ratio_range,omitempty"`
 	CombinationMembers  []PerfGroupCombinationMember   `json:"combination_members,omitempty"`
 	ProviderCount       int                            `json:"provider_count"`
+	ConcurrencyUsed     *int64                         `json:"concurrency_used"`
+	ConcurrencyLimit    int64                          `json:"concurrency_limit"`
 	BalanceLevel        int                            `json:"balance_level"`
 	BalanceAvailable    bool                           `json:"balance_available"`
 	HasLuna             bool                           `json:"has_luna"`
@@ -1037,14 +1039,15 @@ func GetPerfGroupHealthSummary(hours int, intervalMinutes int) (PerfGroupHealthS
 		recentStats[combinationName] = recent
 	}
 
-	providerStats, err := GetGroupProviderStats()
+	channels, err := perfGroupChannels()
 	if err != nil {
 		return PerfGroupHealthSummary{}, err
 	}
-	juiceStats, err := GetGroupJuiceStats()
+	providerStats, err := groupProviderStats(channels)
 	if err != nil {
 		return PerfGroupHealthSummary{}, err
 	}
+	juiceStats := groupJuiceStats(channels)
 	for groupName := range providerStats {
 		if !shouldShowGroup(groupName) {
 			continue
@@ -1175,6 +1178,7 @@ func GetPerfGroupHealthSummary(hours int, intervalMinutes int) (PerfGroupHealthS
 		})
 	}
 	applyPerfGroupTrafficShares(resultGroups, trafficCounts)
+	applyPerfGroupConcurrency(resultGroups, channels)
 	sort.SliceStable(resultGroups, func(i, j int) bool {
 		leftRequests := resultGroups[i].RecentRequestCount
 		rightRequests := resultGroups[j].RecentRequestCount
@@ -1207,19 +1211,23 @@ func GetPerfGroupHealthSummary(hours int, intervalMinutes int) (PerfGroupHealthS
 	}, nil
 }
 
+func (group *PerfGroupHealth) sourceGroups() []string {
+	if len(group.CombinationMembers) == 0 {
+		return []string{group.Group}
+	}
+	sources := make([]string, 0, len(group.CombinationMembers))
+	for _, member := range group.CombinationMembers {
+		sources = append(sources, member.Group)
+	}
+	return sources
+}
+
 func applyPerfGroupTrafficShares(groups []PerfGroupHealth, trafficCounts map[string]int64) {
 	countedGroups := make(map[string]bool)
 	counts := make([]int64, len(groups))
 	var total int64
 	for i, group := range groups {
-		sources := []string{group.Group}
-		if len(group.CombinationMembers) > 0 {
-			sources = make([]string, 0, len(group.CombinationMembers))
-			for _, member := range group.CombinationMembers {
-				sources = append(sources, member.Group)
-			}
-		}
-		for _, source := range sources {
+		for _, source := range group.sourceGroups() {
 			counts[i] += trafficCounts[source]
 			if !countedGroups[source] {
 				total += trafficCounts[source]
@@ -1253,12 +1261,21 @@ type GroupJuiceStats struct {
 	UpdatedTime int64
 }
 
-func GetGroupJuiceStats() (map[string]GroupJuiceStats, error) {
+func perfGroupChannels() ([]Channel, error) {
 	var channels []Channel
-	if err := DB.Where("status = ?", common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+	err := DB.Where("status = ?", common.ChannelStatusEnabled).Find(&channels).Error
+	return channels, err
+}
+
+func GetGroupJuiceStats() (map[string]GroupJuiceStats, error) {
+	channels, err := perfGroupChannels()
+	if err != nil {
 		return nil, err
 	}
+	return groupJuiceStats(channels), nil
+}
 
+func groupJuiceStats(channels []Channel) map[string]GroupJuiceStats {
 	stats := make(map[string]GroupJuiceStats)
 	values := make(map[string]*big.Rat)
 	channelStats := make(map[int]GroupJuiceStats, len(channels))
@@ -1332,7 +1349,7 @@ func GetGroupJuiceStats() (map[string]GroupJuiceStats, error) {
 			}
 		}
 	}
-	return stats, nil
+	return stats
 }
 
 func isValidJuiceDecimalString(value string) bool {
@@ -1442,11 +1459,14 @@ func GetGroupProviderCounts() (map[string]int, error) {
 }
 
 func GetGroupProviderStats() (map[string]GroupProviderStats, error) {
-	var channels []Channel
-	if err := DB.Where("status = ?", common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+	channels, err := perfGroupChannels()
+	if err != nil {
 		return nil, err
 	}
+	return groupProviderStats(channels)
+}
 
+func groupProviderStats(channels []Channel) (map[string]GroupProviderStats, error) {
 	providerIDs := make([]int, 0)
 	providerIDSet := make(map[int]struct{})
 	for _, channel := range channels {

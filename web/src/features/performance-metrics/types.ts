@@ -88,6 +88,8 @@ export type PerfGroupHealth = {
   }
   combination_members?: GroupCombinationMemberInfo[]
   provider_count: number
+  concurrency_used: number | null
+  concurrency_limit: number
   balance_level: 0 | 1 | 2
   balance_available: boolean
   has_luna: boolean

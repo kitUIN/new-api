@@ -54,13 +54,18 @@ func (l relayLease) keys() []string {
 	return []string{relayEvents, relayLive, relayLeases, relayAll, relayPrefix + "own:" + l.uid, relayQueued, relayPrefix + "sequence"}
 }
 
-func (l relayLease) scopes() [3]string {
-	channel := relayPrefix + "channel:" + strconv.Itoa(l.channelID)
+func relayGroupScope(group string) string { return relayPrefix + "group:" + group }
+
+func (l relayLease) channelScope() string {
 	if l.groupChannel {
 		// Only explicit caps get an independent pool. Unset rows still share the channel.
-		channel = relayPrefix + "group-channel:" + strconv.Itoa(l.channelID) + ":" + l.group
+		return relayPrefix + "group-channel:" + strconv.Itoa(l.channelID) + ":" + l.group
 	}
-	return [3]string{relayPrefix + "group:" + l.group, relayPrefix + "user:" + l.uid, channel}
+	return relayPrefix + "channel:" + strconv.Itoa(l.channelID)
+}
+
+func (l relayLease) scopes() [3]string {
+	return [3]string{relayGroupScope(l.group), relayPrefix + "user:" + l.uid, l.channelScope()}
 }
 
 func (l relayLease) args(action, body string) []interface{} {
@@ -121,7 +126,8 @@ func (l relayLease) tryLocal(limits [3]int, previous *relayLease) int {
 		}
 	}
 	for i, key := range keys {
-		if limits[i] == 0 {
+		// Health reports running requests even when only the channel is capped.
+		if limits[i] == 0 && (i != 0 || blocked != -1) {
 			continue
 		}
 		s := localRelays.scopes[key]
@@ -178,6 +184,21 @@ func (channel *Channel) SetConcurrencyContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyChannelGroupOverrides, channel.GroupOverrides)
 }
 
+func (l *relayLease) resolveChannelLimit(inherited int, channelLimit *int, overrides GroupChannelOverrides) int {
+	override := overrides[l.group].ConcurrencyLimit
+	l.groupChannel = override != nil
+	if l.channelID <= 0 {
+		return 0 // Never pool unrelated requests under channel 0.
+	}
+	if override != nil {
+		return *override
+	}
+	if channelLimit != nil && *channelLimit >= 0 {
+		return *channelLimit
+	}
+	return inherited
+}
+
 func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides GroupChannelOverrides, previous *relayLease) (apiErr *types.NewAPIError) {
 	ctx := c.Request.Context()
 	l := p.lease
@@ -186,17 +207,8 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides Gro
 	if userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency); userLimit != nil && *userLimit >= 0 {
 		ul = *userLimit
 	}
-	override := overrides[l.group].ConcurrencyLimit
-	l.groupChannel = override != nil
-	if l.groupChannel {
-		cl = *override
-	} else if channelLimit != nil && *channelLimit >= 0 {
-		cl = *channelLimit
-	}
-	if l.channelID <= 0 {
-		cl = 0 // Never pool unrelated requests under channel 0.
-	}
-	if !p.record && !l.tracked && gl == 0 && ul == 0 && cl == 0 {
+	cl = l.resolveChannelLimit(cl, channelLimit, overrides)
+	if l.distributed && !p.record && !l.tracked && gl == 0 && ul == 0 && cl == 0 {
 		// Keep the route for a potential retry on a limited channel, but do
 		// not require Redis when both logging and all limits are disabled.
 		p.lease = l

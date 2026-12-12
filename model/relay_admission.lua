@@ -91,7 +91,11 @@ if ch < 0 then return -3 end
 local waiting = g == 0 or u == 0 or ch == 0
 local ticket
 local function reserve(scope, limit, blocked)
-    if limit == 0 then return end
+    if limit == 0 then
+        -- Count active group traffic for health, without imposing a queue or cap.
+        if scope ~= group or waiting then return end
+        redis.call('ZREMRANGEBYSCORE', scope..':run', '-inf', now)
+    end
     local run, wait, order = scope..':run', scope..':wait', scope..':order'
     if not waiting then
         redis.call('ZREM', wait, id)

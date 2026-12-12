@@ -90,6 +90,7 @@ import {
 } from '@/features/upstream-usage/api'
 import type { GroupUsageAccount } from '@/features/upstream-usage/types'
 import { UsageBattery } from '@/features/upstream-usage/usage-battery'
+import { getConcurrencyBadge } from './group-concurrency'
 
 const HEALTH_WINDOW_HOURS = 24
 const HEALTH_7D_WINDOW_HOURS = 168
@@ -173,16 +174,6 @@ function statusTextClassName(rate: number, requestCount: number): string {
   if (rate >= 99) return 'text-success'
   if (rate >= 95) return 'text-warning'
   return 'text-destructive'
-}
-
-function balanceDotClassName(
-  level: PerfGroupHealth['balance_level'],
-  balanceAvailable: boolean
-): string {
-  if (!balanceAvailable) return 'bg-muted-foreground/50'
-  if (level === 0) return 'bg-destructive'
-  if (level === 1) return 'bg-warning'
-  return 'bg-success'
 }
 
 function formatRatio(ratio: number): string {
@@ -889,6 +880,13 @@ function GroupHealthCard(props: {
   const { t } = useTranslation()
   const group = props.group
   const hasSamples = group.request_count > 0
+  const concurrency = getConcurrencyBadge(
+    group.concurrency_used,
+    group.concurrency_limit
+  )
+  const concurrencyLabel = concurrency
+    ? `${t('Running')}: ${group.concurrency_used} / ${t('concurrency.limit')}: ${group.concurrency_limit || t('Unlimited')}`
+    : `${t('concurrency.title')}: ${t('No data')}`
   const [bucketBarRef, bucketBarWidth] = useElementWidth<HTMLDivElement>()
   const defaultVisibleBucketCount = Math.ceil(
     (HEALTH_BAR_WINDOW_HOURS * 60) / HEALTH_INTERVAL_MINUTES
@@ -952,18 +950,22 @@ function GroupHealthCard(props: {
               timedMembers={getTimedMembers(group)}
             />
             <UsageBattery accounts={props.usageAccounts} showResetCountdown />
-            <Badge variant='outline' className='gap-1.5 font-mono'>
-              <span
-                className={cn(
-                  'size-2 shrink-0 rounded-full',
-                  balanceDotClassName(
-                    group.balance_level,
-                    group.balance_available
-                  )
-                )}
-                aria-hidden='true'
-              />
-              {t('{{count}} providers', { count: group.provider_count })}
+            <Badge
+              variant='outline'
+              className='gap-1.5 font-mono tabular-nums'
+              title={concurrencyLabel}
+            >
+              <span className='sr-only'>{concurrencyLabel}</span>
+              {concurrency && (
+                <span
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    concurrency.dot
+                  )}
+                  aria-hidden='true'
+                />
+              )}
+              <span aria-hidden='true'>{concurrency?.text ?? '—'}</span>
             </Badge>
           </div>
         </div>
