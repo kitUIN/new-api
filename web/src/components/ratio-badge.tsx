@@ -92,6 +92,8 @@ export type TimedRatioMember = {
 
 type RatioBadgeProps = {
   ratio?: number | string | null
+  /** A computed total to show instead of the group or timed ratio. */
+  displayRatio?: number
   timed?: TimedRatioSnapshot | null
   /** Combination groups: members currently on a timed ratio. */
   timedMembers?: TimedRatioMember[]
@@ -124,7 +126,7 @@ export function RatioBadge(props: RatioBadgeProps) {
   const { t } = useTranslation()
   const timed = props.timed
   const timedMembers = props.timedMembers ?? []
-  const ratio = timed ? timed.ratio : props.ratio
+  const ratio = props.displayRatio ?? timed?.ratio ?? props.ratio
   if (ratio == null || ratio === '') return null
   const label = formatRatioLabel(ratio)
 

@@ -73,23 +73,6 @@ func getGroupCombinationSessionCache() *cachex.HybridCache[string] {
 	return groupCombinationSessionCache
 }
 
-func groupCombinationMembersForModel(group, modelName string, members []ratio_setting.GroupCombinationMember, fallbackToRoot bool) []ratio_setting.GroupCombinationMember {
-	candidates := make([]ratio_setting.GroupCombinationMember, 0, len(members))
-	for _, member := range members {
-		if ratio_setting.GroupCombinationMemberSupportsModel(member, modelName) {
-			candidates = append(candidates, member)
-		}
-	}
-	if len(candidates) == 0 && fallbackToRoot && ratio_setting.GroupCombinationHasOwnGroup(group, members) {
-		// Models without an explicit override retain the original group's behavior.
-		candidates = append(candidates, ratio_setting.GroupCombinationMember{
-			Group:  group,
-			Models: []string{modelName},
-		})
-	}
-	return candidates
-}
-
 func isGroupCombinationRuntimeMemberSkipped(source, scope, signature, group string) bool {
 	if source == groupCombinationSourceToken {
 		return isScopedGroupCombinationMemberSkipped(scope, group, signature)
@@ -180,7 +163,7 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 }
 
 func getGroupCombinationRuntime(c *gin.Context, group, modelName string, members []ratio_setting.GroupCombinationMember) *groupCombinationRuntime {
-	candidates := groupCombinationMembersForModel(group, modelName, members, true)
+	candidates := ratio_setting.GroupCombinationMembersForModel(group, modelName, members)
 	return getGroupCombinationRuntimeForCandidates(c, group, modelName, candidates, groupCombinationSourceSetting, "", "")
 }
 

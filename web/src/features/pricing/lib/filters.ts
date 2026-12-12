@@ -22,8 +22,12 @@ import {
   QUOTA_TYPES,
   QUOTA_TYPE_VALUES,
   ENDPOINT_TYPES,
+  TOKEN_UNIT_DIVISORS,
 } from '../constants'
-import type { PricingModel } from '../types'
+import type { PricingModel, TokenUnit } from '../types'
+import { getDynamicPreview, isDynamicPricingModel } from './dynamic-price'
+import { getDisplayGroupRatio } from './group-price'
+import { calculateTokenPrice } from './price'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -101,8 +105,21 @@ export function filterByEndpointType(
 /**
  * Get model price for sorting
  */
-function getModelPrice(model: PricingModel): number {
-  return model.quota_type === 0 ? model.model_ratio : model.model_price || 0
+function getModelPrice(
+  model: PricingModel,
+  group: string,
+  unit: TokenUnit
+): number {
+  if (isDynamicPricingModel(model)) {
+    return getDynamicPreview(model, group).price / TOKEN_UNIT_DIVISORS[unit]
+  }
+  const multiplier = getDisplayGroupRatio(model, group)
+  if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
+    return (model.model_price ?? 0) * multiplier
+  }
+  return (
+    calculateTokenPrice(model, 'input', multiplier) / TOKEN_UNIT_DIVISORS[unit]
+  )
 }
 
 /**
@@ -110,7 +127,9 @@ function getModelPrice(model: PricingModel): number {
  */
 export function sortModels(
   models: PricingModel[],
-  sortBy: string
+  sortBy: string,
+  group = FILTER_ALL,
+  unit: TokenUnit = 'M'
 ): PricingModel[] {
   const sorted = [...models]
 
@@ -121,11 +140,18 @@ export function sortModels(
       )
       break
     case SORT_OPTIONS.PRICE_LOW:
-      sorted.sort((a, b) => getModelPrice(a) - getModelPrice(b))
-      break
-    case SORT_OPTIONS.PRICE_HIGH:
-      sorted.sort((a, b) => getModelPrice(b) - getModelPrice(a))
-      break
+    case SORT_OPTIONS.PRICE_HIGH: {
+      const direction = sortBy === SORT_OPTIONS.PRICE_LOW ? 1 : -1
+      return sorted
+        .map((model) => ({ model, price: getModelPrice(model, group, unit) }))
+        .sort((a, b) => {
+          // Special expressions with no numeric preview belong last in either direction.
+          if (!Number.isFinite(a.price)) return Number.isFinite(b.price) ? 1 : 0
+          if (!Number.isFinite(b.price)) return -1
+          return (a.price - b.price) * direction
+        })
+        .map(({ model }) => model)
+    }
   }
 
   return sorted
@@ -144,6 +170,7 @@ export function filterAndSortModels(
     endpointType: string
     tag: string
     sortBy: string
+    tokenUnit?: TokenUnit
   }
 ): PricingModel[] {
   let result = filterBySearch(models, filters.search)
@@ -152,7 +179,7 @@ export function filterAndSortModels(
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)
-  result = sortModels(result, filters.sortBy)
+  result = sortModels(result, filters.sortBy, filters.group, filters.tokenUnit)
 
   return result
 }

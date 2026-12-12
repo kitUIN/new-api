@@ -483,6 +483,21 @@ func GroupCombinationHasOwnGroup(group string, members []GroupCombinationMember)
 	return false
 }
 
+// GroupCombinationMembersForModel preserves routing order. An overlay can use
+// its original group only when no explicit route matches the model.
+func GroupCombinationMembersForModel(group, modelName string, members []GroupCombinationMember) []GroupCombinationMember {
+	candidates := make([]GroupCombinationMember, 0, len(members))
+	for _, member := range members {
+		if GroupCombinationMemberSupportsModel(member, modelName) {
+			candidates = append(candidates, member)
+		}
+	}
+	if len(candidates) == 0 && GroupCombinationHasOwnGroup(group, members) {
+		candidates = append(candidates, GroupCombinationMember{Group: group, Models: []string{modelName}})
+	}
+	return candidates
+}
+
 func GroupCombinationMemberSupportsModel(member GroupCombinationMember, modelName string) bool {
 	modelName = strings.TrimSpace(modelName)
 	if modelName == "" {

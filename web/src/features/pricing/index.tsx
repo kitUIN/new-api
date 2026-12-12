@@ -269,7 +269,6 @@ export function Pricing() {
                 if (!open) setSelectedModelName(null)
               }}
               model={selectedModel}
-              groupRatio={groupRatio || {}}
               usableGroup={usableGroup || {}}
               endpointMap={
                 (endpointMap as Record<

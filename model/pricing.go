@@ -15,28 +15,37 @@ import (
 	"github.com/QuantumNous/new-api/types"
 )
 
+type PricingMember struct {
+	Group                  string                         `json:"group"`
+	Ratio                  float64                        `json:"ratio"`
+	TimedRatio             *types.GroupTimedRatioSnapshot `json:"timed_ratio,omitempty"`
+	SubscriptionModelRatio *float64                       `json:"subscription_model_ratio,omitempty"`
+}
+
 type Pricing struct {
-	ModelName               string                  `json:"model_name"`
-	Description             string                  `json:"description,omitempty"`
-	Icon                    string                  `json:"icon,omitempty"`
-	Tags                    string                  `json:"tags,omitempty"`
-	VendorID                int                     `json:"vendor_id,omitempty"`
-	QuotaType               int                     `json:"quota_type"`
-	ModelRatio              float64                 `json:"model_ratio"`
-	ModelPrice              float64                 `json:"model_price"`
-	OwnerBy                 string                  `json:"owner_by"`
-	CompletionRatio         float64                 `json:"completion_ratio"`
-	CacheRatio              *float64                `json:"cache_ratio,omitempty"`
-	CreateCacheRatio        *float64                `json:"create_cache_ratio,omitempty"`
-	ImageRatio              *float64                `json:"image_ratio,omitempty"`
-	AudioRatio              *float64                `json:"audio_ratio,omitempty"`
-	AudioCompletionRatio    *float64                `json:"audio_completion_ratio,omitempty"`
-	BillingMode             string                  `json:"billing_mode,omitempty"`
-	BillingExpr             string                  `json:"billing_expr,omitempty"`
-	SubscriptionModelRatios map[string]float64      `json:"subscription_model_ratios,omitempty"`
-	EnableGroup             []string                `json:"enable_groups"`
-	SupportedEndpointTypes  []constant.EndpointType `json:"supported_endpoint_types"`
-	PricingVersion          string                  `json:"pricing_version,omitempty"`
+	ModelName               string                     `json:"model_name"`
+	Description             string                     `json:"description,omitempty"`
+	Icon                    string                     `json:"icon,omitempty"`
+	Tags                    string                     `json:"tags,omitempty"`
+	VendorID                int                        `json:"vendor_id,omitempty"`
+	QuotaType               int                        `json:"quota_type"`
+	ModelRatio              float64                    `json:"model_ratio"`
+	ModelPrice              float64                    `json:"model_price"`
+	OwnerBy                 string                     `json:"owner_by"`
+	CompletionRatio         float64                    `json:"completion_ratio"`
+	CacheRatio              *float64                   `json:"cache_ratio,omitempty"`
+	CreateCacheRatio        *float64                   `json:"create_cache_ratio,omitempty"`
+	ImageRatio              *float64                   `json:"image_ratio,omitempty"`
+	AudioRatio              *float64                   `json:"audio_ratio,omitempty"`
+	AudioCompletionRatio    *float64                   `json:"audio_completion_ratio,omitempty"`
+	BillingMode             string                     `json:"billing_mode,omitempty"`
+	BillingExpr             string                     `json:"billing_expr,omitempty"`
+	SubscriptionModelRatios map[string]float64         `json:"subscription_model_ratios,omitempty"`
+	CombinationMembers      map[string][]string        `json:"-"` // Cached routes only, never user-specific prices.
+	CombinationPrices       map[string][]PricingMember `json:"combination_prices,omitempty"`
+	EnableGroup             []string                   `json:"enable_groups"`
+	SupportedEndpointTypes  []constant.EndpointType    `json:"supported_endpoint_types"`
+	PricingVersion          string                     `json:"pricing_version,omitempty"`
 }
 
 type PricingVendor struct {
@@ -187,8 +196,16 @@ func updatePricing() {
 	}
 
 	modelGroupsMap := make(map[string]*types.Set[string])
+	combinations := ratio_setting.GetGroupCombinationsCopy()
+	concrete := make(map[string]map[string]bool)
 
 	for _, ability := range enableAbilities {
+		if len(combinations) > 0 && !ability.virtual {
+			if concrete[ability.Model] == nil {
+				concrete[ability.Model] = make(map[string]bool)
+			}
+			concrete[ability.Model][ability.Group] = true
+		}
 		groups, ok := modelGroupsMap[ability.Model]
 		if !ok {
 			groups = types.NewSet[string]()
@@ -289,6 +306,25 @@ func updatePricing() {
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
+		}
+		// Resolve before filtering public groups: a member need not be selectable
+		// on its own. Use concrete abilities, including for self-referencing overlays.
+		for _, group := range pricing.EnableGroup {
+			members, ok := combinations[group]
+			if !ok {
+				continue
+			}
+			if pricing.CombinationMembers == nil {
+				pricing.CombinationMembers = make(map[string][]string)
+			}
+			normalized := ratio_setting.FormatMatchingModelName(model)
+			var routes []string
+			for _, member := range ratio_setting.GroupCombinationMembersForModel(group, model, members) {
+				if concrete[model][member.Group] || concrete[normalized][member.Group] {
+					routes = append(routes, member.Group)
+				}
+			}
+			pricing.CombinationMembers[group] = routes
 		}
 
 		// 补充模型元数据（描述、标签、供应商、状态）

@@ -200,3 +200,93 @@ func TestFilterPricingByUsableGroupsPreservesSharedCache(t *testing.T) {
 		{ModelName: "only-b", EnableGroup: []string{"group-b"}},
 	}, forUserB)
 }
+
+func TestGetPricingUsesConcreteMemberPrices(t *testing.T) {
+	db := setupModelGroupCombinationControllerTest(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() {
+		common.RedisEnabled = oldRedis
+		model.InvalidatePricingCache()
+		require.NoError(t, sqlDB.Close())
+	})
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Model{}, &model.Vendor{}, &model.User{}))
+	user := model.User{Username: "pricing-combo", Group: "vip"}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create([]model.Ability{
+		{Group: "overlay", Model: "own-model", ChannelId: 4, Enabled: true},
+		{Group: "overlay", Model: "no-route", ChannelId: 4, Enabled: true},
+		{Group: "offline", Model: "shared-model", ChannelId: 5, Enabled: false},
+	}).Error)
+	cfg := ratio_setting.GetGroupRatioSetting()
+	for _, opt := range []struct {
+		old, value string
+		update     func(string) error
+	}{
+		{setting.UserUsableGroups2JSONString(), `{"combo":"Combo","overlay":"Overlay","group-a":"A"}`, setting.UpdateUserUsableGroupsByJSONString},
+		{ratio_setting.GroupRatio2JSONString(), `{"combo":99,"group-a":2,"group-b":4,"overlay":3,"offline":0,"vip":1}`, ratio_setting.UpdateGroupRatioByJSONString},
+		{ratio_setting.GroupTypes2JSONString(), `{"vip":"user"}`, ratio_setting.UpdateGroupTypesByJSONString},
+		{ratio_setting.GroupGroupRatio2JSONString(), `{"vip":{"group-a":0.5,"group-b":0.75}}`, ratio_setting.UpdateGroupGroupRatioByJSONString},
+		{ratio_setting.GroupCombinations2JSONString(), `{
+			"combo":[{"group":"offline","models":["shared-model"]},{"group":"group-b","models":["shared-model"]},{"group":"group-a","models":["shared-model","gpt-5.6"]}],
+			"overlay":[{"group":"overlay","models":["shared-model"]},{"group":"group-a","models":["shared-model","no-route"]}]
+		}`, ratio_setting.UpdateGroupCombinationsByJSONString},
+		{cfg.SubscriptionModelRatios.MarshalJSONString(), `{"combo":{"shared-model":99},"group-a":{"shared-model":3},"group-b":{"shared-model":0},"overlay":{"own-model":2}}`, func(s string) error { return common.UnmarshalJsonStr(s, cfg.SubscriptionModelRatios) }},
+	} {
+		t.Cleanup(func() { require.NoError(t, opt.update(opt.old)) })
+		require.NoError(t, opt.update(opt.value))
+	}
+	oldTimed, err := common.Marshal(cfg.GroupTimedRatios)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, common.Unmarshal(oldTimed, cfg.GroupTimedRatios)) })
+	require.NoError(t, common.UnmarshalJsonStr(`{"group-b":[{"enabled":true,"ratio":0.25,"kind":"daily","start":"00:00","end":"24:00"}]}`, cfg.GroupTimedRatios))
+	model.RefreshPricing()
+
+	for _, tc := range []struct {
+		id              int
+		ratio, original float64
+	}{{user.Id, 0.5, 0.75}, {0, 2, 4}} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+		if tc.id != 0 {
+			ctx.Set("id", tc.id)
+		}
+		GetPricing(ctx)
+		var result struct {
+			Data []model.Pricing `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		require.NotContains(t, recorder.Body.String(), "group-b")
+		byName := make(map[string]model.Pricing)
+		for _, item := range result.Data {
+			byName[item.ModelName] = item
+		}
+		require.NotContains(t, byName, "no-route")
+		shared := byName["shared-model"]
+		require.ElementsMatch(t, []string{"combo", "group-a", "overlay"}, shared.EnableGroup)
+		require.Equal(t, map[string]float64{"group-a": 3}, shared.SubscriptionModelRatios)
+		members := shared.CombinationPrices["combo"]
+		require.Len(t, members, 2)
+		require.Equal(t, 0.25, members[0].Ratio)
+		require.NotNil(t, members[0].TimedRatio)
+		require.Equal(t, tc.original, members[0].TimedRatio.OriginalRatio)
+		require.NotNil(t, members[0].SubscriptionModelRatio)
+		require.Zero(t, *members[0].SubscriptionModelRatio)
+		require.Equal(t, "group-a", members[1].Group)
+		require.Equal(t, tc.ratio, members[1].Ratio)
+		require.Equal(t, 3.0, *members[1].SubscriptionModelRatio)
+		require.Equal(t, members[1:], shared.CombinationPrices["overlay"])
+		require.Equal(t, []model.PricingMember{{Group: "group-a", Ratio: tc.ratio}}, byName["gpt-5.6"].CombinationPrices["combo"])
+		own := byName["own-model"].CombinationPrices["overlay"]
+		require.Len(t, own, 1)
+		require.Equal(t, 3.0, own[0].Ratio)
+		require.Equal(t, 2.0, *own[0].SubscriptionModelRatio)
+	}
+	for _, cached := range model.GetPricing() {
+		require.Nil(t, cached.CombinationPrices)
+		require.Nil(t, cached.SubscriptionModelRatios)
+	}
+}

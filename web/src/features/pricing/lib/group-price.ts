@@ -16,48 +16,94 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { FILTER_ALL } from '../constants'
-import type { PricingModel } from '../types'
+import { EXCLUDED_GROUPS, FILTER_ALL } from '../constants'
+import type { PricingMember, PricingModel } from '../types'
 
-export function getGroupPriceMultiplier(
+export type PriceRange = { min: number; max: number }
+
+export type GroupPriceRow = PricingMember & {
+  root: string
+  memberIndex?: number
+  multiplier: number
+}
+
+export function getGroupPriceRows(
   model: PricingModel,
-  group: string,
-  groupRatio: number
-): number {
-  return groupRatio * (model.subscription_model_ratios?.[group] ?? 1)
+  group: string
+): GroupPriceRow[] {
+  const members = model.combination_prices?.[group]
+  if (members?.length) {
+    return members.map((member, index) => ({
+      ...member,
+      root: group,
+      memberIndex: index + 1,
+      multiplier: member.ratio * (member.subscription_model_ratio ?? 1),
+    }))
+  }
+
+  const ratio = model.group_ratio?.[group] ?? 1
+  const subscription = model.subscription_model_ratios?.[group]
+  return [
+    {
+      group,
+      root: group,
+      ratio,
+      timed_ratio: model.group_timed_ratio?.[group],
+      subscription_model_ratio: subscription,
+      multiplier: ratio * (subscription ?? 1),
+    },
+  ]
+}
+
+export function getDisplayGroups(
+  model: PricingModel,
+  selectedGroup?: string
+): string[] {
+  const groups = (model.enable_groups ?? []).filter(
+    (g) => !EXCLUDED_GROUPS.includes(g) && g !== FILTER_ALL
+  )
+  if (selectedGroup && groups.includes(selectedGroup)) return [selectedGroup]
+  return groups
+}
+
+// All groups compare the lowest available quotes. A specific combination
+// instead shows the range, since retries and session affinity can change routes.
+export function getDisplayGroupPrice(
+  model: PricingModel,
+  selectedGroup?: string
+): PriceRange & { group?: string; isMinimum: boolean } {
+  const groups = getDisplayGroups(model, selectedGroup)
+  let min = Infinity
+  let max = -Infinity
+  let cheapest: string | undefined
+  for (const group of groups) {
+    for (const row of getGroupPriceRows(model, group)) {
+      if (row.multiplier < min) {
+        min = row.multiplier
+        cheapest = group
+      }
+      max = Math.max(max, row.multiplier)
+    }
+  }
+  if (!cheapest) return { min: 1, max: 1, isMinimum: false }
+  const isMinimum = groups.length > 1 && min !== max
+  return { group: cheapest, min, max: isMinimum ? min : max, isMinimum }
 }
 
 export function getDisplayGroupRatio(
   model: PricingModel,
   selectedGroup?: string
 ): number {
-  const groups = Array.isArray(model.enable_groups) ? model.enable_groups : []
-  const ratios = model.group_ratio || {}
+  return getDisplayGroupPrice(model, selectedGroup).min
+}
 
-  if (
-    selectedGroup &&
-    selectedGroup !== FILTER_ALL &&
-    groups.includes(selectedGroup)
-  ) {
-    return getGroupPriceMultiplier(
-      model,
-      selectedGroup,
-      ratios[selectedGroup] ?? 1
-    )
-  }
-
-  let minRatio = Number.POSITIVE_INFINITY
-  for (const group of groups) {
-    if (
-      ratios[group] !== undefined ||
-      model.subscription_model_ratios?.[group] !== undefined
-    ) {
-      minRatio = Math.min(
-        minRatio,
-        getGroupPriceMultiplier(model, group, ratios[group] ?? 1)
-      )
-    }
-  }
-
-  return minRatio === Number.POSITIVE_INFINITY ? 1 : minRatio
+export function formatPriceRange(
+  ratio: number | PriceRange,
+  format: (multiplier: number) => string
+): string {
+  if (typeof ratio === 'number') return format(ratio)
+  const low = format(ratio.min)
+  if (ratio.min === ratio.max) return low
+  const high = format(ratio.max)
+  return low === high ? low : `${low} – ${high}`
 }

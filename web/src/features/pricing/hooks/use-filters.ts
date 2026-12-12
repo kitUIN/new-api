@@ -153,6 +153,7 @@ export function useFilters(models: PricingModel[]) {
       endpointType: endpointTypeFilter,
       tag: tagFilter,
       sortBy,
+      tokenUnit,
     })
   }, [
     models,
@@ -163,6 +164,7 @@ export function useFilters(models: PricingModel[]) {
     endpointTypeFilter,
     tagFilter,
     sortBy,
+    tokenUnit,
   ])
 
   const hasActiveFilters = useMemo(

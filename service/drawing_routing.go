@@ -27,7 +27,7 @@ func GetDrawingModels(group, resolution string) []string {
 			result = append(result, name)
 			continue
 		}
-		for _, member := range groupCombinationMembersForModel(group, name, members, true) {
+		for _, member := range ratio_setting.GroupCombinationMembersForModel(group, name, members) {
 			if ratio_setting.GroupSupportsDrawingResolution(member.Group, resolution) && model.HasAvailableChannelForConcreteGroupModel(member.Group, name) {
 				result = append(result, name)
 				break

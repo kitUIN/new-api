@@ -27,14 +27,19 @@ import {
   type BillingVar,
   type ParsedTier,
 } from './billing-expr'
-import { getDisplayGroupRatio } from './group-price'
+import {
+  formatPriceRange,
+  getDisplayGroups,
+  getGroupPriceRows,
+  type PriceRange,
+} from './group-price'
 
 type DynamicPriceOptions = {
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
   priceRate?: number
   usdExchangeRate?: number
-  groupRatioMultiplier?: number
+  groupRatioMultiplier?: number | PriceRange
 }
 
 export type DynamicPriceEntry = {
@@ -48,6 +53,8 @@ export type DynamicPriceEntry = {
 }
 
 export type DynamicPricingSummary = {
+  group?: string
+  isMinimum: boolean
   tiers: ParsedTier[]
   tier: ParsedTier | null
   tierCount: number
@@ -65,13 +72,6 @@ export function isDynamicPricingModel(model: PricingModel): boolean {
   return model.billing_mode === 'tiered_expr' && Boolean(model.billing_expr)
 }
 
-export function getDynamicDisplayGroupRatio(
-  model: PricingModel,
-  selectedGroup?: string
-): number {
-  return getDisplayGroupRatio(model, selectedGroup)
-}
-
 function applyRechargeRate(
   price: number,
   showWithRecharge: boolean,
@@ -86,23 +86,20 @@ export function formatDynamicUnitPrice(
   valuePerMillionTokens: number,
   options: DynamicPriceOptions
 ): string {
-  const groupRatio = options.groupRatioMultiplier ?? 1
   const priceRate = options.priceRate ?? 1
   const usdExchangeRate = options.usdExchangeRate ?? 1
-  const priceUSD =
-    (valuePerMillionTokens * groupRatio) /
-    TOKEN_UNIT_DIVISORS[options.tokenUnit]
-  const displayPrice = applyRechargeRate(
-    priceUSD,
-    options.showRechargePrice ?? false,
-    priceRate,
-    usdExchangeRate
-  )
-
-  return formatBillingCurrencyFromUSD(displayPrice, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
+  return formatPriceRange(options.groupRatioMultiplier ?? 1, (ratio) => {
+    const displayPrice = applyRechargeRate(
+      (valuePerMillionTokens * ratio) / TOKEN_UNIT_DIVISORS[options.tokenUnit],
+      options.showRechargePrice ?? false,
+      priceRate,
+      usdExchangeRate
+    )
+    return formatBillingCurrencyFromUSD(displayPrice, {
+      digitsLarge: 4,
+      digitsSmall: 6,
+      abbreviate: false,
+    })
   })
 }
 
@@ -112,6 +109,49 @@ export function getDynamicPricingTiers(model: PricingModel): ParsedTier[] {
     model.billing_expr || ''
   )
   return parseTiersFromExpr(billingExpr)
+}
+
+// Tiers are ordered branches. A matching group-only branch consumes that
+// route; a token threshold still leaves later branches reachable.
+export function getMemberTiers(
+  tiers: ParsedTier[],
+  group: string
+): ParsedTier[] {
+  const applicable: ParsedTier[] = []
+  for (const tier of tiers) {
+    if (tier.conditions.some((c) => c.var === 'group' && c.value !== group))
+      continue
+    applicable.push(tier)
+    if (tier.conditions.every((c) => c.var === 'group')) break
+  }
+  return applicable
+}
+
+export function getDynamicPreview(model: PricingModel, selectedGroup?: string) {
+  const tiers = getDynamicPricingTiers(model)
+  const groups = getDisplayGroups(model, selectedGroup)
+  const routes = groups.flatMap((group) => getGroupPriceRows(model, group))
+  if (!routes.length)
+    routes.push({ group: '', root: '', ratio: 1, multiplier: 1 })
+  const previews = routes.map((route) => {
+    const applicable = getMemberTiers(tiers, route.group)
+    const first = applicable[0]
+    const price =
+      Number(first?.inputPrice || first?.outputPrice) * route.multiplier
+    return { route, applicable, price }
+  })
+  const cheapest = previews.reduce((a, b) =>
+    !Number.isFinite(a.price) || b.price < a.price ? b : a
+  )
+  const isMinimum =
+    groups.length > 1 && previews.some((p) => p.price !== cheapest.price)
+  return {
+    group: cheapest.route.root,
+    price: cheapest.price,
+    isMinimum,
+    tiers,
+    previews: groups.length > 1 ? [cheapest] : previews,
+  }
 }
 
 export function hasDynamicRequestRules(model: PricingModel): boolean {
@@ -152,18 +192,72 @@ export function getDynamicPriceEntries(
   })
 }
 
-export function getDynamicPricingSummary(
+export function getBaseDynamicPricingSummary(
   model: PricingModel,
-  options: DynamicPriceOptions
+  options: Omit<DynamicPriceOptions, 'groupRatioMultiplier'>
 ): DynamicPricingSummary | null {
   if (!isDynamicPricingModel(model)) return null
 
   const tiers = getDynamicPricingTiers(model)
-  const tier = tiers[0] || null
+  // Keep all configured tiers in the table, but never quote a group-only
+  // override as the model's base price.
+  const tier =
+    tiers.find((item) => !item.conditions.some((c) => c.var === 'group')) ??
+    null
   const entries = getDynamicPriceEntries(tier, options)
+  return buildDynamicPricingSummary(model, tiers, tier, entries)
+}
+
+export function getDynamicPricingSummary(
+  model: PricingModel,
+  options: DynamicPriceOptions & { selectedGroup?: string }
+): DynamicPricingSummary | null {
+  if (!isDynamicPricingModel(model)) return null
+
+  const preview = getDynamicPreview(model, options.selectedGroup)
+  const applicableTiers = new Set<ParsedTier>()
+  const prices = new Map<string, PriceRange>()
+  const fields: DynamicPriceEntry[] = []
+  for (const { route, applicable } of preview.previews) {
+    for (const tier of applicable) applicableTiers.add(tier)
+    for (const entry of getDynamicPriceEntries(applicable[0], options)) {
+      const value = entry.value * route.multiplier
+      const range = prices.get(entry.field)
+      if (!range) fields.push(entry)
+      prices.set(entry.field, {
+        min: Math.min(range?.min ?? Infinity, value),
+        max: Math.max(range?.max ?? -Infinity, value),
+      })
+    }
+  }
+  const entries = fields.map((entry) => ({
+    ...entry,
+    formatted: formatPriceRange(prices.get(entry.field)!, (price) =>
+      formatDynamicUnitPrice(price, { ...options, groupRatioMultiplier: 1 })
+    ),
+  }))
+  const tiers = preview.tiers.filter((tier) => applicableTiers.has(tier))
+  return buildDynamicPricingSummary(
+    model,
+    tiers,
+    tiers[0] ?? null,
+    entries,
+    preview
+  )
+}
+
+function buildDynamicPricingSummary(
+  model: PricingModel,
+  tiers: ParsedTier[],
+  tier: ParsedTier | null,
+  entries: DynamicPriceEntry[],
+  quote?: { group: string; isMinimum: boolean }
+): DynamicPricingSummary {
   const rawExpression = model.billing_expr || ''
 
   return {
+    group: quote?.group,
+    isMinimum: quote?.isMinimum ?? false,
     tiers,
     tier,
     tierCount: tiers.length,

@@ -1,6 +1,10 @@
 package controller
 
 import (
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -21,9 +25,15 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 	for _, item := range pricing {
 		// Allocate a separate slice so user-specific filtering cannot modify the shared pricing cache.
 		groups := make([]string, 0, len(item.EnableGroup))
+		item.SubscriptionModelRatios = nil
+		item.CombinationPrices = nil
 		for _, group := range item.EnableGroup {
 			if _, ok := usableGroup[group]; ok || group == "all" {
-				if ratio := ratio_setting.SubscriptionModelRatio(group, item.ModelName); ratio != nil {
+				if members, combined := item.CombinationMembers[group]; combined {
+					if len(members) == 0 {
+						continue
+					}
+				} else if ratio := ratio_setting.SubscriptionModelRatio(group, item.ModelName); ratio != nil {
 					if item.SubscriptionModelRatios == nil {
 						item.SubscriptionModelRatios = make(map[string]float64)
 					}
@@ -43,7 +53,6 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 func GetPricing(c *gin.Context) {
 	pricing := model.GetPricing()
 	userId, exists := c.Get("id")
-	usableGroup := map[string]string{}
 	var group string
 	if exists {
 		user, err := model.GetUserCache(userId.(int))
@@ -51,17 +60,7 @@ func GetPricing(c *gin.Context) {
 			group = user.Group
 		}
 	}
-	groupRatio := map[string]float64{}
-	groupTimedRatio := map[string]*types.GroupTimedRatioSnapshot{}
-	for g := range ratio_setting.GetGroupRatioCopy() {
-		info := service.GetUserGroupRatioInfo(group, g)
-		groupRatio[g] = info.GroupRatio
-		if info.TimedRatio != nil {
-			groupTimedRatio[g] = info.TimedRatio
-		}
-	}
-
-	usableGroup = service.GetUserUsableGroups(group)
+	usableGroup := service.GetUserUsableGroups(group)
 	// User groups classify accounts; they are not public pricing options.
 	for g := range usableGroup {
 		if ratio_setting.GetGroupType(g) == ratio_setting.GroupTypeUser {
@@ -69,11 +68,47 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 	pricing = filterPricingByUsableGroups(pricing, usableGroup)
-	// check groupRatio contains usableGroup
-	for group := range ratio_setting.GetGroupRatioCopy() {
-		if _, ok := usableGroup[group]; !ok {
-			delete(groupRatio, group)
-			delete(groupTimedRatio, group)
+	// Resolve once per concrete group at the same instant, including members
+	// which are not independently selectable. Never write prices to the cache.
+	now := time.Now()
+	resolved := make(map[string]types.GroupRatioInfo)
+	resolve := func(name string) types.GroupRatioInfo {
+		if info, ok := resolved[name]; ok {
+			return info
+		}
+		info := ratio_setting.ResolveGroupRatioAt(group, name, now)
+		resolved[name] = info
+		return info
+	}
+	groupRatio := map[string]float64{}
+	groupTimedRatio := map[string]*types.GroupTimedRatioSnapshot{}
+	for g := range usableGroup {
+		info := resolve(g)
+		groupRatio[g] = info.GroupRatio
+		if info.TimedRatio != nil {
+			groupTimedRatio[g] = info.TimedRatio
+		}
+	}
+	for i := range pricing {
+		item := &pricing[i]
+		for _, root := range item.EnableGroup {
+			for _, member := range item.CombinationMembers[root] {
+				if item.CombinationPrices == nil {
+					item.CombinationPrices = make(map[string][]model.PricingMember)
+				}
+				info := resolve(member)
+				quote := model.PricingMember{
+					Ratio:                  info.GroupRatio,
+					TimedRatio:             info.TimedRatio,
+					SubscriptionModelRatio: ratio_setting.SubscriptionModelRatio(member, item.ModelName),
+				}
+				// Group conditions must match the billed member. Only identify a
+				// private member if the published expression already names it.
+				if _, public := usableGroup[member]; public || strings.Contains(item.BillingExpr, strconv.Quote(member)) {
+					quote.Group = member
+				}
+				item.CombinationPrices[root] = append(item.CombinationPrices[root], quote)
+			}
 		}
 	}
 	autoGroups := make([]string, 0)

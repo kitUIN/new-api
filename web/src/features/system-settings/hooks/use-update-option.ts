@@ -53,7 +53,15 @@ export function useUpdateOption() {
         // Always refresh system-options
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
 
-        if (variables.key === 'group_ratio_setting.subscription_model_ratios') {
+        if (
+          variables.key.startsWith('group_ratio_setting.') ||
+          [
+            'GroupRatio',
+            'GroupGroupRatio',
+            'GroupTypes',
+            'UserUsableGroups',
+          ].includes(variables.key)
+        ) {
           queryClient.invalidateQueries({ queryKey: ['pricing'] })
         }
 

@@ -16,10 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
-import { getDisplayGroupRatio, getGroupPriceMultiplier } from './group-price'
+import {
+  formatPriceRange,
+  getDisplayGroupPrice,
+  type PriceRange,
+} from './group-price'
 
 // ----------------------------------------------------------------------------
 // Price Calculation Utilities
@@ -59,12 +63,16 @@ export function stripTrailingZeros(formatted: string): string {
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
  */
-function calculateTokenPrice(
+export function calculateTokenPrice(
   model: PricingModel,
   type: PriceType,
   ratio: number
 ): number {
-  const base = model.model_ratio * 2 * ratio
+  const quotaPerUnit =
+    model.quota_per_unit && model.quota_per_unit > 0
+      ? model.quota_per_unit
+      : 500_000
+  const base = (model.model_ratio * 1_000_000 * ratio) / quotaPerUnit
 
   switch (type) {
     case 'input':
@@ -149,26 +157,15 @@ export function formatPrice(
   usdExchangeRate = 1,
   selectedGroup?: string
 ): string {
-  if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
-    return '-'
-  }
-
-  const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
-
-  let priceInUSD = calculateTokenPrice(model, type, displayGroupRatio)
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
+  return formatGroupPrice(
+    model,
+    getDisplayGroupPrice(model, selectedGroup),
+    type,
+    tokenUnit,
     showWithRecharge,
     priceRate,
     usdExchangeRate
   )
-
-  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatCurrencyFromUSD(price, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
 }
 
 /**
@@ -176,33 +173,30 @@ export function formatPrice(
  */
 export function formatGroupPrice(
   model: PricingModel,
-  group: string,
+  multiplier: number | PriceRange,
   type: PriceType,
   tokenUnit: TokenUnit,
   showWithRecharge = false,
   priceRate = 1,
-  usdExchangeRate = 1,
-  groupRatio: Record<string, number>
+  usdExchangeRate = 1
 ): string {
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
 
-  const ratio = getGroupPriceMultiplier(model, group, groupRatio[group] ?? 1)
-  let priceInUSD = calculateTokenPrice(model, type, ratio)
-
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatCurrencyFromUSD(price, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
+  return formatPriceRange(multiplier, (ratio) => {
+    const price =
+      applyRechargeRate(
+        calculateTokenPrice(model, type, ratio),
+        showWithRecharge,
+        priceRate,
+        usdExchangeRate
+      ) / TOKEN_UNIT_DIVISORS[tokenUnit]
+    return formatBillingCurrencyFromUSD(price, {
+      digitsLarge: 4,
+      digitsSmall: 6,
+      abbreviate: false,
+    })
   })
 }
 
@@ -211,30 +205,27 @@ export function formatGroupPrice(
  */
 export function formatFixedPrice(
   model: PricingModel,
-  group: string,
+  multiplier: number | PriceRange,
   showWithRecharge = false,
   priceRate = 1,
-  usdExchangeRate = 1,
-  groupRatio: Record<string, number>
+  usdExchangeRate = 1
 ): string {
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
 
-  const ratio = getGroupPriceMultiplier(model, group, groupRatio[group] ?? 1)
-  let priceInUSD = (model.model_price || 0) * ratio
-
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  return formatCurrencyFromUSD(priceInUSD, {
-    digitsLarge: 4,
-    digitsSmall: 4,
-    abbreviate: false,
+  return formatPriceRange(multiplier, (ratio) => {
+    const price = applyRechargeRate(
+      (model.model_price ?? 0) * ratio,
+      showWithRecharge,
+      priceRate,
+      usdExchangeRate
+    )
+    return formatBillingCurrencyFromUSD(price, {
+      digitsLarge: 4,
+      digitsSmall: 6,
+      abbreviate: false,
+    })
   })
 }
 
@@ -248,24 +239,11 @@ export function formatRequestPrice(
   usdExchangeRate = 1,
   selectedGroup?: string
 ): string {
-  if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
-    return '-'
-  }
-
-  const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
-
-  let priceInUSD = (model.model_price || 0) * displayGroupRatio
-
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
+  return formatFixedPrice(
+    model,
+    getDisplayGroupPrice(model, selectedGroup),
     showWithRecharge,
     priceRate,
     usdExchangeRate
   )
-
-  return formatCurrencyFromUSD(priceInUSD, {
-    digitsLarge: 4,
-    digitsSmall: 4,
-    abbreviate: false,
-  })
 }

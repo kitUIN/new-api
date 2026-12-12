@@ -29,6 +29,13 @@ export type PricingVendor = {
   description?: string
 }
 
+export type PricingMember = {
+  group: string
+  ratio: number
+  timed_ratio?: TimedRatioSnapshot
+  subscription_model_ratio?: number
+}
+
 export type PricingModel = {
   id: number
   model_name: string
@@ -39,6 +46,7 @@ export type PricingModel = {
   vendor_description?: string
   quota_type: number
   model_ratio: number
+  quota_per_unit?: number
   completion_ratio: number
   model_price?: number
   cache_ratio?: number | null
@@ -51,7 +59,9 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   subscription_model_ratios?: Record<string, number>
+  combination_prices?: Record<string, PricingMember[]>
   group_ratio?: Record<string, number>
+  group_timed_ratio?: Record<string, TimedRatioSnapshot>
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */

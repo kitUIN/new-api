@@ -18,17 +18,20 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { TimedRatioSnapshot } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 import { useStatus } from '@/hooks/use-status'
 import { getPricing } from '../api'
 
 export function usePricingData() {
   const { status } = useStatus()
+  const user = useAuthStore((s) => s.auth.user)
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing'],
+    queryKey: ['pricing', user?.id, user?.group],
     queryFn: getPricing,
-    staleTime: 5 * 60 * 1000,
+    // Timed ratios change at minute boundaries, including while the page is open.
+    staleTime: 30_000,
+    refetchInterval: () => 60_000 - (Date.now() % 60_000) + 500,
   })
 
   // Ensure rates never reach zero to prevent division errors
@@ -52,14 +55,16 @@ export function usePricingData() {
         : undefined
       return {
         ...model,
+        quota_per_unit: status?.quota_per_unit,
         key: model.model_name,
         vendor_name: vendor?.name,
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
+        group_timed_ratio: data.group_timed_ratio,
       }
     })
-  }, [data])
+  }, [data, status?.quota_per_unit])
 
   return {
     models,
@@ -74,18 +79,4 @@ export function usePricingData() {
     priceRate,
     usdExchangeRate,
   }
-}
-
-/** Active timed group ratios from the cached pricing response. */
-export function usePricingGroupTimedRatios(): Record<
-  string,
-  TimedRatioSnapshot
-> {
-  const { data } = useQuery({
-    queryKey: ['pricing'],
-    queryFn: getPricing,
-    staleTime: 5 * 60 * 1000,
-    select: (res) => res.group_timed_ratio ?? {},
-  })
-  return data ?? {}
 }

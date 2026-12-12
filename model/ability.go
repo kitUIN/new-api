@@ -26,7 +26,8 @@ type Ability struct {
 
 type AbilityWithChannel struct {
 	Ability
-	ChannelType int `json:"channel_type"`
+	ChannelType int  `json:"channel_type"`
+	virtual     bool // Projected combination routes are not concrete member channels.
 }
 
 type EnabledGroupChannel struct {
@@ -58,6 +59,9 @@ func GetAllEnableAbilityWithChannels() ([]AbilityWithChannel, error) {
 	combinationAbilities, err := getEnabledGroupCombinationAbilities(abilities)
 	if err != nil {
 		return nil, err
+	}
+	for i := range combinationAbilities {
+		combinationAbilities[i].virtual = true
 	}
 	return append(abilities, combinationAbilities...), nil
 }

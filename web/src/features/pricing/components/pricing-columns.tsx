@@ -29,11 +29,9 @@ import { DataTableColumnHeader } from '@/components/data-table/column-header'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, StatusBadgeList } from '@/components/status-badge'
 import { DEFAULT_TOKEN_UNIT, QUOTA_TYPE_VALUES } from '../constants'
-import {
-  getDynamicDisplayGroupRatio,
-  getDynamicPricingSummary,
-} from '../lib/dynamic-price'
+import { getDynamicPricingSummary } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
+import { getDisplayGroupPrice } from '../lib/group-price'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import {
   formatPrice,
@@ -157,11 +155,13 @@ export function usePricingColumns(
           showRechargePrice,
           priceRate,
           usdExchangeRate,
-          groupRatioMultiplier: getDynamicDisplayGroupRatio(
-            model,
-            selectedGroup
-          ),
+          selectedGroup,
         })
+        const quote =
+          dynamicSummary ?? getDisplayGroupPrice(model, selectedGroup)
+        const minimumLabel = quote.isMinimum
+          ? ` · ${t('Lowest price')}: ${quote.group}`
+          : ''
 
         if (dynamicSummary) {
           if (dynamicSummary.isSpecialExpression) {
@@ -203,6 +203,7 @@ export function usePricingColumns(
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel} tokens
+                {minimumLabel}
                 {dynamicSummary.tierCount > 1 &&
                   ` · ${t('{{count}} tiers', {
                     count: dynamicSummary.tierCount,
@@ -247,6 +248,7 @@ export function usePricingColumns(
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel} tokens
+                {minimumLabel}
               </div>
             </div>
           )
@@ -267,6 +269,7 @@ export function usePricingColumns(
             <span className='font-mono text-sm tabular-nums'>{price}</span>
             <div className='text-muted-foreground/50 text-[10px]'>
               / {t('request')}
+              {minimumLabel}
             </div>
           </div>
         )
@@ -287,10 +290,7 @@ export function usePricingColumns(
           showRechargePrice,
           priceRate,
           usdExchangeRate,
-          groupRatioMultiplier: getDynamicDisplayGroupRatio(
-            model,
-            selectedGroup
-          ),
+          selectedGroup,
         })
 
         if (dynamicSummary) {

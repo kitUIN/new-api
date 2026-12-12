@@ -66,6 +66,9 @@ type DynamicPricingBreakdownProps = {
    */
   hideCacheColumns?: boolean
   priceMultiplier?: number
+  formatUnitPrice?: (value: number) => string
+  applicableTiers?: ParsedTier[]
+  tokenUnitLabel?: string
 }
 
 const VAR_LABELS: Record<string, string> = {
@@ -165,6 +168,9 @@ export function DynamicPricingBreakdown({
   matchedTierLabel,
   hideCacheColumns = false,
   priceMultiplier = 1,
+  formatUnitPrice,
+  applicableTiers,
+  tokenUnitLabel,
 }: DynamicPricingBreakdownProps) {
   const { t } = useTranslation()
   const expr = billingExpr || ''
@@ -185,13 +191,13 @@ export function DynamicPricingBreakdown({
 
   const { tiers, ruleGroups } = useMemo(() => {
     const split = splitBillingExprAndRequestRules(expr)
-    const parsedTiers = parseTiersFromExpr(split.billingExpr)
+    const parsedTiers = applicableTiers ?? parseTiersFromExpr(split.billingExpr)
     const parsedRules = tryParseRequestRuleExpr(split.requestRuleExpr || '')
     return {
       tiers: parsedTiers,
       ruleGroups: parsedRules || [],
     }
-  }, [expr])
+  }, [expr, applicableTiers])
 
   const hasTiers = tiers.length > 0
   const hasRules = ruleGroups.length > 0
@@ -199,9 +205,13 @@ export function DynamicPricingBreakdown({
     matchedTierLabel ?? undefined
   )
   const effectivePriceMultiplier =
-    Number.isFinite(priceMultiplier) && priceMultiplier > 0
+    Number.isFinite(priceMultiplier) && priceMultiplier >= 0
       ? priceMultiplier
       : 1
+  const renderPrice =
+    formatUnitPrice ??
+    ((value: number) =>
+      `${symbol}${(value * effectivePriceMultiplier * rate).toFixed(4)}`)
 
   if (!expr) return null
 
@@ -259,6 +269,7 @@ export function DynamicPricingBreakdown({
         <div className='mb-3 sm:mb-4'>
           <div className='text-foreground mb-2 text-sm font-semibold'>
             {t('Tiered price table')}
+            {tokenUnitLabel && ` / ${tokenUnitLabel} tokens`}
           </div>
           <div className='space-y-1.5 sm:hidden'>
             {tiers.map((tier, i) => {
@@ -306,10 +317,8 @@ export function DynamicPricingBreakdown({
                           <div className='text-muted-foreground truncate text-[10px] font-medium tracking-wider uppercase'>
                             {t(v.shortLabel)}
                           </div>
-                          <div className='truncate font-mono text-sm font-semibold'>
-                            {value > 0
-                              ? `${symbol}${(value * effectivePriceMultiplier * rate).toFixed(4)}`
-                              : '-'}
+                          <div className='font-mono text-sm font-semibold break-words'>
+                            {value > 0 ? renderPrice(value) : '-'}
                           </div>
                         </div>
                       )
@@ -385,7 +394,7 @@ export function DynamicPricingBreakdown({
                           >
                             {value > 0 ? (
                               <span className='font-semibold'>
-                                {`${symbol}${(value * effectivePriceMultiplier * rate).toFixed(4)}`}
+                                {renderPrice(value)}
                               </span>
                             ) : (
                               '-'

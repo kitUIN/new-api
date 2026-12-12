@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { ChevronDown, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TimedRatioSnapshot } from '@/lib/api'
@@ -29,7 +29,12 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { RatioBadge } from '@/components/ratio-badge'
+import { GroupTypeIcon } from '@/components/group-type-icon'
+import {
+  formatRatioLabel,
+  RatioBadge,
+  type TimedRatioMember,
+} from '@/components/ratio-badge'
 import {
   ENDPOINT_TYPES,
   FILTER_ALL,
@@ -37,16 +42,20 @@ import {
   getEndpointTypeLabels,
   getQuotaTypeLabels,
 } from '../constants'
-import { usePricingGroupTimedRatios } from '../hooks/use-pricing-data'
 import { parseTags } from '../lib/filters'
+import {
+  formatPriceRange,
+  getGroupPriceRows,
+  type PriceRange,
+} from '../lib/group-price'
 import type { PricingModel, PricingVendor } from '../types'
 
 type FilterOption = {
   value: string
   label: string
   count?: number
-  ratio?: number
-  timedRatio?: TimedRatioSnapshot
+  ratio?: number | string
+  timedMembers?: TimedRatioMember[]
   icon?: ReactNode
 }
 
@@ -109,7 +118,7 @@ function FilterChip(props: {
       {props.option.ratio != null && (
         <RatioBadge
           ratio={props.option.ratio}
-          timed={props.option.timedRatio}
+          timedMembers={props.option.timedMembers}
           className='h-4 px-1.5 text-[10px]'
         />
       )}
@@ -159,7 +168,37 @@ function FilterSection(props: FilterSectionProps) {
 
 export function PricingSidebar(props: PricingSidebarProps) {
   const { t } = useTranslation()
-  const timedRatios = usePricingGroupTimedRatios()
+  const groupPrices = useMemo(() => {
+    const prices = new Map<
+      string,
+      PriceRange & {
+        combination: boolean
+        timed: Map<string, TimedRatioSnapshot>
+      }
+    >()
+    for (const model of props.models) {
+      for (const group of model.enable_groups) {
+        const range = prices.get(group) ?? {
+          min: Infinity,
+          max: -Infinity,
+          combination: false,
+          timed: new Map<string, TimedRatioSnapshot>(),
+        }
+        for (const row of getGroupPriceRows(model, group)) {
+          range.min = Math.min(range.min, row.multiplier)
+          range.max = Math.max(range.max, row.multiplier)
+          range.combination ||= row.memberIndex != null
+          if (row.timed_ratio) {
+            const name =
+              row.group || t('Member {{index}}', { index: row.memberIndex })
+            range.timed.set(name, row.timed_ratio)
+          }
+        }
+        prices.set(group, range)
+      }
+    }
+    return prices
+  }, [props.models, t])
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
 
@@ -187,12 +226,20 @@ export function PricingSidebar(props: PricingSidebarProps) {
       value: FILTER_ALL,
       label: t('All Groups'),
     },
-    ...props.groups.map((group) => ({
-      value: group,
-      label: group,
-      ratio: props.groupRatios?.[group],
-      timedRatio: timedRatios[group],
-    })),
+    ...props.groups.map((group) => {
+      const range = groupPrices.get(group)
+      return {
+        value: group,
+        label: group,
+        icon: <GroupTypeIcon isCombinationGroup={range?.combination} />,
+        ratio: range
+          ? formatPriceRange(range, formatRatioLabel)
+          : props.groupRatios?.[group],
+        timedMembers:
+          range &&
+          Array.from(range.timed, ([group, timed]) => ({ group, timed })),
+      }
+    }),
   ]
 
   const quotaOptions: FilterOption[] = [
