@@ -79,6 +79,9 @@ type ChannelMeta struct {
 	UpstreamModelName    string
 	IsModelMapped        bool
 	SupportStreamOptions bool // 是否支持流式选项
+
+	// Per-attempt: restore the client's instructions if the adapter moved them into input.
+	ResponsesInstructionsEcho json.RawMessage `json:"-"`
 }
 
 type TokenCountMeta struct {

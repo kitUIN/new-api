@@ -95,6 +95,12 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	if err := applyChannelSystemPrompt(info, &request); err != nil {
 		return nil, err
 	}
+	// Inspect the client's store flag before Codex forces it to false.
+	if err := prefixOpenCodeReplayInstructions(c, info, &request); err != nil {
+		return nil, err
+	}
+	// The Codex backend accepts prompt_cache_key but not prompt_cache_retention.
+	request.PromptCacheRetention = nil
 	// Codex backend requires the `instructions` field to be present.
 	// Keep it consistent with Codex CLI behavior by defaulting to an empty string.
 	if len(request.Instructions) == 0 {

@@ -66,11 +66,14 @@ func TestChatCompletionsViaResponsesWebSocket(t *testing.T) {
 					}
 					assert.Equal(t, "response.create", gjson.GetBytes(payload, "type").String())
 					assert.Equal(t, "gpt-6.2-sol", gjson.GetBytes(payload, "model").String())
+					assert.Equal(t, "session-01", gjson.GetBytes(payload, "prompt_cache_key").Str)
 					assert.JSONEq(t, `[{"role":"developer","content":"site"},{"role":"developer","content":"client"},{"role":"user","content":"hello"}]`, gjson.GetBytes(payload, "input").Raw)
 					if channelType == constant.ChannelTypeCodex {
 						assert.Equal(t, `""`, gjson.GetBytes(payload, "instructions").Raw)
+						assert.False(t, gjson.GetBytes(payload, "prompt_cache_retention").Exists())
 					} else {
 						assert.False(t, gjson.GetBytes(payload, "instructions").Exists())
+						assert.Equal(t, "24h", gjson.GetBytes(payload, "prompt_cache_retention").Str)
 					}
 					assert.Equal(t, "false", gjson.GetBytes(payload, "parallel_tool_calls").Raw)
 					assert.False(t, gjson.GetBytes(payload, "messages").Exists())
@@ -93,6 +96,8 @@ func TestChatCompletionsViaResponsesWebSocket(t *testing.T) {
 				c.Request = c.Request.WithContext(ctx)
 				var request dto.GeneralOpenAIRequest
 				require.NoError(t, common.UnmarshalJsonStr(`{"model":"gpt-6.2-sol","messages":[{"role":"developer","content":"client"},{"role":"user","content":"hello"}],"temperature":0,"max_tokens":0,"parallel_tool_calls":false}`, &request))
+				request.PromptCacheKey = "session-01"
+				request.PromptCacheRetention = []byte(`"24h"`)
 				request.Stream = &stream
 				info := &relaycommon.RelayInfo{
 					ChannelMeta: &relaycommon.ChannelMeta{ChannelType: channelType, ChannelBaseUrl: server.URL, ApiKey: "test-key", UpstreamModelName: request.Model, ChannelOtherSettings: dto.ChannelOtherSettings{UseResponsesWebSocket: true}},

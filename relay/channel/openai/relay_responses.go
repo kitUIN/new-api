@@ -15,7 +15,15 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/sjson"
 )
+
+func responsesInstructionsEcho(info *relaycommon.RelayInfo) []byte {
+	if info == nil || info.ChannelMeta == nil {
+		return nil
+	}
+	return info.ResponsesInstructionsEcho
+}
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
@@ -40,6 +48,12 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		c.Set("image_generation_call_size", responsesResponse.GetSize())
 	}
 
+	// Restore only existing echoes, preserving unknown fields and large IDs.
+	if echo := responsesInstructionsEcho(info); len(echo) > 0 && len(responsesResponse.Instructions) > 0 {
+		if restored, err := sjson.SetRawBytes(responseBody, "instructions", echo); err == nil {
+			responseBody = restored
+		}
+	}
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
@@ -143,6 +157,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 						}
 					}
 				}
+			}
+		}
+		if echo := responsesInstructionsEcho(info); len(echo) > 0 && streamResponse.Response != nil && len(streamResponse.Response.Instructions) > 0 {
+			if restored, err := sjson.SetRaw(data, "response.instructions", string(echo)); err == nil {
+				data = restored
 			}
 		}
 		sendResponsesStreamData(c, streamResponse, data)

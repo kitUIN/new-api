@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -74,8 +75,43 @@ func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, requ
 	}
 }
 
+// Only the compatibility bridge needs a fallback key. Use the mapped model and
+// the opening turn, never later guidance, replies or tool results. A shallow
+// copy keeps retries independent and lets channel overrides replace/delete it.
+func withChatPromptCacheKey(info *relaycommon.RelayInfo, req *dto.GeneralOpenAIRequest) *dto.GeneralOpenAIRequest {
+	if req.PromptCacheKey != "" || info.UserId <= 0 || !common.UsesTurnScopedResponsesInstructions(req.Model) {
+		return req
+	}
+	switch info.ChannelType {
+	case constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeCodex:
+	default:
+		return req
+	}
+	for i, msg := range req.Messages {
+		switch strings.TrimSpace(msg.Role) {
+		case "system", "developer":
+			continue
+		case "user":
+			seed, err := common.Marshal([]any{
+				"chat-prompt-cache-v1", info.UserId, info.TokenId, req.User, req.Model,
+				req.Tools, req.ToolChoice, req.Messages[:i+1],
+			})
+			if err != nil {
+				return req // The normal request marshal reports invalid input.
+			}
+			mac := common.HmacSha256Raw(seed, []byte(common.CryptoSecret))
+			out := *req
+			out.PromptCacheKey = "compat_cc_" + hex.EncodeToString(mac[:16])
+			return &out
+		default:
+			return req // No reliable opening turn in a partial replay.
+		}
+	}
+	return req
+}
+
 func chatCompletionsViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request *dto.GeneralOpenAIRequest) (*dto.Usage, *types.NewAPIError) {
-	chatJSON, err := common.Marshal(request)
+	chatJSON, err := common.Marshal(withChatPromptCacheKey(info, request))
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}

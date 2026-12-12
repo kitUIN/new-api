@@ -53,6 +53,14 @@ wire_api = "responses"
 supports_websockets = true
 ```
 
+## GPT-6.2 及以后版本的提示词缓存
+
+Chat Completions 转 Responses 时，HTTP 和 WebSocket 上游都保留客户端的 `prompt_cache_key` 和 `prompt_cache_retention`。直连 Codex 的适配器仅保留缓存键，移除不支持的保留时间。渠道参数覆盖仍可修改或删除缓存键。
+
+- 按映射后模型名的最后一段判断版本，支持 `provider/GPT_6.3_ASTRA`、`gpt-6.10-sol` 和 `gpt-7` 等写法，不改写模型 ID。`system` 和 `developer` 消息按原顺序留在 `input` 中，不把中途追加的指令移到开头。
+- 对 OpenAI、Azure、Codex 渠道的 Chat 转换请求，如果没有缓存键且能识别首轮用户消息，网关会根据用户、令牌、模型、工具和首轮前缀等生成 HMAC 缓存键。后续回复和追加指令不参与计算。该键在选定渠道后生成，不替代渠道亲和性规则；需要固定渠道时，请从首轮起显式提供同一个键。原生 Responses 不自动补键。
+- 直连 Codex 的 OpenCode HTTP/SSE 请求只有在显式设置 `store: false`、提供非空缓存键、以用户消息开始并完整重放历史时，才将项目 `instructions` 放入首条 `developer` 消息。客户端仍收到原指令回显。使用 `previous_response_id`、`conversation`、`prompt`、混合指令、不透明历史、Compact 或任一端 WebSocket 时不做此转换。通过 OpenAI 渠道接入 Sub2API 时，由上游处理这项优化。
+
 ## GPT-6.3 Astra 持久推理（Persistent）
 
 Persistent 是推理模式，不是长连接开关。HTTP、SSE 和 WebSocket 都可以使用。上游需支持该模式，模型按渠道映射后的 `gpt-6.3-astra` 或其日期快照识别。

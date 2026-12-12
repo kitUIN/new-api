@@ -32,10 +32,13 @@ var (
 
 var gpt63AstraModel = regexp.MustCompile(`(?i)^gpt-6\.3-astra(?:-(?:\d{4}-\d{2}-\d{2}|none|minimal|low|medium|high|xhigh|max|openai-compact))?$`)
 
-func IsGPT63Astra(model string) bool {
+func openAIModelLeaf(model string) string {
 	model = model[strings.LastIndexByte(model, '/')+1:]
-	model = strings.ReplaceAll(strings.TrimSpace(model), "_", "-")
-	return gpt63AstraModel.MatchString(model)
+	return strings.ReplaceAll(strings.TrimSpace(model), "_", "-")
+}
+
+func IsGPT63Astra(model string) bool {
+	return gpt63AstraModel.MatchString(openAIModelLeaf(model))
 }
 
 func IsOpenAIResponseOnlyModel(modelName string) bool {
@@ -47,8 +50,11 @@ func IsOpenAIResponseOnlyModel(modelName string) bool {
 	return false
 }
 
+// UsesTurnScopedResponsesInstructions matches GPT-6.2+ on the mapped model's
+// final path segment. Never rewrite the actual model ID or match a namespace.
 func UsesTurnScopedResponsesInstructions(modelName string) bool {
-	modelName = strings.TrimPrefix(strings.ToLower(modelName), "openai/")
+	modelName = strings.ToLower(openAIModelLeaf(modelName))
+	modelName = strings.Join(strings.Fields(modelName), "-")
 	version, found := strings.CutPrefix(modelName, "gpt-")
 	if !found {
 		return false
