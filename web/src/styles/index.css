@@ -598,10 +598,41 @@ For commercial licensing, please contact support@quantumnous.com
   animation: terminal-demo-pulse 1.5s ease-in-out infinite;
 }
 
+/* ── Farewell home subtle portal motion ── */
+@keyframes farewell-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes farewell-twinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.farewell-float {
+  animation: farewell-float 5.2s ease-in-out infinite;
+}
+
+.farewell-twinkle {
+  animation: farewell-twinkle 3.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .terminal-demo-blink,
   .terminal-demo-spin,
-  .terminal-demo-pulse {
+  .terminal-demo-pulse,
+  .farewell-float,
+  .farewell-twinkle {
     animation: none !important;
   }
 }

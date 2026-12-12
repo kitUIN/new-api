@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 import { Markdown } from '@/components/ui/markdown'
+import { Skeleton } from '@/components/ui/skeleton'
 import { PublicLayout } from '@/components/layout'
 import { FarewellHome } from './components'
 import { useHomePageContent } from './hooks'
@@ -29,8 +30,18 @@ export function Home() {
   if (!isLoaded) {
     return (
       <PublicLayout showHeader={false} showMainContainer={false}>
-        <main className='flex min-h-screen items-center justify-center'>
-          <div className='text-muted-foreground'>{t('Loading...')}</div>
+        <main
+          aria-label={t('Loading...')}
+          className='bg-background flex min-h-svh flex-col items-center justify-center px-6'
+        >
+          <div className='flex w-full max-w-3xl flex-col items-center gap-6'>
+            <Skeleton className='h-36 w-36 rounded-full' />
+            <div className='flex flex-col items-center gap-2.5'>
+              <Skeleton className='h-10 w-56 rounded-lg' />
+              <Skeleton className='h-5 w-72 rounded-md' />
+            </div>
+            <Skeleton className='h-56 w-full rounded-xl' />
+          </div>
         </main>
       </PublicLayout>
     )

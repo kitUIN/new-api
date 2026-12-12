@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "{{count}} refunds awaiting review",
     "walletRefund.heldQuota": "Held quota",
     "walletHistory.description": "View top-ups, refund requests, and review status.",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "Active in the last hour",
     "usageLogs.sessions.loadFailed": "Failed to load sessions",
     "usageLogs.sessions.noGroups": "No available groups",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copy",
     "，": ", ",
     ", and": ", and",
@@ -5530,6 +5530,27 @@
     "Friday": "Friday",
     "usageLogs.newLogs": "New logs: {{count}} · View latest",
     "usageLogs.updatesAvailable": "Logs updated · View latest",
-    "Saturday": "Saturday"
+    "Saturday": "Saturday",
+    "Final Banquet Notice": "Final Banquet Notice",
+    "Sorry we ran away prefix": "Sorry, we ",
+    "No feast lasts forever": "No feast lasts forever",
+    "This grand feast has reached its final moment": "This grand feast has reached its final moment",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "The delicacies were eaten long ago, leaving only a table in complete shambles.",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "Only to be greeted in the end by the staggering bill for the entire feast.",
+    "The delicacies are gone": "The delicacies are gone",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.",
+    "The wise slipped out quietly": "The wise slipped out quietly",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.",
+    "The hefty bill has arrived": "The hefty bill has arrived",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.",
+    "Someone always has to pay for the feast,": "Someone always has to pay for the feast,",
+    "and unfortunately, this time it is you who pays again.": "and unfortunately, this time it is you who pays again.",
+    "Check the final bill": "Check the final bill",
+    "View menu & pricing": "View menu & pricing",
+    "The table is cleared": "The table is cleared",
+    "Don't forget the bill": "Don't forget the bill",
+    "Pay the hefty bill": "Pay the hefty bill"
   }
 }

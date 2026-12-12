@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "{{count}} remboursements à examiner",
     "walletRefund.heldQuota": "Held quota",
     "walletHistory.description": "View top-ups, refund requests, and review status.",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "Actives durant la dernière heure",
     "usageLogs.sessions.loadFailed": "Échec du chargement des sessions",
     "usageLogs.sessions.noGroups": "Aucun groupe disponible",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copie",
     "，": ", ",
     ", and": ", et",
@@ -5530,6 +5530,27 @@
     "Friday": "Vendredi",
     "usageLogs.newLogs": "{{count}} nouveaux journaux · Voir les derniers",
     "usageLogs.updatesAvailable": "Journaux mis à jour · Voir les derniers",
-    "Saturday": "Samedi"
+    "Saturday": "Samedi",
+    "Final Banquet Notice": "Avis de fin de banquet",
+    "Sorry we ran away prefix": "Désolé, nous avons ",
+    "No feast lasts forever": "Aucun festin ne dure éternellement",
+    "This grand feast has reached its final moment": "Ce grand festin touche à sa toute fin",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "Les mets raffinés ont été dévorés depuis longtemps, ne laissant qu'une table en désordre.",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "Les plus malins ont mangé à leur faim et sont partis discrètement, tandis que vous êtes resté sans rien voir venir.",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "Frappant encore votre bol avec vos baguettes en rêvant au prochain plat somptueux.",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "Pour finalement recevoir l'addition vertigineuse de tout le banquet.",
+    "The delicacies are gone": "Les mets ont disparu",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "Tous les plats de choix ont été engloutis depuis longtemps, ne laissant que des miettes et du chaos.",
+    "The wise slipped out quietly": "Les malins sont déjà partis",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "Ceux qui étaient rassasiés se sont éclipsés en silence, laissant les retardataires attendre le plat suivant.",
+    "The hefty bill has arrived": "L'addition salée est arrivée",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "Il faut toujours quelqu'un pour régler la note du festin, et malheureusement c'est encore votre tour.",
+    "Someone always has to pay for the feast,": "Quelqu'un doit toujours payer le festin,",
+    "and unfortunately, this time it is you who pays again.": "et malheureusement, cette fois encore, c'est vous qui payez.",
+    "Check the final bill": "Voir l'addition",
+    "View menu & pricing": "Voir la carte et les tarifs",
+    "The table is cleared": "Le festin est clos",
+    "Don't forget the bill": "N'oubliez pas l'addition",
+    "Pay the hefty bill": "Payer la lourde addition"
   }
 }

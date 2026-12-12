@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "{{count}} возвратов ожидают проверки",
     "walletRefund.heldQuota": "Held quota",
     "walletHistory.description": "View top-ups, refund requests, and review status.",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "Активны за последний час",
     "usageLogs.sessions.loadFailed": "Не удалось загрузить сеансы",
     "usageLogs.sessions.noGroups": "Нет доступных групп",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_копировать",
     "，": ", ",
     ", and": ", и",
@@ -5530,6 +5530,27 @@
     "Friday": "Пятница",
     "usageLogs.newLogs": "Новые записи: {{count}} · Показать последние",
     "usageLogs.updatesAvailable": "Журнал обновлён · Показать последние",
-    "Saturday": "Суббота"
+    "Saturday": "Суббота",
+    "Final Banquet Notice": "Уведомление о завершении пира",
+    "Sorry we ran away prefix": "Простите, мы ",
+    "No feast lasts forever": "Любой пир когда-нибудь заканчивается",
+    "This grand feast has reached its final moment": "Этот грандиозный пир подошёл к своему финалу",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "Все деликатесы давно съедены, остался лишь полный беспорядок на столе.",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "Умные наелись и тихо ушли, а вы, ничего не заметив, всё ещё не хотите покидать стол.",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "Вы всё стучите палочками по миске, мечтая о следующем роскошном главном блюде.",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "Но в итоге вам приносят огромный счёт за весь этот банкет.",
+    "The delicacies are gone": "Деликатесы закончились",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "Лучшие блюда давно сметены со стола — остались только объедки и хаос.",
+    "The wise slipped out quietly": "Умные тихо ушли",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "Сытые давно удалились без шума, а опоздавшие всё ждут следующей подачи.",
+    "The hefty bill has arrived": "Огромный счёт уже здесь",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "За пир всегда кто-то платит, и, к сожалению, в этот раз снова ваша очередь.",
+    "Someone always has to pay for the feast,": "За пир всегда кто-то должен заплатить,",
+    "and unfortunately, this time it is you who pays again.": "и, к сожалению, на этот раз платите снова вы.",
+    "Check the final bill": "Посмотреть счёт",
+    "View menu & pricing": "Меню и цены",
+    "The table is cleared": "Пир окончен",
+    "Don't forget the bill": "Не забудьте оплатить счёт",
+    "Pay the hefty bill": "Оплатить огромный счёт"
   }
 }

@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "{{count}} yêu cầu hoàn tiền chờ duyệt",
     "walletRefund.heldQuota": "Held quota",
     "walletHistory.description": "View top-ups, refund requests, and review status.",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "Hoạt động trong giờ qua",
     "usageLogs.sessions.loadFailed": "Không thể tải phiên",
     "usageLogs.sessions.noGroups": "Không có nhóm khả dụng",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_bản sao",
     "，": ", ",
     ", and": ", và",
@@ -5530,6 +5530,27 @@
     "Friday": "Thứ sáu",
     "usageLogs.newLogs": "Có {{count}} nhật ký mới · Xem mới nhất",
     "usageLogs.updatesAvailable": "Nhật ký đã cập nhật · Xem mới nhất",
-    "Saturday": "Thứ bảy"
+    "Saturday": "Thứ bảy",
+    "Final Banquet Notice": "Thông báo tàn tiệc",
+    "Sorry we ran away prefix": "Xin lỗi, chúng tôi đã ",
+    "No feast lasts forever": "Cuộc vui nào rồi cũng đến lúc tàn",
+    "This grand feast has reached its final moment": "Bữa tiệc thịnh soạn này đã đi đến hồi kết",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "Sơn hào hải vị đã bị ăn sạch từ lâu, chỉ còn lại bàn tiệc ngổn ngang.",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "Người khôn ngoan đã ăn no và lặng lẽ rời đi, chỉ còn bạn chậm hiểu vẫn chưa chịu đứng dậy.",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "Vẫn cầm đũa gõ bát leng keng, mơ mộng chờ món chính thịnh soạn tiếp theo.",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "Để rồi cuối cùng thứ bạn nhận được là hóa đơn khổng lồ của cả bữa tiệc.",
+    "The delicacies are gone": "Sơn hào hải vị đã hết",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "Mọi món ngon đều đã hết sạch từ lâu, chỉ còn lại tàn dư và sự bừa bộn.",
+    "The wise slipped out quietly": "Người khôn đã lặng lẽ rời đi",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "Ai ăn no đều đã rút lui êm đẹp, chỉ người đến sau vẫn mải gõ bát chờ món mới.",
+    "The hefty bill has arrived": "Hóa đơn khổng lồ đã tới",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "Bữa tiệc nào cũng phải có người trả tiền, và thật không may lần này lại đến lượt bạn.",
+    "Someone always has to pay for the feast,": "Bữa tiệc nào rồi cũng phải có người thanh toán,",
+    "and unfortunately, this time it is you who pays again.": "thật không may, lần này lại là bạn trả tiền.",
+    "Check the final bill": "Xem hóa đơn cuối cùng",
+    "View menu & pricing": "Xem bảng giá",
+    "The table is cleared": "Tàn tiệc",
+    "Don't forget the bill": "Đừng quên thanh toán",
+    "Pay the hefty bill": "Thanh toán hóa đơn khổng lồ"
   }
 }

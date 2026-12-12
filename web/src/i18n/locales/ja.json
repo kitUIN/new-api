@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "審査待ちの返金 {{count}} 件",
     "walletRefund.heldQuota": "Held quota",
     "walletHistory.description": "View top-ups, refund requests, and review status.",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "過去1時間にアクティブ",
     "usageLogs.sessions.loadFailed": "セッションの読み込みに失敗しました",
     "usageLogs.sessions.noGroups": "利用可能なグループはありません",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copy",
     "，": ", ",
     ", and": "、および",
@@ -5530,6 +5530,27 @@
     "Friday": "金曜日",
     "usageLogs.newLogs": "新しいログ {{count}} 件 · 最新を表示",
     "usageLogs.updatesAvailable": "ログが更新されました · 最新を表示",
-    "Saturday": "土曜日"
+    "Saturday": "土曜日",
+    "Final Banquet Notice": "宴の終幕のお知らせ",
+    "Sorry we ran away prefix": "すみません、私たちは",
+    "No feast lasts forever": "終わらない宴はありません",
+    "This grand feast has reached its final moment": "この盛大な宴もいよいよ最後の時を迎えました",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "山海の珍味はとっくに食べ尽くされ、残ったのは荒れ果てた席だけです。",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "賢い人たちは満腹になって静かに席を立ちましたが、気づかぬあなただけが名残惜しく残っています。",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "箸で茶碗をカンカンと叩きながら、次の豪華なメインディッシュを夢見ています。",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "そして最後に待ち受けていたのは、この宴の莫大な請求書でした。",
+    "The delicacies are gone": "珍味はすでに完食",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "ご馳走はとうの昔に平らげられ、残っているのは食べ残しと散らかった卓だけです。",
+    "The wise slipped out quietly": "賢者は静かに退席済み",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "満腹になった人はすでに静かに帰り、出遅れた人だけが次の料理を待ち続けています。",
+    "The hefty bill has arrived": "高額な請求書が到着",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "宴には必ず会計係が必要で、残念ながら今回も最後まで残ったあなたの番です。",
+    "Someone always has to pay for the feast,": "宴のツケは誰かが払うもの、",
+    "and unfortunately, this time it is you who pays again.": "残念ながら今回も払うのはあなたです。",
+    "Check the final bill": "請求書を確認する",
+    "View menu & pricing": "料金表を見る",
+    "The table is cleared": "宴は終了",
+    "Don't forget the bill": "お会計をお忘れなく",
+    "Pay the hefty bill": "巨額の請求を支払う"
   }
 }

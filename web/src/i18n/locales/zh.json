@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "walletRefund.pendingCount": "{{count}} 笔退款待审核",
     "walletRefund.heldQuota": "冻结额度",
     "walletHistory.description": "查看充值、退款申请及审核状态。",
@@ -488,9 +491,6 @@
     "usageLogs.sessions.activeWindow": "最近 1 小时活跃",
     "usageLogs.sessions.loadFailed": "加载会话失败",
     "usageLogs.sessions.noGroups": "暂无可用分组",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_复制",
     "，": "，",
     ", and": "，和",
@@ -5530,6 +5530,27 @@
     "Friday": "周五",
     "usageLogs.newLogs": "有 {{count}} 条新日志 · 查看最新",
     "usageLogs.updatesAvailable": "日志有更新 · 查看最新",
-    "Saturday": "周六"
+    "Saturday": "周六",
+    "Final Banquet Notice": "盛宴终场通知",
+    "Sorry we ran away prefix": "对不起，我们",
+    "No feast lasts forever": "天下没有不散的宴席",
+    "This grand feast has reached its final moment": "这场盛宴已经到了最后的时刻",
+    "The delicacies were eaten long ago, leaving only a table in complete shambles.": "山珍海味早就已经吃完了，只剩下满地狼藉。",
+    "The clever ones ate their fill and slipped away quietly, while you stayed behind oblivious and unwilling to leave.": "聪明的人已经吃饱了悄然离席，你后知后觉的仍不愿离场。",
+    "Still tapping your bowl loudly with chopsticks, fantasizing about the next lavish main course.": "拿着筷子把碗敲的叮当响，幻想期待下一道美味丰盛的主菜。",
+    "Only to be greeted in the end by the staggering bill for the entire feast.": "结果最终迎来的是这场盛宴巨额账单。",
+    "The delicacies are gone": "山珍海味早已吃光",
+    "Every prized dish was devoured long ago, leaving only scraps and a messy table behind.": "席间珍馐早已被一扫而空，桌上只剩下残羹冷炙与满地狼藉。",
+    "The wise slipped out quietly": "聪明人已悄然离席",
+    "Those who ate their fill left silently, while latecomers kept tapping their bowls for the next course.": "吃饱的人早已体面退场，唯有后知后觉的你还在敲碗幻想下一道主菜。",
+    "The hefty bill has arrived": "巨额账单如约而至",
+    "Someone always has to foot the tab for a feast, and unfortunately the last one at the table pays again.": "盛宴总要有人买单，很不幸，留到最后的这次又是你来买单。",
+    "Someone always has to pay for the feast,": "盛宴总要有人买单，",
+    "and unfortunately, this time it is you who pays again.": "不幸的是这次又是你买单。",
+    "Check the final bill": "去看看巨额账单",
+    "View menu & pricing": "查看价目表",
+    "The table is cleared": "残局已定",
+    "Don't forget the bill": "记得买单",
+    "Pay the hefty bill": "支付巨额账单"
   }
 }
