@@ -68,6 +68,34 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	return &usage, nil
 }
 
+// startsResponsesTTFT follows the semantic event rule for HTTP clients. An
+// output_item.added counts even with empty content; providers that omit it
+// can start the clock with another semantic event (e.g. a text delta).
+func startsResponsesTTFT(info *relaycommon.RelayInfo, data string) bool {
+	var event struct {
+		Type string `json:"type"`
+	}
+	if common.UnmarshalJsonStr(data, &event) != nil {
+		return false
+	}
+	kind := strings.TrimSpace(event.Type)
+	switch kind {
+	case "", "response.created", "response.queued", "response.in_progress", "response.metadata",
+		"codex.rate_limits", "codex.response.metadata", "keepalive",
+		"error", "response.error", "response.failed":
+		return false
+	}
+	// The WS passthrough rule also excludes out-of-band and terminal frames.
+	if info.UpstreamTransport == types.RelayTransportWebSocket {
+		switch kind {
+		case "response.completed", "response.done", "response.incomplete", "response.cancelled", "response.canceled":
+			return false
+		}
+		return !strings.HasPrefix(kind, "codex.")
+	}
+	return true
+}
+
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, "invalid response or response body")
@@ -81,7 +109,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var streamErr *types.NewAPIError
 	var receivedTerminal bool
 
-	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+	helper.StreamScannerHandlerWithFirstResponse(c, resp, info, startsResponsesTTFT, func(data string, sr *helper.StreamResult) {
 
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse

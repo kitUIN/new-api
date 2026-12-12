@@ -36,7 +36,15 @@ func getScannerBufferSize() int {
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
+	StreamScannerHandlerWithFirstResponse(c, resp, info, nil, dataHandler)
+}
 
+// StreamScannerHandlerWithFirstResponse timestamps the first matching data line
+// at receipt, before queuing it for downstream processing. The predicate only
+// affects timing: all data lines still reach the handler in order.
+func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo,
+	startsResponse func(*relaycommon.RelayInfo, string) bool, dataHandler func(data string, sr *StreamResult),
+) {
 	if resp == nil || dataHandler == nil {
 		return
 	}
@@ -229,6 +237,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 		}()
 
+		waitingForFirstResponse := true
 		for scanner.Scan() {
 			// 检查是否需要停止
 			select {
@@ -260,7 +269,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				continue
 			}
 			if !strings.HasPrefix(data, "[DONE]") {
-				info.SetFirstResponseTime()
+				if waitingForFirstResponse && (startsResponse == nil || startsResponse(info, data)) {
+					info.SetFirstResponseTime()
+					waitingForFirstResponse = false
+				}
 				info.ReceivedResponseCount++
 
 				select {

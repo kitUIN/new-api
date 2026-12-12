@@ -89,7 +89,7 @@ func AppendRelayTimingInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 	addRelayTimingMs(other, "upstream_header_ms", upstreamStart, upstreamHeader)
 	addRelayTimingMs(other, "upstream_first_byte_ms", upstreamStart, upstreamFirstByte)
 	addRelayTimingMs(other, "upstream_total_ms", upstreamStart, upstreamEnd)
-	if relayInfo.HasSendResponse() {
+	if relayInfo.HasFirstResponseTime() {
 		addRelayTimingMs(other, "first_response_ms", requestStart, relayInfo.FirstResponseTime)
 		addRelayTimingMs(other, "upstream_to_first_response_ms", upstreamStart, relayInfo.FirstResponseTime)
 	}
@@ -120,7 +120,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other["cache_ratio"] = cacheRatio
 	other["model_price"] = modelPrice
 	other["user_group_ratio"] = userGroupRatio
-	other["frt"] = float64(relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli())
+	if relayInfo.HasFirstResponseTime() {
+		other["frt"] = float64(relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli())
+	}
 	if relayInfo.ReasoningEffort != "" {
 		other["reasoning_effort"] = relayInfo.ReasoningEffort
 		if relayInfo.ReasoningEffortAuto {

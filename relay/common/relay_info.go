@@ -761,8 +761,14 @@ func (info *RelayInfo) UpstreamTiming() (start, header, firstByte, end time.Time
 	return info.UpstreamRequestStartTime, info.UpstreamResponseHeaderTime, info.UpstreamFirstByteTime, info.UpstreamRequestEndTime
 }
 
-func (info *RelayInfo) HasSendResponse() bool {
+func (info *RelayInfo) HasFirstResponseTime() bool {
 	return info.FirstResponseTime.After(info.StartTime)
+}
+
+func (info *RelayInfo) HasSendResponse() bool {
+	// An SSE preamble may already be on the wire before semantic TTFT. Never
+	// allow failover to replay the request just because that timer is pending.
+	return info.ReceivedResponseCount > 0 || info.HasFirstResponseTime()
 }
 
 type TaskRelayInfo struct {

@@ -36,6 +36,8 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 
 该开关与控制客户端 `GET /v1/responses` 的 `supports_responses_websocket` 独立。消费日志附加 `upstream_ws: true`，客户端 HTTP 请求不会被标记为客户端 WebSocket。
 
+对于 HTTP/SSE 客户端，直接使用 Responses 或经 Responses 转换的 Chat Completions 都按首个语义事件记录通用日志的首字耗时（`frt`）。上游走 SSE 或 WebSocket 时，`response.created`、`response.queued`、`response.in_progress` 等前置事件不计入；`response.output_item.added` 即使内容为空也计入。若上游省略该事件，首个内容分块或增量也能触发计时。WebSocket 上游还会跳过 `codex.*` 带外事件和终止帧。此规则不改变上游首字节计时，也不适用于客户端直接连接的 WebSocket。
+
 每个 HTTP 请求建立独立的上游 WebSocket，完成或客户端断开后关闭。不会跨 HTTP 请求复用连接，因此 `previous_response_id` 能否续接取决于上游是否持久化该响应，不能依赖上一连接的临时缓存。
 
 协议参考：[OpenAI Responses WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode)。
