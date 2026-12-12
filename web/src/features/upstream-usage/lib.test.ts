@@ -126,7 +126,7 @@ describe('upstream usage battery', () => {
           access_token: '',
           refresh_token: '',
           interval_minutes: 5,
-          accounts: [],
+          name: '',
         }).success,
         false
       )
@@ -190,6 +190,7 @@ describe('upstream usage battery', () => {
       tone: 'sapphire',
       premium: true,
     })
+    assert.equal(parseSubscriptionTier('prolite')?.label, 'Pro Lite')
     assert.deepEqual(parseSubscriptionTier('plus'), {
       label: 'Plus',
       tone: 'emerald',

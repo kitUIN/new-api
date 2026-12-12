@@ -93,10 +93,6 @@ const LazyGroupHealthGrid = lazy(() =>
   }))
 )
 
-const LazyUpstreamUsage = lazy(() =>
-  import('../upstream-usage').then((m) => ({ default: m.UpstreamUsage }))
-)
-
 function UsageStats(props: { section: 'users' | 'groups'; isAdmin: boolean }) {
   // AnimatedOutlet remounts Dashboard when the section path changes.
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -182,7 +178,6 @@ function PerformanceOverviewFallback() {
 }
 
 const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
-  'upstream-usage': { titleKey: 'upstreamUsage.title' },
   overview: {
     titleKey: 'Overview',
   },
@@ -247,10 +242,7 @@ export function Dashboard() {
     () =>
       DASHBOARD_SECTION_IDS.filter(
         (section) =>
-          (section !== 'users' &&
-            section !== 'group-health' &&
-            section !== 'upstream-usage') ||
-          isAdmin
+          (section !== 'users' && section !== 'group-health') || isAdmin
       ),
     [isAdmin]
   )
@@ -353,11 +345,6 @@ export function Dashboard() {
           {(activeSection === 'groups' ||
             (activeSection === 'users' && isAdmin)) && (
             <UsageStats section={activeSection} isAdmin={isAdmin} />
-          )}
-          {activeSection === 'upstream-usage' && isAdmin && (
-            <Suspense fallback={<ModelChartsFallback />}>
-              <LazyUpstreamUsage />
-            </Suspense>
           )}
           {activeSection === 'group-health' && isAdmin && (
             <FadeIn>

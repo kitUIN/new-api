@@ -28,6 +28,16 @@ func setupUpstreamUsageDB(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}))
 }
 
+func TestUpstreamUsageMissingRequestsStayAbsent(t *testing.T) {
+	for _, raw := range []string{`{"tokens":123}`, `{"tokens":123,"requests":null}`} {
+		var stats UpstreamUsageStats
+		require.NoError(t, common.UnmarshalJsonStr(raw, &stats))
+		encoded, err := common.Marshal(stats)
+		require.NoError(t, err)
+		require.NotContains(t, string(encoded), `"requests"`)
+	}
+}
+
 func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 	setupUpstreamUsageDB(t)
 	refreshes, requests := 0, 0
@@ -42,6 +52,10 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"new-access-secret","refresh_token":"new-refresh-secret"}}`))
 			return
 		}
+		if r.URL.Path == "/api/v1/admin/accounts" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"id":1},{"id":2}],"total":2,"page":1,"pages":1}}`))
+			return
+		}
 		requests++
 		require.Equal(t, "Asia/Shanghai", r.URL.Query().Get("timezone"))
 		require.Contains(t, []string{"/api/v1/admin/accounts/1/usage", "/api/v1/admin/accounts/2/usage"}, r.URL.Path)
@@ -54,14 +68,15 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":0,"data":{"updated_at":"2026-09-28T11:09:17+08:00","five_hour":{"utilization":0,"remaining_seconds":0},"seven_day":{"utilization":30,"window_stats":{"requests":3998,"tokens":466280056,"cost":451.41,"standard_cost":451.41,"user_cost":63.19}}}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"updated_at":"2026-09-28T11:09:17+08:00","five_hour":{"utilization":0,"remaining_seconds":0,"window_stats":{"requests":0}},"seven_day":{"utilization":30,"window_stats":{"requests":3998,"tokens":466280056,"cost":451.41,"standard_cost":451.41,"user_cost":63.19}}}}`))
 	}))
 	defer server.Close()
-	input := model.UpstreamUsageProviderInput{BaseURL: server.URL, AccessToken: "old-access-secret", RefreshToken: "refresh-secret", IntervalMinutes: 5, Accounts: []model.UpstreamUsageAccountInput{{AccountID: 1, Groups: []string{"group-a", "group-a"}}, {AccountID: 2, Groups: []string{"group-a", "group-b"}}}}
-	require.NoError(t, SaveUpstreamUsage(0, input))
-	providers, err := model.ListUpstreamUsageProviders()
+	input := model.UpstreamUsageProviderInput{BaseURL: server.URL, AccessToken: "old-access-secret", RefreshToken: "refresh-secret", IntervalMinutes: 5}
+	id, err := SaveUpstreamUsage(0, input)
 	require.NoError(t, err)
-	id := providers[0].ID
+	// A previously manually configured account must retain its local ID and bindings.
+	legacy := model.UpstreamUsageAccount{ProviderID: id, AccountID: 1, GroupsJSON: `["group-a"]`}
+	require.NoError(t, model.DB.Create(&legacy).Error)
 	require.NoError(t, PollUpstreamUsage(context.Background(), id, true))
 	require.Equal(t, 1, refreshes)
 	require.Equal(t, 3, requests)
@@ -72,8 +87,14 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 	require.Equal(t, "new-refresh-secret", saved.RefreshToken)
 	views, err := ListUpstreamUsage()
 	require.NoError(t, err)
+	require.Equal(t, legacy.ID, views[0].Accounts[0].ID)
 	require.True(t, views[0].Accounts[0].Available)
-	require.Equal(t, float64(0), *views[0].Accounts[0].Usage.FiveHour.Utilization)
+	usage := views[0].Accounts[0].Usage
+	require.Equal(t, float64(0), *usage.FiveHour.Utilization)
+	require.NotNil(t, usage.FiveHour.WindowStats.Requests)
+	require.Zero(t, *usage.FiveHour.WindowStats.Requests)
+	require.NotNil(t, usage.SevenDay.WindowStats.Requests)
+	require.Equal(t, int64(3998), *usage.SevenDay.WindowStats.Requests)
 	require.Equal(t, []string{"group-a"}, views[0].Accounts[0].Groups)
 	encoded, err := common.Marshal(views)
 	require.NoError(t, err)
@@ -82,13 +103,15 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 	}
 	// Blank credentials preserve rotated tokens and retained accounts keep their snapshot.
 	input.AccessToken, input.RefreshToken = "", ""
-	input.Accounts = input.Accounts[:1]
-	require.NoError(t, SaveUpstreamUsage(id, input))
+	_, err = SaveUpstreamUsage(id, input)
+	require.NoError(t, err)
 	saved, err = model.GetUpstreamUsageProvider(id)
 	require.NoError(t, err)
 	require.Equal(t, "new-access-secret", saved.AccessToken)
-	require.Len(t, saved.Accounts, 1)
-	require.NotEmpty(t, saved.Accounts[0].UsageJSON)
+	views, err = ListUpstreamUsage()
+	require.NoError(t, err)
+	require.Len(t, views[0].Accounts, 2)
+	require.NotNil(t, views[0].Accounts[0].Usage)
 	fail = true
 	require.NoError(t, PollUpstreamUsage(context.Background(), id, false))
 	views, err = ListUpstreamUsage()
@@ -120,7 +143,7 @@ func TestUpstreamUsageInvalidResponses(t *testing.T) {
 
 func TestUpstreamUsageValidationAndBaseChange(t *testing.T) {
 	setupUpstreamUsageDB(t)
-	input := model.UpstreamUsageProviderInput{BaseURL: "https://example.com", AccessToken: "access", RefreshToken: "refresh", IntervalMinutes: 1, Accounts: []model.UpstreamUsageAccountInput{{AccountID: 1}}}
+	input := model.UpstreamUsageProviderInput{BaseURL: "https://example.com", AccessToken: "access", RefreshToken: "refresh", IntervalMinutes: 1}
 	for _, url := range []string{"file:///tmp/foo", "https://user:pass@example.com", "https://example.com?token=secret", "ftp://example.com"} {
 		invalid := input
 		invalid.BaseURL = url
@@ -130,27 +153,21 @@ func TestUpstreamUsageValidationAndBaseChange(t *testing.T) {
 	invalid.IntervalMinutes = 0
 	require.Error(t, invalid.Validate())
 	invalid = input
-	invalid.Accounts = []model.UpstreamUsageAccountInput{{AccountID: 1}, {AccountID: 1}}
+	invalid.Name = strings.Repeat("a", 129)
 	require.Error(t, invalid.Validate())
-	require.NoError(t, SaveUpstreamUsage(0, input))
-	providers, err := model.ListUpstreamUsageProviders()
+	id, err := SaveUpstreamUsage(0, input)
 	require.NoError(t, err)
-	id := providers[0].ID
-	require.NoError(t, model.SaveUpstreamUsageResult(providers[0].Accounts[0].ID, `{"seven_day":{"utilization":0}}`, time.Now().Unix(), ""))
+	require.NoError(t, model.DB.Create(&model.UpstreamUsageAccount{ProviderID: id, AccountID: 1, Email: "old@example.com", GroupsJSON: `["a"]`, UsageJSON: `{"seven_day":{"utilization":0}}`, FetchedAt: time.Now().Unix()}).Error)
 	input.BaseURL = "https://new.example.com"
 	input.AccessToken = ""
-	require.Error(t, SaveUpstreamUsage(id, input), "must not reuse credentials for another host")
+	_, err = SaveUpstreamUsage(id, input)
+	require.Error(t, err, "must not reuse credentials for another host")
 	input.AccessToken = "new"
-	require.NoError(t, SaveUpstreamUsage(id, input))
-	p, err := model.GetUpstreamUsageProvider(id)
+	_, err = SaveUpstreamUsage(id, input)
 	require.NoError(t, err)
-	require.Empty(t, p.Accounts[0].UsageJSON)
-	require.Zero(t, p.Accounts[0].FetchedAt)
-	input.Accounts = nil
-	require.NoError(t, SaveUpstreamUsage(id, input))
-	p, err = model.GetUpstreamUsageProvider(id)
+	views, err := ListUpstreamUsage()
 	require.NoError(t, err)
-	require.Empty(t, p.Accounts)
+	require.Empty(t, views[0].Accounts, "another host must not inherit accounts, bindings or usage")
 }
 
 func TestUpstreamUsageDoesNotFollowRedirects(t *testing.T) {

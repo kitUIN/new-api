@@ -35,6 +35,7 @@ import {
   Ticket,
   User,
   Users,
+  UsersRound,
   Wallet,
   ReceiptText,
 } from 'lucide-react'
@@ -144,6 +145,11 @@ export function useSidebarData(): SidebarData {
             title: t('Channels'),
             url: '/channels',
             icon: Radio,
+          },
+          {
+            title: t('upstreamUsage.title'),
+            url: '/upstream-accounts',
+            icon: UsersRound,
           },
           {
             title: t('Models'),

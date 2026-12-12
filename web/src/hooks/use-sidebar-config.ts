@@ -59,6 +59,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
   admin: {
     enabled: true,
     channel: true,
+    upstream_accounts: true,
     models: true,
     redemption: true,
     user: true,
@@ -111,6 +112,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/profile': { section: 'personal', module: 'personal' },
   '/tickets': { section: 'personal', module: 'tickets' },
   '/channels': { section: 'admin', module: 'channel' },
+  '/upstream-accounts': { section: 'admin', module: 'upstream_accounts' },
   '/models': { section: 'admin', module: 'models' },
   '/models/metadata': { section: 'admin', module: 'models' },
   '/models/deployments': { section: 'admin', module: 'models' },

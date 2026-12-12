@@ -31,26 +31,39 @@ export async function getUpstreamUsage(): Promise<UsageProvider[]> {
   )
 }
 
-export async function getGroupUpstreamUsage(): Promise<
-  Record<string, UsageAccount[]>
-> {
-  return unwrap(
-    (
-      await api.get<Response<Record<string, UsageAccount[]>>>(
-        '/api/perf-metrics/upstream-usage'
-      )
-    ).data
-  )
+async function fetchGroupUpstreamUsage(path: string) {
+  const response = await api.get<Response<Record<string, UsageAccount[]>>>(path)
+  return unwrap(response.data)
+}
+
+export function getGroupUpstreamUsage() {
+  return fetchGroupUpstreamUsage('/api/perf-metrics/upstream-usage')
+}
+
+export function getAdminGroupUpstreamUsage() {
+  return fetchGroupUpstreamUsage('/api/upstream-usage/groups')
 }
 
 export async function saveUpstreamUsage(
   id: number | undefined,
   input: UsageProviderInput
-): Promise<void> {
+): Promise<{ id: number }> {
   const path = id ? `/api/upstream-usage/${id}` : '/api/upstream-usage'
   const response = id
-    ? await api.put<Response<null>>(path, input)
-    : await api.post<Response<null>>(path, input)
+    ? await api.put<Response<{ id: number }>>(path, input)
+    : await api.post<Response<{ id: number }>>(path, input)
+  return unwrap(response.data)
+}
+
+export async function setUpstreamAccountGroups(
+  providerId: number,
+  localId: number,
+  groups: string[]
+): Promise<void> {
+  const response = await api.put<Response<null>>(
+    `/api/upstream-usage/${providerId}/accounts/${localId}/groups`,
+    { groups }
+  )
   unwrap(response.data)
 }
 

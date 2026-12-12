@@ -174,6 +174,9 @@ export function parseSubscriptionTier(
   if (normalized === 'pro') {
     return { label: 'Pro', tone: 'sapphire', premium: true }
   }
+  if (normalized === 'prolite') {
+    return { label: 'Pro Lite', tone: 'sapphire', premium: true }
+  }
   if (normalized === 'plus') {
     return { label: 'Plus', tone: 'emerald', premium: false }
   }

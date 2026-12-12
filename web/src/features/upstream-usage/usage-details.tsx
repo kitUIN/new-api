@@ -46,6 +46,7 @@ import {
   type SubscriptionTierTone,
 } from './lib'
 import type { UsageAccount, UsageWindow } from './types'
+import { useUsageClock } from './use-usage-clock'
 
 const TIER_STYLES: Record<SubscriptionTierTone, string> = {
   platinum:
@@ -119,6 +120,7 @@ const STATUS_STYLES: Record<ResolvedAccountStatus['kind'], StatusStyle> = {
 }
 
 function WindowDetails(props: {
+  now: number
   label: string
   kind: 'five_hour' | 'seven_day'
   window: UsageWindow | null | undefined
@@ -159,22 +161,20 @@ function WindowDetails(props: {
   const reset = dayjs(window.resets_at)
   const hasValidReset = Boolean(window.resets_at && reset.isValid())
   const resetLabel = hasValidReset
-    ? formatResetCountdown(reset.valueOf(), Date.now())
+    ? formatResetCountdown(reset.valueOf(), props.now)
     : '—'
   const resetTooltip = `${t('upstreamUsage.resetsAt')}: ${
     hasValidReset ? reset.format('YYYY-MM-DD HH:mm:ss') : '—'
   }`
 
+  const requests = stats?.requests
   const hasRequests =
-    stats !== null &&
-    stats !== undefined &&
-    Number.isFinite(stats.requests) &&
-    stats.requests >= 0
+    typeof requests === 'number' && Number.isFinite(requests) && requests >= 0
   const requestsValue = hasRequests
-    ? formatCompactCount(stats.requests, i18n.language)
+    ? formatCompactCount(requests, i18n.language)
     : '—'
   const requestsLabel = `${t('upstreamUsage.requests')}: ${
-    hasRequests ? Math.round(stats.requests).toLocaleString(i18n.language) : '—'
+    hasRequests ? Math.round(requests).toLocaleString(i18n.language) : '—'
   }`
   const usedLabel = `${t('upstreamUsage.usedAmount')}: ${money(stats?.cost)} / ${tokens(stats?.tokens)} Tokens`
   const estimatedLabel = `${t('upstreamUsage.estimatedAmount')}: ${money(estimate?.cost)} / ${tokens(estimate?.tokens)} Tokens. ${t('upstreamUsage.estimateHint')}`
@@ -315,24 +315,33 @@ export function UsageDetails(props: {
   variant?: 'card' | 'embedded'
 }) {
   const { t } = useTranslation()
+  const now = useUsageClock()
   const account = props.account
   const variant = props.variant ?? 'card'
 
-  const maskedEmail = maskEmail(account.email)
+  const email =
+    variant === 'embedded' ? account.email : maskEmail(account.email)
   const tier = parseSubscriptionTier(account.subscription_tier)
   const resolvedStatus = resolveAccountStatus(account)
   const statusStyle = STATUS_STYLES[resolvedStatus.kind]
-  const statusLabel =
-    resolvedStatus.kind === 'custom'
-      ? resolvedStatus.rawLabel
-      : statusStyle.i18nKey
-        ? t(statusStyle.i18nKey)
-        : ''
+  let statusLabel = ''
+  if (resolvedStatus.kind === 'custom') statusLabel = resolvedStatus.rawLabel
+  else if (statusStyle.i18nKey) statusLabel = t(statusStyle.i18nKey)
 
   const expiryInfo = getSubscriptionExpiryInfo(
     account.subscription_expires_at,
-    Date.now()
+    now
   )
+
+  let expiryLabel = ''
+  if (expiryInfo?.state === 'expired')
+    expiryLabel = t('upstreamUsage.subscriptionExpired')
+  else if (expiryInfo?.daysRemaining === 0)
+    expiryLabel = t('upstreamUsage.subscriptionExpiresToday')
+  else if (expiryInfo)
+    expiryLabel = t('upstreamUsage.subscriptionExpiresInDays', {
+      days: expiryInfo.daysRemaining,
+    })
 
   const updatedAt = account.usage?.updated_at
     ? dayjs(account.usage.updated_at)
@@ -345,21 +354,16 @@ export function UsageDetails(props: {
       <header className='flex items-start justify-between gap-2.5'>
         <div className='min-w-0 flex-1 space-y-1'>
           <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-            {maskedEmail ? (
-              <>
-                <span
-                  className='text-foreground truncate font-mono text-[13px] font-semibold tracking-tight'
-                  title={maskedEmail}
-                >
-                  {maskedEmail}
-                </span>
-                <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
-                  #{account.account_id}
-                </span>
-              </>
-            ) : (
-              <span className='text-foreground font-mono text-[13px] font-semibold tabular-nums'>
-                {t('upstreamUsage.accountLabel', { id: account.account_id })}
+            <span
+              className='text-foreground max-w-full truncate font-mono text-[13px] font-semibold tracking-tight'
+              title={email ?? undefined}
+            >
+              {email ||
+                t('upstreamUsage.accountLabel', { id: account.account_id })}
+            </span>
+            {email && variant === 'card' && (
+              <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
+                #{account.account_id}
               </span>
             )}
             {tier && (
@@ -426,11 +430,10 @@ export function UsageDetails(props: {
               aria-hidden='true'
               className={cn(
                 'size-3.5 shrink-0',
-                expiryInfo.state === 'expired'
-                  ? 'text-destructive'
-                  : expiryInfo.state === 'expiringSoon'
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'opacity-75'
+                expiryInfo.state === 'expired' && 'text-destructive',
+                expiryInfo.state === 'expiringSoon' &&
+                  'text-amber-600 dark:text-amber-400',
+                expiryInfo.state === 'active' && 'opacity-75'
               )}
               strokeWidth={1.75}
             />
@@ -438,7 +441,7 @@ export function UsageDetails(props: {
           </span>
           <span className='inline-flex items-baseline gap-1.5 whitespace-nowrap'>
             <span className='text-foreground font-mono font-semibold'>
-              {dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD')}
+              {dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm')}
             </span>
             <span className='text-muted-foreground/50' aria-hidden='true'>
               ·
@@ -446,26 +449,24 @@ export function UsageDetails(props: {
             <span
               className={cn(
                 'text-[11px] font-medium',
-                expiryInfo.state === 'expired'
-                  ? 'text-destructive'
-                  : expiryInfo.state === 'expiringSoon'
-                    ? 'text-amber-700 dark:text-amber-300'
-                    : 'text-muted-foreground'
+                expiryInfo.state === 'expired' && 'text-destructive',
+                expiryInfo.state === 'expiringSoon' &&
+                  'text-amber-700 dark:text-amber-300',
+                expiryInfo.state === 'active' && 'text-muted-foreground'
               )}
             >
-              {expiryInfo.state === 'expired'
-                ? t('upstreamUsage.subscriptionExpired')
-                : expiryInfo.daysRemaining === 0
-                  ? t('upstreamUsage.subscriptionExpiresToday')
-                  : t('upstreamUsage.subscriptionExpiresInDays', {
-                      days: expiryInfo.daysRemaining,
-                    })}
+              {expiryLabel}
             </span>
           </span>
         </div>
       )}
 
-      {!account.available && (
+      {!hasFetchedAt && !account.last_error && (
+        <p className='text-muted-foreground text-xs'>
+          {t('upstreamUsage.syncing')}
+        </p>
+      )}
+      {!account.available && (hasFetchedAt || account.last_error) && (
         <div
           role='alert'
           className='bg-destructive/8 text-destructive ring-destructive/20 flex items-start gap-2 rounded-lg px-3 py-2 text-xs ring-1 ring-inset'
@@ -492,11 +493,13 @@ export function UsageDetails(props: {
       {account.usage && (
         <div className={cn('space-y-2', !account.available && 'opacity-65')}>
           <WindowDetails
+            now={now}
             kind='five_hour'
             label={t('upstreamUsage.fiveHourLimit')}
             window={account.usage.five_hour}
           />
           <WindowDetails
+            now={now}
             kind='seven_day'
             label={t('upstreamUsage.weeklyLimit')}
             window={account.usage.seven_day}

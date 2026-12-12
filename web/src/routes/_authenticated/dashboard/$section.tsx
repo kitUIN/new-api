@@ -30,7 +30,7 @@ export const Route = createFileRoute('/_authenticated/dashboard/$section')({
     const validSections = DASHBOARD_SECTION_IDS as unknown as string[]
     if (
       !validSections.includes(params.section) ||
-      (['users', 'group-health', 'upstream-usage'].includes(params.section) &&
+      (['users', 'group-health'].includes(params.section) &&
         (useAuthStore.getState().auth.user?.role ?? 0) < ROLE.ADMIN)
     ) {
       throw redirect({

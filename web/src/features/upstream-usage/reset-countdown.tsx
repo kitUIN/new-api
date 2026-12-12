@@ -16,20 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import dayjs from '@/lib/dayjs'
 import { formatResetCountdown, nextUsageReset } from './lib'
 import type { UsageAccount } from './types'
+import { useUsageClock } from './use-usage-clock'
 
 export function ResetCountdown(props: { accounts: UsageAccount[] }) {
   const { t } = useTranslation()
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(timer)
-  }, [])
+  const now = useUsageClock()
   const resetAt = nextUsageReset(props.accounts)
   const label = resetAt === null ? '—' : formatResetCountdown(resetAt, now)
   return (

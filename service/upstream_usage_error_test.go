@@ -73,9 +73,13 @@ func TestUpstreamUsageExhaustedClientMessage(t *testing.T) {
 	reset := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 	input := model.UpstreamUsageProviderInput{
 		BaseURL: "https://example.com", AccessToken: "secret", RefreshToken: "secret", IntervalMinutes: 5,
-		Accounts: []model.UpstreamUsageAccountInput{{AccountID: 1, Groups: []string{"exhausted"}}, {AccountID: 2, Groups: []string{"available"}}},
 	}
-	require.NoError(t, SaveUpstreamUsage(0, input))
+	id, err := SaveUpstreamUsage(0, input)
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&[]model.UpstreamUsageAccount{
+		{ProviderID: id, AccountID: 1, GroupsJSON: `["exhausted"]`},
+		{ProviderID: id, AccountID: 2, GroupsJSON: `["available"]`},
+	}).Error)
 	providers, err := model.ListUpstreamUsageProviders()
 	require.NoError(t, err)
 	for _, account := range providers[0].Accounts {

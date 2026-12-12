@@ -15,7 +15,7 @@ import (
 )
 
 type UpstreamUsageStats struct {
-	Requests     int64   `json:"requests"`
+	Requests     *int64  `json:"requests,omitempty"`
 	Tokens       int64   `json:"tokens"`
 	Cost         float64 `json:"cost"`
 	StandardCost float64 `json:"standard_cost"`
@@ -43,6 +43,8 @@ type UpstreamUsageAccountView struct {
 
 type UpstreamUsageProviderView struct {
 	ID              int                        `json:"id"`
+	Name            string                     `json:"name"`
+	LastSyncError   string                     `json:"last_sync_error"`
 	BaseURL         string                     `json:"base_url"`
 	IntervalMinutes int                        `json:"interval_minutes"`
 	LastPolledAt    int64                      `json:"last_polled_at"`
@@ -50,20 +52,31 @@ type UpstreamUsageProviderView struct {
 }
 
 func ListUpstreamUsage() ([]UpstreamUsageProviderView, error) {
-	providers, err := model.ListUpstreamUsageProviders()
+	return upstreamUsageViews(model.ListUpstreamUsageProviders())
+}
+
+func ListBoundUpstreamUsage(includeAccountDetails bool) ([]UpstreamUsageProviderView, error) {
+	return upstreamUsageViews(model.ListBoundUpstreamUsageProviders(includeAccountDetails))
+}
+
+func upstreamUsageViews(providers []model.UpstreamUsageProvider, err error) ([]UpstreamUsageProviderView, error) {
 	if err != nil {
 		return nil, err
 	}
 	result := []UpstreamUsageProviderView{}
 	for _, p := range providers {
-		view := UpstreamUsageProviderView{ID: p.ID, BaseURL: p.BaseURL, IntervalMinutes: p.IntervalMinutes, LastPolledAt: p.LastPolledAt, Accounts: []UpstreamUsageAccountView{}}
+		view := UpstreamUsageProviderView{
+			ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, IntervalMinutes: p.IntervalMinutes,
+			LastPolledAt: p.LastPolledAt, LastSyncError: p.LastSyncError,
+			Accounts: make([]UpstreamUsageAccountView, 0, len(p.Accounts)),
+		}
 		for _, a := range p.Accounts {
 			account := UpstreamUsageAccountView{UpstreamUsageAccount: a, Groups: []string{}}
 			_ = common.UnmarshalJsonStr(a.GroupsJSON, &account.Groups)
 			if a.UsageJSON != "" {
 				_ = common.UnmarshalJsonStr(a.UsageJSON, &account.Usage)
 			}
-			account.Available = account.Usage != nil && a.LastError == "" && a.FetchedAt > 0 && time.Now().Unix()-a.FetchedAt <= int64(p.IntervalMinutes*120+60)
+			account.Available = p.LastSyncError == "" && account.Usage != nil && a.LastError == "" && a.FetchedAt > 0 && time.Now().Unix()-a.FetchedAt <= int64(p.IntervalMinutes*120+60)
 			view.Accounts = append(view.Accounts, account)
 		}
 		result = append(result, view)
@@ -79,11 +92,20 @@ func upstreamUsageLock(id int) *sync.Mutex {
 	return &upstreamUsageLocks[uint(id)%uint(len(upstreamUsageLocks))]
 }
 
-func SaveUpstreamUsage(id int, input model.UpstreamUsageProviderInput) error {
+var upstreamUsageWake = make(chan struct{}, 1)
+
+func SaveUpstreamUsage(id int, input model.UpstreamUsageProviderInput) (int, error) {
 	lock := upstreamUsageLock(id)
 	lock.Lock()
-	defer lock.Unlock()
-	return model.SaveUpstreamUsageProvider(id, input)
+	savedID, err := model.SaveUpstreamUsageProvider(id, input)
+	lock.Unlock()
+	if err == nil && common.IsMasterNode {
+		select {
+		case upstreamUsageWake <- struct{}{}:
+		default:
+		}
+	}
+	return savedID, err
 }
 
 func DeleteUpstreamUsage(id int) error {
@@ -122,8 +144,12 @@ func upstreamUsageRequest(ctx context.Context, p *model.UpstreamUsageProvider, p
 	if res.StatusCode != http.StatusOK {
 		return res.StatusCode, fmt.Errorf("upstream HTTP %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1024*1024+1))
-	if err != nil || len(body) > 1024*1024 {
+	limit := 1 << 20
+	if _, ok := target.(*upstreamAccountPage); ok {
+		limit = 16 << 20 // Even lite accounts can include substantial model maps.
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
+	if err != nil || len(body) > limit {
 		return res.StatusCode, errors.New("invalid upstream response size")
 	}
 	if err := common.Unmarshal(body, target); err != nil {
@@ -157,21 +183,26 @@ func refreshUpstreamUsageToken(ctx context.Context, p *model.UpstreamUsageProvid
 	return nil
 }
 
+// The account list and every usage request share one token rotation per poll.
+func upstreamUsageGet(ctx context.Context, p *model.UpstreamUsageProvider, path string, target any, canRefresh *bool) error {
+	status, err := upstreamUsageRequest(ctx, p, path, nil, target)
+	if status == http.StatusUnauthorized && *canRefresh {
+		*canRefresh = false
+		if err := refreshUpstreamUsageToken(ctx, p); err != nil {
+			return err
+		}
+		_, err = upstreamUsageRequest(ctx, p, path, nil, target)
+	}
+	return err
+}
+
 func fetchUpstreamAccountUsage(ctx context.Context, p *model.UpstreamUsageProvider, accountID int64, canRefresh *bool) (*UpstreamUsageData, error) {
 	var response struct {
 		Code *int               `json:"code"`
 		Data *UpstreamUsageData `json:"data"`
 	}
 	path := fmt.Sprintf("/api/v1/admin/accounts/%d/usage?timezone=Asia%%2FShanghai", accountID)
-	status, err := upstreamUsageRequest(ctx, p, path, nil, &response)
-	if status == http.StatusUnauthorized && *canRefresh {
-		*canRefresh = false
-		if err := refreshUpstreamUsageToken(ctx, p); err != nil {
-			return nil, err
-		}
-		_, err = upstreamUsageRequest(ctx, p, path, nil, &response)
-	}
-	if err != nil {
+	if err := upstreamUsageGet(ctx, p, path, &response, canRefresh); err != nil {
 		return nil, err
 	}
 	if response.Code == nil || *response.Code != 0 || response.Data == nil {
@@ -205,11 +236,24 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 	if dueOnly && now-p.LastPolledAt < int64(p.IntervalMinutes*60) {
 		return nil
 	}
-	if err := model.MarkUpstreamUsagePolled(id, now); err != nil {
+	canRefresh := true
+	accounts, err := fetchUpstreamAccounts(ctx, p, &canRefresh)
+	if err != nil {
+		if markErr := model.MarkUpstreamUsagePolled(id, now, err.Error()); markErr != nil {
+			return markErr
+		}
 		return err
 	}
-	canRefresh := true
-	for _, account := range p.Accounts {
+	if err := model.SyncUpstreamUsageAccounts(id, accounts); err != nil {
+		return err
+	}
+	if err := model.MarkUpstreamUsagePolled(id, now, ""); err != nil {
+		return err
+	}
+	for _, account := range accounts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		usage, fetchErr := fetchUpstreamAccountUsage(ctx, p, account.AccountID, &canRefresh)
 		message, data := "", ""
 		if fetchErr != nil {
@@ -237,7 +281,7 @@ func StartUpstreamUsageTask() {
 		defer ticker.Stop()
 		workers := make(chan struct{}, 4)
 		for {
-			providers, err := model.ListUpstreamUsageProviders()
+			providers, err := model.ListUpstreamUsageSchedules()
 			if err != nil {
 				common.SysError("upstream usage: failed to load configuration")
 			} else {
@@ -257,7 +301,10 @@ func StartUpstreamUsageTask() {
 					}
 				}
 			}
-			<-ticker.C
+			select {
+			case <-ticker.C:
+			case <-upstreamUsageWake:
+			}
 		}
 	}()
 }

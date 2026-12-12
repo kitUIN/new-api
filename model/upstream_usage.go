@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,38 +13,43 @@ import (
 // Credentials are write-only in the admin API.
 type UpstreamUsageProvider struct {
 	ID              int                    `json:"id"`
+	Name            string                 `json:"name" gorm:"size:128"`
 	BaseURL         string                 `json:"base_url" gorm:"type:text"`
 	AccessToken     string                 `json:"-" gorm:"type:text"`
 	RefreshToken    string                 `json:"-" gorm:"type:text"`
 	IntervalMinutes int                    `json:"interval_minutes"`
 	LastPolledAt    int64                  `json:"last_polled_at"`
+	LastSyncError   string                 `json:"last_sync_error" gorm:"type:text"`
 	Accounts        []UpstreamUsageAccount `json:"accounts" gorm:"foreignKey:ProviderID"`
 }
 
 type UpstreamUsageAccount struct {
-	ID         int    `json:"id"`
-	ProviderID int    `json:"-" gorm:"uniqueIndex:idx_upstream_usage_account"`
-	AccountID  int64  `json:"account_id" gorm:"uniqueIndex:idx_upstream_usage_account"`
-	GroupsJSON string `json:"-" gorm:"type:text"`
-	UsageJSON  string `json:"-" gorm:"type:text"`
-	FetchedAt  int64  `json:"fetched_at"`
-	LastError  string `json:"last_error" gorm:"type:text"`
-}
-
-type UpstreamUsageAccountInput struct {
-	AccountID int64    `json:"account_id"`
-	Groups    []string `json:"groups"`
+	ID                    int    `json:"id"` // Stable local key; AccountID is only unique within a provider.
+	ProviderID            int    `json:"-" gorm:"uniqueIndex:idx_upstream_usage_account"`
+	AccountID             int64  `json:"account_id" gorm:"uniqueIndex:idx_upstream_usage_account"`
+	Email                 string `json:"email" gorm:"type:text"`
+	SubscriptionTier      string `json:"subscription_tier" gorm:"type:text"`
+	SubscriptionExpiresAt string `json:"subscription_expires_at" gorm:"type:text"`
+	Status                string `json:"status" gorm:"type:text"`
+	GroupsJSON            string `json:"-" gorm:"type:text"`
+	UsageJSON             string `json:"-" gorm:"type:text"`
+	FetchedAt             int64  `json:"fetched_at"`
+	LastError             string `json:"last_error" gorm:"type:text"`
 }
 
 type UpstreamUsageProviderInput struct {
-	BaseURL         string                      `json:"base_url"`
-	AccessToken     string                      `json:"access_token"`
-	RefreshToken    string                      `json:"refresh_token"`
-	IntervalMinutes int                         `json:"interval_minutes"`
-	Accounts        []UpstreamUsageAccountInput `json:"accounts"`
+	Name            string `json:"name"`
+	BaseURL         string `json:"base_url"`
+	AccessToken     string `json:"access_token"`
+	RefreshToken    string `json:"refresh_token"`
+	IntervalMinutes int    `json:"interval_minutes"`
 }
 
 func (input *UpstreamUsageProviderInput) Validate() error {
+	input.Name = strings.TrimSpace(input.Name)
+	if len([]rune(input.Name)) > 128 {
+		return errors.New("upstream name is too long")
+	}
 	input.BaseURL = strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
 	u, err := url.Parse(input.BaseURL)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -57,30 +63,6 @@ func (input *UpstreamUsageProviderInput) Validate() error {
 	if strings.ContainsAny(input.AccessToken+input.RefreshToken, "\r\n") {
 		return errors.New("invalid token")
 	}
-	if len(input.Accounts) > 200 {
-		return errors.New("at most 200 accounts per upstream")
-	}
-	seen := map[int64]bool{}
-	for i := range input.Accounts {
-		a := &input.Accounts[i]
-		if a.AccountID <= 0 || seen[a.AccountID] {
-			return errors.New("account_id must be positive and unique within an upstream")
-		}
-		seen[a.AccountID] = true
-		groups := []string{}
-		groupSeen := map[string]bool{}
-		for _, group := range a.Groups {
-			group = strings.TrimSpace(group)
-			if group == "" || len(group) > 128 {
-				return errors.New("invalid group name")
-			}
-			if !groupSeen[group] {
-				groups = append(groups, group)
-				groupSeen[group] = true
-			}
-		}
-		a.Groups = groups
-	}
 	return nil
 }
 
@@ -90,20 +72,39 @@ func ListUpstreamUsageProviders() ([]UpstreamUsageProvider, error) {
 	return providers, err
 }
 
+func ListBoundUpstreamUsageProviders(includeAccountDetails bool) ([]UpstreamUsageProvider, error) {
+	columns := []string{"id", "provider_id", "account_id", "groups_json", "usage_json", "fetched_at", "last_error"}
+	if includeAccountDetails {
+		columns = append(columns, "email", "subscription_tier", "subscription_expires_at", "status")
+	}
+	var providers []UpstreamUsageProvider
+	err := DB.Select("id", "interval_minutes", "last_sync_error").Preload("Accounts", func(db *gorm.DB) *gorm.DB {
+		return db.Select(columns).
+			Where("groups_json <> ? AND groups_json <> ?", "[]", "").Order("account_id")
+	}).Order("id").Find(&providers).Error
+	return providers, err
+}
+
+func ListUpstreamUsageSchedules() ([]UpstreamUsageProvider, error) {
+	var providers []UpstreamUsageProvider
+	err := DB.Select("id", "interval_minutes", "last_polled_at").Order("last_polled_at, id").Find(&providers).Error
+	return providers, err
+}
+
 func GetUpstreamUsageProvider(id int) (*UpstreamUsageProvider, error) {
 	var provider UpstreamUsageProvider
-	err := DB.Preload("Accounts").First(&provider, id).Error
+	err := DB.First(&provider, id).Error
 	return &provider, err
 }
 
-func SaveUpstreamUsageProvider(id int, input UpstreamUsageProviderInput) error {
+func SaveUpstreamUsageProvider(id int, input UpstreamUsageProviderInput) (int, error) {
 	if err := input.Validate(); err != nil {
-		return err
+		return 0, err
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		provider := UpstreamUsageProvider{}
+	var provider UpstreamUsageProvider
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		if id > 0 {
-			if err := tx.Preload("Accounts").First(&provider, id).Error; err != nil {
+			if err := tx.First(&provider, id).Error; err != nil {
 				return err
 			}
 		}
@@ -111,47 +112,82 @@ func SaveUpstreamUsageProvider(id int, input UpstreamUsageProviderInput) error {
 		if baseChanged && (input.AccessToken == "" || input.RefreshToken == "") {
 			return errors.New("access_token and refresh_token are required for a new base_url")
 		}
+		if id > 0 && baseChanged {
+			// Remote IDs and their bindings must not carry over to another server.
+			if err := tx.Where("provider_id = ?", id).Delete(&UpstreamUsageAccount{}).Error; err != nil {
+				return err
+			}
+		}
+		provider.Name = input.Name
 		provider.BaseURL = input.BaseURL
 		provider.IntervalMinutes = input.IntervalMinutes
 		provider.LastPolledAt = 0
+		provider.LastSyncError = ""
 		if input.AccessToken != "" {
 			provider.AccessToken = input.AccessToken
 		}
 		if input.RefreshToken != "" {
 			provider.RefreshToken = input.RefreshToken
 		}
-		if err := tx.Omit("Accounts").Save(&provider).Error; err != nil {
+		return tx.Omit("Accounts").Save(&provider).Error
+	})
+	return provider.ID, err
+}
+
+// Reconcile only a complete remote inventory. Never overwrite local bindings or
+// the last successful usage snapshot when updating upstream-owned fields.
+func SyncUpstreamUsageAccounts(providerID int, accounts []UpstreamUsageAccount) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var previous []UpstreamUsageAccount
+		if err := tx.Where("provider_id = ?", providerID).Omit("groups_json", "usage_json", "fetched_at", "last_error").Find(&previous).Error; err != nil {
 			return err
 		}
-		existing := map[int64]UpstreamUsageAccount{}
-		for _, account := range provider.Accounts {
-			existing[account.AccountID] = account
+		existing := make(map[int64]UpstreamUsageAccount, len(previous))
+		for _, a := range previous {
+			existing[a.AccountID] = a
 		}
-		keep := []int{}
-		for _, value := range input.Accounts {
-			account := existing[value.AccountID]
-			account.ProviderID, account.AccountID = provider.ID, value.AccountID
-			groups, err := common.Marshal(value.Groups)
-			if err != nil {
+		for i := range accounts {
+			a := &accounts[i]
+			a.ProviderID = providerID
+			old, found := existing[a.AccountID]
+			if !found {
+				a.GroupsJSON = "[]"
+				if err := tx.Create(a).Error; err != nil {
+					return err
+				}
+				continue
+			}
+			delete(existing, a.AccountID)
+			a.ID = old.ID
+			if old.Email != a.Email || old.SubscriptionTier != a.SubscriptionTier || old.SubscriptionExpiresAt != a.SubscriptionExpiresAt || old.Status != a.Status {
+				if err := tx.Model(a).Select("email", "subscription_tier", "subscription_expires_at", "status").Updates(a).Error; err != nil {
+					return err
+				}
+			}
+		}
+		removed := make([]int, 0, len(existing))
+		for _, a := range existing {
+			removed = append(removed, a.ID)
+		}
+		for ids := range slices.Chunk(removed, 500) {
+			if err := tx.Where("provider_id = ? AND id IN ?", providerID, ids).Delete(&UpstreamUsageAccount{}).Error; err != nil {
 				return err
 			}
-			account.GroupsJSON = string(groups)
-			if baseChanged {
-				account.UsageJSON = ""
-				account.FetchedAt = 0
-				account.LastError = ""
-			}
-			if err := tx.Save(&account).Error; err != nil {
-				return err
-			}
-			keep = append(keep, account.ID)
 		}
-		query := tx.Where("provider_id = ?", provider.ID)
-		if len(keep) > 0 {
-			query = query.Where("id NOT IN ?", keep)
-		}
-		return query.Delete(&UpstreamUsageAccount{}).Error
+		return nil
 	})
+}
+
+func SetUpstreamAccountGroups(providerID, id int, groups []string) error {
+	var account UpstreamUsageAccount
+	if err := DB.Select("id").Where("provider_id = ?", providerID).First(&account, id).Error; err != nil {
+		return err
+	}
+	encoded, err := common.Marshal(groups)
+	if err != nil {
+		return err
+	}
+	return DB.Model(&account).Update("groups_json", string(encoded)).Error
 }
 
 func DeleteUpstreamUsageProvider(id int) error {
@@ -167,8 +203,8 @@ func UpdateUpstreamUsageTokens(id int, access, refresh string) error {
 	return DB.Model(&UpstreamUsageProvider{}).Where("id = ?", id).Updates(map[string]interface{}{"access_token": access, "refresh_token": refresh}).Error
 }
 
-func MarkUpstreamUsagePolled(id int, timestamp int64) error {
-	return DB.Model(&UpstreamUsageProvider{}).Where("id = ?", id).Update("last_polled_at", timestamp).Error
+func MarkUpstreamUsagePolled(id int, timestamp int64, message string) error {
+	return DB.Model(&UpstreamUsageProvider{}).Where("id = ?", id).Updates(map[string]interface{}{"last_polled_at": timestamp, "last_sync_error": message}).Error
 }
 
 func SaveUpstreamUsageResult(id int, usage string, fetchedAt int64, message string) error {

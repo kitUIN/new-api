@@ -21,7 +21,7 @@ func SetUpstreamUsageExhaustedMessage(group string, apiErr *types.NewAPIError) {
 	if group == "" {
 		return
 	}
-	providers, err := ListUpstreamUsage()
+	providers, err := ListBoundUpstreamUsage(false)
 	if err != nil {
 		return
 	}

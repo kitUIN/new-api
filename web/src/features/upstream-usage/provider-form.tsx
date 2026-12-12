@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useId } from 'react'
-import { Controller, useFieldArray, useForm } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -32,14 +32,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { MultiSelect } from '@/components/multi-select'
-import { getGroups } from '@/features/users/api'
 import { saveUpstreamUsage } from './api'
 import { usageProviderSchema } from './schema'
 import type { UsageProvider, UsageProviderInput } from './types'
 
 export function ProviderForm(props: {
   provider?: UsageProvider
+  onSaved: (id: number) => void
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -48,26 +47,18 @@ export function ProviderForm(props: {
   const form = useForm<UsageProviderInput>({
     resolver: zodResolver(usageProviderSchema),
     defaultValues: {
+      name: props.provider?.name ?? '',
       base_url: props.provider?.base_url ?? '',
       access_token: '',
       refresh_token: '',
       interval_minutes: props.provider?.interval_minutes ?? 5,
-      accounts:
-        props.provider?.accounts.map((a) => ({
-          account_id: a.account_id,
-          groups: a.groups,
-        })) ?? [],
     },
-  })
-  const accounts = useFieldArray({ control: form.control, name: 'accounts' })
-  const groups = useQuery({
-    queryKey: ['upstream-usage-groups'],
-    queryFn: () => getGroups(),
   })
   const save = useMutation({
     mutationFn: (value: UsageProviderInput) =>
       saveUpstreamUsage(props.provider?.id, value),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      props.onSaved(result.id)
       void client.invalidateQueries({ queryKey: ['upstream-usage'] })
       void client.invalidateQueries({ queryKey: ['group-upstream-usage'] })
       toast.success(t('upstreamUsage.saved'))
@@ -103,6 +94,16 @@ export function ProviderForm(props: {
         </DialogHeader>
         <form onSubmit={submit} className='space-y-4'>
           <fieldset disabled={save.isPending} className='space-y-4'>
+            <div className='space-y-1'>
+              <label htmlFor={`${prefix}-name`}>
+                {t('upstreamUsage.providerName')}
+              </label>
+              <Input
+                id={`${prefix}-name`}
+                maxLength={128}
+                {...form.register('name')}
+              />
+            </div>
             <div className='space-y-1'>
               <label htmlFor={`${prefix}-url`}>Base URL</label>
               <Input
@@ -143,66 +144,6 @@ export function ProviderForm(props: {
                 {...form.register('interval_minutes', { valueAsNumber: true })}
               />
             </div>
-            <div className='flex items-center justify-between'>
-              <h3 className='font-medium'>{t('upstreamUsage.accounts')}</h3>
-              <Button
-                type='button'
-                variant='outline'
-                onClick={() => accounts.append({ account_id: 1, groups: [] })}
-              >
-                {t('upstreamUsage.addAccount')}
-              </Button>
-            </div>
-            {accounts.fields.map((field, index) => (
-              <div key={field.id} className='space-y-3 rounded-lg border p-3'>
-                <div className='flex items-end gap-3'>
-                  <div className='flex-1 space-y-1'>
-                    <label htmlFor={`${prefix}-account-${field.id}`}>
-                      account_id
-                    </label>
-                    <Input
-                      id={`${prefix}-account-${field.id}`}
-                      type='number'
-                      min={1}
-                      {...form.register(`accounts.${index}.account_id`, {
-                        valueAsNumber: true,
-                      })}
-                    />
-                  </div>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    onClick={() => accounts.remove(index)}
-                  >
-                    {t('upstreamUsage.removeAccount')}
-                  </Button>
-                </div>
-                <label
-                  htmlFor={`${prefix}-groups-${field.id}`}
-                  className='text-sm'
-                >
-                  {t('upstreamUsage.bindGroups')}
-                </label>
-                <Controller
-                  control={form.control}
-                  name={`accounts.${index}.groups`}
-                  render={({ field: groupField }) => (
-                    <MultiSelect
-                      id={`${prefix}-groups-${field.id}`}
-                      options={[
-                        ...new Set([
-                          ...(groups.data?.data ?? []),
-                          ...groupField.value,
-                        ]),
-                      ].map((group) => ({ label: group, value: group }))}
-                      selected={groupField.value}
-                      onChange={groupField.onChange}
-                      placeholder={t('upstreamUsage.bindGroups')}
-                    />
-                  )}
-                />
-              </div>
-            ))}
             {Object.keys(form.formState.errors).length > 0 && (
               <p role='alert' className='text-destructive text-sm'>
                 {form.formState.errors.root?.message ??

@@ -33,6 +33,7 @@ import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import dayjs from '@/lib/dayjs'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -83,7 +84,10 @@ import type {
   PerfGroupHealthBucket,
   PerfGroupHealthStatus,
 } from '@/features/performance-metrics/types'
-import { getGroupUpstreamUsage } from '@/features/upstream-usage/api'
+import {
+  getAdminGroupUpstreamUsage,
+  getGroupUpstreamUsage,
+} from '@/features/upstream-usage/api'
 import type { GroupUsageAccount } from '@/features/upstream-usage/types'
 import { UsageBattery } from '@/features/upstream-usage/usage-battery'
 
@@ -433,6 +437,7 @@ function useDeferredVisibleRender<T extends HTMLElement>(enabled: boolean) {
 
 export function GroupHealthGrid() {
   const { t } = useTranslation()
+  const isAdmin = useIsAdmin()
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [showRatioHistory, setShowRatioHistory] = useState(false)
   const [sortMode, setSortMode] = useState<GroupSortMode>('ratio')
@@ -486,8 +491,10 @@ export function GroupHealthGrid() {
     retry: false,
   })
   const usageQuery = useQuery({
-    queryKey: ['group-upstream-usage'],
-    queryFn: getGroupUpstreamUsage,
+    queryKey: isAdmin
+      ? ['group-upstream-usage', 'admin']
+      : ['group-upstream-usage'],
+    queryFn: isAdmin ? getAdminGroupUpstreamUsage : getGroupUpstreamUsage,
     refetchInterval: autoRefresh ? HEALTH_REFRESH_INTERVAL_MS : false,
   })
 

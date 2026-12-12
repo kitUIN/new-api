@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -43,20 +44,56 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		engine.ServeHTTP(response, req)
 		return response.Body.String()
 	}
-	for _, route := range []struct{ method, path string }{{"GET", "/api/upstream-usage"}, {"POST", "/api/upstream-usage"}, {"PUT", "/api/upstream-usage/1"}, {"DELETE", "/api/upstream-usage/1"}, {"POST", "/api/upstream-usage/1/refresh"}} {
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/upstream-usage"},
+		{"GET", "/api/upstream-usage/groups"},
+		{"POST", "/api/upstream-usage"},
+		{"PUT", "/api/upstream-usage/1"},
+		{"DELETE", "/api/upstream-usage/1"},
+		{"POST", "/api/upstream-usage/1/refresh"},
+		{"PUT", "/api/upstream-usage/1/accounts/1/groups"},
+	} {
 		for _, role := range []int{0, common.RoleCommonUser} {
 			require.Contains(t, request(route.method, route.path, `{}`, role), `"success":false`)
 		}
 	}
-	body := `{"base_url":"https://private-upstream.example","access_token":"access-secret","refresh_token":"refresh-secret","interval_minutes":5,"accounts":[{"account_id":11,"groups":["shared"]},{"account_id":22,"groups":[]}]}`
+	body := `{"base_url":"https://private-upstream.example","access_token":"access-secret","refresh_token":"refresh-secret","interval_minutes":5}`
 	require.Contains(t, request("POST", "/api/upstream-usage", body, common.RoleAdminUser), `"success":true`)
+	providers, err := model.ListUpstreamUsageProviders()
+	require.NoError(t, err)
+	require.Len(t, providers, 1)
+	accounts := []model.UpstreamUsageAccount{
+		{AccountID: 11, Email: "private@example.com", SubscriptionTier: "prolite", SubscriptionExpiresAt: "2027-01-01T00:00:00Z", Status: "active"},
+		{AccountID: 22},
+	}
+	require.NoError(t, model.SyncUpstreamUsageAccounts(providers[0].ID, accounts))
+	usage := `{"five_hour":{"utilization":0,"window_stats":{"requests":0}},"seven_day":{"utilization":25,"window_stats":{"requests":3998,"user_cost":100}}}`
+	require.NoError(t, model.SaveUpstreamUsageResult(accounts[0].ID, usage, time.Now().Unix(), ""))
+	path := "/api/upstream-usage/" + strconv.Itoa(providers[0].ID) + "/accounts/" + strconv.Itoa(accounts[0].ID) + "/groups"
+	require.Contains(t, request("PUT", path, `{}`, common.RoleAdminUser), `"success":false`)
+	require.Contains(t, request("PUT", path, `{"groups":["shared"," shared "]}`, common.RoleAdminUser), `"success":true`)
 	adminView := request("GET", "/api/upstream-usage", "", common.RoleAdminUser)
 	require.Contains(t, adminView, "private-upstream.example")
 	require.NotContains(t, adminView, "secret")
+	require.Contains(t, adminView, "private@example.com")
+	require.Contains(t, adminView, `"groups":["shared"]`)
+	details := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
+	require.Contains(t, details, `"email":"pr***@example.com"`)
+	require.Contains(t, details, `"subscription_tier":"prolite"`)
+	require.Contains(t, details, `"subscription_expires_at":"2027-01-01T00:00:00Z"`)
+	require.Contains(t, details, `"status":"active"`)
 	publicView := request("GET", "/api/perf-metrics/upstream-usage", "", 0)
-	require.Contains(t, publicView, `"account_id":11`)
-	require.NotContains(t, publicView, `"account_id":22`)
-	for _, value := range []string{"private-upstream", "access_token", "refresh_token", "secret", "user_cost"} {
+	for _, view := range []string{details, publicView} {
+		require.Contains(t, view, `"shared":[{`)
+		require.Contains(t, view, `"account_id":11`)
+		require.Contains(t, view, `"groups":[]`)
+		require.Contains(t, view, `"requests":0`)
+		require.Contains(t, view, `"requests":3998`)
+		for _, value := range []string{`"account_id":22`, "private-upstream", "access_token", "refresh_token", "secret", "user_cost", "private@example.com"} {
+			require.NotContains(t, view, value)
+		}
+	}
+	for _, value := range []string{`"email"`, "example.com", "subscription_tier", "prolite", "subscription_expires_at", `"status"`} {
 		require.NotContains(t, publicView, value)
 	}
 }

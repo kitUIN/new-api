@@ -21,7 +21,7 @@ export type UsageWindow = {
   resets_at: string
   remaining_seconds: number
   window_stats: {
-    requests: number
+    requests?: number | null
     tokens: number
     cost: number
     standard_cost: number
@@ -50,7 +50,7 @@ export type UsageAccount = {
   fetched_at: number
   last_error: string
   available: boolean
-  /** Redacted/masked account email, e.g. "al***@gmail.com". */
+  /** Full in admin inventory, masked in admin group details, absent in public metrics. */
   email?: string | null
   /** Subscription tier, e.g. "pro200", "pro100", "pro500", "plus". */
   subscription_tier?: string | null
@@ -67,6 +67,8 @@ export type UsageAccount = {
 
 export type UsageProvider = {
   id: number
+  name: string
+  last_sync_error: string
   base_url: string
   interval_minutes: number
   last_polled_at: number
@@ -74,11 +76,11 @@ export type UsageProvider = {
 }
 
 export type UsageProviderInput = {
+  name: string
   base_url: string
   access_token: string
   refresh_token: string
   interval_minutes: number
-  accounts: { account_id: number; groups: string[] }[]
 }
 
 export type GroupUsageAccount = UsageAccount & { base_url?: string }

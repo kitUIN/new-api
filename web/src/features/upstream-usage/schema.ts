@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { z } from 'zod'
 
 export const usageProviderSchema = z.object({
+  name: z.string().trim().max(128),
   base_url: z
     .string()
     .trim()
@@ -40,16 +41,4 @@ export const usageProviderSchema = z.object({
   access_token: z.string().trim(),
   refresh_token: z.string().trim(),
   interval_minutes: z.number().int().min(1).max(1440),
-  accounts: z
-    .array(
-      z.object({
-        account_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        groups: z.array(z.string().trim().min(1).max(128)),
-      })
-    )
-    .max(200)
-    .refine(
-      (accounts) =>
-        new Set(accounts.map((a) => a.account_id)).size === accounts.length
-    ),
 })
