@@ -236,6 +236,21 @@ func Register(c *gin.Context) {
 	return
 }
 
+type userListItem struct {
+	*model.User
+	InheritedConcurrencyLimit int `json:"inherited_concurrency_limit"`
+}
+
+// Keep the stored override separate so displaying the inherited limit never pins it on edit.
+func userListItems(users []*model.User) []userListItem {
+	items := make([]userListItem, len(users))
+	for i, user := range users {
+		_, inherited, _ := setting.RelayConcurrencyLimits("", user.Id, 0)
+		items[i] = userListItem{User: user, InheritedConcurrencyLimit: inherited}
+	}
+	return items
+}
+
 func GetAllUsers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	users, total, err := model.GetAllUsers(pageInfo)
@@ -245,7 +260,7 @@ func GetAllUsers(c *gin.Context) {
 	}
 
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
+	pageInfo.SetItems(userListItems(users))
 
 	common.ApiSuccess(c, pageInfo)
 	return
@@ -262,7 +277,7 @@ func SearchUsers(c *gin.Context) {
 	}
 
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
+	pageInfo.SetItems(userListItems(users))
 	common.ApiSuccess(c, pageInfo)
 	return
 }

@@ -24,6 +24,7 @@ import {
   getUserAvatarStyle,
 } from '@/lib/avatar'
 import { formatQuota, formatTimestamp } from '@/lib/format'
+import { concurrencyFormValue } from '@/lib/relay-concurrency'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -262,11 +263,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const group = row.getValue('group') as string
         return <GroupBadge group={group} />
       },
-      filterFn: (row, id, value) => {
-        const group = String(row.getValue(id) || t('User Group')).toLowerCase()
-        const searchValue = String(value).toLowerCase()
-        return group.includes(searchValue)
-      },
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       meta: { label: t('Group') },
     },
     {
@@ -298,79 +295,30 @@ export function useUsersColumns(): ColumnDef<User>[] {
       meta: { label: t('Role') },
     },
     {
-      id: 'invite_info',
+      accessorKey: 'concurrency_limit',
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('Invite Info')} />
+        <DataTableColumnHeader column={column} title={t('concurrency.limit')} />
       ),
       cell: ({ row }) => {
-        const user = row.original
-        const affCount = user.aff_count || 0
-        const affHistoryQuota = user.aff_history_quota || 0
-        const inviterId = user.inviter_id || 0
-
+        const override = concurrencyFormValue(row.original.concurrency_limit)
+        const limit = override ?? row.original.inherited_concurrency_limit
+        if (limit == null) return t('System default')
+        const label = limit === 0 ? t('Unlimited') : limit.toLocaleString()
         return (
-          <div className='flex items-center gap-1'>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <StatusBadge
-                    label={`${t('Invited')}: ${affCount}`}
-                    variant='neutral'
-                    copyable={false}
-                    className='cursor-help'
-                  />
-                }
-              />
-              <TooltipContent>
-                <p className='text-xs'>{t('Number of users invited')}</p>
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <StatusBadge
-                    label={`${t('Revenue')}: ${formatQuota(affHistoryQuota)}`}
-                    variant='neutral'
-                    copyable={false}
-                    className='cursor-help'
-                  />
-                }
-              />
-              <TooltipContent>
-                <p className='text-xs'>{t('Total invitation revenue')}</p>
-              </TooltipContent>
-            </Tooltip>
-            {inviterId > 0 && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <StatusBadge
-                      label={`${t('Inviter')}: ${inviterId}`}
-                      variant='neutral'
-                      copyable={false}
-                      className='cursor-help'
-                    />
-                  }
-                />
-                <TooltipContent>
-                  <p className='text-xs'>
-                    {t('Invited by user ID')} {inviterId}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
+          <span
+            className={cn(
+              'tabular-nums',
+              override == null && 'text-muted-foreground'
             )}
-            {inviterId === 0 && (
-              <StatusBadge
-                label={t('No Inviter')}
-                variant='neutral'
-                copyable={false}
-              />
-            )}
-          </div>
+          >
+            {override == null
+              ? t('concurrency.inherited', { limit: label })
+              : label}
+          </span>
         )
       },
       enableSorting: false,
-      meta: { label: t('Invite Info'), mobileHidden: true },
+      meta: { label: t('concurrency.limit') },
     },
     {
       accessorKey: 'created_time',

@@ -32,7 +32,6 @@ import {
 } from '@tanstack/react-table'
 import { useMediaQuery } from '@/hooks'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import {
   DISABLED_ROW_DESKTOP,
@@ -57,10 +56,14 @@ function isDisabledUserRow(user: User) {
   return isUserDeleted(user) || user.status === USER_STATUS.DISABLED
 }
 
+function singleFilterValue(value: unknown): string {
+  return Array.isArray(value) && typeof value[0] === 'string' ? value[0] : ''
+}
+
 export function UsersTable() {
   const { t } = useTranslation()
   const columns = useUsersColumns()
-  const { refreshTrigger } = useUsers()
+  const { groups, refreshTrigger } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const [rowSelection, setRowSelection] = useState({})
   const [sorting, setSorting] = useState<SortingState>([])
@@ -82,20 +85,21 @@ export function UsersTable() {
     columnFilters: [
       { columnId: 'status', searchKey: 'status', type: 'array' },
       { columnId: 'role', searchKey: 'role', type: 'array' },
-      { columnId: 'group', searchKey: 'group', type: 'string' },
+      {
+        columnId: 'group',
+        searchKey: 'group',
+        type: 'array',
+        // The filter chip uses an array; keep existing ?group=name links valid.
+        deserialize: (value) => (value ? [value] : []),
+        serialize: singleFilterValue,
+      },
     ],
   })
-  const statusFilter =
-    (columnFilters.find((filter) => filter.id === 'status')?.value as
-      | string[]
-      | undefined) ?? []
-  const roleFilter =
-    (columnFilters.find((filter) => filter.id === 'role')?.value as
-      | string[]
-      | undefined) ?? []
-  const groupFilter =
-    (columnFilters.find((filter) => filter.id === 'group')?.value as string) ??
-    ''
+  const getFilter = (id: string) =>
+    singleFilterValue(columnFilters.find((filter) => filter.id === id)?.value)
+  const statusFilter = getFilter('status')
+  const roleFilter = getFilter('role')
+  const groupFilter = getFilter('group')
 
   // Fetch data with React Query
   const { data, isLoading, isFetching } = useQuery({
@@ -110,29 +114,25 @@ export function UsersTable() {
       refreshTrigger,
     ],
     queryFn: async () => {
-      const hasFilter = globalFilter?.trim()
-      const hasColumnFilter =
-        statusFilter.length > 0 || roleFilter.length > 0 || Boolean(groupFilter)
+      const hasFilter =
+        globalFilter?.trim() || statusFilter || roleFilter || groupFilter
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
       }
 
-      const result =
-        hasFilter || hasColumnFilter
-          ? await searchUsers({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilter[0] ?? '',
-              role: roleFilter[0] ?? '',
-              group: groupFilter,
-            })
-          : await getUsers(params)
+      const result = hasFilter
+        ? await searchUsers({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilter,
+            role: roleFilter,
+            group: groupFilter,
+          })
+        : await getUsers(params)
 
       if (!result.success) {
-        toast.error(
-          result.message || `Failed to ${hasFilter ? 'search' : 'load'} users`
-        )
+        // The API interceptor already reports the error.
         return { items: [], total: 0 }
       }
 
@@ -216,6 +216,12 @@ export function UsersTable() {
             columnId: 'role',
             title: t('Role'),
             options: getUserRoleOptions(t),
+            singleSelect: true,
+          },
+          {
+            columnId: 'group',
+            title: t('User Group'),
+            options: groups.map((group) => ({ label: group, value: group })),
             singleSelect: true,
           },
         ],

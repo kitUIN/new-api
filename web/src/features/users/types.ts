@@ -45,6 +45,7 @@ export const userSchema = z.object({
   dividend_quota: z.number().optional(),
   allow_negative_balance: z.boolean().optional(),
   concurrency_limit: z.number().nullish(),
+  inherited_concurrency_limit: z.number().optional(),
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),

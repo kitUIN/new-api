@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -38,7 +37,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { updateUser, getGroups } from '../../api'
+import { updateUser } from '../../api'
+import { useUsers } from '../users-provider'
 
 interface UserGroupDialogProps {
   open: boolean
@@ -51,21 +51,15 @@ interface UserGroupDialogProps {
 
 export function UserGroupDialog(props: UserGroupDialogProps) {
   const { t } = useTranslation()
-  const [selectedGroup, setSelectedGroup] = useState(props.currentGroup)
+  const { groups } = useUsers()
+  const [draftGroup, setDraftGroup] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const selectedGroup = draftGroup ?? props.currentGroup
 
-  const { data: groupsResponse } = useQuery({
-    queryKey: ['groups', 'user'],
-    queryFn: () => getGroups({ type: 'user' }),
-  })
-
-  const groups = groupsResponse?.data || []
-
-  useEffect(() => {
-    if (props.open) {
-      setSelectedGroup(props.currentGroup)
-    }
-  }, [props.open, props.currentGroup])
+  const handleOpenChange = (open: boolean) => {
+    if (!open) setDraftGroup(null)
+    props.onOpenChange(open)
+  }
 
   const handleConfirm = async () => {
     if (!selectedGroup) {
@@ -74,7 +68,7 @@ export function UserGroupDialog(props: UserGroupDialogProps) {
     }
 
     if (selectedGroup === props.currentGroup) {
-      props.onOpenChange(false)
+      handleOpenChange(false)
       return
     }
 
@@ -88,7 +82,7 @@ export function UserGroupDialog(props: UserGroupDialogProps) {
       })
       if (result.success) {
         toast.success(t('Group updated successfully'))
-        props.onOpenChange(false)
+        handleOpenChange(false)
         props.onSuccess()
       } else {
         toast.error(result.message || t('Failed to update group'))
@@ -100,13 +94,8 @@ export function UserGroupDialog(props: UserGroupDialogProps) {
     }
   }
 
-  const handleCancel = () => {
-    setSelectedGroup(props.currentGroup)
-    props.onOpenChange(false)
-  }
-
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog open={props.open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('Adjust Group')}</DialogTitle>
@@ -117,12 +106,7 @@ export function UserGroupDialog(props: UserGroupDialogProps) {
         <div className='space-y-4'>
           <div className='space-y-2'>
             <Label>{t('Group')}</Label>
-            <Select
-              value={selectedGroup}
-              onValueChange={(value) => {
-                if (value !== null) setSelectedGroup(value)
-              }}
-            >
+            <Select value={selectedGroup} onValueChange={setDraftGroup}>
               <SelectTrigger>
                 <SelectValue placeholder={t('Select a group')} />
               </SelectTrigger>
@@ -139,7 +123,7 @@ export function UserGroupDialog(props: UserGroupDialogProps) {
           </div>
         </div>
         <DialogFooter>
-          <Button variant='outline' onClick={handleCancel}>
+          <Button variant='outline' onClick={() => handleOpenChange(false)}>
             {t('Cancel')}
           </Button>
           <Button onClick={handleConfirm} disabled={loading}>

@@ -17,10 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import React, { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import useDialogState from '@/hooks/use-dialog'
+import { getGroups } from '../api'
 import { type User, type UsersDialogType } from '../types'
 
 type UsersContextType = {
+  groups: string[]
   open: UsersDialogType | null
   setOpen: (str: UsersDialogType | null) => void
   currentRow: User | null
@@ -35,12 +38,19 @@ export function UsersProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useDialogState<UsersDialogType>(null)
   const [currentRow, setCurrentRow] = useState<User | null>(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const { data: groups = [] } = useQuery({
+    queryKey: ['groups', 'user'],
+    queryFn: () => getGroups({ type: 'user' }),
+    staleTime: 5 * 60 * 1000,
+    select: (response) => [...(response.data ?? [])].sort(),
+  })
 
   const triggerRefresh = () => setRefreshTrigger((prev) => prev + 1)
 
   return (
     <UsersContext
       value={{
+        groups,
         open,
         setOpen,
         currentRow,

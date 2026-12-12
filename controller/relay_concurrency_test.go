@@ -23,6 +23,40 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestUserListGroupAndConcurrency(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	oldPolicy := setting.RelayConcurrencyJSON()
+	t.Cleanup(func() { _ = setting.UpdateRelayConcurrency(oldPolicy) })
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"user_default":6,"users":{"2":0}}`))
+	users := []model.User{
+		{Id: 1, Username: "member", AffCode: "a", Group: "vip", ConcurrencyLimit: common.GetPointer(0)},
+		{Id: 2, Username: "member2", AffCode: "b", Group: "vip", ConcurrencyLimit: common.GetPointer(-1)},
+		{Id: 3, Username: "member3", AffCode: "c", Group: "vip-plus"},
+	}
+	require.NoError(t, db.Create(&users).Error)
+	get := func(handler gin.HandlerFunc, path string) gjson.Result {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		handler(c)
+		response := gjson.Parse(recorder.Body.String())
+		require.True(t, response.Get("success").Bool(), recorder.Body.String())
+		return response.Get("data")
+	}
+	all := get(GetAllUsers, "/")
+	require.Equal(t, "null", all.Get("items.0.concurrency_limit").Raw)
+	require.Equal(t, "6", all.Get("items.0.inherited_concurrency_limit").Raw)
+	filtered := get(SearchUsers, "/search?group=vip")
+	require.Equal(t, int64(2), filtered.Get("total").Int())
+	require.Equal(t, "-1", filtered.Get("items.0.concurrency_limit").Raw)
+	require.Equal(t, "0", filtered.Get("items.0.inherited_concurrency_limit").Raw)
+	require.Equal(t, "0", filtered.Get("items.1.concurrency_limit").Raw)
+	require.Equal(t, "6", filtered.Get("items.1.inherited_concurrency_limit").Raw)
+	require.Zero(t, get(SearchUsers, "/search?group=vip&keyword=3").Get("total").Int())
+	require.Equal(t, int64(2), get(SearchUsers, "/search?group=vip&keyword=member&page_size=1").Get("total").Int())
+}
+
 func TestRelayConcurrencyAdminOverrides(t *testing.T) {
 	db := setupUserQuotaTest(t)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.Ability{}))
