@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 
@@ -480,7 +481,7 @@ func BatchInsertChannels(channels []Channel) error {
 		}
 	}
 
-	for _, chunk := range lo.Chunk(channels, 50) {
+	for chunk := range slices.Chunk(channels, 50) {
 		if err := tx.Create(&chunk).Error; err != nil {
 			tx.Rollback()
 			return err

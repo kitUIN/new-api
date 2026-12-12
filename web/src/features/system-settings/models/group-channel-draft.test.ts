@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { groupChannelDraft, groupChannelRows } from './group-channel-draft'
+import {
+  groupChannelDraft,
+  groupChannelRows,
+  prepareChannelEdits,
+  syncChannelEdits,
+  type GroupChannelEdits,
+} from './group-channel-draft'
 
 const option = {
   id: 8,
@@ -73,4 +79,75 @@ test('invalid, fractional, and out-of-range values block saving', () => {
     Object.assign(row.overrides, patch)
     assert.equal(groupChannelRows.safeParse([row]).success, false)
   }
+})
+
+const settings = {
+  GroupRatio: '{"alpha":1,"beta":0.5}',
+  GroupTypes: '{}',
+  GroupCombinations: '{}',
+}
+
+test('new group bindings follow the row through rename, and only edited groups are sent', () => {
+  const draft = groupChannelDraft(option)
+  draft.overrides.concurrency_limit = '0'
+  const edits: GroupChannelEdits = new Map([
+    ['a', { group: 'group_1', rows: [draft] }],
+  ])
+  const renamed = syncChannelEdits(edits, [
+    { _id: 'a', name: ' alpha ', type: 'billing', mode: 'standard' },
+    { _id: 'b', name: 'beta', type: 'billing', mode: 'standard' },
+  ])
+  const plan = prepareChannelEdits(renamed, settings)
+  assert.ok(plan.success)
+  assert.deepEqual(
+    plan.bindings.map((b) => b.group),
+    ['alpha']
+  )
+  assert.equal(plan.bindings[0].channels[0].overrides.concurrency_limit, 0)
+  assert.equal(plan.bindings[0].channels[0].overrides.weight, undefined)
+  assert.equal(syncChannelEdits(renamed, []).size, 0)
+  assert.equal(
+    syncChannelEdits(renamed, [
+      { _id: 'a', name: 'alpha', type: 'billing', mode: 'combination' },
+    ]).size,
+    0
+  )
+  assert.equal(
+    syncChannelEdits(renamed, [
+      { _id: 'a', name: 'alpha', type: 'user', mode: 'standard' },
+    ]).size,
+    0
+  )
+})
+
+test('all edited groups are checked before saving, including hidden drafts', () => {
+  const row = groupChannelDraft(option)
+  const edits: GroupChannelEdits = new Map([
+    ['a', { group: 'alpha', rows: [] }],
+    ['b', { group: 'beta', rows: [row] }],
+  ])
+  row.overrides.weight = '-1'
+  assert.deepEqual(prepareChannelEdits(edits, settings), {
+    success: false,
+    group: 'beta',
+  })
+  row.overrides.weight = '0'
+  for (const change of [
+    { GroupRatio: '{"alpha":1}' },
+    { GroupTypes: '{"beta":"user"}' },
+    { GroupCombinations: '{"beta":[]}' },
+  ])
+    assert.equal(
+      prepareChannelEdits(edits, { ...settings, ...change }).success,
+      false
+    )
+  const duplicate = syncChannelEdits(edits, [
+    { _id: 'a', name: 'alpha', type: 'billing', mode: 'standard' },
+    { _id: 'b', name: 'alpha', type: 'billing', mode: 'standard' },
+  ])
+  assert.equal(prepareChannelEdits(duplicate, settings).success, false)
+  const plan = prepareChannelEdits(edits, settings)
+  assert.ok(plan.success)
+  assert.equal(plan.bindings.length, 2)
+  assert.deepEqual(plan.bindings[0].channels, [])
 })

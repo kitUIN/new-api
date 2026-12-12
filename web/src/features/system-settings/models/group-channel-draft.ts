@@ -54,3 +54,69 @@ export function groupChannelDraft(
     },
   }
 }
+
+// Key by the editor row, not the mutable group name.
+export type GroupChannelEdits = Map<
+  string,
+  { group: string; rows: GroupChannelDraft[]; duplicate?: boolean }
+>
+
+type GroupRow = {
+  _id: string
+  name: string
+  type: 'billing' | 'user'
+  mode: 'standard' | 'combination'
+}
+
+export function syncChannelEdits(
+  edits: GroupChannelEdits,
+  groups: GroupRow[]
+): GroupChannelEdits {
+  if (!edits.size) return edits
+  const next: GroupChannelEdits = new Map()
+  for (const row of groups) {
+    const draft = edits.get(row._id)
+    if (!draft || row.type !== 'billing' || row.mode !== 'standard') continue
+    const group = row.name.trim()
+    const duplicate = groups.some(
+      (other) => other._id !== row._id && other.name.trim() === group
+    )
+    next.set(row._id, { group, rows: draft.rows, duplicate })
+  }
+  return next
+}
+
+export type GroupChannelSettings = {
+  GroupRatio: string
+  GroupTypes: string
+  GroupCombinations: string
+}
+
+// Validate every edited row before the first settings request. The JSON editor
+// can also remove a group or turn it into a combination while drafts exist.
+export function prepareChannelEdits(
+  edits: GroupChannelEdits,
+  values: GroupChannelSettings
+) {
+  const bindings = []
+  if (edits.size) {
+    const ratios = JSON.parse(values.GroupRatio || '{}')
+    const types = JSON.parse(values.GroupTypes || '{}')
+    const combinations = JSON.parse(values.GroupCombinations || '{}')
+    for (const [id, { group, rows, duplicate }] of edits) {
+      const parsed = groupChannelRows.safeParse(rows)
+      if (
+        !group ||
+        group.includes(',') ||
+        duplicate ||
+        !parsed.success ||
+        !Object.hasOwn(ratios, group) ||
+        types[group] === 'user' ||
+        Object.hasOwn(combinations, group)
+      )
+        return { success: false as const, group }
+      bindings.push({ id, group, channels: parsed.data })
+    }
+  }
+  return { success: true as const, bindings }
+}

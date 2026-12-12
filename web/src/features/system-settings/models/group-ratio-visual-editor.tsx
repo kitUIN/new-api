@@ -72,14 +72,17 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getChannelGroupBindings, getGroupQuerySources } from '../api'
+import {
+  getChannelGroupBindings,
+  getGroupChannelOptions,
+  getGroupQuerySources,
+} from '../api'
 import type {
   GroupQuerySource,
   UpstreamGroupRatioBinding,
   UpstreamGroupRatioBindingSourceType,
 } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
-import type { GroupChannelDraft } from './group-channel-draft'
 import { GroupChannelsEditor } from './group-channels-editor'
 import {
   GroupCombinationDialog,
@@ -90,6 +93,7 @@ import { GroupDrawingResolutionsEditor } from './group-drawing-resolutions-edito
 import { GroupOpeningHoursEditor } from './group-opening-hours-editor'
 import { GroupTimedRatiosEditor } from './group-timed-ratios-editor'
 import { SubscriptionModelRatiosEditor } from './subscription-model-ratios-editor'
+import type { GroupChannelEditorState } from './use-group-channel-edits'
 
 type GroupRatioVisualEditorProps = {
   groupRatio: string
@@ -107,6 +111,7 @@ type GroupRatioVisualEditorProps = {
   groupDrawingResolutions: string
   groupOpeningHours: string
   openingHoursError?: string
+  channelEditor: GroupChannelEditorState
   onChange: (field: string, value: string) => void
 }
 
@@ -265,7 +270,8 @@ function buildGroupPricingRows(
   groupRatio: string,
   userUsableGroups: string,
   groupTypes: string,
-  groupCombinations: string
+  groupCombinations: string,
+  ids = new Map<string, string>()
 ): GroupPricingRow[] {
   const ratioMap = safeJsonParse<Record<string, number>>(groupRatio, {
     fallback: {},
@@ -296,7 +302,7 @@ function buildGroupPricingRows(
   ])
 
   return Array.from(names).map((name) => ({
-    _id: createGroupPricingId(),
+    _id: ids.get(name) ?? createGroupPricingId(),
     name,
     ratio: normalizeRatio(ratioMap[name]),
     selectable: Object.prototype.hasOwnProperty.call(usableMap, name),
@@ -405,6 +411,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   groupDrawingResolutions,
   groupOpeningHours,
   openingHoursError,
+  channelEditor,
   onChange,
 }: GroupRatioVisualEditorProps) {
   const { t } = useTranslation()
@@ -658,6 +665,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         groupDrawingResolutions={groupDrawingResolutions}
         groupOpeningHours={groupOpeningHours}
         openingHoursError={openingHoursError}
+        channelEditor={channelEditor}
         onChange={onChange}
       />
 
@@ -1008,6 +1016,7 @@ type GroupPricingTableProps = {
   groupDrawingResolutions: string
   groupOpeningHours: string
   openingHoursError?: string
+  channelEditor: GroupChannelEditorState
   onChange: (field: string, value: string) => void
 }
 
@@ -1024,15 +1033,14 @@ function GroupPricingTable({
   groupDrawingResolutions,
   groupOpeningHours,
   openingHoursError,
+  channelEditor,
   onChange,
 }: GroupPricingTableProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<'billing' | 'user'>('billing')
   const [selectedRowID, setSelectedRowID] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [channelDrafts, setChannelDrafts] = useState<
-    Record<string, GroupChannelDraft[] | undefined>
-  >({})
+  const { edits, syncRows } = channelEditor
   const [bindingDialogRow, setBindingDialogRow] =
     useState<GroupPricingRow | null>(null)
   const [combinationDialogRowID, setCombinationDialogRowID] = useState<
@@ -1043,7 +1051,8 @@ function GroupPricingTable({
       groupRatio,
       userUsableGroups,
       groupTypes,
-      groupCombinations
+      groupCombinations,
+      new Map(Array.from(edits, ([id, draft]) => [draft.group, id]))
     )
   )
 
@@ -1074,6 +1083,14 @@ function GroupPricingTable({
   })
 
   const channelBindings = channelBindingsData?.data ?? {}
+  const optionsQuery = useQuery({
+    queryKey: ['group-channel-options'],
+    queryFn: getGroupChannelOptions,
+  })
+  const channelOptions = useMemo(
+    () => new Map(optionsQuery.data?.map((channel) => [channel.id, channel])),
+    [optionsQuery.data]
+  )
 
   const sources = useMemo(() => sourcesData?.data ?? [], [sourcesData?.data])
 
@@ -1100,7 +1117,8 @@ function GroupPricingTable({
         groupRatio,
         userUsableGroups,
         groupTypes,
-        groupCombinations
+        groupCombinations,
+        new Map(currentRows.map((row) => [row.name.trim(), row._id]))
       )
     })
   }, [groupRatio, userUsableGroups, groupTypes, groupCombinations])
@@ -1108,13 +1126,14 @@ function GroupPricingTable({
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
       setRows(nextRows)
+      syncRows(nextRows)
       const serialized = serializeGroupPricingRows(nextRows)
       onChange('GroupRatio', serialized.GroupRatio)
       onChange('UserUsableGroups', serialized.UserUsableGroups)
       onChange('GroupTypes', serialized.GroupTypes)
       onChange('GroupCombinations', serialized.GroupCombinations)
     },
-    [onChange]
+    [onChange, syncRows]
   )
 
   const emitBindings = useCallback(
@@ -1445,6 +1464,13 @@ function GroupPricingTable({
                 .filter((row) => row !== undefined)
                 .map((row) => {
                   const groupName = row.name.trim()
+                  const channelDraft = edits.get(row._id)?.rows
+                  const boundChannels = channelBindings[groupName] ?? []
+                  const channelModels = channelDraft
+                    ? channelDraft.flatMap(
+                        (entry) => channelOptions.get(entry.id)?.models ?? []
+                      )
+                    : boundChannels.flatMap((channel) => channel.models ?? [])
                   const binding = bindings[groupName]
                   const source = binding
                     ? sourceMap.get(
@@ -1602,19 +1628,33 @@ function GroupPricingTable({
                           </div>
                         ) : (
                           <GroupChannelsEditor
-                            key={groupName}
                             group={groupName}
-                            draft={channelDrafts[groupName]}
+                            options={channelOptions}
+                            draft={channelDraft}
                             onDraftChange={(value) =>
-                              setChannelDrafts((current) => ({
-                                ...current,
-                                [groupName]: value,
-                              }))
+                              channelEditor.change(row._id, groupName, value)
+                            }
+                            onSave={(channels) =>
+                              channelEditor.saveSingle({
+                                id: row._id,
+                                group: groupName,
+                                channels,
+                              })
+                            }
+                            isSaving={channelEditor.isSaving}
+                            invalidName={
+                              !groupName ||
+                              groupName.includes(',') ||
+                              duplicateNames.includes(groupName)
                             }
                             disabled={row.type !== 'billing'}
-                            channels={channelBindings[groupName] ?? []}
-                            isLoading={channelBindingsLoading}
-                            isError={channelBindingsError}
+                            channels={boundChannels}
+                            isLoading={
+                              channelBindingsLoading || optionsQuery.isPending
+                            }
+                            isError={
+                              channelBindingsError || optionsQuery.isError
+                            }
                           />
                         )}
                       </div>
@@ -1684,13 +1724,7 @@ function GroupPricingTable({
                         <SubscriptionModelRatiosEditor
                           value={subscriptionModelRatios}
                           group={groupName}
-                          models={Array.from(
-                            new Set(
-                              (channelBindings[groupName] ?? []).flatMap(
-                                (channel) => channel.models ?? []
-                              )
-                            )
-                          ).sort()}
+                          models={Array.from(new Set(channelModels)).sort()}
                           onChange={(value) =>
                             onChange('SubscriptionModelRatios', value)
                           }

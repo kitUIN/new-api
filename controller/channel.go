@@ -1291,6 +1291,9 @@ func CopyChannel(c *gin.Context) {
 	clone.Id = 0     // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()
 	clone.Name = origin.Name + suffix
+	// A copy must not receive traffic until it is explicitly assigned.
+	clone.Group = ""
+	clone.GroupOverrides = nil
 	clone.TestTime = 0
 	clone.ResponseTime = 0
 	if resetBalance {
@@ -1299,14 +1302,15 @@ func CopyChannel(c *gin.Context) {
 	}
 
 	// insert
-	if err := model.BatchInsertChannels([]model.Channel{clone}); err != nil {
+	copies := []model.Channel{clone}
+	if err := model.BatchInsertChannels(copies); err != nil {
 		common.SysError("failed to clone channel: " + err.Error())
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "复制渠道失败，请稍后重试"})
 		return
 	}
 	model.InitChannelCache()
 	// success
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"id": clone.Id}})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"id": copies[0].Id}})
 }
 
 // MultiKeyManageRequest represents the request for multi-key management operations

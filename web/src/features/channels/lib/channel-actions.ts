@@ -331,6 +331,7 @@ export async function handleCopyChannel(
     if (response.success) {
       toast.success(i18next.t(SUCCESS_MESSAGES.COPIED))
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      queryClient?.invalidateQueries({ queryKey: ['group-channel-options'] })
       onSuccess?.(response.data?.id ?? 0)
     } else {
       toast.error(response.message || i18next.t('Failed to copy channel'))

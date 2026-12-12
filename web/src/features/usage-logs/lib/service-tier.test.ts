@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  getGroupRatioValue,
   getLogGroupPricing,
   getFastModeLabel,
   getServiceTierBillingMultiplier,
   getServiceTierLabel,
 } from './format'
+
+test('token badge distinguishes an explicit regular rate from an absent rate', () => {
+  assert.equal(getGroupRatioValue({ group_ratio: 1, user_group_ratio: -1 }), 1)
+  assert.equal(getGroupRatioValue({ group_ratio: 0 }), 0)
+  assert.equal(
+    getGroupRatioValue({ group_ratio: 1, user_group_ratio: 0.5 }),
+    0.5
+  )
+  assert.equal(getGroupRatioValue({ group_ratio: Number.NaN }), null)
+  assert.equal(getGroupRatioValue({}), null)
+  assert.equal(getGroupRatioValue(null), null)
+})
 
 test('ultrafast has its own label and an 8x fallback price', () => {
   const other = { service_tier: 'ultrafast' }

@@ -80,6 +80,7 @@ import { GroupDrawingResolutionsEditor } from './group-drawing-resolutions-edito
 import { GroupOpeningHoursEditor } from './group-opening-hours-editor'
 import { GroupRatioVisualEditor } from './group-ratio-visual-editor'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
+import { useGroupChannelEdits } from './use-group-channel-edits'
 
 type GroupFormValues = {
   GroupRatio: string
@@ -109,9 +110,14 @@ type GroupRatioFormProps = {
 export const GroupRatioForm = memo(function GroupRatioForm({
   form,
   onSave,
-  isSaving,
+  isSaving: updatingOptions,
 }: GroupRatioFormProps) {
   const { t } = useTranslation()
+  const channels = useGroupChannelEdits(onSave)
+  const isSaving = updatingOptions || channels.isSaving
+  const saveLabel = channels.edits.size
+    ? t('groupChannels.saveTogether')
+    : t('Save group ratios')
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const [guideOpen, setGuideOpen] = useState(false)
   const ruleAutoGroupsEnabled = form.watch('RuleAutoGroupsEnabled')
@@ -158,7 +164,12 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <HelpCircle className='mr-2 h-4 w-4' />
           {t('Usage guide')}
         </Button>
-        <Button variant='outline' size='sm' onClick={toggleEditMode}>
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={toggleEditMode}
+          disabled={isSaving}
+        >
           {editMode === 'visual' ? (
             <>
               <Code2 className='mr-2 h-4 w-4' />
@@ -188,15 +199,16 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <Button
             type='button'
             size='sm'
-            onClick={form.handleSubmit(onSave)}
+            onClick={form.handleSubmit(channels.submit)}
             disabled={isSaving}
           >
-            {isSaving ? t('Saving...') : t('Save group ratios')}
+            {isSaving ? t('Saving...') : saveLabel}
           </Button>
         </SettingsPageActionsPortal>
         {editMode === 'visual' ? (
-          <div className='space-y-6'>
+          <fieldset className='min-w-0 space-y-6' disabled={isSaving}>
             <GroupRatioVisualEditor
+              channelEditor={channels}
               subscriptionModelRatios={form.watch('SubscriptionModelRatios')}
               subscriptionRatiosError={
                 form.formState.errors.SubscriptionModelRatios?.message
@@ -254,9 +266,9 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                 </SettingsSwitchItem>
               )}
             />
-          </div>
+          </fieldset>
         ) : (
-          <SettingsForm onSubmit={form.handleSubmit(onSave)}>
+          <SettingsForm onSubmit={form.handleSubmit(channels.submit)}>
             <FormField
               control={form.control}
               name='SubscriptionModelRatios'

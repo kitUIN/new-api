@@ -80,6 +80,7 @@ export function CopyChannelDialog({
           <DialogTitle>{t('Copy Channel')}</DialogTitle>
           <DialogDescription>
             {t('Create a copy of:')} <strong>{currentRow.name}</strong>
+            <span className='mt-1 block'>{t('channels.copyUnbound')}</span>
           </DialogDescription>
         </DialogHeader>
 

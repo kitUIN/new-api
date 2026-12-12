@@ -118,6 +118,27 @@ export function getServiceTierBillingMultiplier(
   return tier === 'fast' || tier === 'priority' ? 2 : 1
 }
 
+export function getGroupRatioValue(other: LogOtherData | null): number | null {
+  if (other?.subscription_model_ratio != null)
+    return getLogGroupPricing(other).effective
+  if (other?.timed_group_ratio) return other.timed_group_ratio.ratio
+  const userGroupRatio = other?.user_group_ratio
+  if (
+    userGroupRatio != null &&
+    userGroupRatio !== -1 &&
+    Number.isFinite(userGroupRatio)
+  ) {
+    return userGroupRatio
+  }
+
+  const groupRatio = other?.group_ratio
+  if (groupRatio != null && Number.isFinite(groupRatio)) {
+    return groupRatio
+  }
+
+  return null
+}
+
 // New logs freeze the rounded group_ratio. Older logs applied the subscription
 // to the unit price instead, so their effective rate must not be rounded again.
 export function getLogGroupPricing(other: LogOtherData | null) {

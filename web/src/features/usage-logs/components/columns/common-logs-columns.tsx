@@ -66,6 +66,7 @@ import {
   getResponseTimeColor,
   getTieredBillingSummary,
   getFastModeLabel,
+  getGroupRatioValue,
   getLogGroupPricing,
   getServiceTierLabel,
   hasAnyCacheTokens,
@@ -159,27 +160,6 @@ function formatRatioCompact(ratio: number | undefined): string {
 function formatCompactId(value: string): string {
   if (value.length <= 14) return value
   return `${value.slice(0, 6)}...${value.slice(-6)}`
-}
-
-export function getGroupRatioValue(other: LogOtherData | null): number | null {
-  if (other?.subscription_model_ratio != null)
-    return getLogGroupPricing(other).effective
-  if (other?.timed_group_ratio) return other.timed_group_ratio.ratio
-  const userGroupRatio = other?.user_group_ratio
-  if (
-    userGroupRatio != null &&
-    userGroupRatio !== -1 &&
-    Number.isFinite(userGroupRatio)
-  ) {
-    return userGroupRatio
-  }
-
-  const groupRatio = other?.group_ratio
-  if (groupRatio != null && groupRatio !== 1 && Number.isFinite(groupRatio)) {
-    return groupRatio
-  }
-
-  return null
 }
 
 export function getGroupRatioText(other: LogOtherData | null): string | null {

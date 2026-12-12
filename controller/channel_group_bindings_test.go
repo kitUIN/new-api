@@ -57,3 +57,44 @@ func TestGroupChannelBindingsAPI(t *testing.T) {
 	require.True(t, call(SetGroupChannels, `{"group":"test","channel_ids":[7],"overrides":{"7":{}}}`).Get("success").Bool())
 	require.Equal(t, "{}", call(GetChannelGroupBindings, "").Get("data.test.0.overrides").Raw)
 }
+
+func TestCopyChannelStartsUnbound(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.ChannelProvider{}))
+	cache := common.MemoryCacheEnabled
+	t.Cleanup(func() { common.MemoryCacheEnabled = cache })
+	common.MemoryCacheEnabled = false
+	original := model.Channel{
+		Id: 7, Name: "origin", Key: "private-key", Models: "m", Group: "default,flash",
+		ConcurrencyLimit: common.GetPointer(3),
+		GroupOverrides:   model.GroupChannelOverrides{"flash": {ConcurrencyLimit: common.GetPointer(1)}},
+	}
+	require.NoError(t, original.Insert())
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "7"}}
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/channel/copy/7?suffix=_copy", nil)
+	CopyChannel(c)
+	require.NotContains(t, w.Body.String(), original.Key)
+	response := gjson.Parse(w.Body.String())
+	require.True(t, response.Get("success").Bool(), w.Body.String())
+	id := int(response.Get("data.id").Int())
+	require.Positive(t, id)
+	clone, err := model.GetChannelById(id, true)
+	require.NoError(t, err)
+	require.Equal(t, "origin_copy", clone.Name)
+	require.Equal(t, original.Key, clone.Key)
+	require.Equal(t, original.ConcurrencyLimit, clone.ConcurrencyLimit)
+	require.Empty(t, clone.Group)
+	require.Empty(t, clone.GroupOverrides)
+	var abilities []model.Ability
+	require.NoError(t, db.Find(&abilities).Error)
+	require.Len(t, abilities, 2)
+	for _, ability := range abilities {
+		require.Equal(t, original.Id, ability.ChannelId)
+	}
+	source, err := model.GetChannelById(original.Id, false)
+	require.NoError(t, err)
+	require.Equal(t, original.Group, source.Group)
+	require.Equal(t, original.GroupOverrides, source.GroupOverrides)
+}
