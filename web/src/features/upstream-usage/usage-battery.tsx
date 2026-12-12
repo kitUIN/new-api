@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -26,10 +27,62 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { remainingUsage, usageColor, usageTone } from './lib'
 import { ResetCountdown } from './reset-countdown'
 import type { GroupUsageAccount } from './types'
 import { UsageDetails } from './usage-details'
+
+function AccountDetails(props: { accounts: GroupUsageAccount[] }) {
+  const { t } = useTranslation()
+  const [selected, setSelected] = useState<number | null>(null)
+  const active =
+    props.accounts.find((account) => account.id === selected) ??
+    props.accounts[0]
+  if (!active) return null
+  const details = <UsageDetails account={active} baseURL={active.base_url} />
+  if (props.accounts.length === 1) {
+    return <div className='overflow-y-auto'>{details}</div>
+  }
+
+  // Different providers can use the same upstream account number.
+  const ids = props.accounts.map((account) => account.account_id)
+  const showLocalId = new Set(ids).size !== ids.length
+  return (
+    <Tabs
+      className='min-h-0 gap-0'
+      value={active.id}
+      onValueChange={(value) => setSelected(Number(value))}
+    >
+      <div className='mx-4 mt-3 shrink-0 overflow-x-auto overflow-y-hidden'>
+        <TabsList
+          aria-label={t('upstreamUsage.details')}
+          className='bg-metric-tile min-w-full group-data-horizontal/tabs:h-9'
+        >
+          {props.accounts.map((account) => (
+            <TabsTrigger
+              key={account.id}
+              value={account.id}
+              className='data-active:bg-popover dark:data-active:bg-popover flex-auto px-3 text-xs tabular-nums after:hidden data-active:font-semibold'
+            >
+              {t('upstreamUsage.accountLabel', { id: account.account_id })}
+              {showLocalId && (
+                <span className='text-muted-foreground'>· #{account.id}</span>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
+      <TabsContent
+        key={active.id}
+        value={active.id}
+        className='min-h-0 overflow-y-auto'
+      >
+        {details}
+      </TabsContent>
+    </Tabs>
+  )
+}
 
 export function UsageBattery(props: {
   accounts: GroupUsageAccount[]
@@ -171,8 +224,8 @@ export function UsageBattery(props: {
       >
         {indicator}
       </PopoverTrigger>
-      <PopoverContent className='w-[min(26.5rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0 shadow-lg'>
-        <div className='border-border/70 border-b px-4 pt-3.5 pb-3'>
+      <PopoverContent className='max-h-[min(var(--available-height),calc(100dvh-2rem))] w-[min(26.5rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0 shadow-lg'>
+        <div className='border-border/70 shrink-0 border-b px-4 pt-3.5 pb-3'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <div className='flex min-w-0 items-center gap-2'>
               <PopoverTitle className='truncate text-sm font-semibold tracking-tight'>
@@ -209,19 +262,11 @@ export function UsageBattery(props: {
               </span>
             </div>
           </div>
-          <p className='text-muted-foreground mt-1 text-xs leading-relaxed'>
+          <p className='text-muted-foreground mt-1 text-xs leading-relaxed text-pretty'>
             {t('upstreamUsage.averageHint')}
           </p>
         </div>
-        <div className='divide-border/70 max-h-[min(64vh,30rem)] divide-y overflow-y-auto'>
-          {props.accounts.map((account) => (
-            <UsageDetails
-              key={account.id}
-              account={account}
-              baseURL={account.base_url}
-            />
-          ))}
-        </div>
+        <AccountDetails accounts={props.accounts} />
       </PopoverContent>
     </Popover>
   )

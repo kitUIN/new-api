@@ -246,6 +246,7 @@ export interface LogOtherData {
   request_start_at?: string
   relay_timing_version?: number
   concurrency_queue_ms?: number
+  concurrency_queue_intervals?: { start_at: string; end_at?: string }[]
   upstream_request_start_at?: string
   upstream_response_header_at?: string
   upstream_first_byte_at?: string

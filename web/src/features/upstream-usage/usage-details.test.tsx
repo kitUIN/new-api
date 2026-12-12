@@ -1,0 +1,85 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import zh from '@/i18n/locales/zh.json'
+import { createInstance } from 'i18next'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { I18nextProvider } from 'react-i18next'
+import type { UsageAccount } from './types'
+import { UsageDetails } from './usage-details'
+
+const i18n = createInstance()
+void i18n.init({ lng: 'zh', resources: { zh }, initAsync: false })
+const windowData = {
+  utilization: 20,
+  resets_at: '',
+  remaining_seconds: 0,
+  window_stats: null,
+}
+const account: UsageAccount = {
+  id: 1,
+  account_id: 104,
+  groups: [],
+  available: false,
+  last_error: 'upstream HTTP 503',
+  fetched_at: 1797064120,
+  usage: {
+    updated_at: '',
+    five_hour: windowData,
+    seven_day: { ...windowData, window_id: 'window-104' },
+  },
+}
+
+function render(overrides: Partial<UsageAccount> = {}) {
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <UsageDetails account={{ ...account, ...overrides }} variant='embedded' />
+    </I18nextProvider>
+  )
+}
+
+test('one error covers both historical windows, not the account or window ID', () => {
+  const html = render()
+  assert.equal(html.match(/role="alert"/g)?.length, 1)
+  assert.match(
+    html,
+    /账号 #104.*aria-hidden="true" class="[^"]*blur-.*5h 限额.*7d 限额.*role="alert"/
+  )
+  assert.match(
+    html,
+    /<strong[^>]*>.*不可用 · upstream HTTP 503.*<\/strong>.*上次成功获取的数据（当前不可用）.*window-104/
+  )
+})
+
+test('first fetch failure does not claim to have historical data', () => {
+  const html = render({
+    usage: null,
+    fetched_at: 0,
+    last_error: 'upstream HTTP 502',
+  })
+  assert.match(html, /不可用 · upstream HTTP 502/)
+  assert.doesNotMatch(html, /上次成功获取的数据|role="progressbar"/)
+})
+
+test('a successful refresh shows both limits without the error mask', () => {
+  const html = render({ available: true, last_error: '' })
+  assert.match(html, /5h 限额.*7d 限额/)
+  assert.doesNotMatch(html, /role="alert"|blur-|周限额/)
+})

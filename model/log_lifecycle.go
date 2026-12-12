@@ -128,13 +128,15 @@ func (log *Log) AfterFind(_ *gorm.DB) error {
 
 // Each request (or WebSocket round) owns one lease, even with logging disabled.
 type pendingUsageLog struct {
-	lease     relayLease
-	record    bool
-	waited    time.Duration
-	log       Log
-	finished  bool
-	attempts  []map[string]interface{}
-	lastError *Log
+	lease          relayLease
+	record         bool
+	waited         time.Duration
+	queuedAt       time.Time
+	queueIntervals []relayQueueInterval
+	log            Log
+	finished       bool
+	attempts       []map[string]interface{}
+	lastError      *Log
 }
 
 var activeUsageLogs sync.Map // log ID -> user ID; only IDs are retained for leases
@@ -198,7 +200,7 @@ func (p *pendingUsageLog) saveLocalSnapshot(status string) {
 	}
 	log := p.log
 	log.Status = status
-	p.addQueueTiming(&log, 0)
+	p.addQueueTiming(&log)
 	if log.Id == 0 {
 		if err := LOG_DB.Create(&log).Error; err != nil {
 			common.SysError("failed to start usage log: " + err.Error())
@@ -267,7 +269,7 @@ func completePendingLog(c *gin.Context, log *Log) (bool, error) {
 		log.Status = "completed"
 	}
 	appendPendingAttempts(pending, log)
-	pending.addQueueTiming(log, 0)
+	pending.addQueueTiming(log)
 	pending.finished = true
 	if err := pending.release(log); err != nil {
 		return true, err

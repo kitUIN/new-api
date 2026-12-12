@@ -52,6 +52,11 @@ For commercial licensing, please contact support@quantumnous.com
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-metric-tile: color-mix(
+    in srgb,
+    var(--popover),
+    var(--foreground) 3.5%
+  );
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);

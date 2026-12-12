@@ -47,6 +47,7 @@ func fetchLiveRows(ctx context.Context, userID int, ids []string) ([]*Log, error
 			at, _ := strconv.ParseInt(start, 10, 64)
 			ms := gjson.Get(log.Other, "concurrency_queue_ms").Int() + max(int64(1), time.Now().UnixMilli()-at)
 			log.Other, _ = sjson.Set(log.Other, "concurrency_queue_ms", ms)
+			log.Other, _ = sjson.Set(log.Other, "concurrency_queue_intervals.-1.start_at", time.UnixMilli(at).Format(time.RFC3339Nano))
 			log.Status = "queued"
 		}
 		log.pinLiveID(ids[i])

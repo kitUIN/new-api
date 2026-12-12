@@ -1691,7 +1691,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
               isAdmin={props.isAdmin}
             />
             <RelayTimingSection other={other} />
-            <RequestBodySection other={other} />
+            {(showTiming ||
+              other?.client_request_body ||
+              other?.upstream_request_body) && (
+              <RequestBodySection other={other} />
+            )}
 
             {/* Request conversion (admin only, not for refund) */}
             {showConversion && (

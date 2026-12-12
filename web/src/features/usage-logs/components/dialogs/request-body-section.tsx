@@ -37,7 +37,14 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
     !props.other ||
     (!props.other.client_request_body && !props.other.upstream_request_body)
   ) {
-    return null
+    return (
+      <DetailSection
+        icon={<ArrowUpDown className='size-3.5' />}
+        label={t('请求体传输')}
+      >
+        <span className='text-muted-foreground text-xs'>-</span>
+      </DetailSection>
+    )
   }
   const rows = [
     { label: t('客户端传入'), info: props.other.client_request_body },
@@ -47,8 +54,8 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
     formatBodySize(
       getRawRequestBodySize(props.other.client_request_body),
       true
-    ) ?? t('未记录')
-  const imageCount = props.other.client_request_body?.image_count ?? t('未记录')
+    ) ?? '-'
+  const imageCount = props.other.client_request_body?.image_count ?? '-'
 
   return (
     <DetailSection
@@ -92,7 +99,7 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
                   {row.label}
                 </TableCell>
                 <TableCell className='text-foreground font-mono tabular-nums'>
-                  {formatBodySize(row.info?.size, true) ?? t('未记录')}
+                  {formatBodySize(row.info?.size, true) ?? '-'}
                 </TableCell>
                 <TableCell>
                   {row.info?.encoding === 'identity' ? (
@@ -110,7 +117,7 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
                       {row.info.encoding}
                     </Badge>
                   ) : (
-                    <span className='text-muted-foreground'>{t('未记录')}</span>
+                    <span className='text-muted-foreground'>-</span>
                   )}
                 </TableCell>
               </TableRow>

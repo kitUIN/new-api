@@ -139,9 +139,30 @@ func (l relayLease) tryLocal(limits [3]int, previous *relayLease) int {
 	return 1
 }
 
-func (p *pendingUsageLog) addQueueTiming(log *Log, extra time.Duration) {
-	if elapsed := p.waited + extra; elapsed > 0 {
+type relayQueueInterval struct {
+	StartAt time.Time `json:"start_at"`
+	EndAt   time.Time `json:"end_at,omitzero"`
+}
+
+func (p *pendingUsageLog) addQueueTiming(log *Log) {
+	intervals, elapsed := p.queueIntervals, p.waited
+	if !p.queuedAt.IsZero() {
+		// Redis publishes this candidate snapshot only if admission succeeds.
+		// A local queued snapshot, by contrast, has no end time yet.
+		interval := relayQueueInterval{StartAt: p.queuedAt}
+		if log.Status != "queued" {
+			interval.EndAt = time.Now()
+			elapsed += interval.EndAt.Sub(interval.StartAt)
+		}
+		intervals = append(intervals, interval)
+	}
+	if elapsed > 0 {
 		log.Other, _ = sjson.Set(log.Other, "concurrency_queue_ms", max(int64(1), elapsed.Milliseconds()))
+	}
+	if len(intervals) > 0 {
+		if data, err := common.Marshal(intervals); err == nil {
+			log.Other, _ = sjson.SetRaw(log.Other, "concurrency_queue_intervals", string(data))
+		}
 	}
 }
 
@@ -166,10 +187,14 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 		return nil
 	}
 	l.tracked = true
-	var queued time.Time
 	defer func() {
-		if !queued.IsZero() {
-			p.waited += time.Since(queued)
+		if !p.queuedAt.IsZero() {
+			end := time.Now()
+			p.waited += end.Sub(p.queuedAt)
+			if p.record {
+				p.queueIntervals = append(p.queueIntervals, relayQueueInterval{StartAt: p.queuedAt, EndAt: end})
+			}
+			p.queuedAt = time.Time{}
 		}
 		if apiErr == nil {
 			p.saveLocalSnapshot("in_progress")
@@ -185,11 +210,7 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 			body, oldGroup, oldChannel := "", "", ""
 			if p.record {
 				snapshot := p.log
-				var extra time.Duration
-				if !queued.IsZero() {
-					extra = time.Since(queued)
-				}
-				p.addQueueTiming(&snapshot, extra)
+				p.addQueueTiming(&snapshot)
 				encoded, _ := common.Marshal(snapshot)
 				body = string(encoded)
 			}
@@ -228,8 +249,8 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 			}
 			return types.NewErrorWithStatusCode(errors.New(msg), types.ErrorCodeRelayConcurrency, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
 		}
-		if queued.IsZero() {
-			queued = time.Now()
+		if p.queuedAt.IsZero() {
+			p.queuedAt = time.Now()
 			p.saveLocalSnapshot("queued")
 		}
 		select {

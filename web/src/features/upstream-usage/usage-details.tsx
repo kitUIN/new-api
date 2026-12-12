@@ -48,6 +48,8 @@ import {
 import type { UsageAccount, UsageWindow } from './types'
 import { useUsageClock } from './use-usage-clock'
 
+const DETAIL_BLOCK = 'bg-metric-tile rounded-md px-3 text-xs tabular-nums'
+
 const TIER_STYLES: Record<SubscriptionTierTone, string> = {
   platinum:
     'bg-violet-500/10 text-violet-700 ring-1 ring-violet-500/20 ring-inset dark:bg-violet-400/15 dark:text-violet-300 dark:ring-violet-400/25',
@@ -188,20 +190,20 @@ function WindowDetails(props: {
   const WindowIcon = props.kind === 'five_hour' ? Clock : CalendarDays
 
   return (
-    <section className='bg-muted/50 dark:bg-muted/35 space-y-2 rounded-lg px-3 py-2.5 text-xs tabular-nums'>
+    <section className={cn(DETAIL_BLOCK, 'space-y-2 py-2.5')}>
       <div className='flex items-center justify-between gap-2'>
         <div className='flex min-w-0 items-center gap-2'>
           <span className='text-foreground inline-flex items-center gap-1.5 font-medium'>
             <WindowIcon
               aria-hidden='true'
-              className='text-muted-foreground size-3.5 shrink-0'
+              className='text-foreground/75 size-3.5 shrink-0'
               strokeWidth={1.75}
             />
             {props.label}
           </span>
           {hasValidReset && (
             <span
-              className='text-muted-foreground inline-flex items-center gap-1 text-[11px] whitespace-nowrap'
+              className='text-foreground/75 inline-flex items-center gap-1 text-[11px] whitespace-nowrap'
               title={resetTooltip}
             >
               <RotateCcw
@@ -214,7 +216,7 @@ function WindowDetails(props: {
             </span>
           )}
         </div>
-        <span className='text-muted-foreground inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap'>
+        <span className='text-foreground/75 inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap'>
           <span className='text-[11px]'>
             {t('upstreamUsage.remainingLabel')}
           </span>
@@ -247,7 +249,7 @@ function WindowDetails(props: {
           title={usedLabel}
           aria-label={usedLabel}
         >
-          <div className='text-muted-foreground flex items-center gap-1 text-[11px]'>
+          <div className='text-foreground/75 flex items-center gap-1 text-[11px]'>
             <ChartNoAxesCombined
               aria-hidden='true'
               className='size-3 shrink-0 text-blue-600 dark:text-blue-400'
@@ -260,9 +262,7 @@ function WindowDetails(props: {
               {money(stats?.cost)}
             </span>
             <span className='text-muted-foreground/50 mx-1'>·</span>
-            <span className='text-muted-foreground'>
-              {tokens(stats?.tokens)}
-            </span>
+            <span className='text-foreground/75'>{tokens(stats?.tokens)}</span>
           </div>
         </div>
 
@@ -271,7 +271,7 @@ function WindowDetails(props: {
           title={requestsLabel}
           aria-label={requestsLabel}
         >
-          <div className='text-muted-foreground flex items-center justify-center gap-1 text-[11px]'>
+          <div className='text-foreground/75 flex items-center justify-center gap-1 text-[11px]'>
             <Activity
               aria-hidden='true'
               className='size-3 shrink-0 opacity-75'
@@ -291,7 +291,7 @@ function WindowDetails(props: {
           title={estimatedLabel}
           aria-label={estimatedLabel}
         >
-          <div className='text-muted-foreground flex items-center justify-end gap-1 text-[11px]'>
+          <div className='text-foreground/75 flex items-center justify-end gap-1 text-[11px]'>
             <TrendingUp
               aria-hidden='true'
               className='size-3 shrink-0 text-violet-600 dark:text-violet-400'
@@ -306,7 +306,7 @@ function WindowDetails(props: {
               {money(estimate?.cost)}
             </span>
             <span className='text-muted-foreground/50 mx-1'>·</span>
-            <span className='text-muted-foreground'>
+            <span className='text-foreground/75'>
               {tokens(estimate?.tokens)}
             </span>
           </div>
@@ -355,6 +355,11 @@ export function UsageDetails(props: {
     : null
   const hasUpdatedAt = Boolean(updatedAt && updatedAt.isValid())
   const hasFetchedAt = account.fetched_at > 0
+  const unavailable =
+    Boolean(account.last_error) || (!account.available && hasFetchedAt)
+  const hasWindows = Boolean(
+    account.usage?.five_hour || account.usage?.seven_day
+  )
 
   return (
     <article className={cn('space-y-3', variant === 'card' && 'px-4 py-3.5')}>
@@ -429,10 +434,13 @@ export function UsageDetails(props: {
 
       {expiryInfo && (
         <div
-          className='bg-muted/50 dark:bg-muted/35 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs tabular-nums'
+          className={cn(
+            DETAIL_BLOCK,
+            'flex flex-wrap items-center justify-between gap-2 py-2'
+          )}
           title={`${t('upstreamUsage.subscriptionExpires')}: ${dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm:ss')}`}
         >
-          <span className='text-muted-foreground inline-flex items-center gap-1.5 font-medium'>
+          <span className='text-foreground/85 inline-flex items-center gap-1.5 font-medium'>
             <CalendarClock
               aria-hidden='true'
               className={cn(
@@ -459,7 +467,7 @@ export function UsageDetails(props: {
                 expiryInfo.state === 'expired' && 'text-destructive',
                 expiryInfo.state === 'expiringSoon' &&
                   'text-amber-700 dark:text-amber-300',
-                expiryInfo.state === 'active' && 'text-muted-foreground'
+                expiryInfo.state === 'active' && 'text-foreground/75'
               )}
             >
               {expiryLabel}
@@ -473,52 +481,60 @@ export function UsageDetails(props: {
           {t('upstreamUsage.syncing')}
         </p>
       )}
-      {!account.available && (hasFetchedAt || account.last_error) && (
-        <div
-          role='alert'
-          className='bg-destructive/8 text-destructive ring-destructive/20 flex items-start gap-2 rounded-lg px-3 py-2 text-xs ring-1 ring-inset'
-        >
-          <AlertCircle
-            aria-hidden='true'
-            className='mt-0.5 size-3.5 shrink-0'
-            strokeWidth={1.75}
-          />
-          <div className='min-w-0 space-y-0.5'>
-            <p className='font-medium break-words'>
-              {t('upstreamUsage.unavailable')}
-              {account.last_error && ` · ${account.last_error}`}
-            </p>
-            {account.usage && (
-              <p className='text-muted-foreground text-[11px]'>
-                {t('upstreamUsage.lastKnown')}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {account.usage && (
-        <div className={cn('space-y-2', !account.available && 'opacity-65')}>
-          <WindowDetails
-            now={now}
-            kind='five_hour'
-            label={t('upstreamUsage.fiveHourLimit')}
-            window={account.usage.five_hour}
-          />
-          <WindowDetails
-            now={now}
-            kind='seven_day'
-            label={t('upstreamUsage.weeklyLimit')}
-            window={account.usage.seven_day}
-          />
-          {variant === 'embedded' && account.usage.seven_day?.window_id && (
-            <div className='text-muted-foreground flex items-baseline gap-2 text-xs'>
-              <span className='shrink-0'>{t('dashboardWindows.id')}</span>
-              <code className='break-all select-all'>
-                {account.usage.seven_day.window_id}
-              </code>
+      {(hasWindows || unavailable) && (
+        <div className='grid min-w-0 overflow-hidden rounded-md'>
+          {hasWindows && account.usage && (
+            <div
+              aria-hidden={unavailable || undefined}
+              className={cn(
+                'col-start-1 row-start-1 min-w-0 space-y-2',
+                unavailable && 'pointer-events-none blur-[3px] select-none'
+              )}
+            >
+              <WindowDetails
+                now={now}
+                kind='five_hour'
+                label={t('upstreamUsage.fiveHourLimit')}
+                window={account.usage.five_hour}
+              />
+              <WindowDetails
+                now={now}
+                kind='seven_day'
+                label={t('upstreamUsage.weeklyLimit')}
+                window={account.usage.seven_day}
+              />
             </div>
           )}
+          {unavailable && (
+            <div
+              role='alert'
+              className='bg-metric-tile/55 relative col-start-1 row-start-1 flex min-h-24 min-w-0 flex-col items-center justify-center gap-1.5 px-3 py-4 text-center text-xs'
+            >
+              <strong className='text-foreground flex max-w-full items-center justify-center gap-1.5 text-sm font-bold'>
+                <AlertCircle
+                  aria-hidden='true'
+                  className='text-destructive size-4 shrink-0'
+                />
+                <span className='min-w-0 [overflow-wrap:anywhere]'>
+                  {t('upstreamUsage.unavailable')}
+                  {account.last_error && ` · ${account.last_error}`}
+                </span>
+              </strong>
+              {hasWindows && (
+                <p className='text-foreground/80'>
+                  {t('upstreamUsage.lastKnown')}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {variant === 'embedded' && account.usage?.seven_day?.window_id && (
+        <div className='text-muted-foreground flex items-baseline gap-2 text-xs'>
+          <span className='shrink-0'>{t('dashboardWindows.id')}</span>
+          <code className='break-all select-all'>
+            {account.usage.seven_day.window_id}
+          </code>
         </div>
       )}
 

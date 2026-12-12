@@ -268,6 +268,7 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const expandedFilterCount = [
+    filters.requestClient,
     filters.token,
     isAdmin ? filters.username || filters.userId : undefined,
     isAdmin ? filters.channel : undefined,
@@ -278,7 +279,6 @@ export function CommonLogsFilterBar<TData>(
   const primaryFilterCount = [
     filters.model,
     filters.group,
-    filters.requestClient,
     logType !== LOG_TYPE_ALL_VALUE,
   ].filter(Boolean).length
   const filterCount = primaryFilterCount + expandedFilterCount
@@ -393,16 +393,14 @@ export function CommonLogsFilterBar<TData>(
       }
     />
   )
-  const clientFilter = (
-    <LogFilterSelect
-      label={t('usageLogs.client')}
-      items={clientItems}
-      value={filters.requestClient ?? ''}
-      onChange={(value) => handleChange('requestClient', value || undefined)}
-    />
-  )
   const advancedFilters = (
     <>
+      <LogFilterSelect
+        label={t('usageLogs.client')}
+        items={clientItems}
+        value={filters.requestClient ?? ''}
+        onChange={(value) => handleChange('requestClient', value || undefined)}
+      />
       <LogsFilterField>
         <LogsFilterInput
           placeholder={t('Token Name')}
@@ -500,7 +498,6 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
-          {clientFilter}
         </>
       }
       advancedFilters={advancedFilters}
@@ -510,7 +507,6 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
-          {clientFilter}
           {advancedFilters}
         </>
       }

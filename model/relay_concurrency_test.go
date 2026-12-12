@@ -391,6 +391,11 @@ func TestLocalRelayQueueAndCancel(t *testing.T) {
 	require.NoError(t, LOG_DB.Where("user_id = ?", 11).First(&row).Error)
 	require.Equal(t, logUserInterrupted, row.Status)
 	require.Positive(t, gjson.Get(row.Other, "concurrency_queue_ms").Int())
+	interval := gjson.Get(row.Other, "concurrency_queue_intervals.0")
+	start, end := interval.Get("start_at").Time(), interval.Get("end_at").Time()
+	require.False(t, start.IsZero())
+	require.True(t, end.After(start))
+	require.Equal(t, max(int64(1), end.Sub(start).Milliseconds()), gjson.Get(row.Other, "concurrency_queue_ms").Int())
 }
 
 func TestRedisRelayMixedPageAndReclaim(t *testing.T) {
@@ -454,4 +459,7 @@ func TestRedisGroupQueueAcrossUsers(t *testing.T) {
 	require.Len(t, page, 1)
 	require.Equal(t, "queued", page[0].Status)
 	require.Positive(t, gjson.Get(page[0].Other, "concurrency_queue_ms").Int())
+	interval := gjson.Get(page[0].Other, "concurrency_queue_intervals.0")
+	require.False(t, interval.Get("start_at").Time().IsZero())
+	require.False(t, interval.Get("end_at").Exists())
 }
