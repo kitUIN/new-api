@@ -31,6 +31,7 @@ import type {
   GroupRouteStep,
   LogOtherData,
 } from '../../types'
+import { DetailSection } from './detail-section'
 
 function groupReason(
   t: TFunction,
@@ -140,7 +141,75 @@ function channelReason(t: TFunction, step: ChannelRouteStep): string {
   return parts.join(' · ')
 }
 
-type RouteRow = { name?: string; detail: string; final?: string }
+type RouteTone = 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+type RouteRow = {
+  name?: string
+  detail: string
+  final?: string
+  tone: RouteTone
+}
+
+function getGroupStepTone(reason: string): RouteTone {
+  switch (reason) {
+    case 'breaker':
+    case 'unavailable':
+    case 'consecutive_failures':
+      return 'danger'
+    case 'resolution':
+    case 'model_mismatch':
+    case 'slow_ttft':
+    case 'retry':
+    case 'key_failover':
+    case 'own_fallback':
+    case 'resume':
+      return 'warning'
+    case 'omitted':
+    case 'failover_inactive':
+      return 'neutral'
+    default:
+      return 'info'
+  }
+}
+
+function getChannelStepTone(
+  step: ChannelRouteStep,
+  isLast: boolean
+): RouteTone {
+  if (step.reason === 'omitted') return 'neutral'
+  if (isLast) return 'success'
+  return 'warning'
+}
+
+const ROUTE_DOT_CLASS: Record<RouteTone, string> = {
+  success:
+    'border-emerald-500 bg-emerald-500 ring-3 ring-emerald-500/20 dark:border-emerald-400 dark:bg-emerald-400 dark:ring-emerald-400/25',
+  info: 'border-sky-500 bg-sky-500/20 dark:border-sky-400 dark:bg-sky-400/25',
+  warning:
+    'border-amber-500 bg-amber-500/25 dark:border-amber-400 dark:bg-amber-400/25',
+  danger:
+    'border-rose-500 bg-rose-500/25 dark:border-rose-400 dark:bg-rose-400/25',
+  neutral: 'border-muted-foreground/50 bg-card',
+}
+
+const ROUTE_CHIP_CLASS: Record<RouteTone, string> = {
+  success:
+    'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300',
+  info: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-300',
+  warning:
+    'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
+  danger:
+    'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-300',
+  neutral:
+    'border-border/70 bg-muted/45 text-muted-foreground dark:bg-muted/30',
+}
+
+const ROUTE_DETAIL_CLASS: Record<RouteTone, string> = {
+  success: 'text-muted-foreground',
+  info: 'text-muted-foreground',
+  warning: 'text-amber-700 dark:text-amber-300',
+  danger: 'text-rose-600 dark:text-rose-400',
+  neutral: 'text-muted-foreground',
+}
 
 function Timeline(props: { rows: RouteRow[] }) {
   return (
@@ -148,28 +217,43 @@ function Timeline(props: { rows: RouteRow[] }) {
       {props.rows.map((row, index) => (
         <li
           key={index}
-          className='relative flex min-w-0 gap-2 pb-2.5 last:pb-0'
+          className='relative flex min-w-0 gap-2.5 pb-3 last:pb-0'
         >
-          <div aria-hidden='true' className='flex w-3 shrink-0 justify-center'>
+          <div
+            aria-hidden='true'
+            className='flex w-3.5 shrink-0 justify-center'
+          >
             {index < props.rows.length - 1 && (
-              <span className='bg-border absolute top-2 h-full w-px' />
+              <span className='bg-border/90 absolute top-2.5 h-full w-px' />
             )}
             <span
               className={cn(
-                'relative mt-1.5 size-2 rounded-full border',
-                row.final
-                  ? 'border-primary bg-primary'
-                  : 'border-muted-foreground bg-background'
+                'relative mt-1.5 size-2.5 rounded-full border-2',
+                ROUTE_DOT_CLASS[row.tone]
               )}
             />
           </div>
-          <div className='flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 leading-5 [overflow-wrap:anywhere]'>
+          <div className='flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 leading-5 [overflow-wrap:anywhere]'>
             {row.name && (
-              <span className='font-mono font-medium'>{row.name}</span>
+              <span
+                className={cn(
+                  'rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-tight font-medium',
+                  ROUTE_CHIP_CLASS[row.tone]
+                )}
+              >
+                {row.name}
+              </span>
             )}
-            {row.final && <Badge variant='secondary'>{row.final}</Badge>}
+            {row.final && (
+              <Badge
+                variant='secondary'
+                className='h-5 rounded-md border border-emerald-500/25 bg-emerald-500/12 px-1.5 text-[11px] text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/20 dark:text-emerald-300'
+              >
+                {row.final}
+              </Badge>
+            )}
             {row.detail && (
-              <span className='text-muted-foreground'>{row.detail}</span>
+              <span className={ROUTE_DETAIL_CLASS[row.tone]}>{row.detail}</span>
             )}
           </div>
         </li>
@@ -228,6 +312,7 @@ export function RouteSection(
       rows.push({
         name: step.group,
         detail: step.ratio == null ? reason : `${reason} · ${step.ratio}×`,
+        tone: getGroupStepTone(step.reason),
       })
     }
   }
@@ -237,19 +322,21 @@ export function RouteSection(
     rows.push({
       name: props.other.group_combination,
       detail: t('Group combinations'),
+      tone: 'info',
     })
   }
   const channelRows: RouteRow[] = []
   if (Array.isArray(channels)) {
-    for (const step of channels) {
-      if (!step?.reason) continue
+    const validChannels = channels.filter((step) => Boolean(step?.reason))
+    validChannels.forEach((step, index) => {
       channelRows.push({
         name: step.channel
           ? [`#${step.channel}`, step.group].filter(Boolean).join(' · ')
           : undefined,
         detail: channelReason(t, step),
+        tone: getChannelStepTone(step, index === validChannels.length - 1),
       })
-    }
+    })
   }
   const hasRoute = rows.length > 0 || channelRows.length > 0
   if (!hasRoute && !(props.showGroupFallback && props.group)) return null
@@ -258,30 +345,39 @@ export function RouteSection(
       ? t('usageLogs.route.billingGroup')
       : t('usageLogs.route.actualGroup')
     const last = rows[rows.length - 1]
-    if (last?.name === props.group) last.final = final
-    else rows.push({ name: props.group, detail: '', final })
+    if (last?.name === props.group) {
+      last.final = final
+      last.tone = 'success'
+    } else {
+      rows.push({ name: props.group, detail: '', final, tone: 'success' })
+    }
   }
   return (
-    <section
-      className='flex min-w-0 flex-col gap-1.5'
-      aria-label={t('usageLogs.route.title')}
+    <DetailSection
+      icon={<Route className='size-3.5' />}
+      label={t('usageLogs.route.title')}
+      bodyClassName='flex flex-col gap-3'
     >
-      <h3 className='flex items-center gap-1.5 text-xs font-semibold'>
-        <Route aria-hidden='true' className='size-3.5' />
-        {t('usageLogs.route.title')}
-      </h3>
-      <div className='bg-muted/30 flex min-w-0 flex-col gap-2.5 rounded-md border p-2.5 max-sm:p-2'>
-        {rows.length > 0 && <Timeline rows={rows} />}
-        {channelRows.length > 0 && (
-          <div className='flex min-w-0 flex-col gap-1.5 border-t pt-2'>
-            <h4 className='flex items-center gap-1.5 text-xs font-semibold'>
-              {t('usageLogs.route.channels')}
-              <Badge variant='outline'>{t('Admin')}</Badge>
-            </h4>
-            <Timeline rows={channelRows} />
-          </div>
-        )}
-      </div>
-    </section>
+      {rows.length > 0 && <Timeline rows={rows} />}
+      {channelRows.length > 0 && (
+        <div
+          className={cn(
+            'flex min-w-0 flex-col gap-2',
+            rows.length > 0 && 'border-border/60 border-t pt-3'
+          )}
+        >
+          <h4 className='text-foreground flex items-center gap-1.5 text-xs font-semibold'>
+            {t('usageLogs.route.channels')}
+            <Badge
+              variant='outline'
+              className='border-border/80 bg-muted/35 h-4.5 rounded-md px-1.5 text-[10px]'
+            >
+              {t('Admin')}
+            </Badge>
+          </h4>
+          <Timeline rows={channelRows} />
+        </div>
+      )}
+    </DetailSection>
   )
 }

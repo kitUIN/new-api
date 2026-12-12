@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ArrowUpDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Badge } from '@/components/ui/badge'
 import {
   Table,
   TableBody,
@@ -27,6 +29,7 @@ import {
 } from '@/components/ui/table'
 import { formatBodySize, getRawRequestBodySize } from '../../lib/request-body'
 import type { LogOtherData } from '../../types'
+import { DetailSection } from './detail-section'
 
 export function RequestBodySection(props: { other: LogOtherData | null }) {
   const { t } = useTranslation()
@@ -40,52 +43,84 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
     { label: t('客户端传入'), info: props.other.client_request_body },
     { label: t('发送给上游'), info: props.other.upstream_request_body },
   ]
+  const rawSize =
+    formatBodySize(
+      getRawRequestBodySize(props.other.client_request_body),
+      true
+    ) ?? t('未记录')
+  const imageCount = props.other.client_request_body?.image_count ?? t('未记录')
 
   return (
-    <section
-      className='flex min-w-0 flex-col gap-1.5'
-      aria-label={t('请求体传输')}
+    <DetailSection
+      icon={<ArrowUpDown className='size-3.5' />}
+      label={t('请求体传输')}
+      bodyClassName='flex flex-col gap-2.5'
     >
-      <h3 className='text-xs font-semibold'>{t('请求体传输')}</h3>
-      <p className='text-xs'>
-        {t('原始大小')}:{' '}
-        {formatBodySize(
-          getRawRequestBodySize(props.other.client_request_body),
-          true
-        ) ?? t('未记录')}
-        {' · '}
-        {t('图片数量')}:{' '}
-        {props.other.client_request_body?.image_count ?? t('未记录')}
-      </p>
-      <div className='overflow-hidden rounded-md border'>
-        <Table>
+      <div className='flex flex-wrap items-center gap-2 text-xs'>
+        <span className='border-border/70 bg-muted/35 dark:bg-muted/20 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1'>
+          <span className='text-muted-foreground'>{t('原始大小')}</span>
+          <span className='text-foreground font-mono font-medium tabular-nums'>
+            {rawSize}
+          </span>
+        </span>
+        <span className='border-border/70 bg-muted/35 dark:bg-muted/20 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1'>
+          <span className='text-muted-foreground'>{t('图片数量')}</span>
+          <span className='text-foreground font-mono font-medium tabular-nums'>
+            {imageCount}
+          </span>
+        </span>
+      </div>
+      <div className='border-border/70 overflow-hidden rounded-lg border'>
+        <Table className='text-xs [&_td]:py-2 [&_td]:text-xs [&_td_*]:text-xs [&_th]:h-8 [&_th]:text-[11px] [&_th_*]:text-[11px]'>
           <TableHeader>
-            <TableRow>
-              <TableHead>{t('传输方向')}</TableHead>
-              <TableHead>{t('请求体大小')}</TableHead>
-              <TableHead>{t('编码模式')}</TableHead>
+            <TableRow className='bg-muted/40 hover:bg-muted/40 dark:bg-muted/25 dark:hover:bg-muted/25'>
+              <TableHead className='text-muted-foreground font-medium'>
+                {t('传输方向')}
+              </TableHead>
+              <TableHead className='text-muted-foreground font-medium'>
+                {t('请求体大小')}
+              </TableHead>
+              <TableHead className='text-muted-foreground font-medium'>
+                {t('编码模式')}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((row) => (
               <TableRow key={row.label}>
-                <TableCell>{row.label}</TableCell>
-                <TableCell>
+                <TableCell className='text-foreground font-medium'>
+                  {row.label}
+                </TableCell>
+                <TableCell className='text-foreground font-mono tabular-nums'>
                   {formatBodySize(row.info?.size, true) ?? t('未记录')}
                 </TableCell>
                 <TableCell>
-                  {row.info?.encoding === 'identity'
-                    ? `${t('未压缩')} (identity)`
-                    : (row.info?.encoding ?? t('未记录'))}
+                  {row.info?.encoding === 'identity' ? (
+                    <Badge
+                      variant='outline'
+                      className='border-border/80 bg-muted/30 text-muted-foreground rounded-md font-mono font-normal'
+                    >
+                      {t('未压缩')} (identity)
+                    </Badge>
+                  ) : row.info?.encoding ? (
+                    <Badge
+                      variant='secondary'
+                      className='rounded-md font-mono font-medium'
+                    >
+                      {row.info.encoding}
+                    </Badge>
+                  ) : (
+                    <span className='text-muted-foreground'>{t('未记录')}</span>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
-      <p className='text-muted-foreground text-xs'>
+      <p className='text-muted-foreground text-[11px] leading-relaxed'>
         {t('记录编码后的请求体大小，不含请求头和传输协议开销。')}
       </p>
-    </section>
+    </DetailSection>
   )
 }

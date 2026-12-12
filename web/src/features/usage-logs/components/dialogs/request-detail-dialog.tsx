@@ -59,9 +59,9 @@ function DetailPane(props: DetailPaneProps) {
   const displayValue = props.value ? formatMaybeJson(props.value) : ''
 
   return (
-    <div className='space-y-2'>
-      <div className='flex items-center justify-between gap-2'>
-        <span className='text-muted-foreground text-xs font-medium'>
+    <div className='border-border/80 bg-card dark:border-border/70 dark:bg-card/55 overflow-hidden rounded-xl border shadow-[0_1px_2px_0_rgb(0_0_0/0.03)] dark:shadow-none'>
+      <div className='border-border/60 bg-muted/45 dark:bg-muted/25 flex items-center justify-between gap-2 border-b px-3.5 py-2'>
+        <span className='text-foreground text-xs font-semibold'>
           {props.label}
         </span>
         {displayValue && (
@@ -69,14 +69,15 @@ function DetailPane(props: DetailPaneProps) {
             value={displayValue}
             size='icon'
             tooltip={t('Copy to clipboard')}
-            className='size-6'
+            className='text-muted-foreground hover:text-foreground size-6 rounded-md'
+            iconClassName='size-3'
           />
         )}
       </div>
-      <ScrollArea className='bg-muted/30 h-[48vh] rounded-md border'>
+      <ScrollArea className='bg-muted/20 dark:bg-muted/15 h-[48vh]'>
         <pre
           className={cn(
-            'min-h-full p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap',
+            'text-foreground min-h-full p-3.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap',
             !displayValue && 'text-muted-foreground'
           )}
         >

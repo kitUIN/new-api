@@ -69,6 +69,7 @@ type DynamicPricingBreakdownProps = {
   formatUnitPrice?: (value: number) => string
   applicableTiers?: ParsedTier[]
   tokenUnitLabel?: string
+  variant?: 'default' | 'compact'
 }
 
 const VAR_LABELS: Record<string, string> = {
@@ -171,8 +172,10 @@ export function DynamicPricingBreakdown({
   formatUnitPrice,
   applicableTiers,
   tokenUnitLabel,
+  variant = 'default',
 }: DynamicPricingBreakdownProps) {
   const { t } = useTranslation()
+  const isCompact = variant === 'compact'
   const expr = billingExpr || ''
   const currency = useSystemConfigStore((s) => s.config.currency)
 
@@ -216,6 +219,19 @@ export function DynamicPricingBreakdown({
   if (!expr) return null
 
   if (!hasTiers) {
+    if (isCompact) {
+      return (
+        <div className='min-w-0 space-y-2'>
+          <div className='text-muted-foreground text-[11px]'>
+            {t('Special billing expression')} ·{' '}
+            {t('Unable to parse structured pricing')}
+          </div>
+          <code className='border-border/60 bg-muted/35 text-foreground dark:bg-muted/20 block rounded-lg border p-2.5 font-mono text-xs leading-relaxed break-all'>
+            {expr}
+          </code>
+        </div>
+      )
+    }
     return (
       <section className='min-w-0 py-4'>
         <div className='mb-3 flex items-center gap-2'>
@@ -250,24 +266,40 @@ export function DynamicPricingBreakdown({
   })
 
   return (
-    <section className='min-w-0 py-3 sm:py-4'>
-      <div className='mb-3 flex items-start gap-2 sm:mb-4'>
-        <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
-          <TagIcon className='size-3.5' />
-        </span>
-        <div>
-          <div className='text-foreground text-base font-medium'>
-            {t('Dynamic Pricing')}
-          </div>
-          <div className='text-muted-foreground text-xs'>
-            {t('Prices vary by usage tier and request conditions')}
+    <section
+      className={cn('min-w-0', isCompact ? 'space-y-3' : 'py-3 sm:py-4')}
+    >
+      {isCompact ? (
+        <p className='text-muted-foreground text-[11px] leading-relaxed'>
+          {t('Prices vary by usage tier and request conditions')}
+        </p>
+      ) : (
+        <div className='mb-3 flex items-start gap-2 sm:mb-4'>
+          <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
+            <TagIcon className='size-3.5' />
+          </span>
+          <div>
+            <div className='text-foreground text-base font-medium'>
+              {t('Dynamic Pricing')}
+            </div>
+            <div className='text-muted-foreground text-xs'>
+              {t('Prices vary by usage tier and request conditions')}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {hasTiers && (
-        <div className='mb-3 sm:mb-4'>
-          <div className='text-foreground mb-2 text-sm font-semibold'>
+        <div
+          className={cn(!isCompact && 'mb-3 sm:mb-4', isCompact && 'space-y-2')}
+        >
+          <div
+            className={cn(
+              isCompact
+                ? 'text-muted-foreground text-[11px] font-medium'
+                : 'text-foreground mb-2 text-sm font-semibold'
+            )}
+          >
             {t('Tiered price table')}
             {tokenUnitLabel && ` / ${tokenUnitLabel} tokens`}
           </div>
@@ -275,35 +307,36 @@ export function DynamicPricingBreakdown({
             {tiers.map((tier, i) => {
               const condSummary = formatConditionSummary(tier.conditions, t)
               const isMatched =
-                matchedTierLabel != null &&
-                matchedTierLabel !== '' &&
-                tier.label === matchedTierLabel
+                normalizedMatchedTierLabel !== '' &&
+                normalizeTierLabel(tier.label) === normalizedMatchedTierLabel
               return (
                 <div
                   key={`tier-mobile-${i}`}
                   className={cn(
-                    'rounded-md border p-2',
-                    isMatched && 'border-emerald-500/40 bg-emerald-500/10'
+                    'rounded-lg border p-2.5',
+                    isMatched
+                      ? 'border-emerald-500/35 bg-emerald-500/[0.06] dark:bg-emerald-500/12'
+                      : 'border-border/70 bg-muted/25 dark:bg-muted/15'
                   )}
                 >
                   <div className='mb-1.5 flex flex-wrap items-center gap-1.5'>
                     <Badge
                       variant='secondary'
-                      className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                      className='rounded-md bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                     >
                       {tier.label || t('Default')}
                     </Badge>
                     {isMatched && (
                       <Badge
                         variant='secondary'
-                        className='bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        className='rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                       >
                         {t('Matched')}
                       </Badge>
                     )}
                   </div>
                   {condSummary && (
-                    <div className='text-muted-foreground mb-1.5 text-xs'>
+                    <div className='text-muted-foreground mb-1.5 font-mono text-[11px]'>
                       {condSummary}
                     </div>
                   )}
@@ -317,7 +350,12 @@ export function DynamicPricingBreakdown({
                           <div className='text-muted-foreground truncate text-[10px] font-medium tracking-wider uppercase'>
                             {t(v.shortLabel)}
                           </div>
-                          <div className='font-mono text-sm font-semibold break-words'>
+                          <div
+                            className={cn(
+                              'font-mono font-semibold break-words tabular-nums',
+                              isCompact ? 'text-xs' : 'text-sm'
+                            )}
+                          >
                             {value > 0 ? renderPrice(value) : '-'}
                           </div>
                         </div>
@@ -328,10 +366,27 @@ export function DynamicPricingBreakdown({
               )
             })}
           </div>
-          <div className='hidden overflow-x-auto sm:block'>
-            <Table className='text-sm'>
+          <div
+            className={cn(
+              'hidden overflow-x-auto sm:block',
+              isCompact && 'border-border/70 overflow-hidden rounded-lg border'
+            )}
+          >
+            <Table
+              className={cn(
+                isCompact
+                  ? 'text-xs [&_td]:py-2 [&_td]:text-xs [&_td_*]:text-xs [&_th]:h-8 [&_th]:text-[11px] [&_th_*]:text-[11px]'
+                  : 'text-sm'
+              )}
+            >
               <TableHeader>
-                <TableRow className='hover:bg-transparent'>
+                <TableRow
+                  className={cn(
+                    isCompact
+                      ? 'bg-muted/40 hover:bg-muted/40 dark:bg-muted/25 dark:hover:bg-muted/25'
+                      : 'hover:bg-transparent'
+                  )}
+                >
                   <TableHead className='text-muted-foreground py-2 font-medium'>
                     {t('Tier')}
                   </TableHead>
@@ -357,28 +412,28 @@ export function DynamicPricingBreakdown({
                       key={`tier-${i}`}
                       className={cn(
                         isMatched &&
-                          'bg-emerald-50/70 hover:bg-emerald-50/70 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/10'
+                          'bg-emerald-500/[0.07] hover:bg-emerald-500/[0.1] dark:bg-emerald-500/12 dark:hover:bg-emerald-500/16'
                       )}
                     >
                       <TableCell className='py-2.5 align-top'>
                         <div className='flex flex-wrap items-center gap-1.5'>
                           <Badge
                             variant='secondary'
-                            className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                            className='rounded-md bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                           >
                             {tier.label || t('Default')}
                           </Badge>
                           {isMatched && (
                             <Badge
                               variant='secondary'
-                              className='bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              className='rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                             >
                               {t('Matched')}
                             </Badge>
                           )}
                         </div>
                         {condSummary && (
-                          <div className='text-muted-foreground mt-1 text-xs'>
+                          <div className='text-muted-foreground mt-1 font-mono text-[11px]'>
                             {condSummary}
                           </div>
                         )}
@@ -390,14 +445,20 @@ export function DynamicPricingBreakdown({
                         return (
                           <TableCell
                             key={v.field}
-                            className='py-2.5 text-right align-top font-mono'
+                            className='py-2.5 text-right align-top font-mono tabular-nums'
                           >
                             {value > 0 ? (
-                              <span className='font-semibold'>
+                              <span
+                                className={cn(
+                                  'font-semibold',
+                                  isMatched &&
+                                    'text-emerald-700 dark:text-emerald-300'
+                                )}
+                              >
                                 {renderPrice(value)}
                               </span>
                             ) : (
-                              '-'
+                              <span className='text-muted-foreground'>-</span>
                             )}
                           </TableCell>
                         )
@@ -412,17 +473,33 @@ export function DynamicPricingBreakdown({
       )}
 
       {hasRules && (
-        <div>
-          <div className='text-foreground mb-2 text-sm font-semibold'>
+        <div className={cn(isCompact && 'space-y-1.5')}>
+          <div
+            className={cn(
+              isCompact
+                ? 'text-muted-foreground text-[11px] font-medium'
+                : 'text-foreground mb-2 text-sm font-semibold'
+            )}
+          >
             {t('Conditional multipliers')}
           </div>
           <ul className='space-y-1.5'>
             {ruleGroups.map((group, gi) => (
               <li
                 key={`group-${gi}`}
-                className='bg-muted/50 flex items-center justify-between gap-3 rounded-md px-3 py-2'
+                className={cn(
+                  'flex items-center justify-between gap-3 rounded-lg px-3 py-2',
+                  isCompact
+                    ? 'border-border/70 bg-muted/35 dark:bg-muted/20 border'
+                    : 'bg-muted/50'
+                )}
               >
-                <span className='text-foreground text-sm break-all'>
+                <span
+                  className={cn(
+                    'text-foreground break-all',
+                    isCompact ? 'font-mono text-xs' : 'text-sm'
+                  )}
+                >
                   {describeGroup(group, t)}
                 </span>
                 <RatioBadge ratio={group.multiplier} />

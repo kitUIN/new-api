@@ -1835,34 +1835,36 @@ function createCommonLogsColumns(
           <>
             <button
               type='button'
-              className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
+              className='group hover:bg-muted/70 focus-visible:ring-ring -mx-1.5 inline-flex max-w-[210px] items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none'
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >
               {primary ? (
-                <span
-                  className={cn(
-                    'truncate leading-snug group-hover:underline',
-                    primary.muted
-                      ? 'text-muted-foreground/60'
-                      : primary.danger
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-foreground'
-                  )}
-                >
-                  {primary.text}
+                <>
+                  <span
+                    className={cn(
+                      'min-w-0 truncate leading-snug',
+                      primary.muted
+                        ? 'text-muted-foreground'
+                        : primary.danger
+                          ? 'text-destructive font-medium'
+                          : 'text-foreground'
+                    )}
+                  >
+                    {primary.text}
+                  </span>
                   {hasMore && (
-                    <span className='text-muted-foreground/40 ml-0.5'>
+                    <span className='bg-muted text-muted-foreground border-border/70 shrink-0 rounded border px-1 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums'>
                       +{segments.length - 1}
                     </span>
                   )}
-                </span>
+                </>
               ) : log.content ? (
-                <span className='text-muted-foreground truncate group-hover:underline'>
+                <span className='text-muted-foreground group-hover:text-foreground min-w-0 truncate transition-colors'>
                   {log.content}
                 </span>
               ) : (
-                <span className='text-muted-foreground/40'>—</span>
+                <span className='text-muted-foreground/60'>—</span>
               )}
             </button>
             <DetailsDialog
