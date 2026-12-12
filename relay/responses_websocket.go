@@ -380,7 +380,7 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 	return nil
 }
 
-func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, includePendingInput bool) ([]byte, *types.NewAPIError) {
+func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, clientCreate bool) ([]byte, *types.NewAPIError) {
 	// Automatic steering continuations do not transmit a new create payload.
 	common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, nil)
 	common.SetContextKey(s.c, constant.ContextKeyUpstreamRequestBodyInfo, nil)
@@ -388,7 +388,12 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if includePendingInput && len(s.steering.pending) > 0 {
+	if !clientCreate {
+		// Automatic successors inherit the effective effort, but their billing
+		// input contains only the steer, not the parent's configuration_update.
+		round.ReasoningEffort = s.steering.reasoningEffort
+		round.ReasoningEffortAuto = s.steering.autoEffort
+	} else if len(s.steering.pending) > 0 {
 		// The server prepends queued steering to an explicit tool-result create.
 		// Include it in billing estimates without sending it upstream twice.
 		request, err := common.DeepCopy(&event.OpenAIResponsesRequest)
@@ -423,7 +428,11 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 		s.state = responsesWebSocketStateWarming
 	}
 	s.connectionInfo.ResponsesWebSocketState = s.state
-	s.steering = responsesWebSocketSteering{request: event}
+	s.steering = responsesWebSocketSteering{
+		request:         event,
+		reasoningEffort: round.ReasoningEffort,
+		autoEffort:      round.ReasoningEffortAuto,
+	}
 	return payload, nil
 }
 
@@ -692,7 +701,7 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 			return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
-	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event)
+	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort)
 	if err != nil {
 		return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
@@ -743,7 +752,7 @@ func responsesWebSocketRoundRequestID(base string, roundNumber int64) string {
 	return string(baseRunes) + suffix
 }
 
-func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent) ([]byte, error) {
+func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string) ([]byte, error) {
 	var output map[string]json.RawMessage
 	if err := common.Unmarshal(converted, &output); err != nil {
 		return nil, err
@@ -751,6 +760,11 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 	var raw map[string]json.RawMessage
 	if err := common.Unmarshal(rawEvent, &raw); err != nil {
 		return nil, err
+	}
+	if effort == dto.ReasoningEffortPersistent {
+		// Unlike top_logprobs, logprobs is not a Responses DTO field. Don't
+		// restore this incompatible sampling option as an envelope extension.
+		delete(raw, "logprobs")
 	}
 	requestFields := responsesRequestJSONFields()
 	for key, value := range raw {

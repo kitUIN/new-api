@@ -342,18 +342,26 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 		}
 	}
 
+	isOpenAI := info.ChannelType == constant.ChannelTypeOpenAI || info.ChannelType == constant.ChannelTypeAzure
+	persistent := isOpenAI && request.PersistentReasoning() != nil
 	isReasoningModel := strings.HasPrefix(info.UpstreamModelName, "o") ||
 		strings.HasPrefix(info.UpstreamModelName, "gpt-5") || strings.HasPrefix(info.UpstreamModelName, "gpt-6")
 	if isReasoningModel {
 		// 先解析模型后缀，保留后缀指定的思考等级优先级。
 		effort, originModel := parseReasoningEffortFromModelSuffix(info.UpstreamModelName)
 		if effort != "" {
-			request.ReasoningEffort = effort
+			if !persistent {
+				request.ReasoningEffort = effort
+			}
 			info.UpstreamModelName = originModel
 			request.Model = originModel
 		}
 	}
-	if info.ChannelType == constant.ChannelTypeOpenAI || info.ChannelType == constant.ChannelTypeAzure {
+	if persistent {
+		request.Temperature, request.TopP, request.LogProbs, request.TopLogProbs = nil, nil, nil, nil
+		info.ReasoningEffort = dto.ReasoningEffortPersistent
+		info.ReasoningEffortAuto = false
+	} else if isOpenAI {
 		info.ReasoningEffortAuto = false
 		if supportsDefaultReasoningEffort(info.UpstreamModelName) &&
 			(request.ReasoningEffort == "" || request.ReasoningEffort == "none") {
@@ -600,31 +608,9 @@ func detectImageMimeType(filename string) string {
 }
 
 func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.OpenAIResponsesRequest) (any, error) {
-	//  转换模型推理力度后缀
 	effort, originModel := parseReasoningEffortFromModelSuffix(request.Model)
-	if effort != "" {
-		if request.Reasoning == nil {
-			request.Reasoning = &dto.Reasoning{
-				Effort: effort,
-			}
-		} else {
-			request.Reasoning.Effort = effort
-		}
-		request.Model = originModel
-	}
-	// 请求未指定思考等级或显式指定 none 时使用 high，避免上游拒绝 none
-	autoEffort := false
-	if request.Reasoning == nil {
-		request.Reasoning = &dto.Reasoning{Effort: "high"}
-		autoEffort = true
-	} else if request.Reasoning.Effort == "" || request.Reasoning.Effort == "none" {
-		request.Reasoning.Effort = "high"
-		autoEffort = true
-	}
-	if info != nil {
-		info.ReasoningEffort = request.Reasoning.Effort
-		info.ReasoningEffortAuto = autoEffort
-	}
+	request.Model = originModel
+	ApplyResponsesReasoning(info, &request, effort, true)
 	return request, nil
 }
 

@@ -1057,8 +1057,9 @@ func (r *OpenAIResponsesRequest) GetToolsMap() []map[string]any {
 }
 
 type Reasoning struct {
-	Effort  string `json:"effort,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	Effort       string          `json:"effort,omitempty"`
+	Summary      string          `json:"summary,omitempty"`
+	Experimental json.RawMessage `json:"experimental,omitempty"`
 }
 
 type Input struct {

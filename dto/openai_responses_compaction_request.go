@@ -13,6 +13,7 @@ type OpenAIResponsesCompactionRequest struct {
 	Model              string          `json:"model"`
 	Input              json.RawMessage `json:"input,omitempty"`
 	Instructions       json.RawMessage `json:"instructions,omitempty"`
+	Reasoning          *Reasoning      `json:"reasoning,omitempty"`
 	PreviousResponseID string          `json:"previous_response_id,omitempty"`
 }
 

@@ -2817,9 +2817,12 @@
             "enum": [
               "low",
               "medium",
-              "high"
+              "high",
+              "xhigh",
+              "max",
+              "disabled"
             ],
-            "description": "推理强度 (用于支持推理的模型)"
+            "description": "推理强度（用于支持推理的模型）。GPT-6.3 Astra 的 disabled 表示 Codex Persistent 模式。"
           },
           "modalities": {
             "type": "array",
@@ -3106,11 +3109,25 @@
             "properties": {
               "effort": {
                 "type": "string",
+                "description": "GPT-6.3 Astra 的 disabled 表示 Codex Persistent 模式。",
                 "enum": [
                   "low",
                   "medium",
-                  "high"
+                  "high",
+                  "xhigh",
+                  "max",
+                  "disabled"
                 ]
+              },
+              "experimental": {
+                "type": "object",
+                "properties": {
+                  "persistent": {
+                    "type": "object",
+                    "description": "GPT-6.3 Astra 持久推理配置，不需要同时指定固定 effort。",
+                    "example": { "deadline": "24h" }
+                  }
+                }
               },
               "summary": {
                 "type": "string"

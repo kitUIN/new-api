@@ -32,6 +32,11 @@ func TestResponsesReasoningEffortPayloadAndUsageLog(t *testing.T) {
 		{"high", `{"model":"gpt-6-astra","reasoning":{"effort":"high"}}`, "gpt-6-astra", "high", false},
 		{"xhigh", `{"model":"gpt-6-astra","reasoning":{"effort":"xhigh"}}`, "gpt-6-astra", "xhigh", false},
 		{"max", `{"model":"gpt-6-astra","reasoning":{"effort":"max"}}`, "gpt-6-astra", "max", false},
+		{"older disabled is not persistent", `{"model":"gpt-6.2-astra","reasoning":{"effort":"disabled"}}`, "gpt-6.2-astra", "disabled", false},
+		{"UI name is not a model suffix", `{"model":"gpt-6.3-astra-persistent","reasoning":{"effort":"disabled"}}`, "gpt-6.3-astra-persistent", "disabled", false},
+		{"Astra default", `{"model":"gpt-6.3-astra"}`, "gpt-6.3-astra", "high", true},
+		{"invalid persistent config", `{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":false}}}`, "gpt-6.3-astra", "high", true},
+		{"unrelated input", `{"model":"gpt-6.3-astra","input":[{"type":"message","reasoning":{"effort":"disabled"}}]}`, "gpt-6.3-astra", "high", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var request dto.OpenAIResponsesRequest

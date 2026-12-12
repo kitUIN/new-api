@@ -17,6 +17,8 @@ import (
 // automatic successors, without retaining the entire conversation history.
 type responsesWebSocketSteering struct {
 	request         *dto.OpenAIResponsesWebSocketEvent
+	reasoningEffort string
+	autoEffort      bool
 	responseID      string
 	pending         []dto.OpenAIResponsesWebSocketSteer
 	waitingForInput bool

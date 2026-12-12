@@ -399,7 +399,9 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 		out.MaxOutputTokens = lo.ToPtr(maxOutputTokens)
 	}
 
-	if req.ReasoningEffort != "" {
+	if persistent := req.PersistentReasoning(); persistent != nil {
+		out.Reasoning = persistent
+	} else if req.ReasoningEffort != "" {
 		out.Reasoning = &dto.Reasoning{
 			Effort:  req.ReasoningEffort,
 			Summary: "detailed",

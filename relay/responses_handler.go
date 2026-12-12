@@ -48,6 +48,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			Model:              req.Model,
 			Input:              req.Input,
 			Instructions:       req.Instructions,
+			Reasoning:          req.Reasoning,
 			PreviousResponseID: req.PreviousResponseID,
 		}
 	default:
@@ -89,6 +90,10 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	adaptor.Init(info)
 	var requestBody io.Reader
 	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+		info.ReasoningEffort, info.ReasoningEffortAuto = request.GPT63TurnEffort(), false
+		if info.ReasoningEffort == "" && request.Reasoning != nil {
+			info.ReasoningEffort = request.Reasoning.Effort
+		}
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())

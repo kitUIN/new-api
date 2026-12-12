@@ -51,6 +51,25 @@ wire_api = "responses"
 supports_websockets = true
 ```
 
+## GPT-6.3 Astra 持久推理（Persistent）
+
+Persistent 是推理模式，不是长连接开关。HTTP、SSE 和 WebSocket 都可以使用。上游需支持该模式，模型按渠道映射后的 `gpt-6.3-astra` 或其日期快照识别。
+
+公开 Responses API 示例（WebSocket 的 `response.create` 在同一对象中增加 `"type":"response.create"`）：
+
+```json
+{
+  "model": "gpt-6.3-astra",
+  "input": "检查项目中的测试失败并修复。",
+  "tools": [{"type": "clock"}],
+  "reasoning": {"experimental": {"persistent": {"deadline": "24h"}}}
+}
+```
+
+Codex CLI 选择 Persistent 时发送 `reasoning.effort: "disabled"`，会话中途切换时也可能在 `input` 末尾追加 `{"type":"configuration_update","reasoning":{"effort":"disabled"}}`。网关保留顶层设置和历史输入，按最后一条可识别的更新记录本回合的推理档位。Chat Completions 的 `reasoning_effort: "disabled"` 在转为 Responses 时也会保留。不要使用 `-persistent` 模型后缀或把界面名称 `persistent` 当作 API 档位。
+
+持久推理不会自动补入 `high`。正常转换时会移除不兼容的采样和 logprobs 参数；请求体透传不做这项清理。使用日志显示 `persistent`，计费规则和 WebSocket 连接时限不变，`deadline` 不会延长连接寿命。
+
 ## 客户端事件
 
 连接建立后的第一条文本消息必须包含模型：

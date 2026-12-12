@@ -97,6 +97,10 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	var requestBody io.Reader
 
 	if passThroughGlobal || info.ChannelSetting.PassThroughBodyEnabled {
+		info.ReasoningEffort, info.ReasoningEffortAuto = request.ReasoningEffort, false
+		if request.PersistentReasoning() != nil {
+			info.ReasoningEffort = dto.ReasoningEffortPersistent
+		}
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())

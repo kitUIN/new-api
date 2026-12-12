@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import '@/styles/reasoning-effort.css'
+import { InfinityIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 
@@ -34,6 +35,8 @@ function getReasoningEffortVariant(effort: string): StatusVariant {
       return 'orange'
     case 'xhigh':
       return 'red'
+    case 'persistent':
+      return 'pink'
     default:
       return 'violet'
   }
@@ -57,6 +60,7 @@ export function ReasoningEffortBadge(props: { effort: string }) {
   return (
     <StatusBadge
       label={t(props.effort)}
+      icon={effort === 'persistent' ? InfinityIcon : undefined}
       variant={getReasoningEffortVariant(effort)}
       size='sm'
       copyable={false}
