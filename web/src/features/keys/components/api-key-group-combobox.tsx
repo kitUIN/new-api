@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Popover as PopoverPrimitive } from '@base-ui/react/popover'
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { ChevronsUpDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { GroupCombinationMemberInfo, TimedRatioSnapshot } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -40,6 +40,8 @@ import {
 import { GroupTypeIcon } from '@/components/group-type-icon'
 import { RatioBadge } from '@/components/ratio-badge'
 import { formatUptimePct } from '@/features/performance-metrics/lib/format'
+import type { GroupUsageAccount } from '@/features/upstream-usage/types'
+import { UsageBattery } from '@/features/upstream-usage/usage-battery'
 
 export type ApiKeyGroupHealth = {
   availability24h?: number | null
@@ -64,6 +66,7 @@ export type ApiKeyGroupOption = {
 
 type ApiKeyGroupComboboxProps = {
   options: ApiKeyGroupOption[]
+  usageByGroup: ReadonlyMap<string, GroupUsageAccount[]>
   value?: string
   onValueChange: (value: string) => void
   placeholder?: string
@@ -79,6 +82,21 @@ function GroupOptionName({ option }: { option: ApiKeyGroupOption }) {
         combinationMembers={option.combinationMembers}
       />
       <span className='min-w-0 truncate'>{option.label}</span>
+    </span>
+  )
+}
+
+function GroupOptionStats(props: {
+  option: ApiKeyGroupOption
+  usageByGroup: ApiKeyGroupComboboxProps['usageByGroup']
+}) {
+  const accounts = props.usageByGroup.get(props.option.value)
+  return (
+    <span className='mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+      <RatioBadge ratio={props.option.ratio} timed={props.option.timedRatio} />
+      {accounts && (
+        <UsageBattery accounts={accounts} inline showResetCountdown />
+      )}
     </span>
   )
 }
@@ -144,6 +162,7 @@ function GroupHealthBadges({ health }: { health?: ApiKeyGroupHealth }) {
 
 export function ApiKeyGroupCombobox({
   options,
+  usageByGroup,
   value,
   onValueChange,
   placeholder,
@@ -248,12 +267,12 @@ export function ApiKeyGroupCombobox({
                 {selectedDescription}
               </span>
             )}
-            <span className='mt-1 flex min-w-0'>
-              <RatioBadge
-                ratio={selectedOption?.ratio}
-                timed={selectedOption?.timedRatio}
+            {selectedOption && (
+              <GroupOptionStats
+                option={selectedOption}
+                usageByGroup={usageByGroup}
               />
-            </span>
+            )}
           </span>
           <span className='flex min-w-24 shrink-0 flex-col items-stretch justify-center'>
             <GroupHealthBadges health={selectedOption?.health} />
@@ -280,15 +299,10 @@ export function ApiKeyGroupCombobox({
                 <CommandItem
                   key={option.value}
                   value={option.value}
+                  data-checked={value === option.value}
                   onSelect={() => handleSelect(option.value)}
-                  className='data-[selected=true]:bg-muted items-stretch gap-3 rounded-lg px-3 py-3 transition-colors'
+                  className='data-[selected=true]:bg-muted items-center gap-2 rounded-lg px-2 py-3 transition-colors sm:gap-3 sm:px-3'
                 >
-                  <Check
-                    className={cn(
-                      'h-4 w-4 shrink-0 self-center',
-                      value === option.value ? 'opacity-100' : 'opacity-0'
-                    )}
-                  />
                   <span className='flex min-h-full min-w-0 flex-1 flex-col justify-center self-stretch'>
                     <span className='block min-w-0 font-medium'>
                       <GroupOptionName option={option} />
@@ -298,12 +312,10 @@ export function ApiKeyGroupCombobox({
                         {option.desc}
                       </span>
                     )}
-                    <span className='mt-1 flex min-w-0'>
-                      <RatioBadge
-                        ratio={option.ratio}
-                        timed={option.timedRatio}
-                      />
-                    </span>
+                    <GroupOptionStats
+                      option={option}
+                      usageByGroup={usageByGroup}
+                    />
                   </span>
                   <span className='flex min-w-24 shrink-0 flex-col items-stretch justify-center'>
                     <GroupHealthBadges health={option.health} />

@@ -28,6 +28,7 @@ import {
   Copy,
   Link,
   Loader2,
+  type LucideIcon,
   MoreHorizontal as DotsHorizontalIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -82,6 +83,41 @@ function encodeConnectionString(key: string, url: string): string {
 
 type DataTableRowActionsProps<TData> = {
   row: Row<TData>
+}
+
+function RowAction(props: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+  loading?: boolean
+  className?: string
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant='ghost'
+            size='icon-sm'
+            aria-label={props.label}
+            disabled={props.loading}
+            className={props.className}
+            onClick={(event) => {
+              event.stopPropagation()
+              props.onClick()
+            }}
+          />
+        }
+      >
+        {props.loading ? (
+          <Loader2 className='animate-spin' aria-hidden='true' />
+        ) : (
+          <props.icon aria-hidden='true' />
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{props.label}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 export function DataTableRowActions<TData>({
@@ -163,10 +199,7 @@ export function DataTableRowActions<TData>({
     [resolveRealKey, apiKey.id, serverAddress, t]
   )
 
-  const handleToggleStatus = async (
-    e?: React.MouseEvent<HTMLButtonElement>
-  ) => {
-    e?.stopPropagation()
+  const handleToggleStatus = async () => {
     const newStatus = isEnabled
       ? API_KEY_STATUS.DISABLED
       : API_KEY_STATUS.ENABLED
@@ -191,36 +224,38 @@ export function DataTableRowActions<TData>({
   }
 
   return (
-    <div className='flex items-center justify-end gap-1'>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon-sm'
-              onClick={handleToggleStatus}
-              disabled={isTogglingStatus}
-              aria-label={isEnabled ? t('Disable') : t('Enable')}
-              className={
-                isEnabled
-                  ? 'text-destructive hover:text-destructive'
-                  : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
-              }
-            />
-          }
-        >
-          {isTogglingStatus ? (
-            <Loader2 className='size-4 animate-spin' />
-          ) : isEnabled ? (
-            <PowerOff className='size-4' />
-          ) : (
-            <Power className='size-4' />
-          )}
-        </TooltipTrigger>
-        <TooltipContent>
-          {isEnabled ? t('Disable') : t('Enable')}
-        </TooltipContent>
-      </Tooltip>
+    <div className='flex shrink-0 items-center justify-end gap-1'>
+      <RowAction
+        label={t('Edit')}
+        icon={Edit}
+        onClick={() => {
+          setCurrentRow(apiKey)
+          setOpen('update')
+        }}
+      />
+      <RowAction
+        label={t('CC Switch one-click import')}
+        icon={ArrowRightLeft}
+        loading={isRealKeyLoading}
+        onClick={async () => {
+          const realKey = await resolveRealKey(apiKey.id)
+          if (!realKey) return
+          setResolvedKey(realKey)
+          setCurrentRow(apiKey)
+          setOpen('cc-switch')
+        }}
+      />
+      <RowAction
+        label={isEnabled ? t('Disable') : t('Enable')}
+        icon={isEnabled ? PowerOff : Power}
+        loading={isTogglingStatus}
+        onClick={handleToggleStatus}
+        className={
+          isEnabled
+            ? 'text-destructive hover:text-destructive'
+            : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
+        }
+      />
 
       <DropdownMenu modal={false} onOpenChange={handleMenuOpenChange}>
         <DropdownMenuTrigger
@@ -263,32 +298,6 @@ export function DataTableRowActions<TData>({
             {t('Copy Connection Info')}
             <DropdownMenuShortcut>
               <Link size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onClick={() => {
-              setCurrentRow(apiKey)
-              setOpen('update')
-            }}
-          >
-            {t('Edit')}
-            <DropdownMenuShortcut>
-              <Edit size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={async () => {
-              const realKey = await resolveRealKey(apiKey.id)
-              if (!realKey) return
-              setResolvedKey(realKey)
-              setCurrentRow(apiKey)
-              setOpen('cc-switch')
-            }}
-          >
-            {t('CC Switch one-click import')}
-            <DropdownMenuShortcut>
-              <ArrowRightLeft size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
           {hasChatPresets && (

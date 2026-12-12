@@ -96,6 +96,7 @@ import {
 import { MultiSelect } from '@/components/multi-select'
 import { getPerfGroupHealth } from '@/features/performance-metrics/api'
 import type { PerfGroupHealth } from '@/features/performance-metrics/types'
+import { getGroupUpstreamUsage } from '@/features/upstream-usage/api'
 import {
   createApiKey,
   updateApiKey,
@@ -279,6 +280,21 @@ export function ApiKeysMutateDrawer({
     staleTime: 60 * 1000,
     retry: false,
   })
+
+  const usageQuery = useQuery({
+    queryKey: ['group-upstream-usage'],
+    queryFn: getGroupUpstreamUsage,
+    enabled: open,
+    staleTime: 60 * 1000,
+    retry: false,
+  })
+  const usageByGroup = useMemo(
+    () =>
+      new Map(
+        Object.entries(usageQuery.isError ? {} : (usageQuery.data ?? {}))
+      ),
+    [usageQuery.data, usageQuery.isError]
+  )
 
   const groupsSource = useMemo<GroupSourceEntry[]>(() => {
     if (Array.isArray(groupsData?.groups)) {
@@ -1090,6 +1106,7 @@ export function ApiKeysMutateDrawer({
                       <FormControl>
                         <ApiKeyGroupCombobox
                           options={groups}
+                          usageByGroup={usageByGroup}
                           value={field.value}
                           onValueChange={field.onChange}
                           placeholder={t('Select a group')}
@@ -1205,6 +1222,7 @@ export function ApiKeysMutateDrawer({
                               <div className='col-span-full min-w-0'>
                                 <ApiKeyGroupCombobox
                                   options={getCombinationOptions(index)}
+                                  usageByGroup={usageByGroup}
                                   value={member.group}
                                   onValueChange={(value) =>
                                     handleUpdateCombinationGroup(index, value)
@@ -1475,7 +1493,7 @@ export function ApiKeysMutateDrawer({
                                   }
                                 }}
                                 className={cn(
-                                  'border-border bg-muted/20 relative flex items-center gap-2 rounded-md border p-2 transition-[opacity,box-shadow,border-color,background-color]',
+                                  'border-border bg-muted/20 relative flex flex-wrap items-center gap-2 rounded-md border p-2 transition-[opacity,box-shadow,border-color,background-color] sm:flex-nowrap',
                                   isCurrent &&
                                     'border-success/70 bg-success/5 ring-success/25 ring-1',
                                   isDragging && 'opacity-50',
@@ -1521,9 +1539,10 @@ export function ApiKeysMutateDrawer({
                                     </Badge>
                                   )}
                                 </div>
-                                <div className='min-w-0 flex-1'>
+                                <div className='order-last w-full min-w-0 sm:order-none sm:flex-1'>
                                   <ApiKeyGroupCombobox
                                     options={getFailoverOptions(index)}
+                                    usageByGroup={usageByGroup}
                                     value={group}
                                     onValueChange={(value) => {
                                       const next = [...sessionFailoverGroups]
@@ -1533,7 +1552,7 @@ export function ApiKeysMutateDrawer({
                                     placeholder={t('Select a group')}
                                   />
                                 </div>
-                                <div className='flex shrink-0 items-center gap-1'>
+                                <div className='ml-auto flex shrink-0 items-center gap-1'>
                                   <Button
                                     type='button'
                                     variant='ghost'
