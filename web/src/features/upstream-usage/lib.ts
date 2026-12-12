@@ -82,3 +82,268 @@ export function formatResetCountdown(resetAt: number, now: number): string {
   if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`
   return `${hours}h ${minutes % 60}m`
 }
+
+export type UsageTone = {
+  text: string
+  bar: string
+  pill: string
+}
+
+export function usageTone(remaining: number | null): UsageTone {
+  if (remaining === null) {
+    return {
+      text: 'text-muted-foreground',
+      bar: 'bg-muted-foreground/40',
+      pill: 'bg-muted/60 text-muted-foreground border-border/60',
+    }
+  }
+  if (remaining < 10) {
+    return {
+      text: 'text-rose-600 dark:text-rose-400',
+      bar: 'bg-rose-500 dark:bg-rose-400',
+      pill: 'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300 dark:border-rose-400/25',
+    }
+  }
+  if (remaining <= 30) {
+    return {
+      text: 'text-amber-600 dark:text-amber-400',
+      bar: 'bg-amber-500 dark:bg-amber-400',
+      pill: 'bg-amber-500/10 text-amber-700 border-amber-500/25 dark:text-amber-300 dark:border-amber-400/25',
+    }
+  }
+  return {
+    text: 'text-emerald-600 dark:text-emerald-400',
+    bar: 'bg-emerald-500 dark:bg-emerald-400',
+    pill: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300 dark:border-emerald-400/25',
+  }
+}
+
+export function maskEmail(email: string | null | undefined): string | null {
+  const trimmed = email?.trim()
+  if (!trimmed) return null
+  if (trimmed.includes('*')) return trimmed
+  const at = trimmed.indexOf('@')
+  if (at <= 0 || at === trimmed.length - 1) {
+    if (trimmed.length <= 2) return `${trimmed[0]}***`
+    return `${trimmed.slice(0, 2)}***`
+  }
+  const local = trimmed.slice(0, at)
+  const domain = trimmed.slice(at + 1)
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2)
+  return `${visible}***@${domain}`
+}
+
+export type SubscriptionTierTone =
+  | 'platinum'
+  | 'gold'
+  | 'sapphire'
+  | 'emerald'
+  | 'indigo'
+  | 'neutral'
+
+export type ParsedSubscriptionTier = {
+  label: string
+  tone: SubscriptionTierTone
+  premium: boolean
+}
+
+export function parseSubscriptionTier(
+  tier: string | null | undefined
+): ParsedSubscriptionTier | null {
+  const trimmed = tier?.trim()
+  if (!trimmed) return null
+  const normalized = trimmed.toLowerCase().replace(/[\s_-]+/g, '')
+
+  const proMatch = normalized.match(/^pro(\d+)$/)
+  if (proMatch) {
+    const amount = Number(proMatch[1])
+    const tone: SubscriptionTierTone =
+      amount >= 500 ? 'platinum' : amount >= 200 ? 'gold' : 'sapphire'
+    return { label: `Pro ${proMatch[1]}`, tone, premium: true }
+  }
+
+  const maxMatch = normalized.match(/^max(\d+x?)?$/)
+  if (maxMatch) {
+    return {
+      label: maxMatch[1] ? `Max ${maxMatch[1]}` : 'Max',
+      tone: 'platinum',
+      premium: true,
+    }
+  }
+
+  if (normalized === 'pro') {
+    return { label: 'Pro', tone: 'sapphire', premium: true }
+  }
+  if (normalized === 'plus') {
+    return { label: 'Plus', tone: 'emerald', premium: false }
+  }
+  if (normalized === 'team') {
+    return { label: 'Team', tone: 'indigo', premium: false }
+  }
+  if (normalized === 'enterprise') {
+    return { label: 'Enterprise', tone: 'indigo', premium: true }
+  }
+  if (normalized === 'business') {
+    return { label: 'Business', tone: 'indigo', premium: false }
+  }
+  if (normalized === 'free') {
+    return { label: 'Free', tone: 'neutral', premium: false }
+  }
+  if (normalized === 'go') {
+    return { label: 'Go', tone: 'emerald', premium: false }
+  }
+
+  const formatted = trimmed
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+  return { label: formatted, tone: 'neutral', premium: false }
+}
+
+export type ResolvedAccountStatus =
+  | {
+      kind:
+        | 'normal'
+        | 'rate_limited'
+        | 'exhausted'
+        | 'overloaded'
+        | 'paused'
+        | 'disabled'
+        | 'expired'
+        | 'error'
+        | 'unavailable'
+    }
+  | {
+      kind: 'custom'
+      rawLabel: string
+    }
+
+const STATUS_ALIASES: Record<
+  string,
+  Exclude<ResolvedAccountStatus['kind'], 'custom'>
+> = {
+  normal: 'normal',
+  active: 'normal',
+  ok: 'normal',
+  healthy: 'normal',
+  online: 'normal',
+  available: 'normal',
+  rate_limited: 'rate_limited',
+  ratelimited: 'rate_limited',
+  limited: 'rate_limited',
+  throttled: 'rate_limited',
+  cooldown: 'rate_limited',
+  '429': 'rate_limited',
+  exhausted: 'exhausted',
+  quota_exhausted: 'exhausted',
+  depleted: 'exhausted',
+  overloaded: 'overloaded',
+  busy: 'overloaded',
+  congested: 'overloaded',
+  paused: 'paused',
+  suspended: 'paused',
+  disabled: 'disabled',
+  inactive: 'disabled',
+  banned: 'disabled',
+  expired: 'expired',
+  error: 'error',
+  failed: 'error',
+  unhealthy: 'error',
+  invalid: 'error',
+  unavailable: 'unavailable',
+  offline: 'unavailable',
+  stale: 'unavailable',
+}
+
+export function resolveAccountStatus(
+  account: UsageAccount
+): ResolvedAccountStatus {
+  const raw = account.status?.trim()
+  if (raw) {
+    const key = raw.toLowerCase().replace(/[\s-]+/g, '_')
+    const mapped = STATUS_ALIASES[key]
+    if (mapped) return { kind: mapped }
+    return { kind: 'custom', rawLabel: raw }
+  }
+
+  if (!account.available) return { kind: 'unavailable' }
+
+  const fiveUtil = account.usage?.five_hour?.utilization
+  const sevenUtil = account.usage?.seven_day?.utilization
+  if (
+    (typeof fiveUtil === 'number' &&
+      Number.isFinite(fiveUtil) &&
+      fiveUtil >= 100) ||
+    (typeof sevenUtil === 'number' &&
+      Number.isFinite(sevenUtil) &&
+      sevenUtil >= 100)
+  ) {
+    return { kind: 'exhausted' }
+  }
+
+  return { kind: 'normal' }
+}
+
+export function parseTimestampMs(
+  value: string | number | null | undefined
+): number | null {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null
+    return value < 1e12 ? value * 1000 : value
+  }
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const numeric = Number(trimmed)
+    if (!Number.isFinite(numeric) || numeric <= 0) return null
+    return numeric < 1e12 ? numeric * 1000 : numeric
+  }
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+export type SubscriptionExpiryInfo = {
+  timestampMs: number
+  daysRemaining: number
+  state: 'expired' | 'expiringSoon' | 'active'
+}
+
+export function getSubscriptionExpiryInfo(
+  expiresAt: string | number | null | undefined,
+  now: number
+): SubscriptionExpiryInfo | null {
+  const timestampMs = parseTimestampMs(expiresAt)
+  if (timestampMs === null) return null
+  const diffMs = timestampMs - now
+  if (diffMs <= 0) {
+    return { timestampMs, daysRemaining: 0, state: 'expired' }
+  }
+  const daysRemaining = Math.floor(diffMs / 86_400_000)
+  return {
+    timestampMs,
+    daysRemaining,
+    state: daysRemaining <= 7 ? 'expiringSoon' : 'active',
+  }
+}
+
+export function formatCompactCount(
+  value: number | null | undefined,
+  locale: string
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—'
+  }
+  const rounded = Math.max(0, Math.round(value))
+  if (rounded < 10_000) return rounded.toLocaleString(locale)
+  for (const [unit, divisor] of [
+    ['B', 1e9],
+    ['M', 1e6],
+    ['K', 1e3],
+  ] as const) {
+    if (rounded >= divisor) {
+      const scaled = rounded / divisor
+      return `${scaled >= 100 ? scaled.toFixed(0) : scaled.toFixed(1)}${unit}`
+    }
+  }
+  return rounded.toLocaleString(locale)
+}

@@ -28,6 +28,21 @@ export type UsageWindow = {
   } | null
 }
 
+export type AccountUsageStatus =
+  | 'normal'
+  | 'active'
+  | 'rate_limited'
+  | 'limited'
+  | 'cooldown'
+  | 'exhausted'
+  | 'overloaded'
+  | 'paused'
+  | 'disabled'
+  | 'expired'
+  | 'error'
+  | 'unavailable'
+  | (string & {})
+
 export type UsageAccount = {
   id: number
   account_id: number
@@ -35,6 +50,16 @@ export type UsageAccount = {
   fetched_at: number
   last_error: string
   available: boolean
+  /** Redacted/masked account email, e.g. "al***@gmail.com". */
+  email?: string | null
+  /** Subscription tier, e.g. "pro200", "pro100", "pro500", "plus". */
+  subscription_tier?: string | null
+  /** Operational status, e.g. "normal", "rate_limited", "error", "expired". */
+  status?: AccountUsageStatus | null
+  /** Total request count for this upstream account. */
+  total_requests?: number | null
+  /** Subscription expiration time (ISO string or Unix timestamp in seconds/ms). */
+  subscription_expires_at?: string | number | null
   usage: {
     updated_at: string
     five_hour: UsageWindow | null

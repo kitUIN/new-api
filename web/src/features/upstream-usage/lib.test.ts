@@ -20,10 +20,17 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   estimateUsageCapacity,
+  formatCompactCount,
   formatResetCountdown,
+  getSubscriptionExpiryInfo,
+  maskEmail,
   nextUsageReset,
+  parseSubscriptionTier,
+  parseTimestampMs,
   remainingUsage,
+  resolveAccountStatus,
   usageColor,
+  usageTone,
 } from './lib'
 import { usageProviderSchema } from './schema'
 import type { UsageAccount } from './types'
@@ -152,5 +159,95 @@ describe('upstream usage battery', () => {
     assert.match(usageColor(30), /yellow/)
     assert.match(usageColor(30.1), /green/)
     assert.match(usageColor(null), /muted/)
+  })
+  test('usageTone aligns with remaining thresholds', () => {
+    assert.match(usageTone(5).bar, /rose/)
+    assert.match(usageTone(10).bar, /amber/)
+    assert.match(usageTone(30).bar, /amber/)
+    assert.match(usageTone(50).bar, /emerald/)
+    assert.match(usageTone(null).text, /muted/)
+  })
+  test('maskEmail preserves pre-masked values and redacts raw addresses', () => {
+    assert.equal(maskEmail(null), null)
+    assert.equal(maskEmail('   '), null)
+    assert.equal(maskEmail('a***@gmail.com'), 'a***@gmail.com')
+    assert.equal(maskEmail('alice@openai.com'), 'al***@openai.com')
+    assert.equal(maskEmail('ab@openai.com'), 'a***@openai.com')
+  })
+  test('parseSubscriptionTier formats OpenAI and common subscription tiers', () => {
+    assert.deepEqual(parseSubscriptionTier('pro500'), {
+      label: 'Pro 500',
+      tone: 'platinum',
+      premium: true,
+    })
+    assert.deepEqual(parseSubscriptionTier('pro_200'), {
+      label: 'Pro 200',
+      tone: 'gold',
+      premium: true,
+    })
+    assert.deepEqual(parseSubscriptionTier('pro100'), {
+      label: 'Pro 100',
+      tone: 'sapphire',
+      premium: true,
+    })
+    assert.deepEqual(parseSubscriptionTier('plus'), {
+      label: 'Plus',
+      tone: 'emerald',
+      premium: false,
+    })
+    assert.deepEqual(parseSubscriptionTier('max_20x'), {
+      label: 'Max 20x',
+      tone: 'platinum',
+      premium: true,
+    })
+    assert.equal(parseSubscriptionTier(''), null)
+  })
+  test('resolveAccountStatus maps explicit statuses and derives sensible fallbacks', () => {
+    assert.deepEqual(
+      resolveAccountStatus({ ...account(1, 20, 30), status: 'rate_limited' }),
+      { kind: 'rate_limited' }
+    )
+    assert.deepEqual(
+      resolveAccountStatus({ ...account(1, 20, 30), status: 'active' }),
+      { kind: 'normal' }
+    )
+    assert.deepEqual(
+      resolveAccountStatus({ ...account(1, 20, 30), status: 'maintenance' }),
+      { kind: 'custom', rawLabel: 'maintenance' }
+    )
+    assert.deepEqual(
+      resolveAccountStatus({ ...account(1, 20, 30), available: false }),
+      { kind: 'unavailable' }
+    )
+    assert.deepEqual(resolveAccountStatus(account(1, 100, 30)), {
+      kind: 'exhausted',
+    })
+    assert.deepEqual(resolveAccountStatus(account(1, 20, 30)), {
+      kind: 'normal',
+    })
+  })
+  test('getSubscriptionExpiryInfo parses ISO strings, Unix seconds and ms', () => {
+    const now = Date.parse('2026-12-12T00:00:00Z')
+    assert.equal(parseTimestampMs(0), null)
+    assert.equal(parseTimestampMs('invalid'), null)
+    assert.equal(parseTimestampMs(1_800_000_000), 1_800_000_000_000)
+
+    const active = getSubscriptionExpiryInfo('2027-01-11T00:00:00Z', now)
+    assert.equal(active?.state, 'active')
+    assert.equal(active?.daysRemaining, 30)
+
+    const soon = getSubscriptionExpiryInfo('2026-12-15T12:00:00Z', now)
+    assert.equal(soon?.state, 'expiringSoon')
+    assert.equal(soon?.daysRemaining, 3)
+
+    const expired = getSubscriptionExpiryInfo('2026-12-10T00:00:00Z', now)
+    assert.equal(expired?.state, 'expired')
+    assert.equal(expired?.daysRemaining, 0)
+  })
+  test('formatCompactCount formats small counts verbatim and large counts compactly', () => {
+    assert.equal(formatCompactCount(null, 'en-US'), '—')
+    assert.equal(formatCompactCount(4280, 'en-US'), '4,280')
+    assert.equal(formatCompactCount(12_500, 'en-US'), '12.5K')
+    assert.equal(formatCompactCount(1_250_000, 'en-US'), '1.3M')
   })
 })

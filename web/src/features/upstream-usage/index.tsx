@@ -20,6 +20,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { handleServerError } from '@/lib/handle-server-error'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
@@ -120,16 +121,33 @@ export function UpstreamUsage() {
               </p>
             )}
             {provider.accounts.map((account) => (
-              <div key={account.id} className='rounded-lg border p-3'>
-                <div className='flex items-center justify-between gap-2'>
-                  <span className='text-muted-foreground truncate text-xs'>
-                    {account.groups.join(', ') || t('upstreamUsage.noBinding')}
-                  </span>
+              <div
+                key={account.id}
+                className='bg-card/60 flex flex-col gap-3 rounded-xl border p-3.5 transition-colors'
+              >
+                <div className='flex items-center justify-between gap-2 border-b pb-2.5'>
+                  <div className='flex min-w-0 flex-wrap items-center gap-1'>
+                    {account.groups.length > 0 ? (
+                      account.groups.map((group) => (
+                        <Badge
+                          key={group}
+                          variant='secondary'
+                          className='max-w-full truncate font-normal'
+                        >
+                          {group}
+                        </Badge>
+                      ))
+                    ) : (
+                      <span className='text-muted-foreground text-xs'>
+                        {t('upstreamUsage.noBinding')}
+                      </span>
+                    )}
+                  </div>
                   <UsageBattery
                     accounts={[{ ...account, base_url: provider.base_url }]}
                   />
                 </div>
-                <UsageDetails account={account} />
+                <UsageDetails account={account} variant='embedded' />
               </div>
             ))}
           </div>
