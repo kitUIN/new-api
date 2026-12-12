@@ -1,8 +1,8 @@
--- One operation per request transition. Both scopes share a ticket order;
--- a blocked user never reserves a running group slot (or vice versa).
+-- One operation per request transition. All scopes share a ticket order;
+-- a waiter never reserves a running slot in another scope.
 redis.replicate_commands()
 local stream, live, leases, all, own, queued, sequence = unpack(KEYS)
-local action, id, uid, group, user, body = unpack(ARGV)
+local action, id, uid, group, user, channel, body = unpack(ARGV)
 local now = tonumber(redis.call('TIME')[1])
 local expires = now + 120
 
@@ -39,12 +39,14 @@ if action == 'finish' then
     elseif redis.call('HEXISTS', live, id) == 1 then emit('discarded', '') end
     drop(group)
     drop(user)
+    drop(channel)
+    if ARGV[8] then drop(ARGV[8]); drop(ARGV[9]) end
     hide()
     return 1
 end
 
 if action == 'renew' then
-    for _,scope in ipairs({group,user}) do
+    for _,scope in ipairs({group,user,channel}) do
         if redis.call('ZSCORE', scope..':run', id) then
             redis.call('ZADD', scope..':run', expires, id)
             redis.call('EXPIRE', scope..':run', 150)
@@ -54,9 +56,11 @@ if action == 'renew' then
     return 1
 end
 
-local gl, ul, previous = tonumber(ARGV[7]), tonumber(ARGV[8]), ARGV[9]
-if previous ~= '' and previous ~= group then
-    drop(previous)
+local gl, ul, cl = tonumber(ARGV[8]), tonumber(ARGV[9]), tonumber(ARGV[10])
+local oldGroup, oldChannel, queuedAt, createdAt = unpack(ARGV, 11)
+if oldGroup ~= '' then
+    drop(oldGroup)
+    drop(oldChannel)
     drop(user)
 end
 
@@ -82,7 +86,9 @@ local g = check(group, gl)
 if g < 0 then return -1 end
 local u = check(user, ul)
 if u < 0 then return -2 end
-local waiting = g == 0 or u == 0
+local ch = check(channel, cl)
+if ch < 0 then return -3 end
+local waiting = g == 0 or u == 0 or ch == 0
 local ticket
 local function reserve(scope, limit, blocked)
     if limit == 0 then return end
@@ -106,23 +112,23 @@ local function reserve(scope, limit, blocked)
         end
     end
 end
--- Only queue behind the blocking scope. Release group priority while
--- waiting on the user so another user can use a free group slot.
-reserve(group, gl, g == 0 and u ~= 0)
-reserve(user, ul, u == 0)
+-- Only retain priority on the last blocking scope, as in tryLocal.
+reserve(group, gl, g == 0 and u ~= 0 and ch ~= 0)
+reserve(user, ul, u == 0 and ch ~= 0)
+reserve(channel, cl, ch == 0)
 
 if body ~= '' then
     local first = redis.call('HEXISTS', live, id) == 0
     if first then
         -- Keep the start second directly range-queryable. The low digits
         -- distinguish requests starting within the same second.
-        local seq = tonumber(ARGV[11]) * 1000000 + redis.call('INCR', sequence) % 1000000
+        local seq = tonumber(createdAt) * 1000000 + redis.call('INCR', sequence) % 1000000
         redis.call('ZADD', all, seq, id)
         redis.call('ZADD', own, seq, id)
     end
     redis.call('ZADD', leases, expires, id)
     if waiting then
-        if redis.call('HSETNX', queued, id, ARGV[10]) == 1 then
+        if redis.call('HSETNX', queued, id, queuedAt) == 1 then
             redis.call('HSET', live, id, body)
             emit('queued', '')
         end

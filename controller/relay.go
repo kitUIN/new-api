@@ -394,7 +394,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if err := helper.RefreshPricingForSelectedGroup(c, info, selectGroup); err != nil {
 		return nil, types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithSkipRetry())
 	}
-	if apiErr := model.RebindRelayGroup(c, info); apiErr != nil {
+	if apiErr := model.RebindRelayRoute(c, info, channel); apiErr != nil {
 		return nil, apiErr
 	}
 

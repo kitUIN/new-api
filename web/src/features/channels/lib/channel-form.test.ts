@@ -28,6 +28,36 @@ import {
   transformProviderToCreateDefaults,
 } from './channel-form'
 
+test('channel concurrency preserves inheritance, unlimited and explicit limits', () => {
+  for (const limit of [null, 0, 12]) {
+    const form = channelFormSchema.parse({
+      ...CHANNEL_FORM_DEFAULT_VALUES,
+      name: 'Upstream',
+      models: 'test-model',
+      key: 'test-key',
+      other: 'test',
+      remark: 'test',
+      concurrency_limit: limit,
+    })
+    const payload = transformFormDataToCreatePayload(form).channel
+    assert.equal(payload.concurrency_limit, limit ?? -1)
+    const channel = channelSchema.parse({
+      ...payload,
+      id: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+    })
+    const edit = transformChannelToFormDefaults(channel)
+    assert.equal(edit.concurrency_limit, limit)
+    assert.equal(
+      transformFormDataToUpdatePayload(edit, 1).concurrency_limit,
+      limit ?? -1
+    )
+  }
+})
+
 test('compression defaults to zstd and all three choices survive create and edit', () => {
   assert.equal(CHANNEL_FORM_DEFAULT_VALUES.request_body_compression, 'zstd')
   for (const compression of ['none', 'gzip', 'zstd'] as const) {

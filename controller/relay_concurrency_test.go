@@ -4,12 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
@@ -21,6 +23,67 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestRelayConcurrencyAdminOverrides(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.Ability{}))
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	oldRedis, oldGift, oldCache := common.RDB, common.QuotaForNewUser, common.MemoryCacheEnabled
+	t.Cleanup(func() {
+		common.RDB, common.QuotaForNewUser, common.MemoryCacheEnabled = oldRedis, oldGift, oldCache
+		_ = client.Close()
+	})
+	common.RDB, common.QuotaForNewUser, common.MemoryCacheEnabled = client, 0, false
+	call := func(handler gin.HandlerFunc, body string, role int) bool {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPut, "/", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("id", 1)
+		c.Set("role", role)
+		handler(c)
+		return gjson.Get(recorder.Body.String(), "success").Bool()
+	}
+	require.True(t, call(CreateUser, `{"username":"requester","password":"test-password","role":1,"concurrency_limit":3}`, common.RoleAdminUser))
+	u, err := model.GetUserById(1, false)
+	require.NoError(t, err)
+	require.Equal(t, 3, *u.ConcurrencyLimit)
+	require.True(t, call(UpdateSelf, `{"username":"requester","original_password":"test-password","concurrency_limit":0}`, common.RoleCommonUser))
+	require.False(t, call(UpdateUser, `{"id":1,"username":"requester","concurrency_limit":-2}`, common.RoleAdminUser))
+	require.True(t, call(UpdateUser, `{"id":1,"username":"requester"}`, common.RoleAdminUser))
+	u, err = model.GetUserById(1, false)
+	require.NoError(t, err)
+	require.Equal(t, 3, *u.ConcurrencyLimit)
+	common.RedisEnabled = true
+	for _, n := range []int{0, 6, -1} {
+		require.True(t, call(UpdateUser, `{"id":1,"username":"requester","concurrency_limit":`+strconv.Itoa(n)+`}`, common.RoleAdminUser))
+		cached, err := model.GetUserCache(1)
+		require.NoError(t, err)
+		require.Equal(t, n, *cached.ConcurrencyLimit)
+	}
+	common.RedisEnabled = false
+	provider := model.ChannelProvider{Name: "provider", BaseURL: "https://provider.example"}
+	require.NoError(t, db.Create(&provider).Error)
+	require.True(t, call(AddChannel, `{"mode":"single","channel":{"provider_id":1,"type":1,"name":"test","key":"key","models":"test-model","concurrency_limit":2}}`, common.RoleAdminUser))
+	require.False(t, call(UpdateChannel, `{"id":1,"concurrency_limit":100000001}`, common.RoleAdminUser))
+	require.True(t, call(UpdateChannel, `{"id":1,"name":"updated"}`, common.RoleAdminUser))
+	ch, err := model.GetChannelById(1, true)
+	require.NoError(t, err)
+	require.Equal(t, 2, *ch.ConcurrencyLimit)
+	for _, n := range []int{0, 5, -1} {
+		require.True(t, call(UpdateChannel, `{"id":1,"concurrency_limit":`+strconv.Itoa(n)+`}`, common.RoleAdminUser))
+		ch, err = model.GetChannelById(1, true)
+		require.NoError(t, err)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, "test-model"))
+		limit, ok := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
+		require.True(t, ok)
+		require.Equal(t, n, *limit)
+	}
+}
+
 func TestRelayConcurrencyHTTPRejection(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
@@ -31,15 +94,25 @@ func TestRelayConcurrencyHTTPRejection(t *testing.T) {
 		_ = setting.UpdateRelayConcurrency(oldPolicy)
 	}()
 	common.RDB, common.RedisEnabled, common.LogConsumeEnabled = client, true, false
-	require.NoError(t, setting.UpdateRelayConcurrency(`{"users":{"42":1},"groups":{"member":1}}`))
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"users":{"42":9},"groups":{"member":1},"channels":{"7":10}}`))
+	setOverrides := func(c *gin.Context, uid int) {
+		common.SetContextKey(c, constant.ContextKeyUserId, uid)
+		common.SetContextKey(c, constant.ContextKeyChannelId, 7)
+		common.SetContextKey(c, constant.ContextKeyChannelConcurrency, common.GetPointer(1))
+		if uid == 42 {
+			(&model.UserBase{ConcurrencyLimit: common.GetPointer(1)}).WriteContext(c)
+		}
+	}
 	first, _ := gin.CreateTestContext(httptest.NewRecorder())
 	first.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	setOverrides(first, 42)
 	info := &relaycommon.RelayInfo{UserId: 42, TokenId: 1, UsingGroup: "member", StartTime: time.Now()}
 	require.Nil(t, model.BeginRequestLog(first, info, nil))
 	defer model.FinishRequestLog(first, info, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	second, _ := gin.CreateTestContext(httptest.NewRecorder())
 	second.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(ctx)
+	setOverrides(second, 42)
 	wait := &relaycommon.RelayInfo{UserId: 42, TokenId: 2, UsingGroup: "member", StartTime: time.Now()}
 	done := make(chan struct{})
 	go func() {
@@ -49,15 +122,19 @@ func TestRelayConcurrencyHTTPRejection(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 	require.Eventually(t, func() bool { return client.ZCard(ctx, "new-api:{relay}:user:42:wait").Val() == 1 }, time.Second, 10*time.Millisecond)
-	for _, tc := range []struct{ group, message string }{
-		{"member", "“member”分组并发达到限制上限1/1"},
-		{"other", "用户并发限制达到上限1/1"},
+	for _, tc := range []struct {
+		uid            int
+		group, message string
+	}{
+		{42, "member", "“member”分组并发达到限制上限1/1"},
+		{42, "other", "用户并发限制达到上限1/1"},
+		{43, "other", "渠道并发限制达到上限1/1"},
 	} {
 		response := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(response)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"unpriced-model","messages":[{"role":"user","content":"test"}]}`)).WithContext(ctx)
 		c.Request.Header.Set("Content-Type", "application/json")
-		common.SetContextKey(c, constant.ContextKeyUserId, 42)
+		setOverrides(c, tc.uid)
 		common.SetContextKey(c, constant.ContextKeyTokenId, 3)
 		common.SetContextKey(c, constant.ContextKeyTokenGroup, "combination")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, tc.group)

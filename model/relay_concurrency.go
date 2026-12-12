@@ -37,7 +37,9 @@ var runningRelays sync.Map // internal id -> immutable relayLease for heartbeat
 
 type relayLease struct {
 	id, uid, group string
+	channelID      int
 	distributed    bool
+	tracked        bool
 }
 
 func redisRelays() bool { return common.RedisEnabled && common.RDB != nil }
@@ -51,17 +53,17 @@ func (l relayLease) keys() []string {
 	return []string{relayEvents, relayLive, relayLeases, relayAll, relayPrefix + "own:" + l.uid, relayQueued, relayPrefix + "sequence"}
 }
 
-func (l relayLease) scopes() [2]string {
-	return [2]string{relayPrefix + "group:" + l.group, relayPrefix + "user:" + l.uid}
+func (l relayLease) scopes() [3]string {
+	return [3]string{relayPrefix + "group:" + l.group, relayPrefix + "user:" + l.uid, relayPrefix + "channel:" + strconv.Itoa(l.channelID)}
 }
 
 func (l relayLease) args(action, body string) []interface{} {
 	scopes := l.scopes()
-	return []interface{}{action, l.id, l.uid, scopes[0], scopes[1], body}
+	return []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body}
 }
 
 // Only a single process participates when Redis is not configured. A waiter
-// counts toward both caps but only holds priority on the blocking scope.
+// counts toward all enabled caps but only holds priority on the blocking scope.
 type localScope struct {
 	running map[string]bool
 	waiting map[string]uint64
@@ -85,7 +87,7 @@ func (l relayLease) releaseLocalLocked() {
 	}
 }
 
-func (l relayLease) tryLocal(limits [2]int, previous *relayLease) int {
+func (l relayLease) tryLocal(limits [3]int, previous *relayLease) int {
 	localRelays.Lock()
 	defer localRelays.Unlock()
 	if previous != nil {
@@ -143,16 +145,27 @@ func (p *pendingUsageLog) addQueueTiming(log *Log, extra time.Duration) {
 	}
 }
 
-func (p *pendingUsageLog) admit(c *gin.Context, group string, previous *relayLease) (apiErr *types.NewAPIError) {
+func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease) (apiErr *types.NewAPIError) {
 	ctx := c.Request.Context()
-	if err := ctx.Err(); err != nil && previous != nil {
-		return types.NewErrorWithStatusCode(err, types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
-	}
 	l := p.lease
-	l.group = group
-	p.lease = l
-	p.log.Group = group
-	gl, ul := setting.RelayConcurrencyLimits(group, p.log.UserId)
+	l.group, l.channelID = p.log.Group, p.log.ChannelId
+	gl, ul, cl := setting.RelayConcurrencyLimits(l.group, p.log.UserId, l.channelID)
+	if userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency); userLimit != nil && *userLimit >= 0 {
+		ul = *userLimit
+	}
+	if channelLimit != nil && *channelLimit >= 0 {
+		cl = *channelLimit
+	}
+	if l.channelID <= 0 {
+		cl = 0 // Never pool unrelated requests under channel 0.
+	}
+	if !p.record && !l.tracked && gl == 0 && ul == 0 && cl == 0 {
+		// Keep the route for a potential retry on a limited channel, but do
+		// not require Redis when both logging and all limits are disabled.
+		p.lease = l
+		return nil
+	}
+	l.tracked = true
 	var queued time.Time
 	defer func() {
 		if !queued.IsZero() {
@@ -166,9 +179,10 @@ func (p *pendingUsageLog) admit(c *gin.Context, group string, previous *relayLea
 		if err := ctx.Err(); err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
 		}
+		p.lease = l
 		var result int
 		if l.distributed {
-			body, old := "", ""
+			body, oldGroup, oldChannel := "", "", ""
 			if p.record {
 				snapshot := p.log
 				var extra time.Duration
@@ -180,9 +194,10 @@ func (p *pendingUsageLog) admit(c *gin.Context, group string, previous *relayLea
 				body = string(encoded)
 			}
 			if previous != nil {
-				old = previous.scopes()[0]
+				old := previous.scopes()
+				oldGroup, oldChannel = old[0], old[2]
 			}
-			args := append(l.args("admit", body), gl, ul, old, time.Now().UnixMilli(), p.log.CreatedAt)
+			args := append(l.args("admit", body), gl, ul, cl, oldGroup, oldChannel, time.Now().UnixMilli(), p.log.CreatedAt)
 			cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			code, err := admissionScript.Run(cmdCtx, common.RDB, l.keys(), args...).Int()
 			cancel()
@@ -195,7 +210,7 @@ func (p *pendingUsageLog) admit(c *gin.Context, group string, previous *relayLea
 			}
 			result = code
 		} else {
-			result = l.tryLocal([2]int{gl, ul}, previous)
+			result = l.tryLocal([3]int{gl, ul, cl}, previous)
 		}
 		previous = nil
 		switch result {
@@ -204,10 +219,12 @@ func (p *pendingUsageLog) admit(c *gin.Context, group string, previous *relayLea
 				runningRelays.Store(l.id, l)
 			}
 			return nil
-		case -1, -2:
+		case -1, -2, -3:
 			msg := fmt.Sprintf("用户并发限制达到上限%d/%d", ul, ul)
 			if result == -1 {
-				msg = fmt.Sprintf("“%s”分组并发达到限制上限%d/%d", group, gl, gl)
+				msg = fmt.Sprintf("“%s”分组并发达到限制上限%d/%d", l.group, gl, gl)
+			} else if result == -3 {
+				msg = fmt.Sprintf("渠道并发限制达到上限%d/%d", cl, cl)
 			}
 			return types.NewErrorWithStatusCode(errors.New(msg), types.ErrorCodeRelayConcurrency, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
 		}
@@ -229,26 +246,29 @@ func resolvedLogGroup(c *gin.Context, info *relaycommon.RelayInfo) string {
 	return info.UsingGroup
 }
 
-// Same-group retries reuse the lease. Cross-group retries atomically surrender
-// the old slots and compete in the destination group before another send.
-func RebindRelayGroup(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+// A retry can change the channel even when the routed group stays the same.
+func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Channel) *types.NewAPIError {
 	p := pendingLog(c)
-	if p == nil || p.finished || p.lease.group == info.UsingGroup {
+	if p == nil || p.finished || (p.lease.group == info.UsingGroup && p.lease.channelID == channel.Id) {
 		return nil
 	}
 	old := p.lease
-	return p.admit(c, info.UsingGroup, &old)
+	p.log.Group, p.log.ChannelId = info.UsingGroup, channel.Id
+	return p.admit(c, channel.ConcurrencyLimit, &old)
 }
 
 func (p *pendingUsageLog) release(log *Log) error {
 	l := p.lease
+	if !l.tracked && !p.record {
+		return nil
+	}
 	if !l.distributed {
 		localRelays.Lock()
 		l.releaseLocalLocked()
 		localRelays.Unlock()
 		return nil
 	}
-	runningRelays.Delete(l.id)
+	last, hadLease := runningRelays.LoadAndDelete(l.id)
 	body := ""
 	if log != nil && p.record {
 		encoded, _ := common.Marshal(log)
@@ -257,7 +277,13 @@ func (p *pendingUsageLog) release(log *Log) error {
 	// Cleanup must survive client cancellation.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	err := admissionScript.Run(ctx, common.RDB, l.keys(), l.args("finish", body)...).Err()
+	args := l.args("finish", body)
+	// A cancelled retry may not know whether Redis executed its rebind.
+	if hadLease && last.(relayLease) != l {
+		old := last.(relayLease).scopes()
+		args = append(args, old[0], old[2])
+	}
+	err := admissionScript.Run(ctx, common.RDB, l.keys(), args...).Err()
 	if err != nil && body != "" {
 		common.SysError("relay finish event failed; persisting directly: " + err.Error())
 		log.LifecycleID = &l.id

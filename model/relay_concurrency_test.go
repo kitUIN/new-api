@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,7 +164,7 @@ func TestRedisRelayRerouteAndCancelWithoutLogs(t *testing.T) {
 	require.Nil(t, BeginRequestLog(c, info, nil))
 	old := pendingLog(c).lease.scopes()
 	info.UsingGroup = "final"
-	require.Nil(t, RebindRelayGroup(c, info))
+	require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 2}))
 	keys := pendingLog(c).lease.scopes()
 	ctx := context.Background()
 	require.Zero(t, common.RDB.ZCard(ctx, old[0]+":run").Val())
@@ -179,6 +180,127 @@ func TestRedisRelayRerouteAndCancelWithoutLogs(t *testing.T) {
 	require.Zero(t, common.RDB.ZCard(ctx, keys[0]+":wait").Val())
 	require.Zero(t, common.RDB.ZCard(ctx, keys[1]+":run").Val())
 	require.Zero(t, common.RDB.XLen(ctx, relayEvents).Val())
+}
+
+func TestRelayChannelDefaultAcrossGroups(t *testing.T) {
+	for _, distributed := range []bool{false, true} {
+		t.Run("redis="+strconv.FormatBool(distributed), func(t *testing.T) {
+			if distributed {
+				setupRelayRedis(t, `{}`)
+			} else {
+				oldPolicy, oldLogs := setting.RelayConcurrencyJSON(), common.LogConsumeEnabled
+				t.Cleanup(func() {
+					common.LogConsumeEnabled = oldLogs
+					_ = setting.UpdateRelayConcurrency(oldPolicy)
+				})
+				require.NoError(t, setting.UpdateRelayConcurrency(`{}`))
+			}
+			common.LogConsumeEnabled = false
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			var wg sync.WaitGroup
+			defer func() { cancel(); wg.Wait() }()
+			request := func(uid, channel int) (*gin.Context, *relaycommon.RelayInfo) {
+				c, info := relayRequest(uid, strconv.Itoa(uid%3))
+				common.SetContextKey(c, constant.ContextKeyChannelId, channel)
+				c.Request = c.Request.WithContext(ctx)
+				return c, info
+			}
+			for i := 1; i <= 8; i++ {
+				c, info := request(i, 17)
+				require.Nil(t, BeginRequestLog(c, info, nil))
+				defer FinishRequestLog(c, info, nil)
+			}
+			for i := 9; i <= 16; i++ {
+				c, info := request(i, 17)
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					err := BeginRequestLog(c, info, nil)
+					FinishRequestLog(c, info, err)
+				}()
+			}
+			key := relayPrefix + "channel:17"
+			require.Eventually(t, func() bool {
+				if distributed {
+					return common.RDB.ZCard(ctx, key+":wait").Val() == 8
+				}
+				localRelays.Lock()
+				defer localRelays.Unlock()
+				return len(localRelays.scopes[key].waiting) == 8
+			}, 2*time.Second, 10*time.Millisecond)
+			c, info := request(17, 17)
+			err := BeginRequestLog(c, info, nil)
+			FinishRequestLog(c, info, err)
+			require.NotNil(t, err)
+			require.Equal(t, 429, err.StatusCode)
+			require.Equal(t, "渠道并发限制达到上限8/8", err.Error())
+			other, next := request(17, 18)
+			require.Nil(t, BeginRequestLog(other, next, nil))
+			FinishRequestLog(other, next, nil)
+			cancel()
+			wg.Wait()
+			if distributed {
+				require.Zero(t, common.RDB.ZCard(context.Background(), key+":wait").Val())
+				require.Zero(t, common.RDB.ZCard(context.Background(), key+":order").Val())
+			}
+		})
+	}
+}
+
+func TestRedisRelaySameGroupChannelRebind(t *testing.T) {
+	setupRelayRedis(t, `{"group_default":5,"users":{"42":1},"channels":{"7":0,"8":0}}`)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	first, a := relayRequest(41, "g")
+	common.SetContextKey(first, constant.ContextKeyChannelId, 8)
+	common.SetContextKey(first, constant.ContextKeyChannelConcurrency, common.GetPointer(1))
+	require.Nil(t, BeginRequestLog(first, a, nil))
+	defer FinishRequestLog(first, a, nil)
+	retry, b := relayRequest(42, "g")
+	retry.Request = retry.Request.WithContext(ctx)
+	common.SetContextKey(retry, constant.ContextKeyChannelId, 7)
+	common.SetContextKey(retry, constant.ContextKeyChannelConcurrency, common.GetPointer(2))
+	(&UserBase{ConcurrencyLimit: common.GetPointer(0)}).WriteContext(retry)
+	require.Nil(t, BeginRequestLog(retry, b, nil))
+	count := func(key string) int64 { return common.RDB.ZCard(ctx, relayPrefix+key).Val() }
+	require.EqualValues(t, 1, count("channel:7:run"))
+	require.Zero(t, count("user:42:run"))
+	done := make(chan struct{})
+	var apiErr *types.NewAPIError
+	go func() {
+		defer close(done)
+		apiErr = RebindRelayRoute(retry, b, &Channel{Id: 8, ConcurrencyLimit: common.GetPointer(1)})
+	}()
+	defer func() { cancel(); <-done; FinishRequestLog(retry, b, apiErr) }()
+	require.Eventually(t, func() bool { return count("channel:8:wait") == 1 }, time.Second, 10*time.Millisecond)
+	require.Zero(t, count("channel:7:run"))
+	require.EqualValues(t, 1, count("group:g:run"))
+	FinishRequestLog(first, a, nil)
+	<-done
+	require.Nil(t, apiErr)
+	require.Positive(t, pendingLog(retry).waited)
+	require.Equal(t, 8, pendingLog(retry).log.ChannelId)
+	require.EqualValues(t, 1, count("channel:8:run"))
+	FinishRequestLog(retry, b, nil)
+	require.Zero(t, count("channel:8:run"))
+	require.Zero(t, count("group:g:run"))
+}
+
+func TestRedisRelayUnlimitedUntilChannelChanges(t *testing.T) {
+	setupRelayRedis(t, `{"user_default":0,"channel_default":0}`)
+	common.LogConsumeEnabled = false
+	c, info := relayRequest(42, "g")
+	common.SetContextKey(c, constant.ContextKeyChannelId, 2)
+	require.Nil(t, BeginRequestLog(c, info, nil))
+	defer FinishRequestLog(c, info, nil)
+	lease := pendingLog(c).lease
+	_, registered := runningRelays.Load(lease.id)
+	require.False(t, registered)
+	require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 3, ConcurrencyLimit: common.GetPointer(1)}))
+	key := relayPrefix + "channel:3:run"
+	require.EqualValues(t, 1, common.RDB.ZCard(context.Background(), key).Val())
+	FinishRequestLog(c, info, nil)
+	require.Zero(t, common.RDB.ZCard(context.Background(), key).Val())
 }
 
 func TestRedisRelayExpiredThenLateSettlement(t *testing.T) {

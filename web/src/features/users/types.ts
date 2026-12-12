@@ -44,6 +44,7 @@ export const userSchema = z.object({
   quota: z.number(),
   dividend_quota: z.number().optional(),
   allow_negative_balance: z.boolean().optional(),
+  concurrency_limit: z.number().nullish(),
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),
@@ -107,6 +108,7 @@ export interface UserFormData {
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
   allow_negative_balance?: boolean
+  concurrency_limit?: number
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
   qq_id?: string // Only used when updating user

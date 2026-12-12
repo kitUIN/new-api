@@ -918,10 +918,11 @@ func CreateUser(c *gin.Context) {
 	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
-		Username:    user.Username,
-		Password:    user.Password,
-		DisplayName: user.DisplayName,
-		Role:        user.Role, // 保持管理员设置的角色
+		Username:         user.Username,
+		Password:         user.Password,
+		DisplayName:      user.DisplayName,
+		Role:             user.Role, // 保持管理员设置的角色
+		ConcurrencyLimit: user.ConcurrencyLimit,
 	}
 	if err := cleanUser.Insert(0); err != nil {
 		common.ApiError(c, err)

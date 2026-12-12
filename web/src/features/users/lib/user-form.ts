@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 import { quotaUnitsToDollars } from '@/lib/format'
+import {
+  concurrencyFormValue,
+  concurrencyLimitSchema,
+} from '@/lib/relay-concurrency'
 import { DEFAULT_GROUP } from '../constants'
 import { type UserFormData, type User } from '../types'
 
@@ -32,6 +36,7 @@ export const userFormSchema = z.object({
   role: z.number().optional(),
   quota_dollars: z.number().optional(),
   allow_negative_balance: z.boolean(),
+  concurrency_limit: concurrencyLimitSchema.nullable(),
   group: z.string().optional(),
   remark: z.string().optional(),
   qq_id: z.string().optional(),
@@ -50,6 +55,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   role: 1, // Default to common user
   quota_dollars: 0,
   allow_negative_balance: false,
+  concurrency_limit: null,
   group: DEFAULT_GROUP,
   remark: '',
   qq_id: '',
@@ -70,9 +76,9 @@ export function transformFormDataToPayload(
     username: data.username,
     display_name: data.display_name || data.username,
     password: data.password || undefined,
+    concurrency_limit: data.concurrency_limit ?? -1,
   }
 
-  // For create: only send required fields
   if (userId === undefined) {
     payload.role = data.role || 1 // Default to common user
   } else {
@@ -97,6 +103,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     role: user.role,
     quota_dollars: quotaUnitsToDollars(user.quota),
     allow_negative_balance: user.allow_negative_balance ?? false,
+    concurrency_limit: concurrencyFormValue(user.concurrency_limit),
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
     qq_id: user.qq_id || '',

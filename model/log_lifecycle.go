@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -149,14 +149,12 @@ func pendingLog(c *gin.Context) *pendingUsageLog {
 }
 
 func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[string]interface{}) *types.NewAPIError {
-	if info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
+	if c == nil || c.Request == nil || info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
 		return nil
 	}
 	group := resolvedLogGroup(c, info)
 	record := common.LogConsumeEnabled && LOG_DB != nil
-	if !record && pendingLog(c) == nil && !setting.HasRelayConcurrency() {
-		return nil
-	}
+	channelLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
 	now := time.Now().Unix()
 	log := Log{
 		UserId: info.UserId, Username: c.GetString("username"),
@@ -169,7 +167,7 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	if !info.StartTime.IsZero() {
 		log.CreatedAt = info.StartTime.Unix()
 	}
-	if info.ChannelMeta != nil {
+	if info.ChannelMeta != nil && info.ChannelId > 0 {
 		log.ChannelId = info.ChannelId
 	} else {
 		log.ChannelId = c.GetInt("channel_id")
@@ -179,18 +177,19 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	if pending := pendingLog(c); pending != nil && !pending.finished {
 		log.Id, log.CreatedAt = pending.log.Id, pending.log.CreatedAt
 		pending.log = log
-		if pending.lease.distributed || pending.lease.group != group {
+		if pending.lease.group != group || pending.lease.channelID != log.ChannelId {
 			old := pending.lease
-			if apiErr := pending.admit(c, group, &old); apiErr != nil || pending.lease.distributed {
-				return apiErr
-			}
+			return pending.admit(c, channelLimit, &old)
+		}
+		if pending.lease.distributed {
+			return pending.admit(c, channelLimit, nil)
 		}
 		pending.saveLocalSnapshot("in_progress")
 		return nil
 	}
 	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
 	c.Set(pendingLogContextKey, p)
-	return p.admit(c, group, nil)
+	return p.admit(c, channelLimit, nil)
 }
 
 func (p *pendingUsageLog) saveLocalSnapshot(status string) {
@@ -324,7 +323,10 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 			log.Content = "Upstream stream disconnected before completion"
 		}
 	}
-	if info.ChannelMeta != nil {
+	if pending.lease.channelID > 0 {
+		// On a rejected retry ChannelMeta still points at the preceding attempt.
+		log.ChannelId = pending.lease.channelID
+	} else if info.ChannelMeta != nil {
 		log.ChannelId = info.ChannelId
 	}
 	log.Group = pending.lease.group

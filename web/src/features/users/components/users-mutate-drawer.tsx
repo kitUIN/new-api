@@ -69,6 +69,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { RelayConcurrencyField } from '@/components/relay-concurrency-field'
 import { createUser, updateUser, getUser, getGroups } from '../api'
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
@@ -159,6 +160,9 @@ export function UsersMutateDrawer({
     setIsSubmitting(true)
     try {
       const payload = transformFormDataToPayload(data, currentRow?.id)
+      if (currentRow && !form.getFieldState('concurrency_limit').isDirty) {
+        delete payload.concurrency_limit
+      }
       if (currentRow && form.getFieldState('allow_negative_balance').isDirty) {
         payload.allow_negative_balance = data.allow_negative_balance
       }
@@ -333,6 +337,7 @@ export function UsersMutateDrawer({
                     </FormItem>
                   )}
                 />
+                <RelayConcurrencyField scope='user' id={currentRow?.id} />
               </SideDrawerSection>
 
               {/* Group & Quota Settings (Update only) */}

@@ -101,6 +101,7 @@ import {
 } from '@/components/drawer-layout'
 import { JsonEditor } from '@/components/json-editor'
 import { MultiSelect } from '@/components/multi-select'
+import { RelayConcurrencyField } from '@/components/relay-concurrency-field'
 import {
   SecureVerificationDialog,
   useSecureVerification,
@@ -217,6 +218,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.tag?.trim() ||
     values.remark?.trim() ||
     values.priority ||
+    values.concurrency_limit != null ||
     values.weight ||
     values.proxy?.trim() ||
     values.system_prompt?.trim() ||
@@ -2770,6 +2772,11 @@ export function ChannelMutateDrawer({
                             )}
                           />
                         </div>
+
+                        <RelayConcurrencyField
+                          scope='channel'
+                          id={currentRow?.id}
+                        />
 
                         <FormField
                           control={form.control}

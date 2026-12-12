@@ -72,6 +72,14 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 	return string(jsonBytes)
 }
 
+// Editors only need the inherited value, not the root-only options or other IDs.
+func GetInheritedRelayLimits(c *gin.Context) {
+	userID, _ := strconv.Atoi(c.Query("user_id"))
+	channelID, _ := strconv.Atoi(c.Query("channel_id"))
+	_, user, channel := setting.RelayConcurrencyLimits("", userID, channelID)
+	common.ApiSuccess(c, gin.H{"user": user, "channel": channel})
+}
+
 func GetOptions(c *gin.Context) {
 	var options []*model.Option
 	optionValues := make(map[string]string)

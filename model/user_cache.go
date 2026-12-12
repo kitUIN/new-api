@@ -15,15 +15,16 @@ import (
 
 // UserBase struct remains the same as it represents the cached data structure
 type UserBase struct {
-	Id              int    `json:"id"`
-	Group           string `json:"group"`
-	Email           string `json:"email"`
-	Quota           int    `json:"quota"`
-	NextQuotaExpiry int64  `json:"-"`
-	Status          int    `json:"status"`
-	Username        string `json:"username"`
-	QQId            string `json:"qq_id"`
-	Setting         string `json:"setting"`
+	Id               int    `json:"id"`
+	Group            string `json:"group"`
+	Email            string `json:"email"`
+	Quota            int    `json:"quota"`
+	NextQuotaExpiry  int64  `json:"-"`
+	Status           int    `json:"status"`
+	Username         string `json:"username"`
+	QQId             string `json:"qq_id"`
+	Setting          string `json:"setting"`
+	ConcurrencyLimit *int   `json:"concurrency_limit"`
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
@@ -33,6 +34,7 @@ func (user *UserBase) WriteContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyUserEmail, user.Email)
 	common.SetContextKey(c, constant.ContextKeyUserName, user.Username)
 	common.SetContextKey(c, constant.ContextKeyUserSetting, user.GetSetting())
+	common.SetContextKey(c, constant.ContextKeyUserConcurrency, user.ConcurrencyLimit)
 }
 
 func (user *UserBase) GetSetting() dto.UserSetting {

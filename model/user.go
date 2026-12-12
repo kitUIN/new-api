@@ -59,19 +59,21 @@ type User struct {
 	StripeCustomer   string              `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
 
 	AllowNegativeBalance bool `json:"allow_negative_balance" gorm:"not null;default:false"`
+	ConcurrencyLimit     *int `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
 }
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:              user.Id,
-		Group:           user.Group,
-		Quota:           user.Quota + user.DividendQuota,
-		NextQuotaExpiry: user.NextQuotaExpiry,
-		Status:          user.Status,
-		Username:        user.Username,
-		QQId:            user.QQId,
-		Setting:         user.Setting,
-		Email:           user.Email,
+		Id:               user.Id,
+		Group:            user.Group,
+		Quota:            user.Quota + user.DividendQuota,
+		NextQuotaExpiry:  user.NextQuotaExpiry,
+		Status:           user.Status,
+		Username:         user.Username,
+		QQId:             user.QQId,
+		Setting:          user.Setting,
+		ConcurrencyLimit: user.ConcurrencyLimit,
+		Email:            user.Email,
 	}
 	return cache
 }
@@ -350,7 +352,7 @@ func inviteUser(inviterId int) (err error) {
 	user.AffCount++
 	user.AffQuota += common.QuotaForInviter
 	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
+	return DB.Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -382,7 +384,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	user.Quota += quota
 
 	// 保存用户状态
-	if err := tx.Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error; err != nil {
+	if err := tx.Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error; err != nil {
 		return err
 	}
 
@@ -477,7 +479,7 @@ func (user *User) Update(updatePassword bool) error {
 	}
 	newUser := *user
 	DB.First(&user, user.Id)
-	if err = DB.Model(user).Omit("AllowNegativeBalance", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Updates(newUser).Error; err != nil {
+	if err = DB.Model(user).Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Updates(newUser).Error; err != nil {
 		return err
 	}
 
@@ -511,6 +513,9 @@ func (user *User) Edit(updatePassword bool, updateNegativeBalance bool) error {
 	}
 	if updateNegativeBalance {
 		updates["allow_negative_balance"] = newUser.AllowNegativeBalance
+	}
+	if newUser.ConcurrencyLimit != nil {
+		updates["concurrency_limit"] = *newUser.ConcurrencyLimit
 	}
 	if updatePassword {
 		updates["password"] = newUser.Password

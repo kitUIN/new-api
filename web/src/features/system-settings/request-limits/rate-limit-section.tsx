@@ -22,6 +22,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Code2, Palette } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { concurrencyLimitSchema, maxConcurrency } from '@/lib/relay-concurrency'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -64,16 +65,14 @@ const isValidJSON = (value: string | undefined) => {
   }
 }
 
-const maxConcurrency = 100000000
-
-function validOverrides(value: string, users: boolean) {
+function validOverrides(value: string, numericIds: boolean) {
   try {
     const parsed: unknown = JSON.parse(value.trim() || '{}')
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       return false
     return Object.entries(parsed).every(([key, limit]) => {
       if (!key || key !== key.trim()) return false
-      if (users && !/^[1-9]\d*$/.test(key)) return false
+      if (numericIds && !/^[1-9]\d*$/.test(key)) return false
       return Number.isInteger(limit) && limit >= 0 && limit <= maxConcurrency
     })
   } catch {
@@ -85,25 +84,33 @@ function concurrencyFields(value: string) {
   const parsed = JSON.parse(value || '{}') as {
     group_default?: number
     user_default?: number
+    channel_default?: number
     groups?: Record<string, number>
     users?: Record<string, number>
+    channels?: Record<string, number>
   }
   return {
     groupDefault: parsed.group_default ?? 0,
-    userDefault: parsed.user_default ?? 0,
+    userDefault: parsed.user_default ?? 4,
+    channelDefault: parsed.channel_default ?? 8,
     groups: JSON.stringify(parsed.groups ?? {}, null, 2),
     users: JSON.stringify(parsed.users ?? {}, null, 2),
+    channels: JSON.stringify(parsed.channels ?? {}, null, 2),
   }
 }
 
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
-    groupDefault: z.number().int().min(0).max(maxConcurrency),
-    userDefault: z.number().int().min(0).max(maxConcurrency),
+    groupDefault: concurrencyLimitSchema,
+    userDefault: concurrencyLimitSchema,
+    channelDefault: concurrencyLimitSchema,
     groups: z.string().refine((v) => validOverrides(v, false), {
       message: t('Invalid JSON format or values out of allowed range'),
     }),
     users: z.string().refine((v) => validOverrides(v, true), {
+      message: t('Invalid JSON format or values out of allowed range'),
+    }),
+    channels: z.string().refine((v) => validOverrides(v, true), {
       message: t('Invalid JSON format or values out of allowed range'),
     }),
     ModelRequestRateLimitEnabled: z.boolean(),
@@ -138,6 +145,16 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
   const [useVisualEditor, setUseVisualEditor] = useState(true)
 
   const rateLimitSchema = createRateLimitSchema(t)
+  const limitFields = [
+    { name: 'groupDefault', label: t('concurrency.groupDefault') },
+    { name: 'userDefault', label: t('concurrency.userDefault') },
+    { name: 'channelDefault', label: t('concurrency.channelDefault') },
+  ] as const
+  const overrideFields = [
+    { name: 'groups', label: t('concurrency.groups') },
+    { name: 'users', label: t('concurrency.users') },
+    { name: 'channels', label: t('concurrency.channels') },
+  ] as const
 
   const form = useForm<RateLimitFormValues>({
     resolver: zodResolver(rateLimitSchema),
@@ -150,12 +167,22 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
   }, [defaultValues, form])
 
   const onSubmit = async (values: RateLimitFormValues) => {
-    const { groupDefault, userDefault, groups, users, ...rate } = values
+    const {
+      groupDefault,
+      userDefault,
+      channelDefault,
+      groups,
+      users,
+      channels,
+      ...rate
+    } = values
     const policy = JSON.stringify({
       group_default: groupDefault,
       user_default: userDefault,
+      channel_default: channelDefault,
       groups: JSON.parse(groups.trim() || '{}'),
       users: JSON.parse(users.trim() || '{}'),
+      channels: JSON.parse(channels.trim() || '{}'),
     })
     const updates = Object.entries(rate).filter(
       ([key, value]) => value !== defaultValues[key as keyof typeof rate]
@@ -163,8 +190,8 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
 
     if (
       policy !== defaultValues.RelayConcurrency &&
-      (['groups', 'users', 'groupDefault', 'userDefault'] as const).some(
-        (key) => form.getFieldState(key).isDirty
+      [...limitFields, ...overrideFields].some(
+        ({ name }) => form.getFieldState(name).isDirty
       )
     ) {
       await updateOption.mutateAsync({ key: 'RelayConcurrency', value: policy })
@@ -380,19 +407,15 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             <p className='text-muted-foreground text-sm'>
               {t('concurrency.capacity')}
             </p>
-            <div className='grid gap-4 md:grid-cols-2'>
-              {(['groupDefault', 'userDefault'] as const).map((name) => (
+            <div className='grid gap-4 md:grid-cols-3'>
+              {limitFields.map(({ name, label }) => (
                 <FormField
                   key={name}
                   control={form.control}
                   name={name}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>
-                        {name === 'groupDefault'
-                          ? t('concurrency.groupDefault')
-                          : t('concurrency.userDefault')}
-                      </FormLabel>
+                      <FormLabel>{label}</FormLabel>
                       <FormControl>
                         <Input
                           type='number'
@@ -410,18 +433,14 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                   )}
                 />
               ))}
-              {(['groups', 'users'] as const).map((name) => (
+              {overrideFields.map(({ name, label }) => (
                 <FormField
                   key={name}
                   control={form.control}
                   name={name}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>
-                        {name === 'groups'
-                          ? t('concurrency.groups')
-                          : t('concurrency.users')}
-                      </FormLabel>
+                      <FormLabel>{label}</FormLabel>
                       <FormControl>
                         <Textarea
                           rows={4}
