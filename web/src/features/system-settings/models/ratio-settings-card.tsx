@@ -26,8 +26,8 @@ import { toast } from 'sonner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { groupOpeningHoursSchema } from '@/features/system-settings/models/group-opening-hours'
-import { subscriptionModelRatiosSchema } from '@/features/system-settings/models/subscription-model-ratios'
 import { groupTimedRatiosSchema } from '@/features/system-settings/models/group-timed-ratios'
+import { subscriptionModelRatiosSchema } from '@/features/system-settings/models/subscription-model-ratios'
 import { resetModelRatios } from '../api'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
@@ -631,8 +631,12 @@ export function RatioSettingsCard({
         })
         if (!response.success) throw new Error(response.message)
       }
+
+      if (updates.length > 0) {
+        queryClient.invalidateQueries({ queryKey: ['user-groups'] })
+      }
     },
-    [updateOption]
+    [queryClient, updateOption]
   )
 
   const handleResetRatios = useCallback(() => {

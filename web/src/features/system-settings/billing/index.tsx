@@ -16,10 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FileRoutesById } from '@/routeTree.gen'
 import { SettingsPage } from '../components/settings-page'
 import type { BillingSettings } from '../types'
 import {
   BILLING_DEFAULT_SECTION,
+  type BillingSectionId,
   getBillingSectionContent,
   getBillingSectionMeta,
 } from './section-registry.tsx'
@@ -121,14 +123,28 @@ const defaultBillingSettings: BillingSettings = {
   'checkin_setting.max_quota': 10000,
 }
 
-export function BillingSettings() {
+type BillingSettingsPageProps = {
+  routePath: keyof FileRoutesById
+  defaultSection: BillingSectionId
+}
+
+export function BillingSettingsPage(props: BillingSettingsPageProps) {
   return (
     <SettingsPage
-      routePath='/_authenticated/system-settings/billing/$section'
+      routePath={props.routePath}
       defaultSettings={defaultBillingSettings}
-      defaultSection={BILLING_DEFAULT_SECTION}
+      defaultSection={props.defaultSection}
       getSectionContent={getBillingSectionContent}
       getSectionMeta={getBillingSectionMeta}
+    />
+  )
+}
+
+export function BillingSettings() {
+  return (
+    <BillingSettingsPage
+      routePath='/_authenticated/system-settings/billing/$section'
+      defaultSection={BILLING_DEFAULT_SECTION}
     />
   )
 }
