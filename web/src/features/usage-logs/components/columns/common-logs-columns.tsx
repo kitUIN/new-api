@@ -57,7 +57,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { DataTableColumnHeader } from '@/components/data-table'
-import { RatioBadge } from '@/components/ratio-badge'
+import { formatRatioLabel, RatioBadge } from '@/components/ratio-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_ENUM } from '../../constants'
 import {
@@ -1091,7 +1091,7 @@ function createCommonLogsColumns(
       })
 
       return (
-        <div className='flex max-w-[200px] flex-col gap-0.5'>
+        <div className='flex max-w-[200px] flex-col gap-1'>
           <TooltipProvider delay={300}>
             <Tooltip>
               <TooltipTrigger render={<div className='max-w-full' />}>
@@ -1111,7 +1111,7 @@ function createCommonLogsColumns(
             </Tooltip>
           </TooltipProvider>
           {(group || groupRatio != null) && (
-            <div className='text-muted-foreground/60 flex min-w-0 items-center gap-1 text-[11px]'>
+            <div className='text-muted-foreground/70 flex min-w-0 items-center gap-1.5 text-[11px]'>
               {group && sensitiveVisible && (
                 <GroupRoutePopover
                   group={group}
@@ -1149,9 +1149,8 @@ function createCommonLogsColumns(
                   ratio={subscriptionPricing?.original}
                   displayRatio={groupRatio}
                   timed={other?.timed_group_ratio}
-                  timedStarPosition='left'
                   subscriptionRatio={subscriptionPricing?.subscription}
-                  className='h-4 px-1.5 text-[11px]'
+                  className='h-4.5 text-[11px]'
                 />
               )}
             </div>
@@ -1708,12 +1707,13 @@ function createCommonLogsColumns(
                 }
               >
                 <span>{t('usageLogs.originalGroupRatio')}</span>
-                <span className='flex justify-end font-semibold'>
-                  <RatioBadge
-                    displayRatio={pricing.original}
-                    timed={other?.timed_group_ratio}
-                    disableTooltip
-                  />
+                <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                  {formatRatioLabel(pricing.original)}
+                  {other?.timed_group_ratio && (
+                    <span className='ml-1 font-sans text-[11px] font-normal text-amber-300 dark:text-amber-700'>
+                      ({t('timedRatio.title')})
+                    </span>
+                  )}
                 </span>
               </div>
               {pricing.subscription !== 1 && (

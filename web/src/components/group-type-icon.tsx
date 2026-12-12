@@ -75,6 +75,7 @@ export function GroupTypeIcon(props: GroupTypeIconProps) {
                       <RatioBadge
                         ratio={member.ratio}
                         timed={member.timed_ratio}
+                        surface='inverted'
                         disableTooltip
                       />
                     </dd>
