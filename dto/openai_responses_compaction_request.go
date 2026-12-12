@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -18,6 +19,10 @@ type OpenAIResponsesCompactionRequest struct {
 }
 
 func (r *OpenAIResponsesCompactionRequest) GetTokenCountMeta() *types.TokenCountMeta {
+	if bytes.Contains(r.Input, []byte(`"input_audio"`)) {
+		// Avoid feeding an entire inline recording to the text tokenizer.
+		return (&OpenAIResponsesRequest{Model: r.Model, Input: r.Input, Instructions: r.Instructions}).GetTokenCountMeta()
+	}
 	var parts []string
 	if len(r.Instructions) > 0 {
 		parts = append(parts, string(r.Instructions))

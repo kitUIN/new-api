@@ -101,6 +101,9 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 		request.Instructions = json.RawMessage(`""`)
 	}
 
+	if err := request.NormalizeAstraAudio(); err != nil {
+		return nil, err
+	}
 	openai.ApplyResponsesReasoning(info, &request, "", false)
 
 	if isCompact {

@@ -291,3 +291,27 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 		})
 	}
 }
+
+func TestAstraAudioTieredPreconsumePreservesAudioOnGroupChange(t *testing.T) {
+	const modelName = "gpt-6.3-astra"
+	oldModes, oldExprs := billing_setting.GetBillingModeCopy(), billing_setting.GetBillingExprCopy()
+	t.Cleanup(func() { updateBillingSettingForTest(t, oldModes, oldExprs) })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Set(common.KeyRequestBody, []byte(`{"input":"test"}`))
+	for _, tc := range []struct {
+		expr string
+		cost float64
+	}{
+		{`tier("all", p + c)`, 130}, {`tier("separate", p + ai * 2 + c)`, 210},
+	} {
+		updateBillingSettingForTest(t, map[string]string{modelName: billing_setting.BillingModeTieredExpr}, map[string]string{modelName: tc.expr})
+		info := &relaycommon.RelayInfo{OriginModelName: modelName, UserGroup: "default", UsingGroup: "default"}
+		_, err := ModelPriceHelper(c, info, 120, &types.TokenCountMeta{EstimatedAudioTokens: 80, MaxTokens: 10})
+		require.NoError(t, err)
+		expected := tc.cost / 1_000_000 * common.QuotaPerUnit
+		require.InDelta(t, expected, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.00001)
+		require.NoError(t, RefreshPricingForSelectedGroup(c, info, "vip"))
+		require.InDelta(t, expected, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.00001)
+	}
+}

@@ -2,7 +2,6 @@ package dto
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,14 +10,6 @@ import (
 
 // Persistent is a display name, not a wire effort or a model suffix.
 const ReasoningEffortPersistent = "persistent"
-
-var gpt63AstraModel = regexp.MustCompile(`(?i)^gpt-6\.3-astra(?:-(?:\d{4}-\d{2}-\d{2}|none|minimal|low|medium|high|xhigh|max|openai-compact))?$`)
-
-func isGPT63Astra(model string) bool {
-	model = model[strings.LastIndexByte(model, '/')+1:]
-	model = strings.ReplaceAll(strings.TrimSpace(model), "_", "-")
-	return gpt63AstraModel.MatchString(model)
-}
 
 func (r *Reasoning) isPersistent() bool {
 	return r != nil && (strings.EqualFold(strings.TrimSpace(r.Effort), "disabled") ||
@@ -29,7 +20,7 @@ func (r *Reasoning) isPersistent() bool {
 // An empty result leaves the adapter's ordinary effort and default logic in charge.
 // Codex pins the top-level effort for prompt caching, so don't rewrite the history.
 func (r *OpenAIResponsesRequest) GPT63TurnEffort() string {
-	if !isGPT63Astra(r.Model) {
+	if !common.IsGPT63Astra(r.Model) {
 		return ""
 	}
 	var effort string
@@ -56,7 +47,7 @@ func (r *OpenAIResponsesRequest) GPT63TurnEffort() string {
 // PersistentReasoning accepts Chat's reasoning_effort and the nested Responses
 // shape used by compatible clients. Keep the original wire representation.
 func (r *GeneralOpenAIRequest) PersistentReasoning() *Reasoning {
-	if !isGPT63Astra(r.Model) {
+	if !common.IsGPT63Astra(r.Model) {
 		return nil
 	}
 	var nested Reasoning

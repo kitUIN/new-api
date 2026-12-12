@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -243,11 +244,20 @@ func ListModels(c *gin.Context, modelType int) {
 			"nextPageToken": nil,
 		})
 	default:
+		for i := range userOpenAiModels {
+			setModelInputModalities(&userOpenAiModels[i])
+		}
 		c.JSON(200, gin.H{
 			"success": true,
 			"data":    userOpenAiModels,
 			"object":  "list",
 		})
+	}
+}
+
+func setModelInputModalities(m *dto.OpenAIModels) {
+	if common.IsGPT63Astra(m.Id) && slices.Contains(m.SupportedEndpointTypes, constant.EndpointTypeOpenAIResponse) {
+		m.InputModalities = []string{"text", "image", "audio"}
 	}
 }
 
@@ -336,6 +346,10 @@ func RetrieveModel(c *gin.Context, modelType int) {
 				Type:        "model",
 			})
 		default:
+			if common.IsGPT63Astra(modelId) {
+				aiModel.SupportedEndpointTypes = model.GetModelSupportEndpointTypes(modelId)
+				setModelInputModalities(&aiModel)
+			}
 			c.JSON(200, aiModel)
 		}
 	} else {

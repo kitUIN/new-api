@@ -1,6 +1,7 @@
 package common
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,14 @@ var (
 		"chatgpt",
 	}
 )
+
+var gpt63AstraModel = regexp.MustCompile(`(?i)^gpt-6\.3-astra(?:-(?:\d{4}-\d{2}-\d{2}|none|minimal|low|medium|high|xhigh|max|openai-compact))?$`)
+
+func IsGPT63Astra(model string) bool {
+	model = model[strings.LastIndexByte(model, '/')+1:]
+	model = strings.ReplaceAll(strings.TrimSpace(model), "_", "-")
+	return gpt63AstraModel.MatchString(model)
+}
 
 func IsOpenAIResponseOnlyModel(modelName string) bool {
 	for _, m := range OpenAIResponseOnlyModels {

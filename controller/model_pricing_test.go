@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -15,6 +16,28 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAstraAudioModelDiscoveryRequiresResponses(t *testing.T) {
+	for _, tc := range []struct {
+		channel int
+		model   string
+		want    bool
+	}{
+		{constant.ChannelTypeOpenAI, "gpt-6.3-astra", true},
+		{constant.ChannelTypeCodex, "gpt-6.3-astra-2026-12-11", true},
+		{constant.ChannelTypeAzure, "gpt-6.3-astra-high", true},
+		{constant.ChannelTypeOpenAI, "gpt-6.3-astra-other", false},
+		{constant.ChannelTypeOpenRouter, "gpt-6.3-astra", false},
+	} {
+		m := dto.OpenAIModels{Id: tc.model, SupportedEndpointTypes: common.GetEndpointTypesByChannelType(tc.channel, tc.model)}
+		setModelInputModalities(&m)
+		if tc.want {
+			require.Equal(t, []string{"text", "image", "audio"}, m.InputModalities)
+		} else {
+			require.Empty(t, m.InputModalities)
+		}
+	}
+}
 
 func TestListModelsRecognizesTieredPricing(t *testing.T) {
 	db := setupModelGroupCombinationControllerTest(t)

@@ -81,10 +81,6 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var audioCompletionRatio float64
 	var freeModel bool
 	if !usePrice {
-		preConsumedTokens := common.Max(promptTokens, common.PreConsumedQuota)
-		if meta.MaxTokens != 0 {
-			preConsumedTokens += meta.MaxTokens
-		}
 		var success bool
 		var matchName string
 		modelRatio, success, matchName = ratio_setting.GetModelRatio(info.OriginModelName)
@@ -106,6 +102,13 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(info.OriginModelName)
 		audioRatio = ratio_setting.GetAudioRatio(info.OriginModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(info.OriginModelName)
+		if meta.EstimatedAudioTokens > 0 && audioRatio != 1 {
+			// The prompt estimate already includes the audio portion once.
+			weighted := decimal.NewFromInt(int64(promptTokens - meta.EstimatedAudioTokens)).Add(
+				decimal.NewFromInt(int64(meta.EstimatedAudioTokens)).Mul(decimal.NewFromFloat(audioRatio)))
+			promptTokens = int(weighted.Ceil().IntPart())
+		}
+		preConsumedTokens := max(promptTokens, common.PreConsumedQuota) + meta.MaxTokens
 		preConsumedQuota = preConsumeQuota(float64(preConsumedTokens), modelRatio, billingRatio)
 	} else {
 		if meta.ImagePriceRatio != 0 {
@@ -236,6 +239,15 @@ func ContainPriceOrRatio(modelName string) bool {
 	return ok && strings.TrimSpace(expr) != ""
 }
 
+func estimatedTieredParams(expr string, prompt, completion, audio int) billingexpr.TokenParams {
+	params := billingexpr.TokenParams{P: float64(prompt), C: float64(completion), Len: float64(prompt)}
+	if audio > 0 && billingexpr.UsedVars(expr)["ai"] {
+		params.AI = float64(audio)
+		params.P -= params.AI
+	}
+	return params
+}
+
 func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta, groupRatioInfo types.GroupRatioInfo) (types.PriceData, error) {
 	exprStr, ok := billing_setting.GetBillingExpr(info.OriginModelName)
 	if !ok {
@@ -259,11 +271,8 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 		}
 	}
 
-	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{
-		P:   float64(promptTokens),
-		C:   float64(estimatedCompletionTokens),
-		Len: float64(promptTokens),
-	}, requestInput)
+	params := estimatedTieredParams(exprStr, promptTokens, estimatedCompletionTokens, meta.EstimatedAudioTokens)
+	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, params, requestInput)
 	if err != nil {
 		return types.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", info.OriginModelName, err)
 	}
@@ -287,6 +296,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 		ExprHash:                  exprHash,
 		GroupRatio:                groupRatioInfo.GroupRatio,
 		EstimatedPromptTokens:     promptTokens,
+		EstimatedAudioTokens:      meta.EstimatedAudioTokens,
 		EstimatedCompletionTokens: estimatedCompletionTokens,
 		EstimatedQuotaBeforeGroup: quotaBeforeGroup,
 		EstimatedQuotaAfterGroup:  preConsumedQuota,
@@ -333,11 +343,8 @@ func RefreshPricingForSelectedGroup(c *gin.Context, info *relaycommon.RelayInfo,
 
 	requestInput := *info.BillingRequestInput
 	requestInput.Group = info.UsingGroup
-	rawCost, trace, err := billingexpr.RunExprWithRequest(snapshot.ExprString, billingexpr.TokenParams{
-		P:   float64(snapshot.EstimatedPromptTokens),
-		C:   float64(snapshot.EstimatedCompletionTokens),
-		Len: float64(snapshot.EstimatedPromptTokens),
-	}, requestInput)
+	params := estimatedTieredParams(snapshot.ExprString, snapshot.EstimatedPromptTokens, snapshot.EstimatedCompletionTokens, snapshot.EstimatedAudioTokens)
+	rawCost, trace, err := billingexpr.RunExprWithRequest(snapshot.ExprString, params, requestInput)
 	if err != nil {
 		return fmt.Errorf("model %s tiered expr refresh for group %s failed: %w", info.OriginModelName, info.UsingGroup, err)
 	}

@@ -26,14 +26,16 @@ type TokenCountMeta struct {
 	Files         []*FileMeta `json:"files,omitempty"`          // List of files, each with type and content
 	MaxTokens     int         `json:"max_tokens,omitempty"`     // Maximum tokens allowed in the request
 
-	ImagePriceRatio float64 `json:"image_ratio,omitempty"` // Ratio for image size, if applicable
+	ImagePriceRatio      float64 `json:"image_ratio,omitempty"` // Ratio for image size, if applicable
+	EstimatedAudioTokens int     `json:"-"`                     // Already included in the prompt estimate.
 	//IsStreaming   bool        `json:"is_streaming,omitempty"`   // Indicates if the request is streaming
 }
 
 type FileMeta struct {
 	FileType
-	Source FileSource // 统一的文件来源（URL 或 base64）
-	Detail string     // 图片细节级别（low/high/auto）
+	Source          FileSource // 统一的文件来源（URL 或 base64）
+	Detail          string     // 图片细节级别（low/high/auto）
+	AudioSampleRate int        // Hz for raw PCM input; containers carry their own sample rate.
 }
 
 // NewFileMeta 创建新的 FileMeta

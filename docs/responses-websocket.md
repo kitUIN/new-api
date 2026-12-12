@@ -72,6 +72,29 @@ Codex CLI 选择 Persistent 时发送 `reasoning.effort: "disabled"`，会话中
 
 持久推理不会自动补入 `high`。正常转换时会移除不兼容的采样和 logprobs 参数；请求体透传不做这项清理。使用日志显示 `persistent`，计费规则和 WebSocket 连接时限不变，`deadline` 不会延长连接寿命。
 
+## GPT-6.3 Astra 音频输入（Sub2API）
+
+将 Sub2API 作为 **OpenAI 渠道**接入：Base URL 填上游根地址（不带 `/v1`），密钥填 Sub2API 分组的 API Key。即使上游账号池使用 Codex OAuth，也不用在本地填 Codex OAuth JSON。启用 `gpt-6.3-astra` 并配置模型价格或倍率；上游分组须支持 Responses 原生音频，不能只支持 Chat Completions。普通 HTTP 请求无需打开 WebSocket 或请求体透传。
+
+推荐直接 `POST /v1/responses`。以下是向网关发送本地 MP3 的示例（`NEW_API_BASE_URL` 不带 `/v1`）。文件内容只出现在请求体，不作为命令行参数：
+
+```bash
+python - <<'PY' | curl -sS "$NEW_API_BASE_URL/v1/responses" \
+  -H "Authorization: Bearer $NEW_API_KEY" -H 'Content-Type: application/json' --data-binary @-
+import base64, json, pathlib
+clip = base64.b64encode(pathlib.Path('clip.mp3').read_bytes()).decode('ascii')
+print(json.dumps({'model': 'gpt-6.3-astra', 'input': [{'role': 'user', 'content': [
+    {'type': 'input_audio', 'audio_url': 'data:audio/mpeg;base64,' + clip},
+    {'type': 'input_text', 'text': '请概括这段录音。'}
+]}]}))
+PY
+```
+
+- WAV 使用 `data:audio/wav;base64,...`。原始单声道 16 位小端 PCM 使用 `data:audio/pcm;base64,...`，并在同一个 `input_audio` 对象上设置 `"format":{"type":"audio/pcm","sample_rate":16000}`（按实际采样率填写）。`stream: true` 仍返回 SSE；WebSocket 的 `response.create` 使用相同的 `input`。
+- `audio_url` 使用内联数据，不是远程下载地址。`file_id` 仅转发已有的上游文件引用，能否读取取决于对应上游账号；本接口不提供文件上传。多账号池建议直接内联。
+- OpenAI、Azure、Codex 渠道映射到 Astra 后，带有 `{"type":"input_audio","input_audio":{"format":"mp3","data":"..."}}` 的 Chat 用户消息会自动转换成 Responses 并将结果转回 Chat 格式。显式请求体透传不做此转换，除非按上面的规则启用了上游 WebSocket。其他模型和纯文本请求沿用原路由策略。
+- 预估不把 Base64 当作文本。可识别时长时按每秒 20 个计费输入 token 估算，容器解析遵循 `GET_MEDIA_TOKEN` 和 `GET_MEDIA_TOKEN_NOT_STREAM`；无法读取时长时每段暂估 256 个。结算使用上游 `usage.input_tokens`，不再加一次预估值。若上游提供 `input_tokens_details.audio_tokens`，日志显示音频明细；普通倍率默认按输入价，只有显式配置 `AudioRatio` 才调整音频部分。阶梯表达式使用 `ai` 时从 `p` 中扣除该部分。上游不返回音频明细时，不凭估算拆分实际账单。
+
 ## 客户端事件
 
 连接建立后的第一条文本消息必须包含模型：

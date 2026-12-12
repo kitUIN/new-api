@@ -24,6 +24,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func shouldConvertChatToResponses(info *relaycommon.RelayInfo, request *dto.GeneralOpenAIRequest, passthrough bool) bool {
+	if info.RelayMode != relayconstant.RelayModeChatCompletions {
+		return false
+	}
+	if channel.UseResponsesWebSocket(info) {
+		return true
+	}
+	if passthrough {
+		return false
+	}
+	// Only native audio needs a route override, after channel model mapping.
+	return (common.SupportsAstraAudio(info.ChannelType, request.Model) && request.HasInputAudio()) ||
+		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)
+}
+
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -72,11 +87,8 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	}
 	adaptor.Init(info)
 
-	passThroughGlobal := model_setting.GetGlobalSettings().PassThroughRequestEnabled
-	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
-		(channel.UseResponsesWebSocket(info) || (!passThroughGlobal &&
-			!info.ChannelSetting.PassThroughBodyEnabled &&
-			service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName))) {
+	passthrough := model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled
+	if shouldConvertChatToResponses(info, request, passthrough) {
 		applySystemPromptIfNeeded(c, info, request)
 		usage, newApiErr := chatCompletionsViaResponses(c, info, adaptor, request)
 		if newApiErr != nil {
@@ -86,7 +98,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		var containAudioTokens = usage.CompletionTokenDetails.AudioTokens > 0 || usage.PromptTokensDetails.AudioTokens > 0
 		var containsAudioRatios = ratio_setting.ContainsAudioRatio(info.OriginModelName) || ratio_setting.ContainsAudioCompletionRatio(info.OriginModelName)
 
-		if containAudioTokens && containsAudioRatios {
+		// Responses totals already include audio. The audio-only settlement
+		// path expects separate text counts that Responses need not return.
+		if containAudioTokens && containsAudioRatios && !info.IsAstraModel() {
 			service.PostAudioConsumeQuota(c, info, usage, "")
 		} else {
 			service.PostTextConsumeQuota(c, info, usage, nil)
@@ -96,7 +110,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 	var requestBody io.Reader
 
-	if passThroughGlobal || info.ChannelSetting.PassThroughBodyEnabled {
+	if passthrough {
 		info.ReasoningEffort, info.ReasoningEffortAuto = request.ReasoningEffort, false
 		if request.PersistentReasoning() != nil {
 			info.ReasoningEffort = dto.ReasoningEffortPersistent

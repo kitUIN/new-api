@@ -1001,6 +1001,14 @@ func (r *OpenAIResponsesRequest) GetTokenCountMeta() *types.TokenCountMeta {
 						Source:   types.NewFileSourceFromData(input.FileUrl, ""),
 					})
 				}
+			} else if input.Type == ContentTypeInputAudio {
+				// File IDs belong to the upstream account. Never resolve them (or
+				// remote URLs) locally just to estimate the request.
+				file := &types.FileMeta{FileType: types.FileTypeAudio, AudioSampleRate: input.AudioSampleRate}
+				if strings.HasPrefix(input.AudioURL, "data:") {
+					file.Source = types.NewBase64FileSource(input.AudioURL, "")
+				}
+				fileMeta = append(fileMeta, file)
 			} else {
 				texts = append(texts, input.Text)
 			}
@@ -1069,18 +1077,21 @@ type Input struct {
 }
 
 type MediaInput struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	FileUrl  string `json:"file_url,omitempty"`
-	ImageUrl string `json:"image_url,omitempty"`
-	Detail   string `json:"detail,omitempty"` // 仅 input_image 有效
+	Type            string `json:"type"`
+	Text            string `json:"text,omitempty"`
+	FileUrl         string `json:"file_url,omitempty"`
+	ImageUrl        string `json:"image_url,omitempty"`
+	Detail          string `json:"detail,omitempty"` // 仅 input_image 有效
+	AudioURL        string `json:"audio_url,omitempty"`
+	FileID          string `json:"file_id,omitempty"`
+	AudioSampleRate int    `json:"-"`
 }
 
 // ParseInput parses the Responses API `input` field into a normalized slice of MediaInput.
 // Reference implementation mirrors Message.ParseContent:
 //   - input can be a string, treated as an input_text item
 //   - input can be an array of objects with a `type` field
-//     supported types: input_text, input_image, input_file
+//     supported types: input_text, input_image, input_file, input_audio
 func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 	if len(r.Input) == 0 || !gjson.ValidBytes(r.Input) {
 		return nil
@@ -1154,6 +1165,11 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 					mediaInputs = append(mediaInputs, MediaInput{Type: kind, ImageUrl: imageURL})
 				case "input_file":
 					mediaInputs = append(mediaInputs, MediaInput{Type: kind, FileUrl: fileURL})
+				case ContentTypeInputAudio:
+					audio := parseResponsesAudio(part)
+					if audio.AudioURL != "" || audio.FileID != "" {
+						mediaInputs = append(mediaInputs, audio)
+					}
 				}
 				return true
 			})

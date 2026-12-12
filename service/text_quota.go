@@ -180,6 +180,15 @@ func applyTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary *textQuotaSu
 
 	usedVars := billingexpr.UsedVars(relayInfo.TieredBillingSnapshot.ExprString)
 	params := BuildTieredTokenParams(usage, summary.IsClaudeUsageSemantic, usedVars)
+	if usedVars["ai"] && relayInfo.IsAstraModel() {
+		// A cached prefix may itself contain audio. Don't price those tokens
+		// twice if the expression also has a separate cache-read rate.
+		available := params.Len
+		if usedVars["cr"] {
+			available -= params.CR
+		}
+		params.AI = min(params.AI, max(0, available))
+	}
 	ok, tieredQuota, tieredResult := TryTieredSettle(relayInfo, params)
 	if !ok {
 		return nil
@@ -369,7 +378,14 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			imageTokensWithRatio = dImageTokens.Mul(dImageRatio)
 		}
 
-		if !dAudioTokens.IsZero() {
+		if summary.AudioTokens > 0 && relayInfo.IsAstraModel() {
+			// Use the configured ratio (default 1) only on the portion not
+			// already priced as cache. Never add audio to the upstream total.
+			if baseTokens.IsPositive() && relayInfo.PriceData.AudioRatio != 1 {
+				audio := decimal.Min(baseTokens, dAudioTokens)
+				baseTokens = baseTokens.Sub(audio).Add(audio.Mul(decimal.NewFromFloat(relayInfo.PriceData.AudioRatio)))
+			}
+		} else if !dAudioTokens.IsZero() {
 			summary.AudioInputPrice = operation_setting.GetGeminiInputAudioPricePerMillionTokens(summary.ModelName)
 			if summary.AudioInputPrice > 0 {
 				baseTokens = baseTokens.Sub(dAudioTokens)
@@ -538,7 +554,17 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other["file_search_call_count"] = summary.FileSearchCallCount
 		other["file_search_price"] = summary.FileSearchPrice
 	}
-	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {
+	if summary.AudioTokens > 0 && relayInfo.IsAstraModel() {
+		other["audio"] = true
+		other["audio_input"] = summary.AudioTokens
+		other["audio_input_token_count"] = summary.AudioTokens
+		if usage != nil && usage.PromptTokensDetails.TextTokens > 0 {
+			other["text_input"] = usage.PromptTokensDetails.TextTokens
+		}
+		if !relayInfo.PriceData.UsePrice && relayInfo.TieredBillingSnapshot == nil {
+			other["audio_ratio"] = relayInfo.PriceData.AudioRatio
+		}
+	} else if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {
 		other["audio_input_seperate_price"] = true
 		other["audio_input_token_count"] = summary.AudioTokens
 		other["audio_input_price"] = summary.AudioInputPrice

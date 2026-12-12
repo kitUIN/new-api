@@ -574,12 +574,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 	s.round.MarkUpstreamRequestEnd()
 	usage := &dto.Usage{}
 	if response != nil && response.Usage != nil {
-		usage.PromptTokens = response.Usage.InputTokens
-		usage.CompletionTokens = response.Usage.OutputTokens
-		usage.TotalTokens = response.Usage.TotalTokens
-		if response.Usage.InputTokensDetails != nil {
-			usage.PromptTokensDetails.CachedTokens = response.Usage.InputTokensDetails.CachedTokens
-		}
+		usage.ApplyResponsesUsage(response.Usage)
 		if response.HasImageGenerationCall() {
 			s.c.Set("image_generation_call", true)
 			s.c.Set("image_generation_call_quality", response.GetQuality())

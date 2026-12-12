@@ -217,6 +217,7 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 	}
 
 	model := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+	meta.EstimatedAudioTokens = 0
 	tkm := 0
 
 	if meta.TokenType == types.TokenTypeTextNumber {
@@ -283,7 +284,13 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 				tkm += 520
 			}
 		case types.FileTypeAudio:
-			tkm += 256
+			if info.IsAstraModel() {
+				tokens := estimateAstraAudioTokens(c, file, shouldFetchFiles)
+				meta.EstimatedAudioTokens += tokens
+				tkm += tokens
+			} else {
+				tkm += 256
+			}
 		case types.FileTypeVideo:
 			tkm += 4096 * 2
 		case types.FileTypeFile:

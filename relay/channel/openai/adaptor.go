@@ -610,6 +610,9 @@ func detectImageMimeType(filename string) string {
 func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.OpenAIResponsesRequest) (any, error) {
 	effort, originModel := parseReasoningEffortFromModelSuffix(request.Model)
 	request.Model = originModel
+	if err := request.NormalizeAstraAudio(); err != nil {
+		return nil, err
+	}
 	ApplyResponsesReasoning(info, &request, effort, true)
 	return request, nil
 }

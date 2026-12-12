@@ -693,6 +693,13 @@ func GenRelayInfoResponsesCompaction(c *gin.Context, request *dto.OpenAIResponse
 //	info.promptTokens = promptTokens
 //}
 
+func (info *RelayInfo) IsAstraModel() bool {
+	if info.ChannelMeta != nil && info.UpstreamModelName != "" {
+		return common.IsGPT63Astra(info.UpstreamModelName)
+	}
+	return common.IsGPT63Astra(info.OriginModelName)
+}
+
 func (info *RelayInfo) SetEstimatePromptTokens(promptTokens int) {
 	info.estimatePromptTokens = promptTokens
 }

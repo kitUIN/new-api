@@ -229,6 +229,14 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 					"image_url": normalizeChatImageURLToString(part.ImageUrl),
 				})
 			case dto.ContentTypeInputAudio:
+				if common.IsGPT63Astra(req.Model) {
+					url := part.GetInputAudio().ResponsesAudioURL()
+					if url == "" {
+						return nil, errors.New("input_audio requires data and format")
+					}
+					contentParts = append(contentParts, map[string]any{"type": dto.ContentTypeInputAudio, "audio_url": url})
+					continue
+				}
 				contentParts = append(contentParts, map[string]any{
 					"type":        "input_audio",
 					"input_audio": part.InputAudio,

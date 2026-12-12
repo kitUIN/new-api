@@ -3057,7 +3057,7 @@
             "type": "string"
           },
           "input": {
-            "description": "输入内容，可以是字符串或消息数组",
+            "description": "输入内容，可以是字符串或消息数组。GPT-6.3 Astra 用户消息的 content 可包含 input_audio，使用 audio_url（例如 data:audio/mpeg;base64,...）或上游已有的 file_id。原始 PCM 还需要 format.type=audio/pcm 和 format.sample_rate。",
             "oneOf": [
               {
                 "type": "string"

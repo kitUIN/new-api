@@ -244,6 +244,30 @@ type Usage struct {
 	Cost any `json:"cost,omitempty"`
 }
 
+// ApplyResponsesUsage normalizes the upstream counters for settlement only.
+// Audio is a breakdown of input_tokens, not an additional token count.
+func (u *Usage) ApplyResponsesUsage(src *Usage) {
+	if src == nil {
+		return
+	}
+	if src.InputTokens != 0 {
+		u.PromptTokens = src.InputTokens
+	}
+	if src.OutputTokens != 0 {
+		u.CompletionTokens = src.OutputTokens
+	}
+	if src.TotalTokens != 0 {
+		u.TotalTokens = src.TotalTokens
+	} else {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	if details := src.InputTokensDetails; details != nil {
+		u.PromptTokensDetails.CachedTokens = details.CachedTokens
+		u.PromptTokensDetails.AudioTokens = details.AudioTokens
+		u.PromptTokensDetails.TextTokens = details.TextTokens
+	}
+}
+
 type OpenAIVideoResponse struct {
 	Id        string `json:"id" example:"file-abc123"`
 	Object    string `json:"object" example:"file"`

@@ -173,7 +173,7 @@ func TestOaiResponsesStreamHandler_TerminalEvent(t *testing.T) {
 	for _, eventType := range []string{"response.completed", "response.incomplete"} {
 		for _, cancelOnFlush := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cancel_on_flush=%t", eventType, cancelOnFlush), func(t *testing.T) {
-				event := fmt.Sprintf(`{"type":%q,"response":{"usage":{"input_tokens":120,"output_tokens":7,"total_tokens":127,"input_tokens_details":{"cached_tokens":100}}}}`, eventType)
+				event := fmt.Sprintf(`{"type":%q,"response":{"usage":{"input_tokens":120,"output_tokens":7,"total_tokens":127,"input_tokens_details":{"cached_tokens":100,"audio_tokens":15}}}}`, eventType)
 				recorder, info, usage, streamErr, reasonAtFlush := runResponsesStreamEvent(t, event, cancelOnFlush)
 
 				require.Nil(t, streamErr)
@@ -182,6 +182,7 @@ func TestOaiResponsesStreamHandler_TerminalEvent(t *testing.T) {
 				require.Equal(t, 7, usage.CompletionTokens)
 				require.Equal(t, 127, usage.TotalTokens)
 				require.Equal(t, 100, usage.PromptTokensDetails.CachedTokens)
+				require.Equal(t, 15, usage.PromptTokensDetails.AudioTokens)
 				require.Contains(t, recorder.Body.String(), "event: "+eventType)
 				require.Contains(t, recorder.Body.String(), "data: "+event)
 				require.Equal(t, relaycommon.StreamEndReasonDone, reasonAtFlush, "completion must be recorded before the client receives the terminal event")
