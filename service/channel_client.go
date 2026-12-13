@@ -3,8 +3,11 @@ package service
 import (
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -60,11 +63,27 @@ func IsCodexRequest(c *gin.Context) bool {
 	return false
 }
 
-func IsChannelBlockedForClient(c *gin.Context, channel *model.Channel) bool {
-	if channel == nil {
-		return false
+func IsChannelBlockedForRequest(c *gin.Context, channel *model.Channel) bool {
+	return channel != nil && ChannelAccessDenial(c, channel.GetOtherSettings()) != ""
+}
+
+// ChannelAccessDenial is shared by candidate selection and fixed routes. Only
+// the authenticated user ID counts, never the optional user in a relay body.
+func ChannelAccessDenial(c *gin.Context, settings dto.ChannelOtherSettings) types.ErrorCode {
+	if c != nil && settings.IsUserDisabled(common.GetContextKeyInt(c, constant.ContextKeyUserId)) {
+		return types.ErrorCodeUserNotAllowed
 	}
-	rules := channel.GetOtherSettings().GetClientRestrictions()
+	rules := settings.GetClientRestrictions()
+	if rules == (dto.ChannelClientRestrictions{}) || !isClientBlocked(c, rules) {
+		return ""
+	}
+	if settings.ClientRestrictions == nil && settings.DisableClaudeCode {
+		return types.ErrorCodeClaudeCodeNotAllowed
+	}
+	return types.ErrorCodeClientNotAllowed
+}
+
+func isClientBlocked(c *gin.Context, rules dto.ChannelClientRestrictions) bool {
 	isCodex, isClaudeCode := IsCodexRequest(c), IsClaudeCodeRequest(c)
 	// A deny rule wins when a request advertises both client identities.
 	if (isCodex && rules.Codex == dto.ChannelClientAccessDeny) ||
@@ -76,7 +95,7 @@ func IsChannelBlockedForClient(c *gin.Context, channel *model.Channel) bool {
 	return (onlyCodex || onlyClaudeCode) && !(onlyCodex && isCodex || onlyClaudeCode && isClaudeCode)
 }
 
-// Client restrictions are permanent for this selection, unlike failed-channel
+// Access restrictions are permanent for this selection, unlike failed-channel
 // exclusions, which retry logic may release after exhausting other candidates.
 func getRandomChannelForRequest(c *gin.Context, group, modelName string, retry int, excludedChannelIDs []int) (*model.Channel, error) {
 	channel, step, err := selectChannelForRequest(c, group, modelName, retry, excludedChannelIDs)
@@ -95,7 +114,7 @@ func selectChannelForRequest(c *gin.Context, group, modelName string, retry int,
 		if err != nil || channel == nil {
 			return channel, step, err
 		}
-		if !IsChannelBlockedForClient(c, channel) {
+		if !IsChannelBlockedForRequest(c, channel) {
 			step.Blocked = len(excluded) - len(excludedChannelIDs)
 			return channel, step, nil
 		}

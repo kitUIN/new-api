@@ -19,6 +19,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -86,6 +87,9 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	}
 	if ch.Status != common.ChannelStatusEnabled {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
+	}
+	if ch.GetOtherSettings().IsUserDisabled(info.UserId) {
+		return service.TaskErrorWrapperLocal(errors.New("this user is not allowed on this channel"), string(types.ErrorCodeUserNotAllowed), http.StatusForbidden)
 	}
 	info.LockedChannel = ch
 	model.ChannelRouteStep{Reason: "origin_task", Group: info.UsingGroup, Channel: ch.Id}.Record(c)
@@ -443,6 +447,9 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	}
 	if channelModel.Type != constant.ChannelTypeVertexAi && channelModel.Type != constant.ChannelTypeGemini {
 		return nil
+	}
+	if channelModel.GetOtherSettings().IsUserDisabled(task.UserId) {
+		return nil // Use the stored status without contacting the upstream.
 	}
 
 	baseURL := constant.ChannelBaseURLs[channelModel.Type]

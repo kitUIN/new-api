@@ -235,6 +235,7 @@ export type ChannelProviderSettings = {
 export type ChannelClientAccess = 'unrestricted' | 'deny' | 'allow_only'
 
 export interface ChannelOtherSettings {
+  disabled_user_ids?: number[]
   client_restrictions?: {
     codex?: ChannelClientAccess
     claude_code?: ChannelClientAccess

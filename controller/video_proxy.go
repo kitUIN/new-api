@@ -61,6 +61,10 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
 		return
 	}
+	if channel.GetOtherSettings().IsUserDisabled(userID) {
+		videoProxyError(c, http.StatusForbidden, "access_denied", "this user is not allowed on this channel")
+		return
+	}
 	baseURL := channel.GetBaseURL()
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"

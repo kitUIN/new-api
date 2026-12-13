@@ -255,7 +255,7 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
 	if preferredID > 0 && !slices.Contains(excludedChannelIDs, preferredID) && model.IsChannelEnabledForConcreteGroupModel(group, modelName, preferredID) {
 		channel, err := model.CacheGetChannel(preferredID)
-		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled && !IsChannelBlockedForClient(c, channel) {
+		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled && !IsChannelBlockedForRequest(c, channel) {
 			MarkChannelAffinityUsed(c, group, channel.Id)
 			return channel, nil
 		}

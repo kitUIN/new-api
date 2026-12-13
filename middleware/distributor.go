@@ -189,7 +189,7 @@ func Distribute() func(c *gin.Context) {
 				if channel == nil && !modelCombinationEnabled && (usingGroup == "auto" || service.IsRuleAutoGroup(usingGroup)) {
 					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
 						preferred, err := model.CacheGetChannel(preferredChannelID)
-						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !service.IsChannelBlockedForClient(c, preferred) {
+						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !service.IsChannelBlockedForRequest(c, preferred) {
 							if service.IsRuleAutoGroup(usingGroup) {
 								runtime, runtimeOk := service.GetRuleAutoGroupRuntime(c)
 								if runtimeOk && runtime.SelectedGroup != "" && model.IsChannelEnabledForGroupModel(runtime.SelectedGroup, modelRequest.Model, preferred.Id) {
@@ -258,7 +258,7 @@ func Distribute() func(c *gin.Context) {
 		}
 		if setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model); setupErr != nil {
 			switch setupErr.GetErrorCode() {
-			case types.ErrorCodeGroupNotOpen, types.ErrorCodeClaudeCodeNotAllowed, types.ErrorCodeClientNotAllowed:
+			case types.ErrorCodeGroupNotOpen, types.ErrorCodeClaudeCodeNotAllowed, types.ErrorCodeClientNotAllowed, types.ErrorCodeUserNotAllowed:
 				abortWithOpenAiMessage(c, http.StatusForbidden, setupErr.Error(), setupErr.GetErrorCode())
 				return
 			}
@@ -474,13 +474,13 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	if channel == nil {
 		return types.NewError(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
-	if service.IsChannelBlockedForClient(c, channel) {
-		errorCode := types.ErrorCodeClientNotAllowed
-		settings := channel.GetOtherSettings()
-		if settings.ClientRestrictions == nil && settings.DisableClaudeCode {
-			errorCode = types.ErrorCodeClaudeCodeNotAllowed
+	settings := channel.GetOtherSettings()
+	if errorCode := service.ChannelAccessDenial(c, settings); errorCode != "" {
+		message := "this client is not allowed on this channel"
+		if errorCode == types.ErrorCodeUserNotAllowed {
+			message = "this user is not allowed on this channel"
 		}
-		return types.NewError(errors.New("this client is not allowed on this channel"), errorCode, types.ErrOptionWithSkipRetry(), types.ErrOptionWithStatusCode(http.StatusForbidden))
+		return types.NewError(errors.New(message), errorCode, types.ErrOptionWithSkipRetry(), types.ErrOptionWithStatusCode(http.StatusForbidden))
 	}
 	common.SetContextKey(c, constant.ContextKeyChannelId, channel.Id)
 	channel.SetConcurrencyContext(c)
@@ -488,7 +488,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelType, channel.Type)
 	common.SetContextKey(c, constant.ContextKeyChannelCreateTime, channel.CreatedTime)
 	common.SetContextKey(c, constant.ContextKeyChannelSetting, channel.GetSetting())
-	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, channel.GetOtherSettings())
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, settings)
 	paramOverride := channel.GetParamOverride()
 	headerOverride := channel.GetHeaderOverride()
 	if mergedParam, applied := service.ApplyChannelAffinityOverrideTemplate(c, paramOverride); applied {

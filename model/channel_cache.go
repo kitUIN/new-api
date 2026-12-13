@@ -109,7 +109,7 @@ func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry i
 }
 
 // SelectChannelWithTrace returns a decision for the caller to record only after
-// checking client restrictions. No extra query or random draw is made.
+// checking access restrictions. No extra query or random draw is made.
 func SelectChannelWithTrace(group, model string, retry int, excludedChannelIDs []int) (*Channel, ChannelRouteStep, error) {
 	step := ChannelRouteStep{Group: group, Reason: "priority", PriorityRetry: retry}
 	ch, err := selectChannel(group, model, retry, excludedChannelIDs, &step)

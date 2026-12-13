@@ -101,23 +101,24 @@ func TestChannelClientAccessCombinations(t *testing.T) {
 			channel := &model.Channel{}
 			channel.SetOtherSettings(dto.ChannelOtherSettings{ClientRestrictions: &dto.ChannelClientRestrictions{Codex: tc.codex, ClaudeCode: tc.claude}})
 			for i, ua := range []string{"OpenAI/Python 1.0", "codex_cli_rs/1.0", "claude-cli/2.0", "codex_cli_rs/1.0 claude-cli/2.0"} {
-				require.Equal(t, !tc.allowed[i], IsChannelBlockedForClient(clientRequestContext(ua), channel), ua)
+				require.Equal(t, !tc.allowed[i], IsChannelBlockedForRequest(clientRequestContext(ua), channel), ua)
 			}
 		})
 	}
-	require.False(t, IsChannelBlockedForClient(nil, nil))
+	require.False(t, IsChannelBlockedForRequest(nil, nil))
 	legacy := &model.Channel{OtherSettings: `{"disable_claude_code":true}`}
-	require.True(t, IsChannelBlockedForClient(clientRequestContext("claude-cli/2.0"), legacy))
+	require.True(t, IsChannelBlockedForRequest(clientRequestContext("claude-cli/2.0"), legacy))
 	legacy.OtherSettings = `{"disable_claude_code":true,"client_restrictions":{}}`
-	require.False(t, IsChannelBlockedForClient(clientRequestContext("claude-cli/2.0"), legacy))
+	require.False(t, IsChannelBlockedForRequest(clientRequestContext("claude-cli/2.0"), legacy))
 	legacy.OtherSettings = `{"client_restrictions":{"codex":"allow_only"}}`
-	require.True(t, IsChannelBlockedForClient(nil, legacy))
+	require.True(t, IsChannelBlockedForRequest(nil, legacy))
 }
 
-func TestClientChannelSelection(t *testing.T) {
+func TestChannelAccessSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings, blockedUA, allowedUA string
 	}{
+		{"disabled user", `{"disabled_user_ids":[7,42]}`, "OpenAI/Python 1.0", "OpenAI/Python 1.0"},
 		{"legacy Claude Code", `{"disable_claude_code":true}`, "claude-cli/2.0", "Anthropic/JS 0.67.0"},
 		{"deny Codex", `{"client_restrictions":{"codex":"deny"}}`, "codex_cli_rs/1.0", "OpenAI/Python 1.0"},
 		{"deny both", `{"client_restrictions":{"codex":"deny","claude_code":"deny"}}`, "claude-cli/2.0", "OpenAI/Python 1.0"},
@@ -126,11 +127,21 @@ func TestClientChannelSelection(t *testing.T) {
 		{"only both", `{"client_restrictions":{"codex":"allow_only","claude_code":"allow_only"}}`, "", "claude-cli/2.0"},
 		{"mixed rules", `{"client_restrictions":{"codex":"allow_only","claude_code":"deny"}}`, "claude-cli/2.0 codex_cli_rs/1.0", "codex_cli_rs/1.0"},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testClientChannelSelection(t, tc.settings, tc.blockedUA, tc.allowedUA) })
+		t.Run(tc.name, func(t *testing.T) { testChannelAccessSelection(t, tc.settings, tc.blockedUA, tc.allowedUA) })
 	}
 }
 
-func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA string) {
+func testChannelAccessSelection(t *testing.T, settingsJSON, blockedUA, allowedUA string) {
+	blockedRequest := func() *gin.Context {
+		c := clientRequestContext(blockedUA)
+		common.SetContextKey(c, constant.ContextKeyUserId, 42)
+		return c
+	}
+	allowedRequest := func() *gin.Context {
+		c := clientRequestContext(allowedUA)
+		common.SetContextKey(c, constant.ContextKeyUserId, 43)
+		return c
+	}
 	originalDB := model.DB
 	originalCache := common.MemoryCacheEnabled
 	originalSQLite, originalMySQL, originalPostgres := common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL
@@ -179,7 +190,7 @@ func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA
 			model.InitChannelCache()
 			for _, group := range []string{"client-main", "client-combo", "auto"} {
 				t.Run(group, func(t *testing.T) {
-					param := &RetryParam{Ctx: clientRequestContext(blockedUA), TokenGroup: group, ModelName: "claude-test"}
+					param := &RetryParam{Ctx: blockedRequest(), TokenGroup: group, ModelName: "claude-test"}
 					channel, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
 					require.NoError(t, err)
 					require.NotNil(t, channel)
@@ -188,8 +199,8 @@ func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA
 				})
 			}
 
-			t.Run("retry cannot release client restrictions", func(t *testing.T) {
-				param := &RetryParam{Ctx: clientRequestContext(blockedUA), TokenGroup: "client-main", ModelName: "claude-test", ExcludedChannelIDs: []int{1, 2}}
+			t.Run("retry cannot release access restrictions", func(t *testing.T) {
+				param := &RetryParam{Ctx: blockedRequest(), TokenGroup: "client-main", ModelName: "claude-test", ExcludedChannelIDs: []int{1, 2}}
 				for retry := 0; retry < 3; retry++ {
 					param.SetRetry(retry)
 					channel, _, err := CacheGetRandomSatisfiedChannel(param)
@@ -201,14 +212,14 @@ func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA
 			})
 
 			t.Run("all blocked", func(t *testing.T) {
-				param := &RetryParam{Ctx: clientRequestContext(blockedUA), TokenGroup: "client-blocked", ModelName: "claude-test", ExcludedChannelIDs: []int{1}}
+				param := &RetryParam{Ctx: blockedRequest(), TokenGroup: "client-blocked", ModelName: "claude-test", ExcludedChannelIDs: []int{1}}
 				channel, _, err := CacheGetRandomSatisfiedChannel(param)
 				require.NoError(t, err)
 				require.Nil(t, channel)
 			})
 
-			t.Run("allowed client keeps original priority", func(t *testing.T) {
-				param := &RetryParam{Ctx: clientRequestContext(allowedUA), TokenGroup: "client-main", ModelName: "claude-test"}
+			t.Run("allowed request keeps original priority", func(t *testing.T) {
+				param := &RetryParam{Ctx: allowedRequest(), TokenGroup: "client-main", ModelName: "claude-test"}
 				channel, _, err := CacheGetRandomSatisfiedChannel(param)
 				require.NoError(t, err)
 				require.NotNil(t, channel)
@@ -216,7 +227,7 @@ func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA
 			})
 
 			t.Run("token model combination", func(t *testing.T) {
-				c := clientRequestContext(blockedUA)
+				c := blockedRequest()
 				common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationEnabled, true)
 				common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationGroups, `[{"group":"client-blocked","models":["claude-test"]},{"group":"client-main","models":["claude-test"]}]`)
 				enabled, err := PrepareModelGroupCombination(c, "claude-test")
@@ -231,15 +242,16 @@ func testClientChannelSelection(t *testing.T, settingsJSON, blockedUA, allowedUA
 		})
 	}
 
-	// Persisting false must restore access and preserve unrelated settings.
+	// Clearing restrictions must restore access and preserve unrelated settings.
 	settings := blocked.GetOtherSettings()
 	settings.DisableClaudeCode = false
 	settings.ClientRestrictions = nil
+	settings.DisabledUserIDs = nil
 	blocked.SetOtherSettings(settings)
 	require.NoError(t, db.Model(blocked).Update("settings", blocked.OtherSettings).Error)
 	model.InitChannelCache()
 	stored, err := model.CacheGetChannel(blocked.Id)
 	require.NoError(t, err)
-	require.False(t, IsChannelBlockedForClient(clientRequestContext(blockedUA), stored))
+	require.False(t, IsChannelBlockedForRequest(blockedRequest(), stored))
 	require.True(t, stored.GetOtherSettings().AllowSpeed)
 }

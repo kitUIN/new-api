@@ -75,6 +75,7 @@ const (
 	ErrorCodeRelayConcurrency      ErrorCode = "relay_concurrency_limit"
 	ErrorCodeClaudeCodeNotAllowed  ErrorCode = "claude_code_not_allowed"
 	ErrorCodeClientNotAllowed      ErrorCode = "client_not_allowed"
+	ErrorCodeUserNotAllowed        ErrorCode = "user_not_allowed"
 
 	// request error
 	ErrorCodeBadRequestBody ErrorCode = "bad_request_body"

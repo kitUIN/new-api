@@ -171,6 +171,7 @@ import {
   ChannelModelsSection,
 } from './sections'
 import { ChannelClientAccessSection } from './sections/channel-client-access-section'
+import { ChannelUserAccessSection } from './sections/channel-user-access-section'
 
 type ChannelMutateDrawerProps = {
   open: boolean
@@ -219,6 +220,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.concurrency_limit != null ||
+    values.disabled_user_ids.length > 0 ||
     values.weight ||
     values.proxy?.trim() ||
     values.system_prompt?.trim() ||
@@ -2846,6 +2848,9 @@ export function ChannelMutateDrawer({
                           )}
                         />
                       </div>
+
+                      <Separator />
+                      <ChannelUserAccessSection control={form.control} />
 
                       <Separator />
                       <ChannelClientAccessSection control={form.control} />

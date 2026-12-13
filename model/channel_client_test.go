@@ -17,6 +17,22 @@ func TestValidateChannelClaudeCodeSetting(t *testing.T) {
 	}
 }
 
+func TestValidateChannelDisabledUsers(t *testing.T) {
+	for _, settings := range []string{`{}`, `{"disabled_user_ids":[]}`, `{"disabled_user_ids":[7,42]}`} {
+		require.NoError(t, (&Channel{OtherSettings: settings}).ValidateSettings(), settings)
+	}
+	for _, settings := range []string{
+		`{"disabled_user_ids":42}`,
+		`{"disabled_user_ids":["42"]}`,
+		`{"disabled_user_ids":[1.5]}`,
+		`{"disabled_user_ids":[7,0]}`,
+		`{"disabled_user_ids":[-1]}`,
+		`{"disabled_user_ids":[null]}`,
+	} {
+		require.Error(t, (&Channel{OtherSettings: settings}).ValidateSettings(), settings)
+	}
+}
+
 func TestValidateChannelClientRestrictions(t *testing.T) {
 	for _, settings := range []string{
 		`{"client_restrictions":{}}`,

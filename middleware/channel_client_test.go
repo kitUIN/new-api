@@ -20,11 +20,12 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestDistributeClientRestrictions(t *testing.T) {
+func TestDistributeChannelAccess(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings, blockedUA, allowedUA string
 		errorCode                            types.ErrorCode
 	}{
+		{"disabled user", `{"disabled_user_ids":[7,42],"client_restrictions":{"codex":"allow_only"}}`, "codex_cli_rs/1.0", "codex_cli_rs/1.0", types.ErrorCodeUserNotAllowed},
 		{"legacy Claude Code", `{"disable_claude_code":true}`, "claude-cli/2.0", "Anthropic/JS 0.67.0", types.ErrorCodeClaudeCodeNotAllowed},
 		{"deny Codex", `{"client_restrictions":{"codex":"deny"}}`, "codex_cli_rs/1.0", "OpenAI/Python 1.0", types.ErrorCodeClientNotAllowed},
 		{"only Codex", `{"client_restrictions":{"codex":"allow_only"}}`, "", "codex_cli_rs/1.0", types.ErrorCodeClientNotAllowed},
@@ -32,12 +33,12 @@ func TestDistributeClientRestrictions(t *testing.T) {
 		{"mixed rules", `{"client_restrictions":{"codex":"deny","claude_code":"allow_only"}}`, "codex_cli_rs/1.0", "claude-cli/2.0", types.ErrorCodeClientNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDistributeClientRestrictions(t, tc.settings, tc.blockedUA, tc.allowedUA, tc.errorCode)
+			testDistributeChannelAccess(t, tc.settings, tc.blockedUA, tc.allowedUA, tc.errorCode)
 		})
 	}
 }
 
-func testDistributeClientRestrictions(t *testing.T, settingsJSON, blockedUA, allowedUA string, errorCode types.ErrorCode) {
+func testDistributeChannelAccess(t *testing.T, settingsJSON, blockedUA, allowedUA string, errorCode types.ErrorCode) {
 	require.NoError(t, i18n.Init())
 	originalDB, originalCache := model.DB, common.MemoryCacheEnabled
 	originalSQLite, originalMySQL, originalPostgres := common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL
@@ -77,15 +78,16 @@ func testDistributeClientRestrictions(t *testing.T, settingsJSON, blockedUA, all
 
 	for _, tc := range []struct {
 		name, userAgent, group, specific string
+		userID                           int
 		affinity                         bool
 		status                           int
 	}{
-		{name: "explicit channel", userAgent: blockedUA, group: "client-test", specific: "1", status: http.StatusForbidden},
-		{name: "legacy fixed route", userAgent: blockedUA, group: "client-fixed", status: http.StatusForbidden},
-		{name: "automatic all blocked", userAgent: blockedUA, group: "client-blocked", status: http.StatusServiceUnavailable},
-		{name: "automatic skips blocked", userAgent: blockedUA, group: "client-test", status: http.StatusOK},
-		{name: "affinity skips blocked", userAgent: blockedUA, group: "client-test", status: http.StatusOK, affinity: true},
-		{name: "allowed client", userAgent: allowedUA, group: "client-test", specific: "1", status: http.StatusOK},
+		{name: "explicit channel", userID: 42, userAgent: blockedUA, group: "client-test", specific: "1", status: http.StatusForbidden},
+		{name: "legacy fixed route", userID: 42, userAgent: blockedUA, group: "client-fixed", status: http.StatusForbidden},
+		{name: "automatic all blocked", userID: 42, userAgent: blockedUA, group: "client-blocked", status: http.StatusServiceUnavailable},
+		{name: "automatic skips blocked", userID: 42, userAgent: blockedUA, group: "client-test", status: http.StatusOK},
+		{name: "affinity skips blocked", userID: 42, userAgent: blockedUA, group: "client-test", status: http.StatusOK, affinity: true},
+		{name: "allowed request", userID: 43, userAgent: allowedUA, group: "client-test", specific: "1", status: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -93,6 +95,7 @@ func testDistributeClientRestrictions(t *testing.T, settingsJSON, blockedUA, all
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-test"}`))
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Request.Header.Set("User-Agent", tc.userAgent)
+			common.SetContextKey(c, constant.ContextKeyUserId, tc.userID)
 			common.SetContextKey(c, constant.ContextKeyUsingGroup, tc.group)
 			if tc.affinity {
 				c.Set("client_test_session", t.Name())
@@ -126,6 +129,7 @@ func testDistributeClientRestrictions(t *testing.T, settingsJSON, blockedUA, all
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	c.Request.Header.Set("User-Agent", blockedUA)
+	common.SetContextKey(c, constant.ContextKeyUserId, 42)
 	setupErr := SetupContextForSelectedChannel(c, channel, "claude-test")
 	require.NotNil(t, setupErr)
 	require.Equal(t, http.StatusForbidden, setupErr.StatusCode)

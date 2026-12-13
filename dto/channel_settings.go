@@ -1,5 +1,7 @@
 package dto
 
+import "slices"
+
 type ChannelSettings struct {
 	RequestBodyGzip        *bool  `json:"request_body_gzip,omitempty"`
 	RequestBodyCompression string `json:"request_body_compression,omitempty"`
@@ -44,6 +46,7 @@ const (
 
 type ChannelOtherSettings struct {
 	ClientRestrictions *ChannelClientRestrictions `json:"client_restrictions,omitempty"`
+	DisabledUserIDs    []int                      `json:"disabled_user_ids,omitempty"`
 
 	DisableClaudeCode                     bool          `json:"disable_claude_code,omitempty"`
 	AzureResponsesVersion                 string        `json:"azure_responses_version,omitempty"`
@@ -81,6 +84,10 @@ type ChannelProviderSettings struct {
 	QueryProxy              string       `json:"query_proxy,omitempty"`                // 余额和上游分组查询代理；为空时使用源渠道代理
 	BalanceQuery            BalanceQuery `json:"balance_query,omitempty"`              // 供应商余额查询配置
 	GroupQuery              GroupQuery   `json:"group_query,omitempty"`                // 供应商上游分组查询配置
+}
+
+func (s ChannelOtherSettings) IsUserDisabled(userID int) bool {
+	return userID > 0 && slices.Contains(s.DisabledUserIDs, userID)
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

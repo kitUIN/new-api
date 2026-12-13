@@ -41,6 +41,7 @@ import type {
 // ============================================================================
 
 const clientAccessSchema = z.enum(['unrestricted', 'deny', 'allow_only'])
+const disabledUserIdsSchema = z.array(z.number().int().positive())
 const requestBodyCompressionSchema = z.enum(['none', 'gzip', 'zstd'])
 
 function parseRequestBodyCompression(
@@ -317,6 +318,7 @@ export const channelFormSchema = z
     test_model: z.string().optional(),
     auto_ban: z.number().optional(),
     auto_test_enabled: z.boolean().optional(),
+    disabled_user_ids: disabledUserIdsSchema,
     codex_access: clientAccessSchema.optional(),
     claude_code_access: clientAccessSchema.optional(),
     status: z.number(),
@@ -528,6 +530,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   test_model: '',
   auto_ban: 1,
   auto_test_enabled: true,
+  disabled_user_ids: [],
   codex_access: 'unrestricted',
   claude_code_access: 'unrestricted',
   status: CHANNEL_STATUS.ENABLED,
@@ -841,6 +844,7 @@ export function transformChannelToFormDefaults(
   let useResponsesWebSocket = false
   let reuseResponsesWebSocket = true
   let autoTestEnabled = true
+  let disabledUserIds: number[] = []
   let codexAccess: ChannelClientAccess = 'unrestricted'
   let claudeCodeAccess: ChannelClientAccess = 'unrestricted'
   let allowInferenceGeo = false
@@ -854,6 +858,8 @@ export function transformChannelToFormDefaults(
 
   if (channel.settings) {
     const parsed = parseSettingsObject(channel.settings)
+    const ids = disabledUserIdsSchema.safeParse(parsed.disabled_user_ids)
+    if (ids.success) disabledUserIds = [...new Set(ids.data)]
     vertexKeyType = parsed.vertex_key_type === 'api_key' ? 'api_key' : 'json'
     azureResponsesVersion =
       typeof parsed.azure_responses_version === 'string'
@@ -920,6 +926,7 @@ export function transformChannelToFormDefaults(
     test_model: channel.test_model || '',
     auto_ban: channel.auto_ban ?? 1,
     auto_test_enabled: autoTestEnabled,
+    disabled_user_ids: disabledUserIds,
     codex_access: codexAccess,
     claude_code_access: claudeCodeAccess,
     status: channel.status,
@@ -1099,6 +1106,12 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.auto_test_enabled = false
   } else if ('auto_test_enabled' in settingsObj) {
     delete settingsObj.auto_test_enabled
+  }
+
+  if (formData.disabled_user_ids.length > 0) {
+    settingsObj.disabled_user_ids = [...new Set(formData.disabled_user_ids)]
+  } else {
+    delete settingsObj.disabled_user_ids
   }
 
   const codexAccess = formData.codex_access ?? 'unrestricted'

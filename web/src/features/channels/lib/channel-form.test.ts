@@ -198,6 +198,53 @@ test('upstream WebSocket is opt-in with reuse on by default and an explicit opt-
   }
 })
 
+test('disabled users are channel-specific and can be cleared without removing client rules', () => {
+  const form = channelFormSchema.parse({
+    ...CHANNEL_FORM_DEFAULT_VALUES,
+    name: 'User restrictions',
+    key: 'test-key',
+    models: 'test-model',
+    other: 'test',
+    remark: 'test',
+    disabled_user_ids: [7, 42, 7],
+    codex_access: 'deny',
+  })
+  const payload = transformFormDataToCreatePayload(form).channel
+  assert.deepEqual(JSON.parse(payload.settings!).disabled_user_ids, [7, 42])
+  const stored = channelSchema.parse({
+    ...payload,
+    id: 1,
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+  })
+  const edit = transformChannelToFormDefaults(stored)
+  assert.deepEqual(edit.disabled_user_ids, [7, 42])
+  const update = transformFormDataToUpdatePayload(
+    { ...edit, type: 14 },
+    stored.id
+  )
+  assert.deepEqual(JSON.parse(update.settings!).disabled_user_ids, [7, 42])
+  const cleared = transformFormDataToUpdatePayload(
+    { ...edit, disabled_user_ids: [] },
+    stored.id
+  )
+  assert.equal(JSON.parse(cleared.settings!).disabled_user_ids, undefined)
+  assert.equal(JSON.parse(cleared.settings!).client_restrictions.codex, 'deny')
+  assert.deepEqual(
+    transformChannelToFormDefaults({ ...stored, settings: '{}' })
+      .disabled_user_ids,
+    []
+  )
+  for (const id of [0, -1, 1.5, '42']) {
+    assert.equal(
+      channelFormSchema.safeParse({ ...form, disabled_user_ids: [id] }).success,
+      false
+    )
+  }
+})
+
 test('client restrictions survive create, edit, channel type change and removal', () => {
   for (const type of [1, 14, 33]) {
     for (const codexAccess of ['unrestricted', 'deny', 'allow_only'] as const) {

@@ -246,7 +246,7 @@ func (r *groupCombinationRuntime) claimSessionRoute(c *gin.Context, session *mod
 		return combinationRoute{}, errors.New("session channel unavailable")
 	}
 	ch, err := model.CacheGetChannel(session.LastChannelID)
-	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled || IsChannelBlockedForClient(c, ch) {
+	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled || IsChannelBlockedForRequest(c, ch) {
 		return combinationRoute{}, errors.New("session channel unavailable")
 	}
 	return combinationRoute{index: idx, channel: ch}, nil

@@ -1035,17 +1035,17 @@ func (channel *Channel) ValidateSettings() error {
 		}
 	}
 	if channel.OtherSettings != "" {
-		var clientSettings struct {
-			DisableClaudeCode  bool                           `json:"disable_claude_code"`
-			ClientRestrictions *dto.ChannelClientRestrictions `json:"client_restrictions"`
-		}
-		if err := common.UnmarshalJsonStr(channel.OtherSettings, &clientSettings); err != nil {
+		var settings dto.ChannelOtherSettings
+		if err := common.UnmarshalJsonStr(channel.OtherSettings, &settings); err != nil {
 			return err
 		}
-		if clientSettings.ClientRestrictions != nil {
-			if err := clientSettings.ClientRestrictions.Validate(); err != nil {
-				return err
+		for _, userID := range settings.DisabledUserIDs {
+			if userID <= 0 {
+				return errors.New("disabled_user_ids must contain only positive integers")
 			}
+		}
+		if settings.ClientRestrictions != nil {
+			return settings.ClientRestrictions.Validate()
 		}
 	}
 	return nil
