@@ -21,6 +21,7 @@ import { type ColumnDef } from '@tanstack/react-table'
 import { Layers01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  ArrowUpDown,
   CircleAlert,
   Coins,
   Sparkles,
@@ -1077,7 +1078,7 @@ function createCommonLogsColumns(
       return <RequestBodyCell other={parseLogOther(row.original.other)} />
     },
     meta: { label: t('请求体') },
-    size: 110,
+    size: 152,
   })
 
   columns.push({
@@ -1567,6 +1568,15 @@ function createCommonLogsColumns(
             : 0
         const temporaryLabel = t('usageLogs.temporaryQuotaUsed')
 
+        const fee = other?.traffic_fee
+        const trafficIcon =
+          fee && fee.quota > 0 ? (
+            <ArrowUpDown
+              className='size-3 shrink-0 text-amber-700 dark:text-amber-300'
+              role='img'
+              aria-label={`${t('usageLogs.trafficFee')}: ${formatLogQuota(fee.quota)}`}
+            />
+          ) : null
         const costTooltip = (
           <TooltipContent className={DETAIL_TOOLTIP_CONTENT_CLASS}>
             <div className='space-y-1 text-xs'>
@@ -1763,6 +1773,29 @@ function createCommonLogsColumns(
                   {`×${pricing.subscription}×${pricing.serviceTier}=${pricing.settlement}x`}
                 </span>
               </div>
+              {fee && fee.quota > 0 && (
+                <div className={DETAIL_TOOLTIP_BORDER_ROW_CLASS}>
+                  <span className='inline-flex items-center gap-1'>
+                    {trafficIcon}
+                    {t('usageLogs.trafficFee')}
+                  </span>
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatLogQuota(fee.quota)}
+                  </span>
+                  <span className='text-muted-foreground'>
+                    {t('usageLogs.trafficBillable')}
+                  </span>
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {fee.billable_mib} MiB ×{' '}
+                    {formatBillingCurrencyFromUSD(fee.usd_per_mib, {
+                      digitsLarge: 4,
+                      digitsSmall: 6,
+                      abbreviate: false,
+                    })}
+                    /MiB
+                  </span>
+                </div>
+              )}
               <div
                 className={cn(DETAIL_TOOLTIP_BORDER_ROW_CLASS, 'font-semibold')}
               >
@@ -1795,15 +1828,20 @@ function createCommonLogsColumns(
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <StatusBadge
-                      label={t('Subscription')}
-                      variant='success'
-                      size='sm'
-                      copyable={false}
-                      className='cursor-help'
+                    <span
+                      className='inline-flex cursor-help items-center gap-1'
+                      tabIndex={0}
                     />
                   }
-                />
+                >
+                  <StatusBadge
+                    label={t('Subscription')}
+                    variant='success'
+                    size='sm'
+                    copyable={false}
+                  />
+                  {trafficIcon}
+                </TooltipTrigger>
                 {costTooltip}
               </Tooltip>
             </TooltipProvider>
@@ -1815,11 +1853,15 @@ function createCommonLogsColumns(
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <div className='flex flex-col gap-0.5 font-mono tabular-nums' />
+                  <div
+                    tabIndex={0}
+                    className='flex cursor-help flex-col gap-0.5 font-mono tabular-nums'
+                  />
                 }
               >
                 <span className='border-border/80 bg-muted/60 inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold'>
                   {formatLogQuota(quota)}
+                  {trafficIcon}
                   {tierIcon}
                   {temporaryUsed > 0 && (
                     <Coins

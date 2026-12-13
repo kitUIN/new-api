@@ -357,10 +357,6 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 	}
 
 	payload, apiErr := s.startRound(event, data, true)
-	common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, common.RequestBodyInfo{
-		Size: common.GetPointer(int64(len(data))), Encoding: "identity",
-		RawSize: common.GetPointer(int64(len(data))), ImageCount: common.CountRequestImages(data),
-	})
 	if apiErr != nil {
 		return apiErr
 	}
@@ -381,7 +377,15 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 
 func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, clientCreate bool) ([]byte, *types.NewAPIError) {
 	// Automatic steering continuations do not transmit a new create payload.
-	common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, nil)
+	if clientCreate {
+		images, audio := common.CountRequestMedia(data)
+		size := int64(len(data))
+		common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, common.RequestBodyInfo{
+			Size: &size, RawSize: &size, Encoding: "identity", ImageCount: images, AudioCount: audio,
+		})
+	} else {
+		common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, nil)
+	}
 	common.SetContextKey(s.c, constant.ContextKeyUpstreamRequestBodyInfo, nil)
 	round, payload, apiErr := prepareResponsesWebSocketRound(s.c, s.connectionInfo, event, data, s.roundNumber+1)
 	if apiErr != nil {
@@ -716,7 +720,7 @@ func preConsumeResponsesWebSocketRound(c *gin.Context, round *relaycommon.RelayI
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	if !generate || priceData.FreeModel {
+	if !generate {
 		return nil
 	}
 	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, round)

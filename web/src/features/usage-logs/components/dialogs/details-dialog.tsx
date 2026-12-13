@@ -418,6 +418,18 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     })
   }
 
+  const fee = other.traffic_fee
+  if (fee && fee.quota > 0) {
+    rows.push(
+      { label: t('usageLogs.trafficFree'), value: `${fee.free_mib} MiB` },
+      {
+        label: t('usageLogs.trafficBillable'),
+        value: `${fee.billable_mib} MiB × ${fmtPrice(fee.usd_per_mib)}/MiB`,
+      },
+      { label: t('usageLogs.trafficFee'), value: formatLogQuota(fee.quota) }
+    )
+  }
+
   const settledCostValue =
     log.type === 7 ? (
       '—'

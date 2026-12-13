@@ -256,6 +256,8 @@ export type BillingSettings = {
   TopUpLink: string
   'general_setting.docs_link': string
   'quota_setting.enable_free_model_pre_consume': boolean
+  'quota_setting.traffic_free_mib': number
+  'quota_setting.traffic_usd_per_mib': number
   QuotaPerUnit: number
   USDExchangeRate: number
   'general_setting.quota_display_type': string

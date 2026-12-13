@@ -90,7 +90,24 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// RequestTrafficFee freezes the per-request rate before any channel retry.
+// Quota is a flat surcharge, outside model, group and service-tier multipliers.
+type RequestTrafficFee struct {
+	FreeMiB     int     `json:"free_mib"`
+	BillableMiB int64   `json:"billable_mib"`
+	USDPerMiB   float64 `json:"usd_per_mib"`
+	Quota       int     `json:"quota"`
+}
+
+func (info *RelayInfo) TrafficFeeQuota() int {
+	if info.TrafficFee == nil {
+		return 0
+	}
+	return info.TrafficFee.Quota
+}
+
 type RelayInfo struct {
+	TrafficFee              *RequestTrafficFee
 	TokenId                 int
 	TokenKey                string
 	TokenGroup              string

@@ -57,6 +57,8 @@ const quotaSchema = z.object({
   }),
   quota_setting: z.object({
     enable_free_model_pre_consume: z.boolean(),
+    traffic_free_mib: z.number().int().min(0).max(1048576),
+    traffic_usd_per_mib: z.number().min(0).max(1000),
   }),
 })
 
@@ -230,6 +232,53 @@ export function QuotaSettingsSection({
                 )}
               />
             </SettingsFormGridItem>
+
+            <FormField
+              control={form.control}
+              name='quota_setting.traffic_free_mib'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('billing.trafficFree')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      type='number'
+                      min={0}
+                      max={1048576}
+                      step={1}
+                      onChange={handleNumberChange(field.onChange)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('billing.trafficFreeHint')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='quota_setting.traffic_usd_per_mib'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('billing.trafficRate')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      type='number'
+                      min={0}
+                      max={1000}
+                      step='any'
+                      onChange={handleNumberChange(field.onChange)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('billing.trafficRateHint')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
             <FormField
               control={form.control}

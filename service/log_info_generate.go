@@ -385,6 +385,9 @@ func GenerateClaudeOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 
 func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData types.PriceData) map[string]interface{} {
 	other := make(map[string]interface{})
+	if relayInfo.TrafficFee != nil {
+		other["traffic_fee"] = relayInfo.TrafficFee
+	}
 	other["model_price"] = priceData.ModelPrice
 	other["group_ratio"] = priceData.GroupRatioInfo.GroupRatio
 	appendGroupPricingSnapshot(other, priceData.GroupRatioInfo)

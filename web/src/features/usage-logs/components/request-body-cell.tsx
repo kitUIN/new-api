@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ImageIcon } from 'lucide-react'
+import { AudioLines, CircleDollarSign, ImageIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { formatLogQuota } from '@/lib/format'
 import { useStatus } from '@/hooks/use-status'
 import {
   Tooltip,
@@ -48,7 +49,19 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
     )
   }
   const rawSize = getRawRequestBodySize(client)
-  const imageCount = client?.image_count
+  const media = [
+    { count: client?.image_count, label: t('图片数量'), Icon: ImageIcon },
+    {
+      count: client?.audio_count,
+      label: t('usageLogs.audioCount'),
+      Icon: AudioLines,
+    },
+  ]
+  const fee = props.other?.traffic_fee
+  const feeLabel =
+    fee && fee.quota > 0
+      ? `${t('usageLogs.trafficFee')}: ${formatLogQuota(fee.quota)}`
+      : ''
   const rows = [
     { label: t('客户端 → 网关'), info: client },
     { label: t('网关 → 上游'), info: upstream },
@@ -64,9 +77,17 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
           <TooltipTrigger
             render={<button type='button' />}
             className='inline-flex cursor-help items-center gap-1.5 font-mono text-xs whitespace-nowrap tabular-nums'
-            aria-label={`${t('原始大小')}: ${formatBodySize(rawSize, true) ?? t('未记录')}`}
+            aria-label={`${t('原始大小')}: ${formatBodySize(rawSize, true) ?? t('未记录')} ${feeLabel}`.trim()}
           >
-            {formatBodySize(rawSize) ?? t('未记录')}
+            <span className={feeLabel ? 'relative mr-2.5' : undefined}>
+              {formatBodySize(rawSize) ?? t('未记录')}
+              {feeLabel && (
+                <CircleDollarSign
+                  className='absolute -top-1.5 -right-2.5 size-3 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  aria-hidden='true'
+                />
+              )}
+            </span>
           </TooltipTrigger>
           <TooltipContent className='w-fit max-w-[calc(100vw-2rem)]'>
             <div className='space-y-2 text-xs'>
@@ -76,6 +97,7 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
                   {formatBodySize(rawSize, true) ?? t('未记录')}
                 </span>
               </div>
+              {feeLabel && <div className='font-medium'>{feeLabel}</div>}
               {rows.map((row) => (
                 <div
                   key={row.label}
@@ -104,19 +126,23 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
             </div>
           </TooltipContent>
         </Tooltip>
-        {imageCount != null && imageCount > 0 && (
-          <Tooltip>
-            <TooltipTrigger
-              render={<button type='button' />}
-              className='text-muted-foreground/60 inline-flex shrink-0 cursor-help'
-              aria-label={`${t('图片数量')}: ${imageCount}`}
-            >
-              <ImageIcon className='size-3' aria-hidden='true' />
-            </TooltipTrigger>
-            <TooltipContent>
-              {t('图片数量')}: {imageCount}
-            </TooltipContent>
-          </Tooltip>
+        {media.map(
+          ({ count, label, Icon }) =>
+            count != null &&
+            count > 0 && (
+              <Tooltip key={label}>
+                <TooltipTrigger
+                  render={<button type='button' />}
+                  className='text-muted-foreground inline-flex shrink-0 cursor-help'
+                  aria-label={`${label}: ${count}`}
+                >
+                  <Icon className='size-3' aria-hidden='true' />
+                </TooltipTrigger>
+                <TooltipContent>
+                  {label}: {count}
+                </TooltipContent>
+              </Tooltip>
+            )
         )}
       </TooltipProvider>
     </span>

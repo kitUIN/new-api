@@ -149,6 +149,7 @@ export interface RequestBodyInfo {
   encoding: string
   raw_size?: number
   image_count?: number
+  audio_count?: number
   ws_reused?: boolean
   ws_delta?: boolean
 }
@@ -261,6 +262,12 @@ export interface LogOtherData {
   upstream_request_end_at?: string
   request_body_received_at?: string
   request_body_receive_ms?: number
+  traffic_fee?: {
+    free_mib: number
+    billable_mib: number
+    usd_per_mib: number
+    quota: number
+  }
   client_request_body?: RequestBodyInfo
   upstream_request_body?: RequestBodyInfo
   upstream_prepare_ms?: number

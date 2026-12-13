@@ -82,6 +82,7 @@ func TestClientMultipartImageInfo(t *testing.T) {
 		info := GetRequestBodyInfo(ctx, constant.ContextKeyClientRequestBodyInfo)
 		require.EqualValues(t, body.Len(), *info.RawSize)
 		require.Equal(t, 3, *info.ImageCount)
+		require.Equal(t, 1, *info.AudioCount)
 	}
 }
 
@@ -118,4 +119,20 @@ func TestTrackRequestBodyEmptyAndMissing(t *testing.T) {
 	info := GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
 	require.EqualValues(t, 0, *info.Size)
 	require.Equal(t, http.NoBody, req.Body)
+}
+
+func TestRequestAudioInputs(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"messages":[{"content":[{"type":"input_audio","input_audio":{"data":"a"}},{"type":"audio_url","audio_url":"a.wav"}]}]}`, 2},
+		{`{"input":[{"type":"function_call_output","output":[{"type":"input_audio","data":"data:audio/wav;base64,YQ=="}]}]}`, 1},
+		{`{"contents":[{"parts":[{"inlineData":{"mimeType":"audio/wav","data":"abc"}},{"file_data":{"mime_type":"audio/mp3","file_uri":"file.mp3"}}]}]}`, 2},
+		{`{"audio":{"voice":"alloy"},"tools":[{"type":"input_audio"}],"messages":[{"content":"input_audio"}]}`, 0},
+	} {
+		images, audio := CountRequestMedia([]byte(tc.body))
+		require.Zero(t, *images)
+		require.Equal(t, tc.want, *audio)
+	}
 }

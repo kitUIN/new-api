@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -144,6 +145,18 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case "quota_setting.traffic_free_mib":
+		n, err := strconv.Atoi(option.Value.(string))
+		if err != nil || n < 0 || n > 1048576 {
+			common.ApiError(c, fmt.Errorf("traffic_free_mib must be an integer between 0 and 1048576"))
+			return
+		}
+	case "quota_setting.traffic_usd_per_mib":
+		price, err := strconv.ParseFloat(option.Value.(string), 64)
+		if err != nil || price < 0 || price > 1000 || math.IsNaN(price) {
+			common.ApiError(c, fmt.Errorf("traffic_usd_per_mib must be between 0 and 1000"))
+			return
+		}
 	case "relay_asset_setting.cache_mb", "relay_asset_setting.ttl_seconds":
 		n, parseErr := strconv.Atoi(option.Value.(string))
 		min, max := 1, 16384

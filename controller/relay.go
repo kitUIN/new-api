@@ -189,11 +189,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
 
-	if priceData.FreeModel || relayInfo.IsCountTokens {
-		if priceData.FreeModel {
-			logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
-		}
-	} else {
+	if !relayInfo.IsCountTokens {
 		stageStart = time.Now()
 		newAPIError = service.PreConsumeBilling(c, priceData.QuotaToPreConsume, relayInfo)
 		relayInfo.RecordPreparationDuration("preconsume", time.Since(stageStart))
@@ -810,6 +806,7 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
+			TrafficFeeQuota:        relayInfo.TrafficFeeQuota(),
 			OriginalGroupRatio:     relayInfo.PriceData.GroupRatioInfo.OriginalGroupRatio,
 			SubscriptionModelRatio: relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio,
 			TimedRatio:             relayInfo.PriceData.GroupRatioInfo.TimedRatio,

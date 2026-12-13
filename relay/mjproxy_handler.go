@@ -201,6 +201,8 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 
+	info.TrafficFee = service.RequestTrafficFee(c, info)
+	priceData.Quota += info.TrafficFeeQuota()
 	_, allowed, err := model.CheckWalletQuota(info.UserId, priceData.Quota)
 	if err != nil {
 		return &dto.MidjourneyResponse{
@@ -525,6 +527,8 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	}
 
 	if consumeQuota {
+		relayInfo.TrafficFee = service.RequestTrafficFee(c, relayInfo)
+		priceData.Quota += relayInfo.TrafficFeeQuota()
 		_, allowed, err := model.CheckWalletQuota(relayInfo.UserId, priceData.Quota)
 		if err != nil {
 			return &dto.MidjourneyResponse{

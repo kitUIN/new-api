@@ -4,6 +4,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -19,22 +20,28 @@ type RequestBodyInfo struct {
 	Encoding   string `json:"encoding"`
 	RawSize    *int64 `json:"raw_size,omitempty"`
 	ImageCount *int   `json:"image_count,omitempty"`
+	AudioCount *int   `json:"audio_count,omitempty"`
 	WSReused   bool   `json:"ws_reused,omitempty"`
 	WSDelta    bool   `json:"ws_delta,omitempty"`
 }
 
-// CountRequestImages counts input image parts without decoding base64 or fetching
+func CountRequestImages(data []byte) *int {
+	images, _ := CountRequestMedia(data)
+	return images
+}
+
+// CountRequestMedia counts input media parts without decoding base64 or fetching
 // remote URLs. Only request content containers are visited: tool schemas and
 // arbitrary text mentioning images must not be counted as attachments.
-func CountRequestImages(data []byte) *int {
+func CountRequestMedia(data []byte) (images, audio *int) {
 	if !gjson.ValidBytes(data) {
-		return nil
+		return nil, nil
 	}
 	root := gjson.ParseBytes(data)
 	if !root.IsObject() {
-		return nil
+		return nil, nil
 	}
-	count := 0
+	count, sounds := 0, 0
 	var visit func(gjson.Result)
 	visit = func(value gjson.Result) {
 		if value.IsArray() {
@@ -45,6 +52,14 @@ func CountRequestImages(data []byte) *int {
 			return
 		}
 		switch value.Get("type").Str {
+		case "input_audio", "audio", "audio_url":
+			sounds++
+			return
+		case "input_file", "file":
+			if strings.HasPrefix(value.Get("file_data").Str, "data:audio/") || strings.HasPrefix(value.Get("file.file_data").Str, "data:audio/") {
+				sounds++
+			}
+			return
 		case "image_url", "input_image", "image":
 			count++
 			return
@@ -58,8 +73,11 @@ func CountRequestImages(data []byte) *int {
 				if mimeType == "" {
 					mimeType = part.Get("mime_type").Str
 				}
-				if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+				switch strings.SplitN(strings.ToLower(mimeType), "/", 2)[0] {
+				case "image":
 					count++
+				case "audio":
+					sounds++
 				}
 			}
 			return true
@@ -69,6 +87,10 @@ func CountRequestImages(data []byte) *int {
 		switch key.Str {
 		case "messages", "input", "contents", "system", "systemInstruction", "system_instruction":
 			visit(value)
+		case "input_audio", "audio_url":
+			if value.IsObject() || value.Str != "" {
+				sounds++
+			}
 		case "image", "images", "image_url", "mask":
 			if value.IsArray() {
 				value.ForEach(func(_, image gjson.Result) bool {
@@ -83,32 +105,44 @@ func CountRequestImages(data []byte) *int {
 		}
 		return true
 	})
-	return &count
+	return &count, &sounds
 }
 
-func recordClientJSONImages(c *gin.Context, data []byte) {
+func recordClientJSONMedia(c *gin.Context, data []byte) {
 	if info := GetRequestBodyInfo(c, constant.ContextKeyClientRequestBodyInfo); info != nil && info.ImageCount == nil {
-		info.ImageCount = CountRequestImages(data)
+		info.ImageCount, info.AudioCount = CountRequestMedia(data)
 		SetContextKey(c, constant.ContextKeyClientRequestBodyInfo, *info)
 	}
 }
 
-func recordClientMultipartImages(c *gin.Context, form *multipart.Form) {
+func recordClientMultipartMedia(c *gin.Context, form *multipart.Form) {
 	info := GetRequestBodyInfo(c, constant.ContextKeyClientRequestBodyInfo)
 	if info == nil || info.ImageCount != nil {
 		return
 	}
-	count := 0
+	count, sounds := 0, 0
 	for name, files := range form.File {
 		for _, file := range files {
-			if strings.HasPrefix(strings.ToLower(file.Header.Get("Content-Type")), "image/") ||
+			mime := strings.ToLower(file.Header.Get("Content-Type"))
+			if strings.HasPrefix(mime, "audio/") || name == "audio" || name == "audio[]" ||
+				(name == "file" && (strings.HasPrefix(c.Request.URL.Path, "/v1/audio/") || isAudioFilename(file.Filename))) {
+				sounds++
+			} else if strings.HasPrefix(mime, "image/") ||
 				name == "image" || name == "image[]" || name == "images" || name == "images[]" || name == "mask" {
 				count++
 			}
 		}
 	}
-	info.ImageCount = &count
+	info.ImageCount, info.AudioCount = &count, &sounds
 	SetContextKey(c, constant.ContextKeyClientRequestBodyInfo, *info)
+}
+
+func isAudioFilename(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".pcm":
+		return true
+	}
+	return false
 }
 
 type observedRequestBody struct {

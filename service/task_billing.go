@@ -40,6 +40,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	}
 	other := make(map[string]interface{})
 	other["is_task"] = true
+	if info.TrafficFee != nil {
+		other["traffic_fee"] = info.TrafficFee
+	}
 	other["request_path"] = c.Request.URL.Path
 	other["model_price"] = info.PriceData.ModelPrice
 	if info.PriceData.ModelRatio > 0 {
@@ -199,6 +202,10 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason string) {
 	if actualQuota <= 0 {
 		return
+	}
+	// Repricing replaces the model cost only. Refunds still use the whole task.
+	if bc := task.PrivateData.BillingContext; bc != nil {
+		actualQuota += bc.TrafficFeeQuota
 	}
 	preConsumedQuota := task.Quota
 	quotaDelta := actualQuota - preConsumedQuota

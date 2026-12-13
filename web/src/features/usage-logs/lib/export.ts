@@ -169,6 +169,12 @@ function getCommonLogCell(
         `${context.t('客户端 → 网关')}: ${formatBodySize(client?.size, true) ?? missing} (${client?.encoding || missing})`,
         `${context.t('网关 → 上游')}: ${formatBodySize(upstream?.size, true) ?? missing} (${upstream?.encoding || missing})`,
         `${context.t('图片数量')}: ${client?.image_count ?? missing}`,
+        client?.audio_count
+          ? `${context.t('usageLogs.audioCount')}: ${client.audio_count}`
+          : undefined,
+        other?.traffic_fee?.quota
+          ? `${context.t('usageLogs.trafficFee')}: ${formatLogQuota(other.traffic_fee.quota)}`
+          : undefined,
       ])
     }
     case 'token_name': {

@@ -80,6 +80,8 @@ const BILLING_SECTIONS = [
             docs_link: settings['general_setting.docs_link'],
           },
           quota_setting: {
+            traffic_free_mib: settings['quota_setting.traffic_free_mib'],
+            traffic_usd_per_mib: settings['quota_setting.traffic_usd_per_mib'],
             enable_free_model_pre_consume:
               settings['quota_setting.enable_free_model_pre_consume'],
           },

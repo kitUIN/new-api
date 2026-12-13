@@ -76,6 +76,16 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
             {imageCount}
           </span>
         </span>
+        {(props.other.client_request_body?.audio_count ?? 0) > 0 && (
+          <span className='border-border/70 bg-muted/35 dark:bg-muted/20 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1'>
+            <span className='text-muted-foreground'>
+              {t('usageLogs.audioCount')}
+            </span>
+            <span className='text-foreground font-mono font-medium tabular-nums'>
+              {props.other.client_request_body?.audio_count}
+            </span>
+          </span>
+        )}
         {props.other.upstream_request_body?.ws_reused && (
           <Badge variant='secondary'>
             {props.other.upstream_request_body.ws_delta
