@@ -199,7 +199,16 @@ describe('upstream usage battery', () => {
       tone: 'sapphire',
       premium: true,
     })
-    assert.equal(parseSubscriptionTier('prolite')?.label, 'Pro Lite')
+    for (const alias of ['prolite', ' Pro_Lite ', 'PRO-LITE']) {
+      assert.deepEqual(
+        parseSubscriptionTier(alias),
+        parseSubscriptionTier('pro100')
+      )
+    }
+    assert.deepEqual(
+      parseSubscriptionTier('pro'),
+      parseSubscriptionTier('pro200')
+    )
     assert.deepEqual(parseSubscriptionTier('plus'), {
       label: 'Plus',
       tone: 'emerald',

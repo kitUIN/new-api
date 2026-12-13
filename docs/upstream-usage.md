@@ -11,6 +11,7 @@
 ## 同步流程
 
 - 先请求 `GET {base_url}/api/v1/admin/accounts?page=1&page_size=20&platform=&status=&type=&privacy_mode=&group=&search=&lite=1&include_scheduler_score=0&sort_by=name&sort_order=asc&timezone=Asia%2FHong_Kong`，递增 `page` 直到取齐 `data.total` 个账号。无状态过滤。只提取 `id`、`name`（账号昵称）、`credentials.email`（为空时用 `extra.email`）、`credentials.plan_type`、`credentials.subscription_expires_at` 和 `status`。不把令牌有效期 `credentials.expires_at` 当作订阅到期时间。
+- 接口和数据库保留 `credentials.plan_type` 原值。账号卡片将 `prolite`、`pro` 分别显示为 `Pro 100`、`Pro 200`，与 `pro100`、`pro200` 一致。
 - 本地 `id` 为数据库自增主键；以 `(provider_id, account_id)` 匹配上游账号。同一上游重复同步和旧版手动添加的账号沿用原本地 ID、分组和最近成功用量。不同上游的相同 `account_id` 互不影响。
 - 全部分页成功后在事务中更新清单，移除该上游已不存在的账号及绑定。分页失败、数量不符或 ID 重复时，保留原清单和快照，标记本次同步失败。仅完整的空列表会清空本上游的全部账号。
 - 再逐个请求 `GET {base_url}/api/v1/admin/accounts/{account_id}/usage?timezone=Asia%2FShanghai`。单个账号用量失败不影响后续账号，并保留其最近成功快照。

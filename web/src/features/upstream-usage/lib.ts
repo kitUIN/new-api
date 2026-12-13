@@ -150,13 +150,17 @@ export function parseSubscriptionTier(
 ): ParsedSubscriptionTier | null {
   const trimmed = tier?.trim()
   if (!trimmed) return null
-  const normalized = trimmed.toLowerCase().replace(/[\s_-]+/g, '')
+  // Some upstream inventories return plan_type aliases instead of numeric tiers.
+  let normalized = trimmed.toLowerCase().replace(/[\s_-]+/g, '')
+  if (normalized === 'prolite') normalized = 'pro100'
+  else if (normalized === 'pro') normalized = 'pro200'
 
   const proMatch = normalized.match(/^pro(\d+)$/)
   if (proMatch) {
     const amount = Number(proMatch[1])
-    const tone: SubscriptionTierTone =
-      amount >= 500 ? 'platinum' : amount >= 200 ? 'gold' : 'sapphire'
+    let tone: SubscriptionTierTone = 'sapphire'
+    if (amount >= 500) tone = 'platinum'
+    else if (amount >= 200) tone = 'gold'
     return { label: `Pro ${proMatch[1]}`, tone, premium: true }
   }
 
@@ -169,12 +173,6 @@ export function parseSubscriptionTier(
     }
   }
 
-  if (normalized === 'pro') {
-    return { label: 'Pro', tone: 'sapphire', premium: true }
-  }
-  if (normalized === 'prolite') {
-    return { label: 'Pro Lite', tone: 'sapphire', premium: true }
-  }
   if (normalized === 'plus') {
     return { label: 'Plus', tone: 'emerald', premium: false }
   }
