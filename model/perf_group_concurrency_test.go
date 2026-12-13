@@ -26,18 +26,19 @@ func TestPerfGroupConcurrencyLifecycle(t *testing.T) {
 				require.Equal(t, &normal, first.ConcurrencyUsed)
 				require.EqualValues(t, 8, first.ConcurrencyLimit)
 				require.Equal(t, &vip, second.ConcurrencyUsed)
-				require.EqualValues(t, 1, second.ConcurrencyLimit)
+				require.EqualValues(t, 8, second.ConcurrencyLimit)
 			}
 			c, info := relayRequest(42, "default")
 			common.SetContextKey(c, constant.ContextKeyChannelId, 1)
 			require.Nil(t, BeginRequestLog(c, info, nil))
 			defer FinishRequestLog(c, info, nil)
-			check(1, 0)
+			check(1, 1)
 			info.UsingGroup = "vip"
 			require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 1}))
-			check(0, 1)
+			check(1, 1)
 
 			waiter, other := relayRequest(43, "vip")
+			common.SetContextKey(waiter, constant.ContextKeyChannelId, 1)
 			ctx, cancel := context.WithCancel(context.Background())
 			waiter.Request = waiter.Request.WithContext(ctx)
 			done := make(chan struct{})
@@ -56,7 +57,7 @@ func TestPerfGroupConcurrencyLifecycle(t *testing.T) {
 				defer localRelays.Unlock()
 				return len(localRelays.scopes[key].waiting) == 1
 			}, time.Second, 10*time.Millisecond)
-			check(0, 1)
+			check(2, 2)
 			cancel()
 			<-done
 			FinishRequestLog(c, info, nil)
@@ -71,23 +72,21 @@ func TestPerfGroupConcurrencyPoolsAndExpiry(t *testing.T) {
 	server.SetTime(now)
 	channels := []Channel{
 		{Id: 1, Group: "a,b"},
-		{Id: 2, Group: "a,b,c", ConcurrencyLimit: common.GetPointer(3), GroupOverrides: GroupChannelOverrides{
-			"b": {ConcurrencyLimit: common.GetPointer(4)},
-			"c": {ConcurrencyLimit: common.GetPointer(0)},
-		}},
+		{Id: 2, Group: "a,b", ConcurrencyLimit: common.GetPointer(3)},
+		{Id: 3, Group: "c", ConcurrencyLimit: common.GetPointer(0)},
 	}
 	groups := []PerfGroupHealth{
 		{Group: "a"}, {Group: "b"}, {Group: "c"},
 		{Group: "combo", CombinationMembers: []PerfGroupCombinationMember{{Group: "a"}, {Group: "b"}}},
 	}
-	for _, name := range []string{"a", "b"} {
-		_, err := server.ZAdd(relayGroupScope(name)+":run", float64(now.Unix()+120), "active")
+	for _, id := range []int{1, 2} {
+		_, err := server.ZAdd(relayChannelScope(id)+":run", float64(now.Unix()+120), "active")
 		require.NoError(t, err)
-		_, err = server.ZAdd(relayGroupScope(name)+":run", float64(now.Unix()), "expired")
+		_, err = server.ZAdd(relayChannelScope(id)+":run", float64(now.Unix()), "expired")
 		require.NoError(t, err)
 	}
 	applyPerfGroupConcurrency(groups, channels)
-	for i, limit := range []int64{8, 9, 0, 12} {
+	for i, limit := range []int64{8, 8, 0, 8} {
 		require.Equal(t, limit, groups[i].ConcurrencyLimit)
 		require.NotNil(t, groups[i].ConcurrencyUsed)
 	}
@@ -100,7 +99,7 @@ func TestPerfGroupConcurrencyPoolsAndExpiry(t *testing.T) {
 func TestPerfGroupConcurrencyUnavailableIsNotIdle(t *testing.T) {
 	server := setupRelayRedis(t, `{}`)
 	insertEnabledChannel(t, 1, "default")
-	require.NoError(t, server.Set(relayGroupScope("default")+":run", "wrong type"))
+	require.NoError(t, server.Set(relayChannelScope(1)+":run", "wrong type"))
 	summary, err := GetPerfGroupHealthSummary(1, 10)
 	require.NoError(t, err)
 	group := requirePerfGroupHealth(t, summary.Groups, "default")

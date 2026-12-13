@@ -33,7 +33,6 @@ const (
 	/* channel related keys */
 	ContextKeyChannelId                ContextKey = "channel_id"
 	ContextKeyChannelConcurrency       ContextKey = "channel_concurrency_limit"
-	ContextKeyChannelGroupOverrides    ContextKey = "channel_group_overrides"
 	ContextKeyChannelName              ContextKey = "channel_name"
 	ContextKeyChannelCreateTime        ContextKey = "channel_create_time"
 	ContextKeyChannelBaseUrl           ContextKey = "base_url"

@@ -11,10 +11,12 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -128,7 +130,7 @@ func TestRelayConcurrencyHTTPRejection(t *testing.T) {
 		_ = setting.UpdateRelayConcurrency(oldPolicy)
 	}()
 	common.RDB, common.RedisEnabled, common.LogConsumeEnabled = client, true, false
-	require.NoError(t, setting.UpdateRelayConcurrency(`{"users":{"42":9},"groups":{"member":1},"channels":{"7":10}}`))
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"queue_limit":1,"users":{"42":9},"groups":{"member":1},"channels":{"7":10}}`))
 	setOverrides := func(c *gin.Context, uid int) {
 		common.SetContextKey(c, constant.ContextKeyUserId, uid)
 		common.SetContextKey(c, constant.ContextKeyChannelId, 7)
@@ -179,4 +181,125 @@ func TestRelayConcurrencyHTTPRejection(t *testing.T) {
 		require.Equal(t, tc.message, gjson.Get(response.Body.String(), "error.message").String())
 		require.Empty(t, c.GetStringSlice("use_channel"))
 	}
+}
+
+func TestCombinationOverflowBindsSessionBeforeUpstream(t *testing.T) {
+	testGroupOverflowBindsSessionBeforeUpstream(t, "pool")
+}
+
+func TestFixedGroupOverflowBindsSessionBeforeUpstream(t *testing.T) {
+	testGroupOverflowBindsSessionBeforeUpstream(t, "fixed")
+}
+
+func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
+	db := setupUserQuotaTest(t)
+	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.Channel{}, &model.Ability{}))
+	oldPolicy, oldCombinations := setting.RelayConcurrencyJSON(), ratio_setting.GroupCombinations2JSONString()
+	oldCache, oldLogs := common.MemoryCacheEnabled, common.LogConsumeEnabled
+	oldMode := setting.GroupOverflowAtCapacityEnabled.Swap(true)
+	t.Cleanup(func() {
+		setting.GroupOverflowAtCapacityEnabled.Store(oldMode)
+		common.MemoryCacheEnabled, common.LogConsumeEnabled = oldCache, oldLogs
+		require.NoError(t, setting.UpdateRelayConcurrency(oldPolicy))
+		require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(oldCombinations))
+	})
+	common.MemoryCacheEnabled, common.LogConsumeEnabled = false, true
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"user_default":0,"channel_default":1,"queue_limit":1}`))
+	require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(`{"pool":[{"group":"A","models":["m"]},{"group":"B","models":["m"]},{"group":"C","models":["m"]}]}`))
+	for i, group := range []string{"A", "B", "C"} {
+		ch := &model.Channel{Id: i + 1, Group: group, Key: "key-" + group, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Models: "m"}
+		if root == "fixed" {
+			ch.Group, ch.Priority = root, common.GetPointer(int64(3-i))
+		}
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+	}
+	engine := gin.New()
+	engine.POST("/v1/responses", middleware.BodyStorageCleanup(), func(c *gin.Context) {
+		c.Set("id", 10)
+		c.Set("token_id", 11)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, root)
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, root)
+		if id := c.GetHeader("Test-Channel"); id != "" {
+			common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, id)
+		}
+		c.Next()
+	}, middleware.Distribute(), func(c *gin.Context) {
+		var request dto.OpenAIResponsesRequest
+		require.NoError(t, common.UnmarshalBodyReusable(c, &request))
+		info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAIResponses, &request, nil)
+		require.NoError(t, err)
+		apiErr := beginRoutedRelayLog(c, info)
+		defer model.FinishRequestLog(c, info, apiErr)
+		if apiErr != nil {
+			c.String(apiErr.StatusCode, "%s", apiErr.Error())
+			return
+		}
+		require.Equal(t, root, info.TokenGroup)
+		require.Equal(t, info.UsingGroup, c.GetString("group"))
+		key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+		if root == "fixed" {
+			require.Equal(t, root, info.UsingGroup)
+		} else {
+			require.Equal(t, "key-"+info.UsingGroup, key)
+		}
+		c.String(200, "%s", key)
+	})
+	request := func(session string, status int, expected string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		body := `{"model":"m","input":"hello"}`
+		if session == "history" {
+			body = `{"model":"m","input":"hello","previous_response_id":"resp_1"}`
+		}
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		switch session {
+		case "specified":
+			req.Header.Set("Test-Channel", "1")
+		case "history": // Explicit continuation without a session ID.
+		default:
+			req.Header.Set("X-Session-ID", session)
+		}
+		engine.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		if expected != "" {
+			require.Equal(t, expected, w.Body.String())
+		}
+	}
+	occupy := func(id int) func() {
+		t.Helper()
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+		info := &relaycommon.RelayInfo{UserId: 55, StartTime: time.Now()}
+		slot, e := model.ReserveRelayRoute(c, info, "outside", id, nil, false)
+		require.Nil(t, e)
+		require.True(t, slot.Accepted)
+		release := func() { model.FinishRequestLog(c, info, nil) }
+		t.Cleanup(release)
+		return release
+	}
+	releaseA := occupy(1)
+	request("sticky", 200, "key-B")
+	var log model.Log
+	require.NoError(t, db.Where("user_id = ?", 10).First(&log).Error)
+	if root == "fixed" {
+		require.Equal(t, root, log.Group)
+	} else {
+		require.Equal(t, "B", log.Group)
+	}
+	require.Equal(t, 2, log.ChannelId)
+	require.Contains(t, log.Other, `"overflow"`)
+	releaseWaiter := occupy(1)
+	request("history", 429, "")
+	request("specified", 429, "")
+	releaseWaiter()
+	releaseA()
+	request("sticky", 200, "key-B")
+	occupy(2)
+	occupy(2)
+	request("sticky", 429, "") // A and C are idle, but this session must stay on B.
+	request("fresh", 200, "key-A")
 }

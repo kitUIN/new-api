@@ -129,6 +129,7 @@ func (log *Log) AfterFind(_ *gorm.DB) error {
 // Each request (or WebSocket round) owns one lease, even with logging disabled.
 type pendingUsageLog struct {
 	lease          relayLease
+	reserved       bool
 	record         bool
 	waited         time.Duration
 	queuedAt       time.Time
@@ -150,14 +151,7 @@ func pendingLog(c *gin.Context) *pendingUsageLog {
 	return pending
 }
 
-func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[string]interface{}) *types.NewAPIError {
-	if c == nil || c.Request == nil || info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
-		return nil
-	}
-	group := resolvedLogGroup(c, info)
-	record := common.LogConsumeEnabled && LOG_DB != nil
-	channelLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
-	overrides, _ := common.GetContextKeyType[GroupChannelOverrides](c, constant.ContextKeyChannelGroupOverrides)
+func requestLog(c *gin.Context, info *relaycommon.RelayInfo, group string, other map[string]interface{}) Log {
 	now := time.Now().Unix()
 	log := Log{
 		UserId: info.UserId, Username: c.GetString("username"),
@@ -175,24 +169,41 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	} else {
 		log.ChannelId = c.GetInt("channel_id")
 	}
+	return log
+}
+
+func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[string]interface{}) *types.NewAPIError {
+	if c == nil || c.Request == nil || info == nil || info.IsCountTokens || info.ResponsesWebSocketWarmup {
+		return nil
+	}
+	group := resolvedLogGroup(c, info)
+	record := common.LogConsumeEnabled && LOG_DB != nil
+	channelLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
+	log := requestLog(c, info, group, other)
 	// The first WebSocket round adopts the placeholder created before dialing
 	// the upstream. Later rounds create their own rows after the previous one ends.
 	if pending := pendingLog(c); pending != nil && !pending.finished {
-		log.Id, log.CreatedAt = pending.log.Id, pending.log.CreatedAt
+		reserved := pending.reserved
+		if reserved {
+			pending.reserved = false
+			pending.record = record
+		} else {
+			log.Id, log.CreatedAt = pending.log.Id, pending.log.CreatedAt
+		}
 		pending.log = log
 		if pending.lease.group != group || pending.lease.channelID != log.ChannelId {
 			old := pending.lease
-			return pending.admit(c, channelLimit, overrides, &old)
+			return pending.admit(c, channelLimit, &old)
 		}
-		if pending.lease.distributed {
-			return pending.admit(c, channelLimit, overrides, nil)
+		if reserved || pending.lease.distributed {
+			return pending.admit(c, channelLimit, nil)
 		}
 		pending.saveLocalSnapshot("in_progress")
 		return nil
 	}
 	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
 	c.Set(pendingLogContextKey, p)
-	return p.admit(c, channelLimit, overrides, nil)
+	return p.admit(c, channelLimit, nil)
 }
 
 func (p *pendingUsageLog) saveLocalSnapshot(status string) {
@@ -295,6 +306,12 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 	pending := pendingLog(c)
 	if pending == nil || pending.finished || info == nil || pending.log.RequestId != info.RequestId {
 		return
+	}
+	// A failed initial reservation has no live snapshot. Preserve the terminal
+	// rejection just like a normal admission failure, without logging each probe.
+	if pending.reserved && apiErr != nil && common.LogConsumeEnabled && LOG_DB != nil {
+		pending.record = true
+		pending.log = requestLog(c, info, pending.lease.group, nil)
 	}
 	log := pending.log
 	if pending.lastError != nil {

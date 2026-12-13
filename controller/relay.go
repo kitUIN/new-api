@@ -140,7 +140,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	defer func() { model.FinishRequestLog(c, relayInfo, newAPIError) }()
-	if newAPIError = service.BeginRelayLog(c, relayInfo); newAPIError != nil {
+	if newAPIError = beginRoutedRelayLog(c, relayInfo); newAPIError != nil {
 		return
 	}
 	if received := relayInfo.RequestBodyReceivedTime; received.After(decodeStart) {
@@ -357,6 +357,19 @@ func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {
 		// Best-effort: leave CombineText empty to avoid large allocations.
 	}
 	return meta
+}
+
+func beginRoutedRelayLog(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	channel, err := service.ReserveGroupRoute(c, info)
+	if err != nil {
+		return err
+	}
+	if channel != nil {
+		if err := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName); err != nil {
+			return err
+		}
+	}
+	return service.BeginRelayLog(c, info)
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
@@ -587,7 +600,7 @@ func RelayMidjourney(c *gin.Context) {
 	case relayconstant.RelayModeMidjourneyTaskImageSeed:
 		mjErr = relay.RelayMidjourneyTaskImageSeed(c)
 	default:
-		if apiErr := service.BeginRelayLog(c, relayInfo); apiErr != nil {
+		if apiErr := beginRoutedRelayLog(c, relayInfo); apiErr != nil {
 			statusCode = apiErr.StatusCode
 			mjErr = &dto.MidjourneyResponse{Description: apiErr.Error(), Code: 4}
 		} else if relayInfo.RelayMode == relayconstant.RelayModeSwapFace {
@@ -687,7 +700,7 @@ func RelayTask(c *gin.Context) {
 		}
 	}()
 
-	if apiErr := service.BeginRelayLog(c, relayInfo); apiErr != nil {
+	if apiErr := beginRoutedRelayLog(c, relayInfo); apiErr != nil {
 		taskErr = service.TaskErrorWrapperLocal(apiErr, string(types.ErrorCodeRelayConcurrency), apiErr.StatusCode)
 		respondTaskError(c, taskErr)
 		return

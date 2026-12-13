@@ -210,7 +210,7 @@ func TestRelayChannelDefaultAcrossGroups(t *testing.T) {
 				require.Nil(t, BeginRequestLog(c, info, nil))
 				defer FinishRequestLog(c, info, nil)
 			}
-			for i := 9; i <= 16; i++ {
+			for i := 9; i <= 12; i++ {
 				c, info := request(i, 17)
 				wg.Add(1)
 				go func() {
@@ -222,19 +222,19 @@ func TestRelayChannelDefaultAcrossGroups(t *testing.T) {
 			key := relayPrefix + "channel:17"
 			require.Eventually(t, func() bool {
 				if distributed {
-					return common.RDB.ZCard(ctx, key+":wait").Val() == 8
+					return common.RDB.ZCard(ctx, key+":wait").Val() == 4
 				}
 				localRelays.Lock()
 				defer localRelays.Unlock()
-				return len(localRelays.scopes[key].waiting) == 8
+				return len(localRelays.scopes[key].waiting) == 4
 			}, 2*time.Second, 10*time.Millisecond)
-			c, info := request(17, 17)
+			c, info := request(13, 17)
 			err := BeginRequestLog(c, info, nil)
 			FinishRequestLog(c, info, err)
 			require.NotNil(t, err)
 			require.Equal(t, 429, err.StatusCode)
 			require.Equal(t, "渠道并发限制达到上限8/8", err.Error())
-			other, next := request(17, 18)
+			other, next := request(13, 18)
 			require.Nil(t, BeginRequestLog(other, next, nil))
 			FinishRequestLog(other, next, nil)
 			cancel()
@@ -286,7 +286,7 @@ func TestRedisRelaySameGroupChannelRebind(t *testing.T) {
 	require.Zero(t, count("group:g:run"))
 }
 
-func TestRedisRelayUnlimitedUntilChannelChanges(t *testing.T) {
+func TestRedisRelayTracksUnlimitedChannelForHealth(t *testing.T) {
 	setupRelayRedis(t, `{"user_default":0,"channel_default":0}`)
 	common.LogConsumeEnabled = false
 	c, info := relayRequest(42, "g")
@@ -295,7 +295,8 @@ func TestRedisRelayUnlimitedUntilChannelChanges(t *testing.T) {
 	defer FinishRequestLog(c, info, nil)
 	lease := pendingLog(c).lease
 	_, registered := runningRelays.Load(lease.id)
-	require.False(t, registered)
+	require.True(t, registered)
+	require.EqualValues(t, 1, common.RDB.ZCard(context.Background(), relayChannelScope(2)+":run").Val())
 	require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 3, ConcurrencyLimit: common.GetPointer(1)}))
 	key := relayPrefix + "channel:3:run"
 	require.EqualValues(t, 1, common.RDB.ZCard(context.Background(), key).Val())
@@ -369,7 +370,7 @@ func TestLocalRelayQueueAndCancel(t *testing.T) {
 	truncateTables(t)
 	oldPolicy := setting.RelayConcurrencyJSON()
 	t.Cleanup(func() { _ = setting.UpdateRelayConcurrency(oldPolicy) })
-	require.NoError(t, setting.UpdateRelayConcurrency(`{"group_default":1}`))
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"group_default":1,"queue_limit":1}`))
 	c, info := relayRequest(10, "first")
 	require.Nil(t, BeginRequestLog(c, info, nil))
 	defer FinishRequestLog(c, info, nil)
@@ -436,7 +437,7 @@ func TestRedisRelayMixedPageAndReclaim(t *testing.T) {
 }
 
 func TestRedisGroupQueueAcrossUsers(t *testing.T) {
-	setupRelayRedis(t, `{"group_default":1,"user_default":4}`)
+	setupRelayRedis(t, `{"group_default":1,"user_default":4,"queue_limit":1}`)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c, i := relayRequest(21, "g")
@@ -462,4 +463,92 @@ func TestRedisGroupQueueAcrossUsers(t *testing.T) {
 	interval := gjson.Get(page[0].Other, "concurrency_queue_intervals.0")
 	require.False(t, interval.Get("start_at").Time().IsZero())
 	require.False(t, interval.Get("end_at").Exists())
+}
+
+func TestGroupOverflowAtCapacityOption(t *testing.T) {
+	setupBillingCostTest(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	oldMode, oldOptions := setting.GroupOverflowAtCapacityEnabled.Load(), common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() { setting.GroupOverflowAtCapacityEnabled.Store(oldMode); common.OptionMap = oldOptions })
+	const key = "GroupOverflowAtCapacityEnabled"
+	for _, enabled := range []bool{true, false} {
+		require.NoError(t, UpdateOption(key, strconv.FormatBool(enabled)))
+		require.Equal(t, enabled, setting.GroupOverflowAtCapacityEnabled.Load())
+		var saved Option
+		require.NoError(t, DB.Where(&Option{Key: key}).First(&saved).Error)
+		setting.GroupOverflowAtCapacityEnabled.Store(!enabled)
+		require.NoError(t, updateOptionMap(saved.Key, saved.Value))
+		require.Equal(t, enabled, setting.GroupOverflowAtCapacityEnabled.Load())
+	}
+}
+
+// Each queued admission counts against every capped dimension, even when
+// only one is the bottleneck. No goroutines or timing assumptions are needed.
+func TestRelaySharedQueuePositions(t *testing.T) {
+	for _, distributed := range []bool{false, true} {
+		t.Run("redis="+strconv.FormatBool(distributed), func(t *testing.T) {
+			setupRelayRedis(t, `{"group_default":1,"user_default":1,"channel_default":1,"queue_limit":2}`)
+			common.RedisEnabled, common.LogConsumeEnabled = distributed, false
+			newRequest := func(user int, group string, channel int) *pendingUsageLog {
+				p := &pendingUsageLog{lease: newRelayLease(user), log: Log{UserId: user}}
+				p.lease.group, p.lease.channelID, p.lease.tracked = group, channel, true
+				t.Cleanup(func() { require.NoError(t, p.release(nil)) })
+				return p
+			}
+			c, _ := relayRequest(1, "g")
+			check := func(p *pendingUsageLog, want int) {
+				t.Helper()
+				result, err := p.tryAdmission(context.Background(), p.limits(c, nil), nil, false)
+				require.Nil(t, err)
+				require.Equal(t, want, result)
+			}
+			first := newRequest(1, "a", 1)
+			check(first, 1)
+			// Channel 1 is full. Waiting on it must also reserve a position
+			// in group b and for user 2, whichever channel they try next.
+			waiter := newRequest(2, "b", 1)
+			check(waiter, 0)
+			byUser := newRequest(2, "c", 2)
+			byGroup := newRequest(3, "b", 3)
+			check(byUser, 0)
+			check(byGroup, 0)
+			byChannel := newRequest(4, "d", 2)
+			check(byChannel, 0)
+			check(newRequest(2, "b", 1), 0)
+			check(newRequest(5, "b", 5), -1)
+			check(newRequest(2, "f", 5), -2)
+			check(newRequest(6, "f", 1), -3)
+			require.NoError(t, first.release(nil))
+			check(byUser, 0)
+			check(waiter, 1)
+			check(byGroup, 0)
+			require.NoError(t, waiter.release(nil))
+			check(byGroup, 1)
+			check(byUser, 1)
+			check(byChannel, 0)
+			require.NoError(t, byUser.release(nil))
+			check(byChannel, 1)
+		})
+	}
+}
+
+func TestRelayZeroQueueLimit(t *testing.T) {
+	for _, distributed := range []bool{false, true} {
+		t.Run("redis="+strconv.FormatBool(distributed), func(t *testing.T) {
+			setupRelayRedis(t, `{"channel_default":1,"queue_limit":0}`)
+			common.RedisEnabled, common.LogConsumeEnabled = distributed, false
+			first, info := relayRequest(1, "a")
+			common.SetContextKey(first, constant.ContextKeyChannelId, 7)
+			require.Nil(t, BeginRequestLog(first, info, nil))
+			defer FinishRequestLog(first, info, nil)
+			second, next := relayRequest(2, "b")
+			slot, err := ReserveRelayRoute(second, next, "b", 7, nil, true)
+			defer FinishRequestLog(second, next, err)
+			require.NotNil(t, err)
+			require.Equal(t, 429, err.StatusCode)
+			require.Equal(t, -1, slot.QueueDepth)
+			require.False(t, slot.Accepted)
+		})
+	}
 }

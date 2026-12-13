@@ -697,7 +697,9 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 		return
 	}
 	meta, ok := getChannelAffinityMeta(c)
-	if !ok {
+	if !ok || meta.SessionKeyOnly {
+		// A persisted session can resume even when affinity rules are disabled.
+		model.TraceGroup(c, "resume", selectedGroup)
 		return
 	}
 	model.ChannelRouteStep{Reason: "affinity", Group: selectedGroup, Channel: channelID}.Record(c)
@@ -802,6 +804,13 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	setting := operation_setting.GetChannelAffinitySetting()
 	if setting == nil || !setting.Enabled {
 		return
+	}
+	// Overflow happens before any upstream attempt, so the pre-overflow draw
+	// is not the initial channel even when retry switching is disabled.
+	if c != nil {
+		if r := overflowRuntime(c); r != nil && r.AdmittedChannelID > 0 {
+			channelID = r.AdmittedChannelID
+		}
 	}
 	if setting.SwitchOnSuccess && c != nil {
 		if successChannelID := c.GetInt("channel_id"); successChannelID > 0 {

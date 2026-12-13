@@ -86,7 +86,7 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	session.LastGroup = stored.LastGroup
+	session.LastGroup, session.LastChannelID, session.CreatedAt = stored.LastGroup, stored.LastChannelID, stored.CreatedAt
 	if stored.OverrideGroup == "" {
 		return false, nil
 	}
@@ -98,27 +98,33 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	return true, nil
 }
 
-func RecordRelaySessionRoute(c *gin.Context) {
-	value, ok := c.Get(relaySessionContextKey)
-	if !ok {
-		return
+func currentRelaySession(c *gin.Context) *model.RelaySession {
+	if c == nil {
+		return nil
 	}
-	session, ok := value.(*model.RelaySession)
-	if !ok {
+	value, _ := c.Get(relaySessionContextKey)
+	session, _ := value.(*model.RelaySession)
+	return session
+}
+
+func RecordRelaySessionRoute(c *gin.Context) {
+	session := currentRelaySession(c)
+	if session == nil {
 		return
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
 	if group == "" {
 		group = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	}
-	if session.LastGroup == group {
+	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+	if session.LastGroup == group && session.LastChannelID == channelID {
 		return
 	}
-	if err := model.RecordRelaySessionGroup(session.ID, group, session.LastSeenAt); err != nil {
+	if err := model.RecordRelaySessionRoute(session.ID, group, channelID, session.LastSeenAt); err != nil {
 		common.SysError("relay session route update failed: " + err.Error())
 		return
 	}
-	session.LastGroup = group
+	session.LastGroup, session.LastChannelID = group, channelID
 }
 
 func validateRelaySessionGroup(group, userGroup, modelName string) error {

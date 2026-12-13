@@ -40,6 +40,8 @@ function groupReason(
 ): string {
   const rank = step.rank
   switch (step.reason) {
+    case 'overflow':
+      return t('usageLogs.route.overflow')
     case 'token':
       return t('usageLogs.route.token')
     case 'user':
@@ -101,8 +103,12 @@ function groupReason(
 
 function channelReason(t: TFunction, step: ChannelRouteStep): string {
   switch (step.reason) {
+    case 'overflow':
+      return t('usageLogs.route.overflow')
     case 'affinity':
       return t('usageLogs.route.affinity')
+    case 'resume':
+      return t('usageLogs.route.sessionChannel')
     case 'specified':
       return t('usageLogs.route.specified')
     case 'legacy':
@@ -159,6 +165,7 @@ function getGroupStepTone(reason: string): RouteTone {
     case 'model_mismatch':
     case 'slow_ttft':
     case 'retry':
+    case 'overflow':
     case 'key_failover':
     case 'own_fallback':
     case 'resume':

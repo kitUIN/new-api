@@ -66,3 +66,57 @@ func TestUsageLogFilterScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageLogStatConcurrencyScopes(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	require.NoError(t, db.Create(&[]model.Log{
+		{UserId: 42, Username: "alice", Type: model.LogTypePending, Status: "in_progress", RequestId: "first", Other: `{"request_client":"codex"}`},
+		{UserId: 42, Username: "alice", Type: model.LogTypePending, Status: "queued", RequestId: "second", Other: `{"request_client":"codex"}`},
+		{UserId: 99, Username: "bob", Type: model.LogTypePending, Status: "queued", RequestId: "first", Other: `{"request_client":"desktop"}`},
+		{UserId: 42, Username: "alice", Type: model.LogTypeConsume, Status: "completed", Quota: 12, Other: `{"request_client":"codex"}`},
+	}).Error)
+
+	for _, tc := range []struct {
+		name        string
+		handler     gin.HandlerFunc
+		query       string
+		want, quota int
+	}{
+		{"admin total", GetLogsStat, "p=3&page_size=1", 3, 12},
+		{"admin user ID wins", GetLogsStat, "user_id=99&username=alice", 1, 0},
+		{"admin username", GetLogsStat, "username=alice", 2, 12},
+		{"admin client", GetLogsStat, "request_client=desktop", 1, 0},
+		{"self ignores other owner", GetLogsSelfStat, "user_id=99&username=bob&page_size=1", 2, 12},
+		{"self request", GetLogsSelfStat, "request_id=first&type=7", 1, 12},
+		{"self other client", GetLogsSelfStat, "request_client=desktop", 0, 0},
+		{"self consuming history", GetLogsSelfStat, "type=2", 2, 12},
+		{"admin past errors", GetLogsStat, "type=5&start_timestamp=1&end_timestamp=2", 3, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
+			tc.handler(c)
+			require.Equal(t, http.StatusOK, response.Code)
+			var result struct {
+				Success bool `json:"success"`
+				Data    struct {
+					Concurrency *int `json:"concurrency"`
+					Quota       int  `json:"quota"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			require.True(t, result.Success)
+			require.NotNil(t, result.Data.Concurrency)
+			require.Equal(t, tc.want, *result.Data.Concurrency)
+			require.Equal(t, tc.quota, result.Data.Quota)
+		})
+	}
+
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/log/self/stat?user_id=42", nil)
+	GetLogsSelfStat(c)
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+}

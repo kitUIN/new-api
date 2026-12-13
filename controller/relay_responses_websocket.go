@@ -107,7 +107,7 @@ func RelayResponsesWebSocket(c *gin.Context) {
 	var finalErr *types.NewAPIError
 	if event.Generate == nil || *event.Generate {
 		defer func() { model.FinishRequestLog(c, info, finalErr) }()
-		if finalErr = service.BeginRelayLog(c, info); finalErr != nil {
+		if finalErr = beginRoutedRelayLog(c, info); finalErr != nil {
 			_ = relay.WriteResponsesWebSocketError(c, client, finalErr.StatusCode, string(finalErr.GetErrorCode()), finalErr)
 			return
 		}

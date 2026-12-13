@@ -38,7 +38,6 @@ var runningRelays sync.Map // internal id -> immutable relayLease for heartbeat
 type relayLease struct {
 	id, uid, group string
 	channelID      int
-	groupChannel   bool
 	distributed    bool
 	tracked        bool
 }
@@ -56,16 +55,10 @@ func (l relayLease) keys() []string {
 
 func relayGroupScope(group string) string { return relayPrefix + "group:" + group }
 
-func (l relayLease) channelScope() string {
-	if l.groupChannel {
-		// Only explicit caps get an independent pool. Unset rows still share the channel.
-		return relayPrefix + "group-channel:" + strconv.Itoa(l.channelID) + ":" + l.group
-	}
-	return relayPrefix + "channel:" + strconv.Itoa(l.channelID)
-}
+func relayChannelScope(id int) string { return relayPrefix + "channel:" + strconv.Itoa(id) }
 
 func (l relayLease) scopes() [3]string {
-	return [3]string{relayGroupScope(l.group), relayPrefix + "user:" + l.uid, l.channelScope()}
+	return [3]string{relayGroupScope(l.group), relayPrefix + "user:" + l.uid, relayChannelScope(l.channelID)}
 }
 
 func (l relayLease) args(action, body string) []interface{} {
@@ -73,8 +66,13 @@ func (l relayLease) args(action, body string) []interface{} {
 	return []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body}
 }
 
-// Only a single process participates when Redis is not configured. A waiter
-// counts toward all enabled caps but only holds priority on the blocking scope.
+type relayLimits struct {
+	caps  [3]int // group, user, channel
+	queue int
+}
+
+// A waiter has the same ticket in every scope. This counts requests waiting
+// elsewhere without letting two queues order the same requests differently.
 type localScope struct {
 	running map[string]bool
 	waiting map[string]uint64
@@ -98,36 +96,49 @@ func (l relayLease) releaseLocalLocked() {
 	}
 }
 
-func (l relayLease) tryLocal(limits [3]int, previous *relayLease) int {
+func (l relayLease) tryLocal(limits relayLimits, previous *relayLease, skipQueue bool) int {
 	localRelays.Lock()
 	defer localRelays.Unlock()
 	if previous != nil {
 		previous.releaseLocalLocked()
 	}
 	keys := l.scopes()
-	blocked := -1
+	waiting := false
+	var ticket uint64
 	for i, key := range keys {
 		s := localRelays.scopes[key]
-		if limits[i] == 0 || s == nil || s.running[l.id] {
+		limit := limits.caps[i]
+		if limit == 0 || s == nil || s.running[l.id] {
 			continue
 		}
-		ticket, exists := s.waiting[l.id]
-		if !exists && len(s.running)+len(s.waiting) >= 2*limits[i] {
+		used := len(s.running) + len(s.waiting)
+		ahead := used
+		if current, exists := s.waiting[l.id]; exists {
+			ticket = current
+			ahead = len(s.running)
+			for _, t := range s.waiting {
+				if t < current {
+					ahead++
+				}
+			}
+		} else if used >= limit+limits.queue {
 			return -1 - i
 		}
-		ahead := len(s.running)
-		for _, t := range s.waiting {
-			if t != 0 && (ticket == 0 || t < ticket) {
-				ahead++
-			}
+		if i == 2 && skipQueue && used >= limit {
+			// No partial reservation. Encode queue depth to break second-pass ties.
+			return -4 - (used - limit)
 		}
-		if ahead >= limits[i] {
-			blocked = i
+		if ahead >= limit {
+			waiting = true
 		}
 	}
+	if waiting && ticket == 0 {
+		localRelays.ticket++
+		ticket = localRelays.ticket
+	}
 	for i, key := range keys {
-		// Health reports running requests even when only the channel is capped.
-		if limits[i] == 0 && (i != 0 || blocked != -1) {
+		// Health counts channel occupancy even on unlimited channels.
+		if limits.caps[i] == 0 && (i != 2 || l.channelID <= 0) {
 			continue
 		}
 		s := localRelays.scopes[key]
@@ -135,17 +146,14 @@ func (l relayLease) tryLocal(limits [3]int, previous *relayLease) int {
 			s = &localScope{running: make(map[string]bool), waiting: make(map[string]uint64)}
 			localRelays.scopes[key] = s
 		}
-		if blocked == -1 {
+		if waiting {
+			s.waiting[l.id] = ticket
+		} else {
 			delete(s.waiting, l.id)
 			s.running[l.id] = true
-		} else if blocked != i {
-			s.waiting[l.id] = 0
-		} else if s.waiting[l.id] == 0 {
-			localRelays.ticket++
-			s.waiting[l.id] = localRelays.ticket
 		}
 	}
-	if blocked >= 0 {
+	if waiting {
 		return 0
 	}
 	return 1
@@ -178,20 +186,13 @@ func (p *pendingUsageLog) addQueueTiming(log *Log) {
 	}
 }
 
-// Resolve the override only once the actual billing group is known, including auto routes.
 func (channel *Channel) SetConcurrencyContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyChannelConcurrency, channel.ConcurrencyLimit)
-	common.SetContextKey(c, constant.ContextKeyChannelGroupOverrides, channel.GroupOverrides)
 }
 
-func (l *relayLease) resolveChannelLimit(inherited int, channelLimit *int, overrides GroupChannelOverrides) int {
-	override := overrides[l.group].ConcurrencyLimit
-	l.groupChannel = override != nil
-	if l.channelID <= 0 {
+func resolveChannelLimit(id, inherited int, channelLimit *int) int {
+	if id <= 0 {
 		return 0 // Never pool unrelated requests under channel 0.
-	}
-	if override != nil {
-		return *override
 	}
 	if channelLimit != nil && *channelLimit >= 0 {
 		return *channelLimit
@@ -199,22 +200,117 @@ func (l *relayLease) resolveChannelLimit(inherited int, channelLimit *int, overr
 	return inherited
 }
 
-func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides GroupChannelOverrides, previous *relayLease) (apiErr *types.NewAPIError) {
-	ctx := c.Request.Context()
+func (p *pendingUsageLog) limits(c *gin.Context, channelLimit *int) relayLimits {
 	l := p.lease
-	l.group, l.channelID = p.log.Group, p.log.ChannelId
-	gl, ul, cl := setting.RelayConcurrencyLimits(l.group, p.log.UserId, l.channelID)
+	gl, ul, cl, queue := setting.RelayAdmissionLimits(l.group, p.log.UserId, l.channelID)
 	if userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency); userLimit != nil && *userLimit >= 0 {
 		ul = *userLimit
 	}
-	cl = l.resolveChannelLimit(cl, channelLimit, overrides)
-	if l.distributed && !p.record && !l.tracked && gl == 0 && ul == 0 && cl == 0 {
-		// Keep the route for a potential retry on a limited channel, but do
-		// not require Redis when both logging and all limits are disabled.
-		p.lease = l
+	cl = resolveChannelLimit(l.channelID, cl, channelLimit)
+	return relayLimits{caps: [3]int{gl, ul, cl}, queue: queue}
+}
+
+func concurrencyError(result int, group string, limits relayLimits) *types.NewAPIError {
+	gl, ul, cl := limits.caps[0], limits.caps[1], limits.caps[2]
+	msg := fmt.Sprintf("用户并发限制达到上限%d/%d", ul, ul)
+	if result == -1 {
+		msg = fmt.Sprintf("“%s”分组并发达到限制上限%d/%d", group, gl, gl)
+	} else if result == -3 {
+		msg = fmt.Sprintf("渠道并发限制达到上限%d/%d", cl, cl)
+	}
+	return types.NewErrorWithStatusCode(errors.New(msg), types.ErrorCodeRelayConcurrency, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+}
+
+func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, previous *relayLease, skipQueue bool) (int, *types.NewAPIError) {
+	l := p.lease
+	if err := ctx.Err(); err != nil {
+		if previous != nil {
+			p.lease = *previous // The rebind never ran; release the old lease on exit.
+		}
+		return 0, types.NewErrorWithStatusCode(err, types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
+	}
+	var result int
+	if l.distributed {
+		body, oldGroup, oldChannel := "", "", ""
+		if p.record {
+			snapshot := p.log
+			p.addQueueTiming(&snapshot)
+			encoded, _ := common.Marshal(snapshot)
+			body = string(encoded)
+		}
+		if previous != nil {
+			old := previous.scopes()
+			oldGroup, oldChannel = old[0], old[2]
+		}
+		args := append(l.args("admit", body), limits.caps[0], limits.caps[1], limits.caps[2],
+			oldGroup, oldChannel, time.Now().UnixMilli(), p.log.CreatedAt, skipQueue, limits.queue)
+		cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		code, err := admissionScript.Run(cmdCtx, common.RDB, l.keys(), args...).Int()
+		cancel()
+		if err != nil {
+			common.SysError("relay admission: " + err.Error())
+			if ctx.Err() != nil {
+				return 0, types.NewErrorWithStatusCode(ctx.Err(), types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
+			}
+			return 0, types.NewErrorWithStatusCode(errors.New("relay admission unavailable"), types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		result = code
+	} else {
+		result = l.tryLocal(limits, previous, skipQueue)
+	}
+	return result, nil
+}
+
+// Routing probes by actually taking the slot. The selected lease is
+// adopted by BeginRequestLog, which publishes only the final route and waits
+// on that same ticket. No slot or log is created for a skipped channel.
+type RelayReservation struct {
+	Accepted   bool
+	QueueDepth int // -1 when even the queue is full
+}
+
+func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string, channelID int, limit *int, skipQueue bool) (RelayReservation, *types.NewAPIError) {
+	p := pendingLog(c)
+	if p == nil || p.finished {
+		p = &pendingUsageLog{lease: newRelayLease(info.UserId), reserved: true, log: Log{UserId: info.UserId, RequestId: info.RequestId}}
+		c.Set(pendingLogContextKey, p)
+	} else if !p.reserved || p.lease.tracked {
+		return RelayReservation{}, types.NewError(errors.New("relay route already reserved"), types.ErrorCodeRelayConcurrency, types.ErrOptionWithSkipRetry())
+	}
+	// Register before the command: a lost Redis response must still be cleaned up.
+	p.lease.group, p.lease.channelID, p.lease.tracked = group, channelID, true
+	limits := p.limits(c, limit)
+	result, err := p.tryAdmission(c.Request.Context(), limits, nil, skipQueue)
+	if err != nil {
+		return RelayReservation{}, err
+	}
+	if result < 0 {
+		p.lease.tracked = false
+		if result <= -4 {
+			return RelayReservation{QueueDepth: -4 - result}, nil
+		}
+		if result == -3 {
+			return RelayReservation{QueueDepth: -1}, concurrencyError(result, group, limits)
+		}
+		return RelayReservation{}, concurrencyError(result, group, limits)
+	}
+	if p.lease.distributed {
+		runningRelays.Store(p.lease.id, p.lease)
+	}
+	return RelayReservation{Accepted: true}, nil
+}
+
+func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease) (apiErr *types.NewAPIError) {
+	ctx := c.Request.Context()
+	l := p.lease
+	l.group, l.channelID = p.log.Group, p.log.ChannelId
+	p.lease = l
+	limits := p.limits(c, channelLimit)
+	if l.distributed && !p.record && !l.tracked && limits.caps == [3]int{} && l.channelID <= 0 {
 		return nil
 	}
 	l.tracked = true
+	p.lease = l
 	defer func() {
 		if !p.queuedAt.IsZero() {
 			end := time.Now()
@@ -229,37 +325,9 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides Gro
 		}
 	}()
 	for {
-		if err := ctx.Err(); err != nil {
-			return types.NewErrorWithStatusCode(err, types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
-		}
-		p.lease = l
-		var result int
-		if l.distributed {
-			body, oldGroup, oldChannel := "", "", ""
-			if p.record {
-				snapshot := p.log
-				p.addQueueTiming(&snapshot)
-				encoded, _ := common.Marshal(snapshot)
-				body = string(encoded)
-			}
-			if previous != nil {
-				old := previous.scopes()
-				oldGroup, oldChannel = old[0], old[2]
-			}
-			args := append(l.args("admit", body), gl, ul, cl, oldGroup, oldChannel, time.Now().UnixMilli(), p.log.CreatedAt)
-			cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			code, err := admissionScript.Run(cmdCtx, common.RDB, l.keys(), args...).Int()
-			cancel()
-			if err != nil {
-				common.SysError("relay admission: " + err.Error())
-				if ctx.Err() != nil {
-					return types.NewErrorWithStatusCode(ctx.Err(), types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
-				}
-				return types.NewErrorWithStatusCode(errors.New("relay admission unavailable"), types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
-			}
-			result = code
-		} else {
-			result = l.tryLocal([3]int{gl, ul, cl}, previous)
+		result, err := p.tryAdmission(ctx, limits, previous, false)
+		if err != nil {
+			return err
 		}
 		previous = nil
 		switch result {
@@ -269,13 +337,7 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, overrides Gro
 			}
 			return nil
 		case -1, -2, -3:
-			msg := fmt.Sprintf("用户并发限制达到上限%d/%d", ul, ul)
-			if result == -1 {
-				msg = fmt.Sprintf("“%s”分组并发达到限制上限%d/%d", l.group, gl, gl)
-			} else if result == -3 {
-				msg = fmt.Sprintf("渠道并发限制达到上限%d/%d", cl, cl)
-			}
-			return types.NewErrorWithStatusCode(errors.New(msg), types.ErrorCodeRelayConcurrency, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			return concurrencyError(result, l.group, limits)
 		}
 		if p.queuedAt.IsZero() {
 			p.queuedAt = time.Now()
@@ -306,7 +368,7 @@ func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Chan
 	if p.record {
 		p.log.refreshRouteTrace(c)
 	}
-	return p.admit(c, channel.ConcurrencyLimit, channel.GroupOverrides, &old)
+	return p.admit(c, channel.ConcurrencyLimit, &old)
 }
 
 func (p *pendingUsageLog) release(log *Log) error {

@@ -67,6 +67,7 @@ const defaultBillingSettings: BillingSettings = {
   AutoGroupOrderType: 'priority',
   DefaultUseAutoGroup: false,
   RuleAutoGroupsEnabled: true,
+  GroupOverflowAtCapacityEnabled: true,
   'group_ratio_setting.group_special_usable_group': '{}',
   'group_ratio_setting.upstream_group_ratio_bindings': '{}',
   PayAddress: '',

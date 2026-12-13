@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -20,7 +19,7 @@ func TestGroupChannelOverrides(t *testing.T) {
 			Priority: common.GetPointer(int64(id)), Weight: common.GetPointer(uint(5)), ConcurrencyLimit: common.GetPointer(3)}
 		require.NoError(t, ch.Insert())
 	}
-	o := GroupChannelOverride{Priority: common.GetPointer(int64(0)), Weight: common.GetPointer(uint(0)), ConcurrencyLimit: common.GetPointer(0)}
+	o := GroupChannelOverride{Priority: common.GetPointer(int64(0)), Weight: common.GetPointer(uint(0))}
 	require.NoError(t, SetGroupChannelBindings("second", []int{1, 2}, map[int]GroupChannelOverride{2: o}))
 	require.NoError(t, SetGroupChannels("second", []int{1, 2})) // legacy client
 	bindings, err := GetChannelGroupBindings()
@@ -84,7 +83,7 @@ func TestGroupChannelOverrideValidation(t *testing.T) {
 	ch := Channel{Id: 1, Key: "secret", Group: "main", Models: "m"}
 	require.NoError(t, ch.Insert())
 	for _, overrides := range []map[int]GroupChannelOverride{
-		{2: {}}, {1: {ConcurrencyLimit: common.GetPointer(-1)}}, {1: {Weight: common.GetPointer(uint(100000001))}},
+		{2: {}}, {1: {Weight: common.GetPointer(uint(100000001))}},
 	} {
 		require.Error(t, SetGroupChannelBindings("extra", []int{1}, overrides))
 	}
@@ -97,47 +96,24 @@ func TestGroupChannelConcurrency(t *testing.T) {
 		t.Run(strconv.FormatBool(redis), func(t *testing.T) {
 			setupRelayRedis(t, `{"user_default":0,"channel_default":0}`)
 			common.RedisEnabled, common.LogConsumeEnabled = redis, false
-			ch := Channel{Id: 18, ConcurrencyLimit: common.GetPointer(1), GroupOverrides: GroupChannelOverrides{
-				"restricted": {ConcurrencyLimit: common.GetPointer(1)}, "unlimited": {ConcurrencyLimit: common.GetPointer(0)},
-			}}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
+			ch := Channel{Id: 18, ConcurrencyLimit: common.GetPointer(1)}
+			require.NoError(t, ch.GroupOverrides.Scan(`{"restricted":{"concurrency_limit":1},"unlimited":{"concurrency_limit":0}}`))
 			first, a := relayRequest(1, "normal")
 			common.SetContextKey(first, constant.ContextKeyChannelId, ch.Id)
 			ch.SetConcurrencyContext(first)
 			require.Nil(t, BeginRequestLog(first, a, nil))
 			defer FinishRequestLog(first, a, nil)
-			retry, b := relayRequest(2, "auto")
-			retry.Request = retry.Request.WithContext(ctx)
-			common.SetContextKey(retry, constant.ContextKeyAutoGroup, "restricted")
-			common.SetContextKey(retry, constant.ContextKeyChannelId, ch.Id)
-			ch.SetConcurrencyContext(retry)
-			require.Nil(t, BeginRequestLog(retry, b, nil))
-			defer FinishRequestLog(retry, b, nil)
-			original := pendingLog(retry).lease.scopes()[2]
-			require.NotEqual(t, pendingLog(first).lease.scopes()[2], original)
-			count := func(scope string) int {
-				if redis {
-					return int(common.RDB.ZCard(ctx, scope+":run").Val())
-				}
-				localRelays.Lock()
-				defer localRelays.Unlock()
-				if s := localRelays.scopes[scope]; s != nil {
-					return len(s.running)
-				}
-				return 0
+			for _, group := range []string{"restricted", "unlimited"} {
+				c, info := relayRequest(2, group)
+				slot, err := ReserveRelayRoute(c, info, group, ch.Id, ch.ConcurrencyLimit, true)
+				require.Nil(t, err)
+				require.False(t, slot.Accepted)
+				require.Zero(t, slot.QueueDepth)
+				FinishRequestLog(c, info, nil)
 			}
-			require.Equal(t, 1, count(original))
-			b.UsingGroup = "unlimited"
-			require.Nil(t, RebindRelayRoute(retry, b, &ch))
-			require.Zero(t, count(original))
-			require.Zero(t, count(pendingLog(retry).lease.scopes()[2]))
-			b.UsingGroup = "restricted"
-			require.Nil(t, RebindRelayRoute(retry, b, &ch))
-			require.Equal(t, 1, count(original))
-			FinishRequestLog(retry, b, nil)
-			require.Zero(t, count(original))
-			require.Equal(t, 1, count(pendingLog(first).lease.scopes()[2]))
+			if redis {
+				require.EqualValues(t, 1, common.RDB.ZCard(context.Background(), relayChannelScope(ch.Id)+":run").Val())
+			}
 		})
 	}
 }

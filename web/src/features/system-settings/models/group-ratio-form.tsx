@@ -97,6 +97,7 @@ type GroupFormValues = {
   AutoGroupOrderType: 'priority' | 'ratio_asc'
   DefaultUseAutoGroup: boolean
   RuleAutoGroupsEnabled: boolean
+  GroupOverflowAtCapacityEnabled: boolean
   GroupSpecialUsableGroup: string
   UpstreamGroupRatioBindings: string
 }
@@ -120,6 +121,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
     : t('Save group ratios')
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const [guideOpen, setGuideOpen] = useState(false)
+  const rotateAtCapacity = form.watch('GroupOverflowAtCapacityEnabled')
   const ruleAutoGroupsEnabled = form.watch('RuleAutoGroupsEnabled')
   const { data: groupsResponse } = useQuery({
     queryKey: ['groups', 'rule-auto-groups'],
@@ -189,6 +191,30 @@ export const GroupRatioForm = memo(function GroupRatioForm({
       <p className='text-muted-foreground text-sm'>
         {t('groupPricing.ruleAutoGroupsHint')}
       </p>
+
+      <div className='flex items-center justify-between gap-4 rounded-lg border p-4'>
+        <div className='min-w-0 space-y-1'>
+          <Label htmlFor='group-overflow-at-capacity'>
+            {t('groupPricing.rotateAtCapacity')}
+          </Label>
+          <p id='group-overflow-help' className='text-muted-foreground text-sm'>
+            {rotateAtCapacity
+              ? t('groupPricing.rotateFirst')
+              : t('groupPricing.queueFirst')}
+          </p>
+        </div>
+        <Switch
+          id='group-overflow-at-capacity'
+          aria-describedby='group-overflow-help'
+          checked={rotateAtCapacity}
+          disabled={isSaving}
+          onCheckedChange={(enabled) =>
+            form.setValue('GroupOverflowAtCapacityEnabled', enabled, {
+              shouldDirty: true,
+            })
+          }
+        />
+      </div>
 
       {ruleAutoGroupsEnabled && (
         <RuleAutoGroupsCard groups={groupsResponse?.auto_groups ?? []} />

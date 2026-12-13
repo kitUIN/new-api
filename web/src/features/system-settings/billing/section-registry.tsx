@@ -57,6 +57,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   AutoGroupOrderType: settings.AutoGroupOrderType ?? 'priority',
   DefaultUseAutoGroup: settings.DefaultUseAutoGroup,
   RuleAutoGroupsEnabled: settings.RuleAutoGroupsEnabled,
+  GroupOverflowAtCapacityEnabled: settings.GroupOverflowAtCapacityEnabled,
   GroupSpecialUsableGroup:
     settings['group_ratio_setting.group_special_usable_group'],
   UpstreamGroupRatioBindings:

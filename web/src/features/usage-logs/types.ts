@@ -338,6 +338,7 @@ export interface LogStatistics {
   quota: number
   rpm: number
   tpm: number
+  concurrency: number
   prompt_tokens: number
   completion_tokens: number
   cache_tokens: number

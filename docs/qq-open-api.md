@@ -264,8 +264,8 @@ GET /api/perf-metrics/groups
 | `group` | string | 分组名称 |
 | `ratio` | number | 分组倍率 |
 | `provider_count` | number | 分组可用供应商/渠道聚合数量 |
-| `concurrency_used` | number 或 null | 当前运行中的请求数，不含排队；读取失败时为 `null` |
-| `concurrency_limit` | number | 综合分组和启用渠道限制的并发上限，`0` 表示不限 |
+| `concurrency_used` | number 或 null | 启用渠道的运行及排队数，组合内按渠道 ID 去重；读取失败时为 `null` |
+| `concurrency_limit` | number | 去重后的启用渠道并发上限之和，`0` 表示不限 |
 | `balance_level` | number | 余额等级，`0` 低、`1` 中、`2` 高 |
 | `balance_available` | boolean | 所有供应商余额均已成功查询且大于 `0` |
 | `has_luna` | boolean | 分组是否支持 `gpt-5.6-luna`（含模型映射） |

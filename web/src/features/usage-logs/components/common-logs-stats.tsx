@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import { useAuthStore } from '@/stores/auth-store'
 import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useIsAdmin } from '@/hooks/use-admin'
@@ -70,13 +71,14 @@ function StatBadge(props: {
 export function CommonLogsStats() {
   const { t } = useTranslation()
   const isAdmin = useIsAdmin()
+  const userId = useAuthStore((state) => state.auth.user?.id)
   const searchParams = route.useSearch()
   const { sensitiveVisible, autoRefresh } = useUsageLogsContext()
 
   const { data: stats, isLoading } = useQuery({
     refetchOnWindowFocus: import.meta.env.PROD && autoRefresh,
     refetchOnReconnect: autoRefresh,
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, userId, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -94,7 +96,15 @@ export function CommonLogsStats() {
         ? result.data || DEFAULT_LOG_STATS
         : DEFAULT_LOG_STATS
     },
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => {
+      if (
+        previousQuery?.queryKey[1] === isAdmin &&
+        previousQuery.queryKey[2] === userId
+      ) {
+        return previousData
+      }
+      return undefined
+    },
   })
 
   if (isLoading) {
@@ -103,6 +113,7 @@ export function CommonLogsStats() {
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
+        <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[130px] rounded-md' />
         <Skeleton className='h-7 w-[130px] rounded-md' />
         <Skeleton className='h-7 w-[130px] rounded-md' />
@@ -136,6 +147,11 @@ export function CommonLogsStats() {
         label={t('TPM')}
         value={stats?.tpm || 0}
         accent='bg-slate-400/70'
+      />
+      <StatBadge
+        label={t('usageLogs.concurrency')}
+        value={stats?.concurrency ?? 0}
+        accent='bg-cyan-500/70'
       />
       <StatBadge
         label={t('Total Tokens')}

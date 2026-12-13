@@ -27,7 +27,7 @@ import type { GroupChannelOption } from '../types'
 import type { GroupChannelDraft } from './group-channel-draft'
 
 const columns =
-  'grid-cols-3 items-center gap-2 px-3 py-2 @[30rem]:grid-cols-[minmax(0,1.7fr)_1fr_1fr_1.15fr_2rem]'
+  'grid-cols-2 items-center gap-2 px-3 py-2 @[30rem]:grid-cols-[minmax(0,1.7fr)_1fr_1fr_2rem]'
 
 type Props = {
   rows: GroupChannelDraft[]
@@ -43,7 +43,6 @@ export function GroupChannelList(props: Props) {
   const fields = [
     { key: 'priority', label: t('Priority') },
     { key: 'weight', label: t('Weight') },
-    { key: 'concurrency_limit', label: t('concurrency.limit') },
   ] as const
 
   return (
@@ -69,7 +68,7 @@ export function GroupChannelList(props: Props) {
           const label = `${name} #${row.id}`
           return (
             <div key={row.id} className={`${columns} relative grid`}>
-              <div className='col-span-3 min-w-0 pr-9 @[30rem]:col-span-1 @[30rem]:pr-0'>
+              <div className='col-span-2 min-w-0 pr-9 @[30rem]:col-span-1 @[30rem]:pr-0'>
                 <div className='truncate text-sm font-medium' title={label}>
                   {name}
                 </div>

@@ -48,12 +48,11 @@ func TestGroupChannelBindingsAPI(t *testing.T) {
 	for _, body := range []string{
 		`{"group":"test","channel_ids":[7],"overrides":{"7":{"weight":-1}}}`,
 		`{"group":"test","channel_ids":[7],"overrides":{"7":{"priority":0.5}}}`,
-		`{"group":"test","channel_ids":[7],"overrides":{"7":{"concurrency_limit":-1}}}`,
 	} {
 		require.False(t, call(SetGroupChannels, body).Get("success").Bool())
 	}
 	bound := call(GetChannelGroupBindings, "").Get("data.test.0.overrides")
-	require.JSONEq(t, `{"priority":0,"weight":0,"concurrency_limit":0}`, bound.Raw)
+	require.JSONEq(t, `{"priority":0,"weight":0}`, bound.Raw)
 	require.True(t, call(SetGroupChannels, `{"group":"test","channel_ids":[7],"overrides":{"7":{}}}`).Get("success").Bool())
 	require.Equal(t, "{}", call(GetChannelGroupBindings, "").Get("data.test.0.overrides").Raw)
 }
@@ -67,7 +66,7 @@ func TestCopyChannelStartsUnbound(t *testing.T) {
 	original := model.Channel{
 		Id: 7, Name: "origin", Key: "private-key", Models: "m", Group: "default,flash",
 		ConcurrencyLimit: common.GetPointer(3),
-		GroupOverrides:   model.GroupChannelOverrides{"flash": {ConcurrencyLimit: common.GetPointer(1)}},
+		GroupOverrides:   model.GroupChannelOverrides{"flash": {Weight: common.GetPointer(uint(1))}},
 	}
 	require.NoError(t, original.Insert())
 	w := httptest.NewRecorder()

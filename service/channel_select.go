@@ -229,7 +229,14 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 			break
 		}
 	} else {
-		channel, err = param.nextChannelWithRetryExclusions(param.TokenGroup, param.GetRetry())
+		// Retry counters may reset. Never replace the initial admission or
+		// restore a session preference once a channel has been bound.
+		if param.GetRetry() == 0 && len(param.ExcludedChannelIDs) == 0 &&
+			common.GetContextKeyInt(param.Ctx, constant.ContextKeyChannelId) == 0 {
+			channel, err = selectInitialFixedGroupChannel(param.Ctx, param.TokenGroup, param.ModelName)
+		} else {
+			channel, err = param.nextChannelWithRetryExclusions(param.TokenGroup, param.GetRetry())
+		}
 		if err != nil {
 			return nil, param.TokenGroup, err
 		}

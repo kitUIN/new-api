@@ -41,7 +41,6 @@ test('channel defaults are never copied into a new binding', () => {
   assert.deepEqual(row.overrides, {
     priority: '',
     weight: '',
-    concurrency_limit: '',
   })
   const [saved] = groupChannelRows.parse([row])
   assert.equal(JSON.stringify(saved.overrides), '{}')
@@ -51,19 +50,17 @@ test('explicit zero survives edits, clearing one field restores only that defaul
   const row = groupChannelDraft({
     ...option,
     status: 2,
-    overrides: { priority: 0, weight: 0, concurrency_limit: 0 },
+    overrides: { priority: 0, weight: 0 },
   })
   assert.deepEqual(groupChannelRows.parse([row])[0].overrides, {
     priority: 0,
     weight: 0,
-    concurrency_limit: 0,
   })
   row.overrides.weight = ' '
   row.overrides.priority = '-9'
   assert.deepEqual(groupChannelRows.parse([row])[0].overrides, {
     priority: -9,
     weight: undefined,
-    concurrency_limit: 0,
   })
 })
 
@@ -72,8 +69,8 @@ test('invalid, fractional, and out-of-range values block saving', () => {
     { priority: '1.2' },
     { priority: '-' },
     { weight: '-1' },
-    { concurrency_limit: '100000001' },
-    { concurrency_limit: '1e5' },
+    { weight: '100000001' },
+    { weight: '1e5' },
   ]) {
     const row = groupChannelDraft(option)
     Object.assign(row.overrides, patch)
@@ -89,7 +86,7 @@ const settings = {
 
 test('new group bindings follow the row through rename, and only edited groups are sent', () => {
   const draft = groupChannelDraft(option)
-  draft.overrides.concurrency_limit = '0'
+  draft.overrides.priority = '0'
   const edits: GroupChannelEdits = new Map([
     ['a', { group: 'group_1', rows: [draft] }],
   ])
@@ -103,7 +100,7 @@ test('new group bindings follow the row through rename, and only edited groups a
     plan.bindings.map((b) => b.group),
     ['alpha']
   )
-  assert.equal(plan.bindings[0].channels[0].overrides.concurrency_limit, 0)
+  assert.equal(plan.bindings[0].channels[0].overrides.priority, 0)
   assert.equal(plan.bindings[0].channels[0].overrides.weight, undefined)
   assert.equal(syncChannelEdits(renamed, []).size, 0)
   assert.equal(

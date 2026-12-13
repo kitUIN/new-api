@@ -30,17 +30,20 @@ var (
 )
 
 type groupCombinationRuntime struct {
-	RootGroup       string
-	ModelName       string
-	Members         []ratio_setting.GroupCombinationMember
-	CurrentIndex    int
-	SelectedIndex   int
-	CacheKey        string
-	TTLSeconds      int
-	Source          string
-	BreakerScope    string
-	ConfigSignature string
-	OwnFallback     bool
+	RootGroup         string
+	ModelName         string
+	Members           []ratio_setting.GroupCombinationMember
+	CurrentIndex      int
+	SelectedIndex     int
+	CacheKey          string
+	TTLSeconds        int
+	Source            string
+	BreakerScope      string
+	ConfigSignature   string
+	OwnFallback       bool
+	Resumed           bool
+	SelectedChannel   *model.Channel
+	AdmittedChannelID int
 }
 
 func getGroupCombinationSessionCache() *cachex.HybridCache[string] {
@@ -102,10 +105,10 @@ func groupCombinationSessionCacheKey(c *gin.Context, group, modelName string, me
 	return common.Sha1([]byte(keyMaterial)), meta.TTLSeconds, true
 }
 
-func groupCombinationSessionState(c *gin.Context, rootGroup, modelName string, candidates []ratio_setting.GroupCombinationMember) (string, int, int) {
+func groupCombinationSessionState(c *gin.Context, rootGroup, modelName string, candidates []ratio_setting.GroupCombinationMember) (string, int, int, bool) {
 	cacheKey, ttlSeconds, ok := groupCombinationSessionCacheKey(c, rootGroup, modelName, candidates)
 	if !ok {
-		return "", 0, 0
+		return "", 0, 0, false
 	}
 	currentIndex := 0
 	selectedGroup, found, err := getGroupCombinationSessionCache().Get(cacheKey)
@@ -119,7 +122,7 @@ func groupCombinationSessionState(c *gin.Context, rootGroup, modelName string, c
 			}
 		}
 	}
-	return cacheKey, ttlSeconds, currentIndex
+	return cacheKey, ttlSeconds, currentIndex, found || err != nil
 }
 
 func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelName string, members, candidates []ratio_setting.GroupCombinationMember, source, breakerScope, configSignature string) *groupCombinationRuntime {
@@ -172,12 +175,23 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 		BreakerScope:    breakerScope,
 		ConfigSignature: configSignature,
 	}
-	if cacheKey, ttlSeconds, currentIndex := groupCombinationSessionState(c, rootGroup, modelName, candidates); cacheKey != "" {
+	if cacheKey, ttlSeconds, currentIndex, resumed := groupCombinationSessionState(c, rootGroup, modelName, candidates); cacheKey != "" {
+		runtime.Resumed = resumed
 		runtime.CacheKey = cacheKey
 		runtime.TTLSeconds = ttlSeconds
 		runtime.CurrentIndex = currentIndex
 		if currentIndex > 0 {
 			model.TraceGroup(c, "resume", candidates[currentIndex].Group)
+		}
+	}
+	if session := currentRelaySession(c); session != nil && session.LastChannelID > 0 {
+		runtime.Resumed = true
+		for i, member := range candidates {
+			if member.Group == session.LastGroup && model.IsChannelEnabledForConcreteGroupModel(member.Group, modelName, session.LastChannelID) {
+				runtime.CurrentIndex = i
+				model.TraceGroup(c, "resume", member.Group)
+				break
+			}
 		}
 	}
 	if c != nil {
@@ -208,15 +222,20 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 	if runtime == nil {
 		return nil, "", fmt.Errorf("%s 运行状态未初始化", combinationName)
 	}
-	preferredID, _ := cachedAffinityChannelID(c)
+	preferredID, hit := cachedAffinityChannelID(c)
+	runtime.Resumed = runtime.Resumed || hit
+	if session := currentRelaySession(c); session != nil && session.LastChannelID > 0 && runtime.SelectedIndex < 0 {
+		preferredID = session.LastChannelID
+	}
 	for i := runtime.CurrentIndex; i < len(runtime.Members); i++ {
 		member := runtime.Members[i]
 		runtime.SelectedIndex = i
-		channel, err := getGroupCombinationMemberChannel(c, member.Group, modelName, preferredID, excludedChannelIDs)
+		channel, err := getGroupMemberChannel(c, member.Group, modelName, preferredID, excludedChannelIDs)
 		if err != nil {
 			return nil, member.Group, fmt.Errorf("%s 从成员分组 %s 选择渠道失败: %w", combinationName, member.Group, err)
 		}
 		if channel != nil {
+			runtime.SelectedChannel = channel
 			if i > runtime.CurrentIndex {
 				runtime.CurrentIndex = i
 				persistGroupCombinationRuntime(runtime)
@@ -233,7 +252,7 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 	return nil, "", fmt.Errorf("%s 的成员分组均没有模型 %s 的可用渠道", combinationName, modelName)
 }
 
-func getGroupCombinationMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
+func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
 	if preferredID > 0 && !slices.Contains(excludedChannelIDs, preferredID) && model.IsChannelEnabledForConcreteGroupModel(group, modelName, preferredID) {
 		channel, err := model.CacheGetChannel(preferredID)
 		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled && !IsChannelBlockedForClient(c, channel) {

@@ -461,6 +461,7 @@ type UsageLogFilter struct {
 	Username           string
 	RequestClient      string
 	ChannelAffinityKey string
+	RequestID          string // Only narrows live statistics, not the existing consumption aggregates.
 }
 
 func (filter UsageLogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -732,6 +733,7 @@ type Stat struct {
 	Quota               int `json:"quota"`
 	Rpm                 int `json:"rpm"`
 	Tpm                 int `json:"tpm"`
+	Concurrency         int `json:"concurrency"`
 	PromptTokens        int `json:"prompt_tokens"`
 	CompletionTokens    int `json:"completion_tokens"`
 	CacheTokens         int `json:"cache_tokens"`
@@ -739,53 +741,42 @@ type Stat struct {
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, channel int, group string, filter UsageLogFilter) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("sum(quota) quota, sum(prompt_tokens) prompt_tokens, sum(completion_tokens) completion_tokens, sum(cache_tokens) cache_tokens, sum(cache_creation_tokens) cache_creation_tokens")
-
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, sum(prompt_tokens) + sum(completion_tokens) tpm")
-
+	base := LOG_DB.Table("logs")
 	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("created_at <= ?", endTimestamp)
+		base = base.Where("token_name = ?", tokenName)
 	}
 	if modelName != "" {
 		modelNamePattern, err := sanitizeLikePattern(modelName)
 		if err != nil {
 			return stat, err
 		}
-		tx = tx.Where("model_name LIKE ? ESCAPE '!'", modelNamePattern)
-		rpmTpmQuery = rpmTpmQuery.Where("model_name LIKE ? ESCAPE '!'", modelNamePattern)
+		base = base.Where("model_name LIKE ? ESCAPE '!'", modelNamePattern)
 	}
 	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
+		base = base.Where("channel_id = ?", channel)
 	}
 	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
+		base = base.Where(logGroupCol+" = ?", group)
 	}
-	tx, err = filter.apply(tx)
-	if err != nil {
-		return stat, err
-	}
-	rpmTpmQuery, err = filter.apply(rpmTpmQuery)
+	base, err = filter.apply(base)
 	if err != nil {
 		return stat, err
 	}
 
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
+	// Branch before applying the independent time windows and log types.
+	base = base.Session(&gorm.Session{})
+	tx := base.Where("type = ?", LogTypeConsume).
+		Select("sum(quota) quota, sum(prompt_tokens) prompt_tokens, sum(completion_tokens) completion_tokens, sum(cache_tokens) cache_tokens, sum(cache_creation_tokens) cache_creation_tokens")
+	if startTimestamp != 0 {
+		tx = tx.Where("created_at >= ?", startTimestamp)
+	}
+	if endTimestamp != 0 {
+		tx = tx.Where("created_at <= ?", endTimestamp)
+	}
+	rpmTpmQuery := base.Where("type = ?", LogTypeConsume).
+		Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix()).
+		Select("count(*) rpm, sum(prompt_tokens) + sum(completion_tokens) tpm")
 
-	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
-
-	// 执行查询
 	if err := tx.Scan(&stat).Error; err != nil {
 		common.SysError("failed to query log stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
@@ -795,7 +786,33 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		return stat, errors.New("查询统计数据失败")
 	}
 
+	// Like RPM/TPM, concurrency ignores the history type and date range.
+	// Unlike those rates, it includes requests running for more than a minute.
+	q := liveLogQuery{
+		UsageLogFilter: filter, owner: filter.UserID, channel: channel,
+		model: modelName, token: tokenName, group: group, request: filter.RequestID,
+	}
+	stat.Concurrency, err = q.pendingCount(base)
+	if err != nil {
+		common.SysError("failed to query log concurrency: " + err.Error())
+		return stat, errors.New("查询统计数据失败")
+	}
 	return stat, nil
+}
+
+func (q liveLogQuery) pendingCount(base *gorm.DB) (int, error) {
+	pending := base.Where("type = ?", LogTypePending)
+	if q.request != "" {
+		pending = pending.Where("request_id = ?", q.request)
+	}
+	var local int64
+	if err := pending.Model(&Log{}).Count(&local).Error; err != nil {
+		return 0, err
+	}
+	// Use the filtered total, not the returned slice. A zero-sized Redis range
+	// can omit LIMIT, so bound the snapshot read to a single row.
+	_, live := q.page(LogTypePending, 0, 1)
+	return int(local) + live, nil
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

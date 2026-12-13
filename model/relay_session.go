@@ -24,6 +24,7 @@ type RelaySession struct {
 	ModelName      string `json:"model_name" gorm:"size:255"`
 	RequestedGroup string `json:"requested_group" gorm:"size:255"`
 	LastGroup      string `json:"last_group" gorm:"size:255"`
+	LastChannelID  int    `json:"-" gorm:"default:0"`
 	OverrideGroup  string `json:"override_group" gorm:"size:255;default:''"`
 	CreatedAt      int64  `json:"created_at"`
 	LastSeenAt     int64  `json:"last_seen_at" gorm:"index;index:idx_relay_session_user_seen,priority:2"`
@@ -34,6 +35,8 @@ func TouchRelaySession(session *RelaySession) error {
 	// Reset expired overrides atomically. These assignments precede last_seen_at
 	// because MySQL evaluates ON DUPLICATE KEY UPDATE assignments in order.
 	updates := clause.Set{
+		{Column: clause.Column{Name: "last_channel_id"}, Value: gorm.Expr("CASE WHEN ? <= ? THEN 0 ELSE ? END", lastSeen, session.LastSeenAt-RelaySessionIdleSeconds, clause.Column{Table: "relay_sessions", Name: "last_channel_id"})},
+		{Column: clause.Column{Name: "last_group"}, Value: gorm.Expr("CASE WHEN ? <= ? THEN ? ELSE ? END", lastSeen, session.LastSeenAt-RelaySessionIdleSeconds, session.LastGroup, clause.Column{Table: "relay_sessions", Name: "last_group"})},
 		{Column: clause.Column{Name: "override_group"}, Value: gorm.Expr("CASE WHEN ? <= ? THEN ? ELSE ? END", lastSeen, session.LastSeenAt-RelaySessionIdleSeconds, "", clause.Column{Table: "relay_sessions", Name: "override_group"})},
 		{Column: clause.Column{Name: "created_at"}, Value: gorm.Expr("CASE WHEN ? <= ? THEN ? ELSE ? END", lastSeen, session.LastSeenAt-RelaySessionIdleSeconds, session.CreatedAt, clause.Column{Table: "relay_sessions", Name: "created_at"})},
 	}
@@ -94,9 +97,29 @@ func UpdateRelaySessionGroup(id, group string) (bool, error) {
 	return result.RowsAffected > 0, result.Error
 }
 
-func RecordRelaySessionGroup(id, group string, startedAt int64) error {
+// Claim before queueing or dialing. Concurrent first requests must use the
+// same winner even across nodes, before the success-based affinity cache exists.
+func (session *RelaySession) ClaimRoute(group string, channelID int) error {
+	result := DB.Model(&RelaySession{}).Where("id = ? AND created_at = ? AND last_channel_id = 0", session.ID, session.CreatedAt).
+		Updates(map[string]any{"last_group": group, "last_channel_id": channelID})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 1 {
+		session.LastGroup, session.LastChannelID = group, channelID
+		return nil
+	}
+	stored, err := GetActiveRelaySession(session.ID)
+	if err != nil {
+		return err
+	}
+	session.LastGroup, session.LastChannelID = stored.LastGroup, stored.LastChannelID
+	return nil
+}
+
+func RecordRelaySessionRoute(id, group string, channelID int, startedAt int64) error {
 	return DB.Model(&RelaySession{}).Where("id = ? AND last_seen_at <= ?", id, startedAt).
-		Update("last_group", group).Error
+		Updates(map[string]any{"last_group": group, "last_channel_id": channelID}).Error
 }
 
 func DeleteExpiredRelaySessions() error {

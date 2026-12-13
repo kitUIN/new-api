@@ -32,3 +32,29 @@ func TestRelayConcurrencyPolicy(t *testing.T) {
 	require.Zero(t, u)
 	require.Zero(t, ch)
 }
+
+func TestRelayQueueAllowance(t *testing.T) {
+	previous := relayConcurrency.Load()
+	t.Cleanup(func() { relayConcurrency.Store(previous) })
+	require.True(t, GroupOverflowAtCapacityEnabled.Load())
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{
+		{`{"channel_default":12}`, 4},
+		{`{"queue_limit":0}`, 0},
+		{`{"queue_limit":13}`, 13},
+	} {
+		require.NoError(t, UpdateRelayConcurrency(tc.policy))
+		_, _, _, queue := RelayAdmissionLimits("default", 12, 2)
+		require.Equal(t, tc.want, queue)
+		persisted, err := ParseRelayConcurrency(RelayConcurrencyJSON())
+		require.NoError(t, err)
+		require.Equal(t, tc.want, persisted.QueueLimit)
+	}
+	for _, value := range []string{`-1`, `1.5`, `100000001`, `"3"`} {
+		require.Error(t, UpdateRelayConcurrency(`{"queue_limit":`+value+`}`))
+	}
+	_, _, _, queue := RelayAdmissionLimits("default", 12, 2)
+	require.Equal(t, 13, queue)
+}

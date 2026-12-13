@@ -58,26 +58,32 @@ end
 
 local gl, ul, cl = tonumber(ARGV[8]), tonumber(ARGV[9]), tonumber(ARGV[10])
 local oldGroup, oldChannel, queuedAt, createdAt = unpack(ARGV, 11)
+local queueLimit = tonumber(ARGV[16])
 if oldGroup ~= '' then
     drop(oldGroup)
     drop(oldChannel)
     drop(user)
 end
 
+local function tracked(scope, limit)
+    return limit > 0 or (scope == channel and string.sub(scope, -2) ~= ':0')
+end
+
 local function check(scope, limit)
-    if limit == 0 then return 1 end
+    if not tracked(scope, limit) then return 1 end
     local run, wait, order = scope..':run', scope..':wait', scope..':order'
     redis.call('ZREMRANGEBYSCORE', run, '-inf', now)
     for _,expired in ipairs(redis.call('ZRANGEBYSCORE', wait, '-inf', now)) do
         redis.call('ZREM', order, expired)
     end
     redis.call('ZREMRANGEBYSCORE', wait, '-inf', now)
-    if redis.call('ZSCORE', run, id) then return 1 end
+    if limit == 0 or redis.call('ZSCORE', run, id) then return 1 end
     local count = redis.call('ZCARD', run)
-    if not redis.call('ZSCORE', wait, id) and count + redis.call('ZCARD', wait) >= limit * 2 then
+    local queued = redis.call('ZCARD', wait)
+    if count + queued >= limit + queueLimit and not redis.call('ZSCORE', wait, id) then
         return -1
     end
-    local ahead = redis.call('ZRANK', order, id) or redis.call('ZCARD', order)
+    local ahead = redis.call('ZRANK', order, id) or queued
     if count + ahead >= limit then return 0 end
     return 1
 end
@@ -88,14 +94,16 @@ local u = check(user, ul)
 if u < 0 then return -2 end
 local ch = check(channel, cl)
 if ch < 0 then return -3 end
+-- A first-pass miss must not leave any user/group/channel tickets behind.
+if ARGV[15] == '1' and cl > 0 then
+    local depth = redis.call('ZCARD', channel..':run') + redis.call('ZCARD', channel..':wait') - cl
+    if depth >= 0 then return -4 - depth end
+end
 local waiting = g == 0 or u == 0 or ch == 0
 local ticket
-local function reserve(scope, limit, blocked)
-    if limit == 0 then
-        -- Count active group traffic for health, without imposing a queue or cap.
-        if scope ~= group or waiting then return end
-        redis.call('ZREMRANGEBYSCORE', scope..':run', '-inf', now)
-    end
+local function reserve(scope, limit)
+    -- Uncapped channels still contribute to the shared health snapshot.
+    if not tracked(scope, limit) then return end
     local run, wait, order = scope..':run', scope..':wait', scope..':order'
     if not waiting then
         redis.call('ZREM', wait, id)
@@ -105,21 +113,17 @@ local function reserve(scope, limit, blocked)
     else
         redis.call('ZADD', wait, expires, id)
         redis.call('EXPIRE', wait, 150)
-        if blocked then
-            if not redis.call('ZSCORE', order, id) then
-                ticket = ticket or redis.call('INCR', sequence)
-                redis.call('ZADD', order, ticket, id)
-            end
+        -- One FIFO position across all capped scopes, even if just one is full.
+        if limit > 0 then
+            ticket = ticket or redis.call('ZSCORE', order, id) or redis.call('INCR', sequence)
+            redis.call('ZADD', order, ticket, id)
             redis.call('EXPIRE', order, 150)
-        else
-            redis.call('ZREM', order, id)
         end
     end
 end
--- Only retain priority on the last blocking scope, as in tryLocal.
-reserve(group, gl, g == 0 and u ~= 0 and ch ~= 0)
-reserve(user, ul, u == 0 and ch ~= 0)
-reserve(channel, cl, ch == 0)
+reserve(group, gl)
+reserve(user, ul)
+reserve(channel, cl)
 
 if body ~= '' then
     local first = redis.call('HEXISTS', live, id) == 0

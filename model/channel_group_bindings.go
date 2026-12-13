@@ -35,9 +35,7 @@ func GetGroupChannelOptions() ([]GroupChannelOption, error) {
 	options := make([]GroupChannelOption, 0, len(channels))
 	for _, channel := range channels {
 		_, _, limit := setting.RelayConcurrencyLimits("", 0, channel.Id)
-		if channel.ConcurrencyLimit != nil && *channel.ConcurrencyLimit >= 0 {
-			limit = *channel.ConcurrencyLimit
-		}
+		limit = resolveChannelLimit(channel.Id, limit, channel.ConcurrencyLimit)
 		options = append(options, GroupChannelOption{
 			GroupBoundChannel: GroupBoundChannel{Id: channel.Id, Name: channel.Name, Status: channel.Status, Models: channel.GetModels()},
 			Priority:          channel.GetPriority(), Weight: channel.GetWeight(), ConcurrencyLimit: limit,
@@ -67,8 +65,7 @@ func SetGroupChannelBindings(group string, channelIDs []int, overrides map[int]G
 	}
 	for id, o := range overrides {
 		if !selected[id] || (o.Priority != nil && (*o.Priority < -2147483648 || *o.Priority > 2147483647)) ||
-			(o.Weight != nil && *o.Weight > 100000000) ||
-			(o.ConcurrencyLimit != nil && (*o.ConcurrencyLimit < 0 || *o.ConcurrencyLimit > 100000000)) {
+			(o.Weight != nil && *o.Weight > 100000000) {
 			return fmt.Errorf("invalid group override for channel %d", id)
 		}
 	}

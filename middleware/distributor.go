@@ -185,7 +185,8 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if channel == nil && !modelCombinationEnabled && !ratio_setting.IsGroupCombination(usingGroup) {
+				// Fixed groups and combinations resolve affinity together with session binding.
+				if channel == nil && !modelCombinationEnabled && (usingGroup == "auto" || service.IsRuleAutoGroup(usingGroup)) {
 					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
 						preferred, err := model.CacheGetChannel(preferredChannelID)
 						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !service.IsChannelBlockedForClient(c, preferred) {
@@ -197,7 +198,7 @@ func Distribute() func(c *gin.Context) {
 									channel = preferred
 									service.MarkChannelAffinityUsed(c, runtime.SelectedGroup, preferred.Id)
 								}
-							} else if usingGroup == "auto" {
+							} else {
 								userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 								autoGroups := service.GetUserAutoGroup(userGroup)
 								for idx, g := range autoGroups {
@@ -210,10 +211,6 @@ func Distribute() func(c *gin.Context) {
 										break
 									}
 								}
-							} else if model.IsChannelEnabledForGroupModel(usingGroup, modelRequest.Model, preferred.Id) {
-								channel = preferred
-								selectGroup = usingGroup
-								service.MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
 							}
 						}
 					}
@@ -266,10 +263,14 @@ func Distribute() func(c *gin.Context) {
 				return
 			}
 		}
-		service.RecordRelaySessionRoute(c)
-		recordRelayGroupUserRequest(c, channel)
+		if !service.PendingGroupRoute(c) {
+			service.RecordRelaySessionRoute(c)
+			recordRelayGroupUserRequest(c, channel)
+		}
 		c.Next()
-		service.RecordRelaySessionRoute(c)
+		if !service.PendingGroupRoute(c) {
+			service.RecordRelaySessionRoute(c)
+		}
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest && !c.GetBool(skipDistributorPostAffinityContextKey) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
@@ -495,9 +496,12 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	}
 	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, paramOverride)
 	common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, headerOverride)
-	if nil != channel.OpenAIOrganization && *channel.OpenAIOrganization != "" {
-		common.SetContextKey(c, constant.ContextKeyChannelOrganization, *channel.OpenAIOrganization)
+	// Do not carry provider-specific settings through a channel change.
+	organization := ""
+	if channel.OpenAIOrganization != nil {
+		organization = *channel.OpenAIOrganization
 	}
+	common.SetContextKey(c, constant.ContextKeyChannelOrganization, organization)
 	common.SetContextKey(c, constant.ContextKeyChannelAutoBan, channel.GetAutoBan())
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
@@ -519,6 +523,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 
 	common.SetContextKey(c, constant.ContextKeySystemPromptOverride, false)
 
+	c.Set("api_version", "")
 	// TODO: api_version统一
 	switch channel.Type {
 	case constant.ChannelTypeAzure:

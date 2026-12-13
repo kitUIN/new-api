@@ -212,6 +212,7 @@ const groupSchema = z.object({
   AutoGroupOrderType: z.enum(['priority', 'ratio_asc']),
   DefaultUseAutoGroup: z.boolean(),
   RuleAutoGroupsEnabled: z.boolean(),
+  GroupOverflowAtCapacityEnabled: z.boolean(),
   GroupSpecialUsableGroup: z.string().superRefine((value, ctx) => {
     const result = validateJsonString(value)
     if (!result.valid) {
@@ -371,6 +372,8 @@ export function RatioSettingsCard({
     AutoGroupOrderType: groupDefaults.AutoGroupOrderType,
     DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
     RuleAutoGroupsEnabled: groupDefaults.RuleAutoGroupsEnabled,
+    GroupOverflowAtCapacityEnabled:
+      groupDefaults.GroupOverflowAtCapacityEnabled,
     GroupSpecialUsableGroup: normalizeJsonString(
       groupDefaults.GroupSpecialUsableGroup
     ),
@@ -482,6 +485,8 @@ export function RatioSettingsCard({
       AutoGroupOrderType: groupDefaults.AutoGroupOrderType,
       DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
       RuleAutoGroupsEnabled: groupDefaults.RuleAutoGroupsEnabled,
+      GroupOverflowAtCapacityEnabled:
+        groupDefaults.GroupOverflowAtCapacityEnabled,
       GroupSpecialUsableGroup: normalizeJsonString(
         groupDefaults.GroupSpecialUsableGroup
       ),
@@ -588,6 +593,7 @@ export function RatioSettingsCard({
         AutoGroupOrderType: values.AutoGroupOrderType,
         DefaultUseAutoGroup: values.DefaultUseAutoGroup,
         RuleAutoGroupsEnabled: values.RuleAutoGroupsEnabled,
+        GroupOverflowAtCapacityEnabled: values.GroupOverflowAtCapacityEnabled,
         GroupSpecialUsableGroup: normalizeJsonString(
           values.GroupSpecialUsableGroup
         ),

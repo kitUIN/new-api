@@ -79,16 +79,25 @@ func IsChannelBlockedForClient(c *gin.Context, channel *model.Channel) bool {
 // Client restrictions are permanent for this selection, unlike failed-channel
 // exclusions, which retry logic may release after exhausting other candidates.
 func getRandomChannelForRequest(c *gin.Context, group, modelName string, retry int, excludedChannelIDs []int) (*model.Channel, error) {
+	channel, step, err := selectChannelForRequest(c, group, modelName, retry, excludedChannelIDs)
+	if channel != nil && err == nil {
+		step.Record(c)
+	}
+	return channel, err
+}
+
+// Overflow may inspect several candidates and then queue on the original one.
+// Keep speculative draws out of the request's route trace.
+func selectChannelForRequest(c *gin.Context, group, modelName string, retry int, excludedChannelIDs []int) (*model.Channel, model.ChannelRouteStep, error) {
 	excluded := append([]int(nil), excludedChannelIDs...)
 	for {
 		channel, step, err := model.SelectChannelWithTrace(group, modelName, retry, excluded)
 		if err != nil || channel == nil {
-			return channel, err
+			return channel, step, err
 		}
 		if !IsChannelBlockedForClient(c, channel) {
 			step.Blocked = len(excluded) - len(excludedChannelIDs)
-			step.Record(c)
-			return channel, nil
+			return channel, step, nil
 		}
 		excluded = append(excluded, channel.Id)
 	}

@@ -396,7 +396,7 @@ func ResolveModelGroupCombination(c *gin.Context, modelName string) (string, boo
 		}
 		availableCandidates = append(availableCandidates, member)
 	}
-	_, _, currentIndex := groupCombinationSessionState(c, root, modelName, availableCandidates)
+	_, _, currentIndex, _ := groupCombinationSessionState(c, root, modelName, availableCandidates)
 	for i := currentIndex; i < len(availableCandidates); i++ {
 		member := availableCandidates[i]
 		if model.HasAvailableChannelForGroupModel(member.Group, modelName) {

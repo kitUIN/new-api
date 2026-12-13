@@ -35,7 +35,6 @@ export const groupChannelRows = z.array(
     overrides: z.object({
       priority: optionalInteger(-2147483648, 2147483647),
       weight: optionalInteger(0, 100000000),
-      concurrency_limit: optionalInteger(0, 100000000),
     }),
   })
 )
@@ -50,7 +49,6 @@ export function groupChannelDraft(
     overrides: {
       priority: String(channel.overrides?.priority ?? ''),
       weight: String(channel.overrides?.weight ?? ''),
-      concurrency_limit: String(channel.overrides?.concurrency_limit ?? ''),
     },
   }
 }

@@ -289,6 +289,7 @@ export type BillingSettings = {
   AutoGroupOrderType: 'priority' | 'ratio_asc'
   DefaultUseAutoGroup: boolean
   RuleAutoGroupsEnabled: boolean
+  GroupOverflowAtCapacityEnabled: boolean
   'group_ratio_setting.group_special_usable_group': string
   'group_ratio_setting.upstream_group_ratio_bindings': string
   PayAddress: string
@@ -513,7 +514,6 @@ export type GroupQuerySourcesResponse = {
 export type GroupChannelOverride = {
   priority?: number
   weight?: number
-  concurrency_limit?: number
 }
 
 export type GroupBoundChannel = {

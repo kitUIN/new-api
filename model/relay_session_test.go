@@ -19,7 +19,7 @@ func TestRelaySessionActivityPreservesOverrideAndExpires(t *testing.T) {
 
 	// A request holding old activity data must never overwrite the manual setting.
 	require.NoError(t, TouchRelaySession(session))
-	require.NoError(t, RecordRelaySessionGroup(session.ID, "A", now))
+	require.NoError(t, RecordRelaySessionRoute(session.ID, "A", 1, now))
 	stored, err := GetActiveRelaySession(session.ID)
 	require.NoError(t, err)
 	require.Equal(t, "B", stored.OverrideGroup)
@@ -35,6 +35,7 @@ func TestRelaySessionActivityPreservesOverrideAndExpires(t *testing.T) {
 	stored, err = GetActiveRelaySession(session.ID)
 	require.NoError(t, err)
 	require.Empty(t, stored.OverrideGroup)
+	require.Zero(t, stored.LastChannelID)
 }
 
 func TestRelaySessionListScopesBeforeSearchAndPagination(t *testing.T) {

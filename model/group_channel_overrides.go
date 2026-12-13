@@ -9,9 +9,8 @@ import (
 
 // A missing field inherits from the channel. Zero is an explicit override.
 type GroupChannelOverride struct {
-	Priority         *int64 `json:"priority,omitempty"`
-	Weight           *uint  `json:"weight,omitempty"`
-	ConcurrencyLimit *int   `json:"concurrency_limit,omitempty"`
+	Priority *int64 `json:"priority,omitempty"`
+	Weight   *uint  `json:"weight,omitempty"`
 }
 
 // Store only the non-empty overrides alongside the channel's memberships.
