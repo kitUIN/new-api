@@ -55,4 +55,18 @@
 - `GET /api/data/seven_day_windows?start_timestamp=...&end_timestamp=...&username=...&keyword=...&p=1&page_size=10` 仅管理员可调用。起止时间是含边界的 Unix 秒，选出期间有消费的窗口，然后合计这些窗口的**全部已保留消费日志**；可选 `username` 同时限制选窗和本地合计。上游请求数、Tokens、美元费用、使用率和重置时间是账号整个窗口的最后采集值，不按本站用户过滤。采集延迟、其他来源调用、缺失标识和日志清理均可能导致两侧不同。
 - `keyword` 在分页前匹配。传 `p` 或 `page_size` 时返回 `data: {page, page_size, total, items}`，每页最多 100 条；两者均省略时兼容原数组响应。按整个周期的最后调用时间倒序、窗口键升序排列。分页查询先用日志索引筛选活跃窗口，再仅对当前页汇总消费、读取用量快照，不跨库联表。
 
-服务启动时通过 GORM 自动迁移主库的 `upstream_window_snapshots` 表和日志库的 `logs.upstream_*` 字段，并为日志建立选窗和汇总索引（`idx_logs_window_activity`、`idx_logs_window_totals`）。大日志表首次建索引需预留时间及磁盘空间。该功能沿用消费日志开关和保留策略，不补推上线前的请求归属。使用 Redis Streams 时需同步升级所有日志写入节点，不改变计费或退款流程。
+### 升级与日志索引
+
+主节点启动时迁移主库 `upstream_window_snapshots` 和日志库 `logs.upstream_*`。从 `continuous-67-784062a` 升级时，主库新增 `first_seen_at`、`started_at`、`resets_at` 三个快照字段和 `relay_sessions.last_channel_id`。先让一个主节点完成迁移并验证中继请求，再接入新版从节点。使用 Redis Streams 时需升级所有日志写入节点。该功能沿用消费日志开关和保留策略，不补推上线前的请求归属，不改变计费或退款流程。
+
+新建 `logs` 表时自动建立两个对账索引。已有表只补缺失的列和必要索引，不自动修改已有列类型，也不在启动时扫描历史数据补建对账索引。旧版 `idx_logs_window_key` 会保留；没有新索引仍可对账，但大表查询可能较慢。
+
+如需加速对账，在**实际日志库**（配置 `LOG_SQL_DSN` 时不是主库）检查已有索引和磁盘余量，低峰期只创建缺少的索引。下列为 SQLite 的语句，需安排写入维护窗口：
+
+```sql
+CREATE INDEX idx_logs_window_activity ON logs (type, created_at, upstream_window_key);
+CREATE INDEX idx_logs_window_totals ON logs (upstream_window_key, type, created_at, quota, prompt_tokens, completion_tokens);
+```
+
+- PostgreSQL：把每条语句的 `CREATE INDEX` 换成 `CREATE INDEX CONCURRENTLY`，在事务块外逐条执行，完成后确认 `pg_index.indisvalid` 为真。
+- MySQL InnoDB：在每条语句的分号前加 ` ALGORITHM=INPLACE LOCK=NONE`。若数据库不支持，另排维护窗口，不在高峰期降级到阻塞式建索引。

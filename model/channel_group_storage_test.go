@@ -112,3 +112,27 @@ func TestSetGroupChannelsSupportsLongMembershipLists(t *testing.T) {
 	require.NoError(t, DB.Where("channel_id = ?", channel.Id).Find(&abilities).Error)
 	require.Empty(t, abilities)
 }
+
+func TestChannelInfoReadsTextAndBlobOnStartup(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&Channel{}))
+	const payload = `{"is_multi_key":true,"multi_key_size":2,"multi_key_status_list":{"1":3}}`
+	for _, value := range []any{payload, []byte(payload)} {
+		require.NoError(t, db.Table("channels").Create(map[string]any{"key": "fixture", "channel_info": value}).Error)
+	}
+	var channels []*Channel
+	require.NoError(t, db.Find(&channels).Error)
+	require.Len(t, channels, 2)
+	for _, channel := range channels {
+		require.True(t, channel.ChannelInfo.IsMultiKey)
+		require.Equal(t, 2, channel.ChannelInfo.MultiKeySize)
+		require.Equal(t, 3, channel.ChannelInfo.MultiKeyStatusList[1])
+	}
+	var info ChannelInfo
+	require.Error(t, info.Scan("not JSON"))
+}

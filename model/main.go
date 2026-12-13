@@ -262,6 +262,9 @@ func migrateDB() error {
 		return err
 	}
 
+	if err := migrateLogTable(DB); err != nil {
+		return err
+	}
 	err := DB.AutoMigrate(
 		&Channel{},
 		&ChannelProvider{},
@@ -276,7 +279,6 @@ func migrateDB() error {
 		&TicketAttachment{},
 		&TicketRead{},
 		&Ability{},
-		&Log{},
 		&DividendLogReceipt{},
 		&PerfMetricBucket{},
 		&PerfGroupHealthMetricBucket{},
@@ -349,6 +351,9 @@ func migrateDBFast() error {
 		return err
 	}
 
+	if err := migrateLogTable(DB); err != nil {
+		return err
+	}
 	var wg sync.WaitGroup
 
 	migrations := []struct {
@@ -368,7 +373,6 @@ func migrateDBFast() error {
 		{&TicketAttachment{}, "TicketAttachment"},
 		{&TicketRead{}, "TicketRead"},
 		{&Ability{}, "Ability"},
-		{&Log{}, "Log"},
 		{&DividendLogReceipt{}, "DividendLogReceipt"},
 		{&PerfMetricBucket{}, "PerfMetricBucket"},
 		{&PerfGroupHealthMetricBucket{}, "PerfGroupHealthMetricBucket"},
@@ -446,6 +450,47 @@ func migrateDBFast() error {
 	return nil
 }
 
+// Only make additive changes to existing logs. AutoMigrate can issue redundant
+// ALTERs (including a second unique constraint on PostgreSQL), blocking writers
+// during a rolling upgrade. Type changes need an explicit migration instead.
+func migrateLogTable(db *gorm.DB) error {
+	m := db.Migrator()
+	logs := &Log{}
+	if !m.HasTable(logs) {
+		return m.CreateTable(logs)
+	}
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(logs); err != nil {
+		return err
+	}
+	columns, err := m.ColumnTypes(logs)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(columns))
+	for _, column := range columns {
+		present[column.Name()] = true
+	}
+	for _, name := range stmt.Schema.DBNames {
+		if !present[name] && !stmt.Schema.FieldsByDBName[name].IgnoreMigration {
+			if err := m.AddColumn(logs, name); err != nil {
+				return err
+			}
+		}
+	}
+	for name := range stmt.Schema.ParseIndexes() {
+		// Optional covering indexes scan all historical logs. Provision them
+		// outside startup on existing deployments (docs/upstream-usage.md).
+		if name == "idx_logs_window_activity" || name == "idx_logs_window_totals" || m.HasIndex(logs, name) {
+			continue
+		}
+		if err := m.CreateIndex(logs, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func migrateLOGDB() error {
 	var err error
 	if err = migratePerfMetricBucketTestRequestCount(); err != nil {
@@ -454,7 +499,10 @@ func migrateLOGDB() error {
 	if err = migratePerfMetricBucketLatencyCount(); err != nil {
 		return err
 	}
-	if err = LOG_DB.AutoMigrate(&Log{}, &DividendLogReceipt{}, &RequestDetail{}, &PerfMetricBucket{}, &PerfGroupHealthMetricBucket{}); err != nil {
+	if err = migrateLogTable(LOG_DB); err != nil {
+		return err
+	}
+	if err = LOG_DB.AutoMigrate(&DividendLogReceipt{}, &RequestDetail{}, &PerfMetricBucket{}, &PerfGroupHealthMetricBucket{}); err != nil {
 		return err
 	}
 	return nil

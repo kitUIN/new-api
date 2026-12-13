@@ -88,8 +88,15 @@ func (c ChannelInfo) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface
 func (c *ChannelInfo) Scan(value interface{}) error {
-	bytesValue, _ := value.([]byte)
-	return common.Unmarshal(bytesValue, c)
+	// SQLite can return either TEXT or BLOB for JSON in existing channels.
+	switch v := value.(type) {
+	case string:
+		return common.UnmarshalJsonStr(v, c)
+	case []byte:
+		return common.Unmarshal(v, c)
+	default:
+		return fmt.Errorf("unexpected channel_info type %T", value)
+	}
 }
 
 func (channel *Channel) GetKeys() []string {
