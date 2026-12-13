@@ -33,16 +33,36 @@ import type {
 // Quota & Usage Data
 // ----------------------------------------------------------------------------
 
-export async function getUpstreamWindowStats(params: {
+export type WindowQuery = {
   start_timestamp: number
   end_timestamp: number
   username?: string
-}): Promise<UpstreamWindowStat[]> {
+  keyword?: string
+}
+
+type WindowPage = {
+  items: UpstreamWindowStat[]
+  page: number
+  page_size: number
+  total: number
+}
+
+export async function getUpstreamWindowStats(
+  params: WindowQuery & { p: number; page_size: number },
+  signal: AbortSignal
+): Promise<WindowPage> {
+  // React Query owns cancellation and retries, including superseded searches.
+  const config = {
+    params,
+    signal,
+    disableDuplicate: true,
+    skipErrorHandler: true,
+  }
   const { data } = await api.get<{
     success: boolean
     message: string
-    data: UpstreamWindowStat[]
-  }>('/api/data/seven_day_windows', { params })
+    data: WindowPage
+  }>('/api/data/seven_day_windows', config)
   if (!data.success) throw new Error(data.message)
   return data.data
 }

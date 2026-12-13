@@ -52,11 +52,11 @@ func getGroupUpstreamUsage(c *gin.Context, includeAccountDetails bool) {
 	groups := map[string][]groupUpstreamUsage{}
 	for _, provider := range providers {
 		for _, account := range provider.Accounts {
-			// Only the admin inventory and window analytics need the opaque IDs.
+			// Keep cycle identity and start times out of the group usage projection.
 			if account.Usage != nil {
 				for _, window := range []*service.UpstreamUsageWindow{account.Usage.FiveHour, account.Usage.SevenDay} {
 					if window != nil {
-						window.WindowID = ""
+						window.WindowID, window.StartedAt = "", ""
 					}
 				}
 			}
@@ -161,13 +161,20 @@ func GetUpstreamWindowStats(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid time range")
 		return
 	}
-	rows, err := service.GetUpstreamWindowStats(start, end, c.Query("username"))
+	// Preserve the array response for clients predating server pagination.
+	var page *common.PageInfo
+	if c.Query("p") != "" || c.Query("page_size") != "" {
+		page = common.GetPageQuery(c)
+	}
+	rows, err := service.QueryUpstreamWindowStats(c.Request.Context(), start, end, c.Query("username"), c.Query("keyword"), page)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	for i := range rows {
-		rows[i].Email = model.MaskedUpstreamEmail(rows[i].Email)
+	if page != nil {
+		page.SetItems(rows)
+		common.ApiSuccess(c, page)
+		return
 	}
 	common.ApiSuccess(c, rows)
 }

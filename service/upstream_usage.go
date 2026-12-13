@@ -25,6 +25,7 @@ type UpstreamUsageWindow struct {
 	WindowID           string              `json:"window_id,omitempty"`
 	UtilizationUnknown bool                `json:"utilization_unknown,omitempty"`
 	Utilization        *float64            `json:"utilization"`
+	StartedAt          string              `json:"started_at,omitempty"`
 	ResetsAt           string              `json:"resets_at"`
 	RemainingSeconds   int64               `json:"remaining_seconds"`
 	WindowStats        *UpstreamUsageStats `json:"window_stats"`
@@ -74,7 +75,9 @@ func upstreamUsageViews(providers []model.UpstreamUsageProvider, err error) ([]U
 		}
 		for _, a := range p.Accounts {
 			account := UpstreamUsageAccountView{UpstreamUsageAccount: a, Groups: []string{}}
-			_ = common.UnmarshalJsonStr(a.GroupsJSON, &account.Groups)
+			if a.GroupsJSON != "" {
+				_ = common.UnmarshalJsonStr(a.GroupsJSON, &account.Groups)
+			}
 			if a.UsageJSON != "" {
 				_ = common.UnmarshalJsonStr(a.UsageJSON, &account.Usage)
 			}
@@ -276,7 +279,11 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 			}
 			data = string(encoded)
 			if window := model.NewUpstreamWindow(p.BaseURL, account.AccountID, usage.SevenDay.WindowID); window != nil && window.WindowKey != "" {
-				snapshot = &model.UpstreamWindowSnapshot{WindowKey: window.WindowKey, ProviderID: p.ID}
+				snapshot = &model.UpstreamWindowSnapshot{
+					WindowKey: window.WindowKey, ProviderID: p.ID,
+					StartedAt: windowTimestamp(usage.SevenDay.StartedAt),
+					ResetsAt:  windowTimestamp(usage.SevenDay.ResetsAt),
+				}
 			}
 		}
 		if err := model.SaveUpstreamUsageResult(account.ID, data, time.Now().Unix(), message, snapshot); err != nil {

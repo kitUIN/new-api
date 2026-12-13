@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/url"
@@ -15,7 +16,7 @@ import (
 // keeps the lookup index small and independent of the database collation.
 // The original triple remains available even for unconfigured upstreams.
 type UpstreamWindow struct {
-	WindowKey string `json:"window_key" gorm:"size:64;index"`
+	WindowKey string `json:"window_key" gorm:"size:64;index:idx_logs_window_activity,priority:3;index:idx_logs_window_totals,priority:1"`
 	BaseURL   string `json:"base_url" gorm:"type:text"`
 	AccountID int64  `json:"account_id"`
 	WindowID  string `json:"window_id" gorm:"type:text"`
@@ -66,22 +67,44 @@ type UpstreamWindowSnapshot struct {
 	WindowKey      string `gorm:"size:64;primaryKey"`
 	ProviderID     int    `gorm:"index"`
 	LocalAccountID int
+	FirstSeenAt    int64
+	StartedAt      int64
+	ResetsAt       int64
 	FetchedAt      int64
 	UsageJSON      string `gorm:"type:text"`
 }
 
 func (snapshot *UpstreamWindowSnapshot) save(tx *gorm.DB) error {
+	// Partial polls must not erase known boundaries. For pre-migration rows,
+	// the previous successful observation is the first one we know about.
+	snapshot.FirstSeenAt = snapshot.FetchedAt
+	columns := []string{"provider_id", "local_account_id", "fetched_at", "usage_json"}
+	if snapshot.StartedAt > 0 {
+		columns = append(columns, "started_at")
+	}
+	if snapshot.ResetsAt > 0 {
+		columns = append(columns, "resets_at")
+	}
+	first := clause.Column{Table: clause.CurrentTable, Name: "first_seen_at"}
+	last := clause.Column{Table: clause.CurrentTable, Name: "fetched_at"}
+	// Read fetched_at before replacing it (MySQL evaluates updates in order).
+	updates := clause.Set{{Column: clause.Column{Name: "first_seen_at"}, Value: gorm.Expr(
+		"CASE WHEN ? > 0 THEN ? WHEN ? > 0 THEN ? ELSE ? END", first, first, last, last, snapshot.FetchedAt)}}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "window_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"provider_id", "local_account_id", "fetched_at", "usage_json"}),
+		DoUpdates: append(updates, clause.AssignmentColumns(columns)...),
 	}).Create(snapshot).Error
 }
 
-func LoadUpstreamWindowSnapshots(keys []string) (map[string]UpstreamWindowSnapshot, error) {
+func LoadUpstreamWindowSnapshots(ctx context.Context, keys []string, searchOnly bool) (map[string]UpstreamWindowSnapshot, error) {
 	result := make(map[string]UpstreamWindowSnapshot, len(keys))
 	for batch := range slices.Chunk(keys, 500) {
 		var rows []UpstreamWindowSnapshot
-		if err := DB.Where("window_key IN ?", batch).Find(&rows).Error; err != nil {
+		q := DB.WithContext(ctx).Where("window_key IN ?", batch)
+		if searchOnly {
+			q = q.Select("window_key", "local_account_id")
+		}
+		if err := q.Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -91,32 +114,100 @@ func LoadUpstreamWindowSnapshots(keys []string) (map[string]UpstreamWindowSnapsh
 	return result, nil
 }
 
+// Look up only the accounts in the result, never credentials, group bindings
+// or subscription data. Search only needs display fields, not usage JSON.
+func ListUpstreamWindowProviders(ctx context.Context, ids []int64, searchOnly bool) ([]UpstreamUsageProvider, error) {
+	var providers []UpstreamUsageProvider
+	if err := DB.WithContext(ctx).Select("id", "name", "base_url", "interval_minutes", "last_sync_error").Order("id").Find(&providers).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[int]*UpstreamUsageProvider, len(providers))
+	for i := range providers {
+		byID[providers[i].ID] = &providers[i]
+	}
+	columns := []string{"id", "provider_id", "account_id", "name", "email", "fetched_at"}
+	if !searchOnly {
+		columns = append(columns, "usage_json", "last_error")
+	}
+	slices.Sort(ids)
+	for batch := range slices.Chunk(slices.Compact(ids), 500) {
+		var accounts []UpstreamUsageAccount
+		if err := DB.WithContext(ctx).Select(columns).Where("account_id IN ?", batch).Find(&accounts).Error; err != nil {
+			return nil, err
+		}
+		for _, account := range accounts {
+			if p := byID[account.ProviderID]; p != nil {
+				p.Accounts = append(p.Accounts, account)
+			}
+		}
+	}
+	return providers, nil
+}
+
 type UpstreamWindowTotals struct {
 	UpstreamWindow
 	Requests         int64 `json:"requests"`
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	Quota            int64 `json:"quota"`
+	FirstCall        int64 `json:"first_call"`
 	LastCall         int64 `json:"last_call"`
 }
 
-// The range selects active windows, not a slice of their usage. Keep the user
-// constraint on both queries so a user filter cannot include other users' usage.
-func GetUpstreamWindowTotals(start, end int64, username string) ([]UpstreamWindowTotals, error) {
-	consumption := func() *gorm.DB {
-		q := LOG_DB.Model(&Log{}).Where("type = ? AND upstream_window_key <> ''", LogTypeConsume)
-		if username != "" {
-			q = q.Where("username = ?", username)
-		}
-		return q
+func windowConsumption(ctx context.Context, username string) *gorm.DB {
+	q := LOG_DB.WithContext(ctx).Model(&Log{}).Where("type = ?", LogTypeConsume)
+	if username != "" {
+		q = q.Where("username = ?", username)
 	}
-	selected := consumption().Where("created_at BETWEEN ? AND ?", start, end).Distinct("upstream_window_key")
-	var rows []UpstreamWindowTotals
-	err := consumption().Where("upstream_window_key IN (?)", selected).
-		Select(`upstream_window_key AS window_key, MAX(upstream_base_url) AS base_url,
-			MAX(upstream_account_id) AS account_id, MAX(upstream_window_id) AS window_id,
-			COUNT(*) AS requests, SUM(prompt_tokens) AS prompt_tokens,
-			SUM(completion_tokens) AS completion_tokens, SUM(quota) AS quota, MAX(created_at) AS last_call`).
-		Group("upstream_window_key").Order("last_call DESC, upstream_window_key").Scan(&rows).Error
-	return rows, err
+	return q
+}
+
+// Only scan keys in the selected date range. Look up one log per distinct
+// key through the totals index, preserving the whole-window last-call order
+// without sorting or aggregating the full log payloads for every window.
+func ActiveUpstreamWindows(ctx context.Context, start, end int64, username string) ([]UpstreamWindow, error) {
+	activity := windowConsumption(ctx, username).Distinct("upstream_window_key").
+		Where("created_at BETWEEN ? AND ? AND upstream_window_key <> ''", start, end)
+	latest := windowConsumption(ctx, username).Select("id").
+		Where("upstream_window_key = activity.upstream_window_key").
+		Order("created_at DESC").Limit(1)
+	var windows []UpstreamWindow
+	err := LOG_DB.WithContext(ctx).Table("(?) AS activity", activity).
+		Joins("JOIN logs AS l ON l.id = (?)", latest).
+		Select(`l.upstream_window_key AS window_key, l.upstream_base_url AS base_url,
+			l.upstream_account_id AS account_id, l.upstream_window_id AS window_id`).
+		Order("l.created_at DESC, l.upstream_window_key").Scan(&windows).Error
+	return windows, err
+}
+
+// Only sum the requested page. Dates select windows but never truncate their
+// retained logs; the username restriction applies to both phases.
+func SumUpstreamWindows(ctx context.Context, windows []UpstreamWindow, username string) ([]UpstreamWindowTotals, error) {
+	result := make([]UpstreamWindowTotals, 0, len(windows))
+	for batch := range slices.Chunk(windows, 500) {
+		keys := make([]string, len(batch))
+		for i, w := range batch {
+			keys[i] = w.WindowKey
+		}
+		var rows []UpstreamWindowTotals
+		err := windowConsumption(ctx, username).Where("upstream_window_key IN ?", keys).
+			Select(`upstream_window_key AS window_key, COUNT(*) AS requests,
+				SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
+				SUM(quota) AS quota, MIN(created_at) AS first_call, MAX(created_at) AS last_call`).
+			Group("upstream_window_key").Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		byKey := make(map[string]UpstreamWindowTotals, len(rows))
+		for _, row := range rows {
+			byKey[row.WindowKey] = row
+		}
+		for _, w := range batch {
+			if row, ok := byKey[w.WindowKey]; ok {
+				row.UpstreamWindow = w
+				result = append(result, row)
+			}
+		}
+	}
+	return result, nil
 }

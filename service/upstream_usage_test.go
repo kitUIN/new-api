@@ -194,7 +194,7 @@ func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
 	t.Cleanup(func() { model.LOG_DB = oldLogDB; _ = sqlDB.Close() })
 	require.NoError(t, logs.AutoMigrate(&model.Log{}))
 
-	week := `{"window_id":"7d_A","utilization":20}`
+	week := `{"window_id":"7d_A","utilization":20,"started_at":"2026-12-01T10:00:00+08:00","resets_at":"2026-12-08T02:00:00Z"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/admin/accounts" {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"id":7}],"total":1,"page":1,"pages":1}}`))
@@ -239,12 +239,35 @@ func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
 	require.Equal(t, "current", rows[2].Status)
 	require.Nil(t, rows[2].Snapshot.Utilization)
 	require.EqualValues(t, 1, rows[2].Requests)
+	require.Zero(t, rows[2].StartedAt)
+	require.Zero(t, rows[2].ResetsAt)
+	require.Positive(t, rows[2].FirstSeenAt)
 	require.Equal(t, "historical", rows[3].Status)
+	// A later successful poll omitted both timestamps. Keep earlier boundaries
+	// for this opaque ID, not the next window whose ID differs only in case.
+	require.Equal(t, time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC).Unix(), rows[3].StartedAt)
+	require.Equal(t, time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC).Unix(), rows[3].ResetsAt)
+	require.EqualValues(t, 10, rows[3].FirstCall)
+	require.EqualValues(t, 20, rows[3].LastCall)
 	require.Equal(t, 90.0, *rows[3].Snapshot.Utilization)
 	require.EqualValues(t, 42, *rows[3].Snapshot.WindowStats.Requests)
 	require.EqualValues(t, 2, rows[3].Requests)
 	require.EqualValues(t, 10, rows[3].Quota)
 	require.EqualValues(t, 9, rows[3].PromptTokens+rows[3].CompletionTokens)
+	page := &common.PageInfo{Page: 2, PageSize: 2}
+	second, err := QueryUpstreamWindowStats(t.Context(), 20, 25, "alice", "", page)
+	require.NoError(t, err)
+	require.Equal(t, 4, page.Total)
+	require.Equal(t, rows[2:], second)
+	page.Page, page.PageSize = 1, 1
+	matches, err := QueryUpstreamWindowStats(t.Context(), 20, 25, "alice", "  OtHER  ", page)
+	require.NoError(t, err)
+	require.Equal(t, 1, page.Total)
+	require.Len(t, matches, 1)
+	require.Equal(t, other.WindowKey, matches[0].WindowKey)
+	require.Zero(t, matches[0].FirstSeenAt)
+	require.EqualValues(t, 23, matches[0].FirstCall)
+	require.EqualValues(t, 23, matches[0].LastCall)
 	week = `{"utilization":1}`
 	poll()
 	rows, err = GetUpstreamWindowStats(22, 22, "")
@@ -255,4 +278,33 @@ func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
 	require.NoError(t, DeleteUpstreamUsage(id))
 	require.NoError(t, model.DB.Model(&model.UpstreamWindowSnapshot{}).Count(&count).Error)
 	require.Zero(t, count)
+}
+
+func TestUpstreamWindowObservations(t *testing.T) {
+	setupUpstreamUsageDB(t)
+	window := model.NewUpstreamWindow("https://example.test", 1, "opaque")
+	save := func(at, start, reset int64) {
+		require.NoError(t, model.SaveUpstreamUsageResult(1, `{}`, at, "", &model.UpstreamWindowSnapshot{
+			WindowKey: window.WindowKey, ProviderID: 1, StartedAt: start, ResetsAt: reset,
+		}))
+	}
+	read := func() model.UpstreamWindowSnapshot {
+		var row model.UpstreamWindowSnapshot
+		require.NoError(t, model.DB.Where("window_key = ?", window.WindowKey).Take(&row).Error)
+		return row
+	}
+	save(100, 50, 0)
+	save(150, 0, 500)
+	save(200, 0, 0)
+	row := read()
+	require.EqualValues(t, 100, row.FirstSeenAt)
+	require.EqualValues(t, 200, row.FetchedAt)
+	require.EqualValues(t, 50, row.StartedAt)
+	require.EqualValues(t, 500, row.ResetsAt)
+	// On upgrade the previous fetch may be the sole observation left.
+	require.NoError(t, model.DB.Model(&row).Update("first_seen_at", nil).Error)
+	save(300, 0, 510)
+	row = read()
+	require.EqualValues(t, 200, row.FirstSeenAt)
+	require.EqualValues(t, 510, row.ResetsAt)
 }

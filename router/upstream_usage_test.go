@@ -68,7 +68,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		{AccountID: 22},
 	}
 	require.NoError(t, model.SyncUpstreamUsageAccounts(providers[0].ID, accounts))
-	usage := `{"five_hour":{"utilization":0,"window_stats":{"requests":0}},"seven_day":{"window_id":"private-window","utilization":25,"window_stats":{"requests":3998,"user_cost":100}}}`
+	usage := `{"five_hour":{"utilization":0,"window_stats":{"requests":0}},"seven_day":{"window_id":"private-window","started_at":"2026-12-01T02:00:00Z","resets_at":"2026-12-08T02:00:00Z","utilization":25,"window_stats":{"requests":3998,"user_cost":100}}}`
 	require.NoError(t, model.SaveUpstreamUsageResult(accounts[0].ID, usage, time.Now().Unix(), "", nil))
 	path := "/api/upstream-usage/" + strconv.Itoa(providers[0].ID) + "/accounts/" + strconv.Itoa(accounts[0].ID) + "/groups"
 	require.Contains(t, request("PUT", path, `{}`, common.RoleAdminUser), `"success":false`)
@@ -88,6 +88,23 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	for _, value := range []string{"private@example.com", "secret", "user_cost"} {
 		require.NotContains(t, stats, value)
 	}
+	// Search runs before paging, and cannot be used to probe hidden email text.
+	secondWindow := model.NewUpstreamWindow(providers[0].BaseURL, 13, "second")
+	require.NoError(t, model.LOG_DB.Create(&model.Log{Type: model.LogTypeConsume, UpstreamWindow: secondWindow, CreatedAt: 31}).Error)
+	pageURL := "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100&p=1&page_size=1"
+	first := request("GET", pageURL, "", common.RoleAdminUser)
+	require.Contains(t, first, `"total":2`)
+	require.Contains(t, first, `"window_id":"second"`)
+	require.NotContains(t, first, "private-window")
+	filtered := request("GET", pageURL+"&keyword=AuRoRa", "", common.RoleAdminUser)
+	for _, value := range []string{`"page":1`, `"page_size":1`, `"total":1`, `"items":[{`, `"first_call":30`, `"last_call":30`, "private-window", "pr***@example.com"} {
+		require.Contains(t, filtered, value)
+	}
+	require.NotContains(t, filtered, "private@example.com")
+	require.Contains(t, filtered, `"resets_at":`+strconv.FormatInt(time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC).Unix(), 10))
+	noResults := request("GET", pageURL+"&keyword=private%40example.com", "", common.RoleAdminUser)
+	require.Contains(t, noResults, `"total":0`)
+	require.Contains(t, noResults, `"items":[]`)
 	require.Contains(t, adminView, `"groups":["shared"]`)
 	details := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
 	require.Contains(t, details, `"name":"Aurora"`)
@@ -102,7 +119,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		require.Contains(t, view, `"groups":[]`)
 		require.Contains(t, view, `"requests":0`)
 		require.Contains(t, view, `"requests":3998`)
-		for _, value := range []string{`"account_id":22`, "private-window", "private-upstream", "access_token", "refresh_token", "secret", "user_cost", "private@example.com"} {
+		for _, value := range []string{`"account_id":22`, "private-window", "started_at", "private-upstream", "access_token", "refresh_token", "secret", "user_cost", "private@example.com"} {
 			require.NotContains(t, view, value)
 		}
 	}

@@ -40,6 +40,8 @@ import {
 import type { StatsFilters } from './lib/filters'
 import {
   type DashboardSectionId,
+  canAccessDashboardSection,
+  getDashboardSectionMeta,
   DASHBOARD_DEFAULT_SECTION,
   DASHBOARD_SECTION_IDS,
 } from './section-registry'
@@ -56,6 +58,8 @@ const LazyLogStatCards = lazy(() =>
     default: m.LogStatCards,
   }))
 )
+
+const LazyWindowStats = lazy(() => import('./components/models/window-stats'))
 
 const LazyModelCharts = lazy(() =>
   import('./components/models/model-charts').then((m) => ({
@@ -177,24 +181,6 @@ function PerformanceOverviewFallback() {
   )
 }
 
-const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
-  overview: {
-    titleKey: 'Overview',
-  },
-  models: {
-    titleKey: 'Model Call Analytics',
-  },
-  users: {
-    titleKey: 'User Analytics',
-  },
-  groups: {
-    titleKey: 'Group Analytics',
-  },
-  'group-health': {
-    titleKey: 'Group Health',
-  },
-}
-
 export function Dashboard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -236,13 +222,12 @@ export function Dashboard() {
     []
   )
 
-  const meta = SECTION_META[activeSection] ?? SECTION_META.overview
+  const meta = getDashboardSectionMeta(activeSection)
   const isAdmin = Boolean(userRole && userRole >= ROLE.ADMIN)
   const visibleSections = useMemo(
     () =>
-      DASHBOARD_SECTION_IDS.filter(
-        (section) =>
-          (section !== 'users' && section !== 'group-health') || isAdmin
+      DASHBOARD_SECTION_IDS.filter((section) =>
+        canAccessDashboardSection(section, isAdmin)
       ),
     [isAdmin]
   )
@@ -282,7 +267,7 @@ export function Dashboard() {
                 <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
                   {visibleSections.map((section) => (
                     <TabsTrigger key={section} value={section}>
-                      {t(SECTION_META[section].titleKey)}
+                      {t(getDashboardSectionMeta(section).titleKey)}
                     </TabsTrigger>
                   ))}
                 </TabsList>
@@ -332,7 +317,6 @@ export function Dashboard() {
                 <Suspense fallback={<ModelChartsFallback />}>
                   <LazyModelCharts
                     key={chartPreferences.modelAnalyticsChart}
-                    adminFilters={isAdmin ? modelFilters : undefined}
                     data={modelData}
                     loading={dataLoading}
                     defaultChartTab={chartPreferences.modelAnalyticsChart}
@@ -347,6 +331,13 @@ export function Dashboard() {
           {(activeSection === 'groups' ||
             (activeSection === 'users' && isAdmin)) && (
             <UsageStats section={activeSection} isAdmin={isAdmin} />
+          )}
+          {activeSection === 'seven-day-windows' && isAdmin && (
+            <FadeIn>
+              <Suspense fallback={<ModelChartsFallback />}>
+                <LazyWindowStats />
+              </Suspense>
+            </FadeIn>
           )}
           {activeSection === 'group-health' && isAdmin && (
             <FadeIn>

@@ -23,14 +23,26 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
+import dayjs from '@/lib/dayjs'
+import { formatTimestamp } from '@/lib/format'
+import {
+  canAccessDashboardSection,
+  getDashboardSectionNavItems,
+} from '@/features/dashboard/section-registry'
 import type { UpstreamWindowStat } from '@/features/dashboard/types'
 import WindowStats from './window-stats'
 
-test('window stats compare whole-window totals and keep unknown usage distinct from zero', async () => {
+test('window stats default to the last 30 days, compare whole cycles and distinguish unknown usage from zero', async () => {
   const i18n = createInstance()
   await i18n.init({ lng: 'zh', resources: { zh } })
   const client = new QueryClient()
-  const params = { start_timestamp: 10, end_timestamp: 20, username: 'alice' }
+  const today = dayjs()
+  const params = {
+    start_timestamp: today.subtract(29, 'day').startOf('day').unix(),
+    end_timestamp: today.endOf('day').unix(),
+    p: 1,
+    page_size: 10,
+  }
   const row: UpstreamWindowStat = {
     window_key: 'key',
     base_url: 'https://upstream.example',
@@ -44,7 +56,9 @@ test('window stats compare whole-window totals and keep unknown usage distinct f
     prompt_tokens: 40,
     completion_tokens: 3,
     quota: 250000,
+    first_call: 10,
     last_call: 20,
+    first_seen_at: 15,
     fetched_at: 30,
     snapshot: {
       utilization: null,
@@ -54,26 +68,44 @@ test('window stats compare whole-window totals and keep unknown usage distinct f
     },
   }
   client.setQueryData(
-    ['dashboard', 'admin', 'seven-day-windows', params],
-    [row]
+    ['dashboard', 'admin', 'seven-day-windows', undefined, params],
+    {
+      page: 1,
+      page_size: 10,
+      total: 13,
+      items: [
+        row,
+        {
+          ...row,
+          window_key: 'next',
+          window_id: '7d_next',
+          started_at: 100,
+          resets_at: 700,
+        },
+      ],
+    }
   )
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <WindowStats
-          filters={{
-            start_timestamp: new Date(10000),
-            end_timestamp: new Date(20000),
-            username: 'alice',
-          }}
-        />
+        <WindowStats />
       </QueryClientProvider>
     </I18nextProvider>
   )
   client.clear()
   for (const text of [
     '7d_opaque',
-    '历史窗口',
+    '历史周期',
+    '7d 额度周期对账',
+    '首次观测',
+    '末次观测',
+    `>${formatTimestamp(10)}<`,
+    `>${formatTimestamp(30)}<`,
+    '周期开始',
+    '重置时间',
+    `>${formatTimestamp(100)}<`,
+    `>${formatTimestamp(700)}<`,
+    '下一页',
     'Aurora',
     '上游 ID #77',
     '本地 ID #3',
@@ -86,4 +118,22 @@ test('window stats compare whole-window totals and keep unknown usage distinct f
     assert.ok(html.includes(text), text)
   }
   assert.ok(!html.includes('0%'))
+})
+
+test('reconciliation is an independent admin-only dashboard section', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh', resources: { zh } })
+  const path = '/dashboard/seven-day-windows'
+  const admin = getDashboardSectionNavItems(i18n.t, { isAdmin: true })
+  assert.equal(
+    admin.find((item) => item.url === path)?.title,
+    '7d 额度周期对账'
+  )
+  assert.ok(
+    !getDashboardSectionNavItems(i18n.t).some((item) => item.url === path)
+  )
+  assert.equal(canAccessDashboardSection('seven-day-windows', false), false)
+  assert.equal(canAccessDashboardSection('seven-day-windows', true), true)
+  assert.equal(canAccessDashboardSection('unknown', true), false)
+  assert.equal(canAccessDashboardSection('models', false), true)
 })

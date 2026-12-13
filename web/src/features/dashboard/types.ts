@@ -33,7 +33,11 @@ export interface UpstreamWindowStat {
   prompt_tokens: number
   completion_tokens: number
   quota: number
+  first_call: number
   last_call: number
+  started_at?: number
+  resets_at?: number
+  first_seen_at?: number
   fetched_at?: number
   snapshot?: UsageWindow
 }

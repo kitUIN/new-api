@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { lazy, useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { VChart } from '@visactor/react-vchart'
 import { PieChart as PieChartIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -31,12 +31,9 @@ import {
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
 import type {
-  DashboardFilters,
   ModelAnalyticsChartTab,
   QuotaDataItem,
 } from '@/features/dashboard/types'
-
-const WindowStats = lazy(() => import('./window-stats'))
 
 let themeManagerPromise: Promise<
   (typeof import('@visactor/vchart'))['ThemeManager']
@@ -51,7 +48,6 @@ const CHART_SPEC_KEYS: Record<ModelAnalyticsChartTab, ChartSpecKey> = {
 }
 
 interface ModelChartsProps {
-  adminFilters?: DashboardFilters
   data: QuotaDataItem[]
   loading?: boolean
   timeGranularity?: TimeGranularity
@@ -66,9 +62,9 @@ export function ModelCharts(props: ModelChartsProps) {
     '--radius-md',
     `${customization.preset}:${customization.radius}`
   )
-  const [activeTab, setActiveTab] = useState<
-    ModelAnalyticsChartTab | 'windows'
-  >(props.defaultChartTab ?? 'trend')
+  const [activeTab, setActiveTab] = useState<ModelAnalyticsChartTab>(
+    props.defaultChartTab ?? 'trend'
+  )
   const [themeReady, setThemeReady] = useState(false)
   const themeManagerRef = useRef<
     (typeof import('@visactor/vchart'))['ThemeManager'] | null
@@ -113,16 +109,7 @@ export function ModelCharts(props: ModelChartsProps) {
     ]
   )
 
-  const tabs = props.adminFilters
-    ? [
-        ...MODEL_ANALYTICS_CHART_OPTIONS,
-        { value: 'windows', labelKey: 'dashboardWindows.title' } as const,
-      ]
-    : MODEL_ANALYTICS_CHART_OPTIONS
-  const selected =
-    activeTab === 'windows' && !props.adminFilters ? 'trend' : activeTab
-  const spec =
-    selected === 'windows' ? undefined : chartData[CHART_SPEC_KEYS[selected]]
+  const spec = chartData[CHART_SPEC_KEYS[activeTab]]
   const specType = typeof spec?.type === 'string' ? spec.type : activeTab
   const chartKey = [
     activeTab,
@@ -141,22 +128,20 @@ export function ModelCharts(props: ModelChartsProps) {
           <div className='text-sm font-semibold'>
             {t('Model Call Analytics')}
           </div>
-          {selected !== 'windows' && (
-            <span className='text-muted-foreground text-xs'>
-              {t('Total:')} {chartData.totalCountDisplay}
-            </span>
-          )}
+          <span className='text-muted-foreground text-xs'>
+            {t('Total:')} {chartData.totalCountDisplay}
+          </span>
         </div>
 
         <div className='bg-muted/60 inline-flex max-w-full flex-wrap rounded-lg border p-0.5'>
-          {tabs.map((tab) => (
+          {MODEL_ANALYTICS_CHART_OPTIONS.map((tab) => (
             <button
               key={tab.value}
               type='button'
-              aria-pressed={selected === tab.value}
+              aria-pressed={activeTab === tab.value}
               onClick={() => setActiveTab(tab.value)}
               className={`min-h-6 shrink-0 rounded-md px-3 text-xs font-medium transition-colors sm:min-h-7 ${
-                selected === tab.value
+                activeTab === tab.value
                   ? 'bg-background text-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
@@ -167,23 +152,19 @@ export function ModelCharts(props: ModelChartsProps) {
         </div>
       </div>
 
-      {selected === 'windows' && props.adminFilters ? (
-        <WindowStats filters={props.adminFilters} />
-      ) : (
-        <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
-          {themeReady && spec && (
-            <VChart
-              key={chartKey}
-              spec={{
-                ...spec,
-                theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                background: 'transparent',
-              }}
-              option={VCHART_OPTION}
-            />
-          )}
-        </div>
-      )}
+      <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
+        {themeReady && spec && (
+          <VChart
+            key={chartKey}
+            spec={{
+              ...spec,
+              theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+              background: 'transparent',
+            }}
+            option={VCHART_OPTION}
+          />
+        )}
+      </div>
     </div>
   )
 }

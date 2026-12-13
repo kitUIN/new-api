@@ -79,7 +79,9 @@ func TestLogUpstreamAccountResolution(t *testing.T) {
 	for _, text := range []string{"private@example.org", "private-window", "one.example"} {
 		require.NotContains(t, string(encoded), text)
 	}
-	totals, err := GetUpstreamWindowTotals(0, common.GetTimestamp(), "")
+	windows, err := ActiveUpstreamWindows(t.Context(), 0, common.GetTimestamp(), "")
+	require.NoError(t, err)
+	totals, err := SumUpstreamWindows(t.Context(), windows, "")
 	require.NoError(t, err)
 	require.Len(t, totals, 1)
 	require.EqualValues(t, 1, totals[0].Requests)
@@ -128,4 +130,29 @@ func TestUpstreamAccountFailureAndRetry(t *testing.T) {
 			require.Equal(t, want, log.UpstreamWindow)
 		})
 	}
+}
+
+func TestWindowOrderAndScope(t *testing.T) {
+	truncateTables(t)
+	first := NewUpstreamWindow("https://example.test", 1, "first")
+	second := NewUpstreamWindow("https://example.test", 2, "second")
+	require.NoError(t, LOG_DB.Create(&[]Log{
+		{Type: LogTypeConsume, UpstreamWindow: first, CreatedAt: 10, Username: "alice", Quota: 1},
+		{Type: LogTypeConsume, UpstreamWindow: second, CreatedAt: 11, Username: "alice"},
+		{Type: LogTypeConsume, UpstreamWindow: first, CreatedAt: 20, Username: "alice", Quota: 2},
+		{Type: LogTypeConsume, UpstreamWindow: second, CreatedAt: 30, Username: "bob"},
+		{Type: LogTypeError, UpstreamWindow: second, CreatedAt: 40, Username: "alice"},
+	}).Error)
+	windows, err := ActiveUpstreamWindows(t.Context(), 10, 11, "alice")
+	require.NoError(t, err)
+	require.Equal(t, []UpstreamWindow{*first, *second}, windows)
+	totals, err := SumUpstreamWindows(t.Context(), windows[:1], "alice")
+	require.NoError(t, err)
+	require.Equal(t, []UpstreamWindowTotals{{UpstreamWindow: *first, Requests: 2, FirstCall: 10, LastCall: 20, Quota: 3}}, totals)
+	windows, err = ActiveUpstreamWindows(t.Context(), 10, 11, "")
+	require.NoError(t, err)
+	require.Equal(t, []UpstreamWindow{*second, *first}, windows)
+	windows, err = ActiveUpstreamWindows(t.Context(), 10, 11, "bob")
+	require.NoError(t, err)
+	require.Empty(t, windows)
 }

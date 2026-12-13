@@ -27,15 +27,15 @@ type Log struct {
 	LifecycleID         *string `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
 	Id                  int     `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
 	UserId              int     `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt           int64   `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_created_at_type"`
-	Type                int     `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_pending,priority:1"`
+	CreatedAt           int64   `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_created_at_type;index:idx_logs_window_activity,priority:2;index:idx_logs_window_totals,priority:3"`
+	Type                int     `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_pending,priority:1;index:idx_logs_window_activity,priority:1;index:idx_logs_window_totals,priority:2"`
 	Content             string  `json:"content"`
 	Username            string  `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
 	TokenName           string  `json:"token_name" gorm:"index;default:''"`
 	ModelName           string  `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
-	Quota               int     `json:"quota" gorm:"default:0"`
-	PromptTokens        int     `json:"prompt_tokens" gorm:"default:0"`
-	CompletionTokens    int     `json:"completion_tokens" gorm:"default:0"`
+	Quota               int     `json:"quota" gorm:"default:0;index:idx_logs_window_totals,priority:4"`
+	PromptTokens        int     `json:"prompt_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:5"`
+	CompletionTokens    int     `json:"completion_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:6"`
 	CacheTokens         int     `json:"cache_read_tokens" gorm:"default:0"`
 	CacheCreationTokens int     `json:"cache_write_tokens" gorm:"default:0"`
 	UseTime             int     `json:"use_time" gorm:"default:0"`

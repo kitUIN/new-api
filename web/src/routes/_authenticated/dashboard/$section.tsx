@@ -21,18 +21,14 @@ import { useAuthStore } from '@/stores/auth-store'
 import { ROLE } from '@/lib/roles'
 import { Dashboard } from '@/features/dashboard'
 import {
-  DASHBOARD_SECTION_IDS,
+  canAccessDashboardSection,
   DASHBOARD_DEFAULT_SECTION,
 } from '@/features/dashboard/section-registry'
 
 export const Route = createFileRoute('/_authenticated/dashboard/$section')({
   beforeLoad: ({ params }) => {
-    const validSections = DASHBOARD_SECTION_IDS as unknown as string[]
-    if (
-      !validSections.includes(params.section) ||
-      (['users', 'group-health'].includes(params.section) &&
-        (useAuthStore.getState().auth.user?.role ?? 0) < ROLE.ADMIN)
-    ) {
+    const isAdmin = (useAuthStore.getState().auth.user?.role ?? 0) >= ROLE.ADMIN
+    if (!canAccessDashboardSection(params.section, isAdmin)) {
       throw redirect({
         to: '/dashboard/$section',
         params: { section: DASHBOARD_DEFAULT_SECTION },
