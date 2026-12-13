@@ -166,6 +166,7 @@ func TestGetPerfMetricsSummaryAggregatesBuckets(t *testing.T) {
 	require.EqualValues(t, 3, modelSummary.RequestCount)
 	require.Equal(t, 66.67, modelSummary.SuccessRate)
 	require.Equal(t, 1500.0, modelSummary.AvgLatencyMs)
+	require.Equal(t, 375.0, modelSummary.AvgTTFTMs)
 	require.Equal(t, 60.0, modelSummary.AvgTps)
 }
 
@@ -239,6 +240,7 @@ func TestPerfMetricSampleCanSkipLatencyMetrics(t *testing.T) {
 	require.EqualValues(t, 2, summary.Models[0].RequestCount)
 	require.Equal(t, 100.0, summary.Models[0].SuccessRate)
 	require.Equal(t, 1000.0, summary.Models[0].AvgLatencyMs)
+	require.Equal(t, 200.0, summary.Models[0].AvgTTFTMs)
 	require.Equal(t, 20.0, summary.Models[0].AvgTps)
 
 	groupSummary, err := GetPerfGroupHealthSummary(1, 10)
@@ -302,6 +304,13 @@ func TestGetPerformanceMetricsGroupsAndBuckets(t *testing.T) {
 	metrics, err := GetPerformanceMetrics("claude-test", 24)
 	require.NoError(t, err)
 	require.Equal(t, "claude-test", metrics.ModelName)
+	require.NotNil(t, metrics.Summary)
+	require.Equal(t, 66.67, metrics.Summary.SuccessRate)
+	require.Equal(t, 550.0, metrics.Summary.AvgTTFTMs)
+	require.Equal(t, 34.0, metrics.Summary.AvgTps)
+	cards, err := GetPerfMetricsSummary(24, 10)
+	require.NoError(t, err)
+	require.Equal(t, []PerfModelSummary{*metrics.Summary}, cards.Models)
 	require.Equal(t, "hour", metrics.SeriesSchema)
 	require.Len(t, metrics.Groups, 2)
 
@@ -320,6 +329,34 @@ func TestGetPerformanceMetricsGroupsAndBuckets(t *testing.T) {
 	require.Equal(t, 30.0, metrics.Groups[1].AvgTps)
 	require.Len(t, metrics.Groups[1].Series, 1)
 	require.Equal(t, base, metrics.Groups[1].Series[0].Ts)
+}
+
+func TestPerformanceMinuteBuckets(t *testing.T) {
+	truncateTables(t)
+	ResetPerfMetricsForTest()
+	previous := common.GetPerfMetricsConfig()
+	t.Cleanup(func() {
+		ResetPerfMetricsForTest()
+		common.SetPerfMetricsConfig(previous)
+	})
+	common.SetPerfMetricsConfig(common.PerfMetricsConfig{Enabled: true, BucketTime: "minute", FlushInterval: 5})
+	metrics, err := GetPerformanceMetrics("minute-test", 24)
+	require.NoError(t, err)
+	require.Nil(t, metrics.Summary, "no samples must not appear as zero availability")
+	base := time.Now().Truncate(time.Hour).Add(-time.Hour).Unix()
+	for _, offset := range []int64{60, 120} {
+		RecordPerfMetricSample(PerfMetricSample{Timestamp: base + offset, ModelName: "minute-test", Group: "g", Success: true, LatencyMs: 700, TTFTMs: offset})
+	}
+	metrics, err = GetPerformanceMetrics("minute-test", 24)
+	require.NoError(t, err)
+	require.Equal(t, "minute", metrics.SeriesSchema)
+	require.NotNil(t, metrics.Summary)
+	require.Equal(t, 90.0, metrics.Summary.AvgTTFTMs)
+	require.Len(t, metrics.Groups, 1)
+	series := metrics.Groups[0].Series
+	require.Len(t, series, 2)
+	require.Equal(t, base+60, series[0].Ts)
+	require.Equal(t, base+120, series[1].Ts)
 }
 
 func TestGetPerformanceMetricsIncludesPendingSamples(t *testing.T) {

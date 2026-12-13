@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo } from 'react'
-import { Activity, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import {
@@ -26,201 +25,133 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { formatUptimePct } from '@/features/performance-metrics/lib/format'
-import { aggregateUptime, type UptimeDayPoint } from '../lib/mock-stats'
+import type { PerformanceGroup } from '@/features/performance-metrics/types'
+import {
+  formatBucketTooltip,
+  isSuccessRate,
+  type PerformanceBucket,
+} from '../lib/model-performance'
 
-// ---------------------------------------------------------------------------
-// Uptime sparkline
-// ---------------------------------------------------------------------------
-//
-// Compact 30-day uptime visualisation: a row of small coloured bars where:
-//   - Bar colour reflects per-day uptime (green / amber / red)
-//   - Bar height reflects severity (the worse the day, the shorter the bar)
-//   - Hovering a bar reveals the exact date and uptime
-//
-// Useful as a header strip ("at-a-glance" status) and as a per-row visual
-// inside the per-group performance table.
-
-type SparklineSize = 'sm' | 'md'
-
-type UptimeSparklineProps = {
-  series: UptimeDayPoint[]
-  size?: SparklineSize
-  showOverall?: boolean
-  emptyLabel?: string
-  className?: string
+// Draw the whole time window in a fixed width, with one SVG path per status
+// rather than a separate tooltip and DOM subtree for each of 1,440 minutes.
+function buildBars(buckets: PerformanceBucket[], group: string) {
+  const paths = { healthy: '', degraded: '', failed: '' }
+  const width = buckets.length > 48 ? 1 : 0.78
+  let last = -1
+  buckets.forEach((bucket, index) => {
+    const rate = bucket.groupRates.get(group)
+    if (rate === undefined) return
+    last = index
+    const bar = `M${index} 100h${width}v-`
+    if (rate >= 99) paths.healthy += `${bar}100h-${width}Z`
+    else if (rate >= 95) paths.degraded += `${bar}72h-${width}Z`
+    else paths.failed += `${bar}40h-${width}Z`
+  })
+  return { paths, last }
 }
 
-function colourFor(uptime: number): string {
-  if (uptime >= 99.9) return 'bg-emerald-500'
-  if (uptime >= 99.0) return 'bg-emerald-400'
-  if (uptime >= 95.0) return 'bg-amber-500'
-  if (uptime >= 90.0) return 'bg-amber-600'
-  return 'bg-rose-500'
-}
+function GroupTimeline(props: { group: string; buckets: PerformanceBucket[] }) {
+  const { t } = useTranslation()
+  const [cursor, setCursor] = useState<number | null>(null)
+  const { paths, last } = useMemo(
+    () => buildBars(props.buckets, props.group),
+    [props.buckets, props.group]
+  )
+  if (last < 0) return null
 
-function heightFor(uptime: number): string {
-  if (uptime >= 99.9) return 'h-full'
-  if (uptime >= 99.0) return 'h-[88%]'
-  if (uptime >= 95.0) return 'h-[72%]'
-  if (uptime >= 90.0) return 'h-[55%]'
-  return 'h-[40%]'
-}
-
-function overallTextColour(pct: number): string {
-  if (pct >= 99.9) return 'text-emerald-600 dark:text-emerald-400'
-  if (pct >= 99.0) return 'text-emerald-600 dark:text-emerald-400'
-  if (pct >= 95.0) return 'text-amber-600 dark:text-amber-400'
-  return 'text-rose-600 dark:text-rose-400'
-}
-
-export function UptimeSparkline(props: UptimeSparklineProps) {
-  const size = props.size ?? 'md'
-  const showOverall = props.showOverall ?? true
-
-  if (props.series.length === 0) {
-    return (
-      <span className={cn('text-muted-foreground text-xs', props.className)}>
-        {props.emptyLabel ?? '—'}
-      </span>
-    )
-  }
-
-  const overall =
-    props.series.reduce((s, p) => s + p.uptime_pct, 0) / props.series.length
-
-  const containerHeight = size === 'sm' ? 'h-3.5' : 'h-5'
-  const barWidth = size === 'sm' ? 'w-[3px]' : 'w-1'
-  const gap = size === 'sm' ? 'gap-px' : 'gap-[2px]'
+  const count = props.buckets.length
+  const index = Math.min(cursor ?? last, count - 1)
+  const point = props.buckets[index]
+  const rate = point.groupRates.get(props.group)
+  const time = formatBucketTooltip(point.ts)
+  const value = rate === undefined ? t('No data') : formatUptimePct(rate)
 
   return (
-    <div className={cn('flex items-center gap-2', props.className)}>
-      <div
-        className={cn('flex items-end', containerHeight, gap)}
-        role='img'
-        aria-label={`30 day uptime ${overall.toFixed(2)}%`}
+    <Tooltip>
+      <TooltipTrigger
+        render={<span />}
+        role='slider'
+        tabIndex={0}
+        aria-label={`${props.group} · ${t('Success rate')}`}
+        aria-valuemin={0}
+        aria-valuemax={count - 1}
+        aria-valuenow={index}
+        aria-valuetext={`${time} · ${value}`}
+        className='focus-visible:ring-ring group/timeline relative h-4 w-24 shrink-0 cursor-crosshair rounded-sm focus-visible:ring-2 focus-visible:outline-none'
+        onPointerMove={(event) => {
+          const bounds = event.currentTarget.getBoundingClientRect()
+          if (!bounds.width) return
+          const position = (event.clientX - bounds.left) / bounds.width
+          const next = Math.floor(position * count)
+          setCursor(Math.max(0, Math.min(count - 1, next)))
+        }}
+        onKeyDown={(event) => {
+          switch (event.key) {
+            case 'ArrowLeft':
+            case 'ArrowDown':
+              setCursor(Math.max(0, index - 1))
+              break
+            case 'ArrowRight':
+            case 'ArrowUp':
+              setCursor(Math.min(count - 1, index + 1))
+              break
+            case 'Home':
+              setCursor(0)
+              break
+            case 'End':
+              setCursor(count - 1)
+              break
+            default:
+              return
+          }
+          event.preventDefault()
+        }}
       >
-        {props.series.map((day) => (
-          <Tooltip key={day.date}>
-            <TooltipTrigger
-              render={
-                <div
-                  className={cn(
-                    'rounded-sm transition-opacity hover:opacity-80',
-                    barWidth,
-                    containerHeight,
-                    'flex items-end'
-                  )}
-                />
-              }
-            >
-              <div
-                className={cn(
-                  'w-full rounded-sm',
-                  colourFor(day.uptime_pct),
-                  heightFor(day.uptime_pct)
-                )}
-                aria-hidden
-              />
-            </TooltipTrigger>
-            <TooltipContent side='top' className='font-mono text-xs'>
-              <div className='font-medium'>{day.date}</div>
-              <div>{day.uptime_pct.toFixed(2)}%</div>
-              {day.outage_minutes > 0 && (
-                <div className='text-muted-foreground'>
-                  {day.outage_minutes} min outage
-                </div>
-              )}
-            </TooltipContent>
-          </Tooltip>
-        ))}
-      </div>
-      {showOverall && (
-        <span
-          className={cn(
-            'font-mono text-sm font-semibold tabular-nums',
-            overallTextColour(overall)
-          )}
+        <svg
+          viewBox={`0 0 ${count} 100`}
+          preserveAspectRatio='none'
+          className='size-full'
+          aria-hidden='true'
         >
-          {overall.toFixed(1)}%
-        </span>
-      )}
-    </div>
+          <path d={paths.healthy} className='fill-emerald-500' />
+          <path d={paths.degraded} className='fill-amber-500' />
+          <path d={paths.failed} className='fill-rose-500' />
+        </svg>
+        <span
+          aria-hidden='true'
+          className='bg-foreground absolute inset-y-0 hidden w-px group-hover/timeline:block group-focus-visible/timeline:block'
+          style={{ left: `${((index + 0.5) / count) * 100}%` }}
+        />
+      </TooltipTrigger>
+      <TooltipContent side='top' className='font-mono text-xs'>
+        {time} · {value}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
-// ---------------------------------------------------------------------------
-// Uptime status row — sparkline + summary text + status icon
-// ---------------------------------------------------------------------------
-
-export function UptimeStatusRow(props: {
-  series: UptimeDayPoint[]
-  className?: string
+export function UptimeSparkline(props: {
+  group: PerformanceGroup
+  buckets: PerformanceBucket[]
 }) {
-  const { t } = useTranslation()
-  const summary = useMemo(() => aggregateUptime(props.series), [props.series])
-  const status = useMemo(() => {
-    if (summary.uptime_pct >= 99.9) return 'operational'
-    if (summary.uptime_pct >= 99.0) return 'minor'
-    if (summary.uptime_pct >= 95.0) return 'degraded'
-    return 'major'
-  }, [summary.uptime_pct])
-
-  const StatusIcon =
-    status === 'operational'
-      ? CheckCircle2
-      : status === 'minor'
-        ? Activity
-        : AlertCircle
-
-  const statusColour =
-    status === 'operational'
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : status === 'minor'
-        ? 'text-emerald-600 dark:text-emerald-400'
-        : status === 'degraded'
-          ? 'text-amber-600 dark:text-amber-400'
-          : 'text-rose-600 dark:text-rose-400'
-
-  const statusLabel =
-    status === 'operational'
-      ? t('All systems operational')
-      : status === 'minor'
-        ? t('Minor blips in the last 30 days')
-        : status === 'degraded'
-          ? t('Degraded performance recently')
-          : t('Significant outages detected')
-
+  const rate = props.group.success_rate
+  const valid = isSuccessRate(rate)
   return (
-    <div
-      className={cn(
-        'border-border/60 bg-muted/30 flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 sm:gap-4 sm:px-4',
-        props.className
-      )}
-    >
-      <div className='flex items-center gap-2'>
-        <StatusIcon className={cn('size-4 shrink-0', statusColour)} />
-        <span className='text-sm font-medium'>{t('Last 30 days uptime')}</span>
-      </div>
-
-      <UptimeSparkline series={props.series} className='ml-auto' />
-
-      <div className='flex items-center gap-3 text-xs'>
-        <span className={cn('font-medium', statusColour)}>{statusLabel}</span>
-        {summary.incidents > 0 && (
-          <span className='text-muted-foreground'>
-            {summary.incidents}{' '}
-            {summary.incidents === 1 ? t('incident') : t('incidents')}
-          </span>
+    <div className='flex items-center gap-2'>
+      <GroupTimeline group={props.group.group} buckets={props.buckets} />
+      <span
+        className={cn(
+          'font-mono text-sm font-semibold tabular-nums',
+          valid && rate >= 99 && 'text-emerald-600 dark:text-emerald-400',
+          valid &&
+            rate >= 95 &&
+            rate < 99 &&
+            'text-amber-600 dark:text-amber-400',
+          valid && rate < 95 && 'text-rose-600 dark:text-rose-400'
         )}
-        {summary.outage_minutes > 0 && (
-          <span className='text-muted-foreground'>
-            {summary.outage_minutes} {t('min downtime')}
-          </span>
-        )}
-        <span className='text-muted-foreground hidden sm:inline'>
-          {formatUptimePct(summary.uptime_pct)} {t('overall')}
-        </span>
-      </div>
+      >
+        {valid ? formatUptimePct(rate) : '—'}
+      </span>
     </div>
   )
 }

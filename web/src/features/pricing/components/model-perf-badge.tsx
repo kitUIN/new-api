@@ -23,93 +23,97 @@ import {
   formatLatency,
   formatThroughput,
 } from '@/features/performance-metrics/lib/format'
+import { isSuccessRate, type ModelPerfStats } from '../lib/model-performance'
 
-export type ModelPerfBadgeData = {
-  avg_latency_ms: number
-  success_rate: number
-  avg_tps: number
-}
+export type ModelPerfBadgeData = ModelPerfStats
 
 export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   perf: ModelPerfBadgeData | undefined
 }
 
-function formatCompactThroughput(tps: number): string {
-  return formatThroughput(tps).replace(' t/s', 'tps')
+function BadgeMetric(props: { label: string; title: string; value: string }) {
+  return (
+    <span
+      title={`${props.title}: ${props.value}`}
+      className='inline-flex flex-col gap-0.5 whitespace-nowrap'
+    >
+      <span className='text-muted-foreground'>{props.label}</span>
+      <span className='text-foreground font-mono font-medium'>
+        {props.value}
+      </span>
+    </span>
+  )
+}
+
+function SuccessBars(props: { rate: number }) {
+  const { t } = useTranslation()
+  if (!isSuccessRate(props.rate)) {
+    return <span title={t('Success rate')}>—</span>
+  }
+  const label = `${t('Success rate')}: ${props.rate.toFixed(2)}%`
+  const isHealthy = props.rate >= 99.9
+  const hasTwoBars = props.rate >= 99
+  const activeBarColor = cn(
+    'bg-rose-500 dark:bg-rose-400',
+    hasTwoBars && 'bg-amber-500 dark:bg-amber-400',
+    isHealthy && 'bg-emerald-500 dark:bg-emerald-400'
+  )
+  const inactiveBarColor = 'bg-foreground/15 dark:bg-foreground/20'
+
+  return (
+    <span
+      role='img'
+      title={label}
+      aria-label={label}
+      className='inline-flex h-3.5 items-end gap-0.5'
+    >
+      <span className={cn('h-1.5 w-[3px] rounded-full', activeBarColor)} />
+      <span
+        className={cn(
+          'h-2.5 w-[3px] rounded-full',
+          hasTwoBars ? activeBarColor : inactiveBarColor
+        )}
+      />
+      <span
+        className={cn(
+          'h-3.5 w-[3px] rounded-full',
+          isHealthy ? activeBarColor : inactiveBarColor
+        )}
+      />
+    </span>
+  )
 }
 
 export const ModelPerfBadge = memo(function ModelPerfBadge(
   props: ModelPerfBadgeProps
 ) {
   const { t } = useTranslation()
-
-  if (!props.perf) {
-    return null
-  }
-
-  const { avg_latency_ms, avg_tps, success_rate } = props.perf
-
-  const isHealthy = success_rate >= 99.9
-  const isDegraded = success_rate >= 99 && success_rate < 99.9
-  const activeBarColor = isHealthy
-    ? 'bg-emerald-500 dark:bg-emerald-400'
-    : isDegraded
-      ? 'bg-amber-500 dark:bg-amber-400'
-      : 'bg-rose-500 dark:bg-rose-400'
-  const inactiveBarColor = 'bg-foreground/15 dark:bg-foreground/20'
-  const latencyText = avg_latency_ms > 0 ? formatLatency(avg_latency_ms) : '—'
-  const throughputText = formatCompactThroughput(avg_tps)
+  const perf = props.perf
+  if (!perf) return null
 
   return (
     <div
       className={cn(
-        'inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums',
+        'inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums',
         props.className
       )}
     >
-      <span
-        title={`${t('Average latency')}: ${latencyText}`}
-        className='inline-flex items-center gap-1 whitespace-nowrap'
-      >
-        <span className='text-muted-foreground hidden sm:inline'>
-          {t('Latency short')}
-        </span>
-        <span className='text-foreground font-mono font-medium'>
-          {latencyText}
-        </span>
-      </span>
-      <span aria-hidden='true' className='bg-border h-3 w-px shrink-0' />
-      <span
-        title={`${t('Throughput')}: ${formatThroughput(avg_tps)}`}
-        className='inline-flex items-center gap-1 whitespace-nowrap'
-      >
-        <span className='text-muted-foreground hidden sm:inline'>
-          {t('Throughput short')}
-        </span>
-        <span className='text-foreground font-mono font-medium'>
-          {throughputText}
-        </span>
-      </span>
-      <span aria-hidden='true' className='bg-border h-3 w-px shrink-0' />
-      <span
-        title={`${t('Success rate')}: ${success_rate.toFixed(1)}%`}
-        aria-label={`${t('Success rate')}: ${success_rate.toFixed(1)}%`}
-        className='inline-flex h-3.5 items-end gap-0.5'
-      >
-        <span className={cn('h-1.5 w-[3px] rounded-full', activeBarColor)} />
-        <span
-          className={cn(
-            'h-2.5 w-[3px] rounded-full',
-            isHealthy || isDegraded ? activeBarColor : inactiveBarColor
-          )}
-        />
-        <span
-          className={cn(
-            'h-3.5 w-[3px] rounded-full',
-            isHealthy ? activeBarColor : inactiveBarColor
-          )}
-        />
-      </span>
+      <BadgeMetric
+        label={t('Throughput short')}
+        title={t('Throughput')}
+        value={formatThroughput(perf.avg_tps).replace(' t/s', 'tps')}
+      />
+      <BadgeMetric
+        label={t('TTFT')}
+        title={`TTFT · ${t('Average first-token latency')}`}
+        value={formatLatency(perf.avg_ttft_ms ?? Number.NaN)}
+      />
+      <BadgeMetric
+        label={t('Latency short')}
+        title={t('Average latency')}
+        value={formatLatency(perf.avg_latency_ms)}
+      />
+      <SuccessBars rate={perf.success_rate} />
     </div>
   )
 })

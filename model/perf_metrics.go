@@ -79,6 +79,7 @@ type PerfMetricSample struct {
 
 type PerfModelSummary struct {
 	ModelName    string  `json:"model_name"`
+	AvgTTFTMs    float64 `json:"avg_ttft_ms"`
 	AvgLatencyMs float64 `json:"avg_latency_ms"`
 	SuccessRate  float64 `json:"success_rate"`
 	AvgTps       float64 `json:"avg_tps"`
@@ -194,6 +195,7 @@ type PerformanceGroup struct {
 type PerformanceMetrics struct {
 	ModelName    string             `json:"model_name"`
 	SeriesSchema string             `json:"series_schema,omitempty"`
+	Summary      *PerfModelSummary  `json:"summary,omitempty"`
 	Groups       []PerformanceGroup `json:"groups"`
 }
 
@@ -770,14 +772,7 @@ func GetPerfMetricsSummary(hours int, limit int) (PerfMetricsSummary, error) {
 
 	models := make([]PerfModelSummary, 0, len(aggregates))
 	for modelName, acc := range aggregates {
-		avgLatencyMs, _, successRate, avgTps := acc.summary()
-		models = append(models, PerfModelSummary{
-			ModelName:    modelName,
-			AvgLatencyMs: avgLatencyMs,
-			SuccessRate:  successRate,
-			AvgTps:       avgTps,
-			RequestCount: acc.requestCount,
-		})
+		models = append(models, acc.modelSummary(modelName))
 	}
 	sort.Slice(models, func(i, j int) bool {
 		if models[i].RequestCount == models[j].RequestCount {
@@ -1836,9 +1831,11 @@ func GetPerformanceMetrics(modelName string, hours int) (PerformanceMetrics, err
 	}
 	sort.Strings(groupNames)
 
+	var total perfAccumulator
 	resultGroups := make([]PerformanceGroup, 0, len(groupNames))
 	for _, groupName := range groupNames {
 		group := groups[groupName]
+		total.add(group.total)
 		avgLatencyMs, avgTTFTMs, successRate, avgTps := group.total.summary()
 
 		bucketTsList := make([]int64, 0, len(group.series))
@@ -1871,12 +1868,16 @@ func GetPerformanceMetrics(modelName string, hours int) (PerformanceMetrics, err
 		})
 	}
 
-	config := common.GetPerfMetricsConfig()
-	return PerformanceMetrics{
+	metrics := PerformanceMetrics{
 		ModelName:    modelName,
-		SeriesSchema: config.BucketTime,
+		SeriesSchema: common.GetPerfMetricsConfig().BucketTime,
 		Groups:       resultGroups,
-	}, nil
+	}
+	if total.requestCount > 0 {
+		summary := total.modelSummary(modelName)
+		metrics.Summary = &summary
+	}
+	return metrics, nil
 }
 
 func accumulatorFromRow(row perfMetricAggregateRow) perfAccumulator {
@@ -1910,6 +1911,18 @@ func (a *perfAccumulator) add(other perfAccumulator) {
 	a.ttftCount += other.ttftCount
 	a.completionTokens += other.completionTokens
 	a.totalTPSLatencyMs += other.totalTPSLatencyMs
+}
+
+func (a perfAccumulator) modelSummary(modelName string) PerfModelSummary {
+	latency, ttft, successRate, tps := a.summary()
+	return PerfModelSummary{
+		ModelName:    modelName,
+		AvgTTFTMs:    ttft,
+		AvgLatencyMs: latency,
+		SuccessRate:  successRate,
+		AvgTps:       tps,
+		RequestCount: a.requestCount,
+	}
 }
 
 func (a perfAccumulator) summary() (avgLatencyMs float64, avgTTFTMs float64, successRate float64, avgTps float64) {

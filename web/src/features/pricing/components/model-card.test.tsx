@@ -82,6 +82,7 @@ test('renders performance strip and dynamic pricing badge cleanly', async () => 
     },
     perf: {
       avg_latency_ms: 850,
+      avg_ttft_ms: 128,
       avg_tps: 64.5,
       success_rate: 99.95,
     },
@@ -89,10 +90,32 @@ test('renders performance strip and dynamic pricing badge cleanly', async () => 
   })
 
   assert.match(html, /动态计费/)
+  assert.match(html, /首字耗时/)
+  assert.match(html, /TTFT · 平均首字延迟: 128ms/)
+  assert.match(html, />128ms</)
   assert.match(html, /850ms/)
   assert.match(html, /64\.5tps/)
   assert.match(html, /bg-emerald-500/)
   assert.match(html, /text-foreground/)
+})
+
+test('does not substitute latency for missing or unsampled TTFT', async () => {
+  for (const ttft of [undefined, 0]) {
+    const html = await renderCard({
+      model: BASE_MODEL,
+      perf: {
+        avg_latency_ms: 1200,
+        avg_tps: 10,
+        success_rate: 0,
+        avg_ttft_ms: ttft,
+      },
+      onClick: () => {},
+    })
+    assert.match(html, /TTFT · 平均首字延迟: —/)
+    assert.match(html, /1\.20s/)
+    assert.match(html, /成功率: 0\.00%/)
+    assert.doesNotMatch(html, /TTFT · [^"<]*(?:NaN|undefined)/)
+  }
 })
 
 test('renders per-request pricing cleanly', async () => {

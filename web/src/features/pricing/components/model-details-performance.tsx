@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, HeartPulse, Timer } from 'lucide-react'
+import { Gauge, HeartPulse, Timer, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import {
@@ -36,157 +36,62 @@ import {
   formatThroughput,
   formatUptimePct,
 } from '@/features/performance-metrics/lib/format'
-import type { PerformanceGroup } from '@/features/performance-metrics/types'
-import { type UptimeDayPoint } from '../lib/mock-stats'
+import {
+  bucketMinutes,
+  buildPerformanceBuckets,
+  isSuccessRate,
+  type ModelPerformanceData,
+  summarizePerformance,
+} from '../lib/model-performance'
 import type { PricingModel } from '../types'
-import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
+import { PerformanceTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
 
 function StatCard(props: {
   icon: React.ComponentType<{ className?: string }>
   label: string
-  value: React.ReactNode
-  hint?: string
-  intent?: 'default' | 'warning' | 'success'
+  value: string
+  title?: string
+  className?: string
 }) {
   const Icon = props.icon
-  const intent = props.intent ?? 'default'
   return (
-    <div className='bg-background flex flex-col gap-1 rounded-lg border p-3'>
+    <div
+      className='bg-background flex min-w-0 flex-col gap-1 rounded-lg border p-3'
+      title={props.title}
+    >
       <span className='text-muted-foreground inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase'>
-        <Icon className='size-3' />
+        <Icon className='size-3 shrink-0' />
         {props.label}
       </span>
       <span
         className={cn(
-          'text-foreground font-mono text-lg font-semibold tabular-nums',
-          intent === 'warning' && 'text-amber-600 dark:text-amber-400',
-          intent === 'success' && 'text-emerald-600 dark:text-emerald-400'
+          'text-foreground mt-auto font-mono text-base font-semibold tabular-nums @2xl/details:text-lg',
+          props.className
         )}
       >
         {props.value}
       </span>
-      {props.hint && (
-        <span className='text-muted-foreground/70 text-[11px]'>
-          {props.hint}
-        </span>
-      )}
     </div>
   )
 }
 
-type PerformanceRow = {
-  group: string
-  avg_ttft_ms: number
-  avg_latency_ms: number
-  success_rate: number
-  avg_tps: number
-}
-
-function toLatencySeries(groups: PerformanceGroup[]) {
-  const byTs = new Map<number, number[]>()
-  for (const group of groups) {
-    for (const point of group.series) {
-      if (point.avg_ttft_ms <= 0) continue
-      const current = byTs.get(point.ts) ?? []
-      current.push(point.avg_ttft_ms)
-      byTs.set(point.ts, current)
-    }
-  }
-
-  return Array.from(byTs.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([ts, values]) => ({
-      timestamp: new Date(ts * 1000).toISOString(),
-      group: 'latency',
-      ttft_ms: Math.round(
-        values.reduce((sum, value) => sum + value, 0) / values.length
-      ),
-    }))
-}
-
-function toUptimeSeries(groups: PerformanceGroup[]): UptimeDayPoint[] {
-  const byTs = new Map<number, { rates: number[]; incidents: number }>()
-  for (const group of groups) {
-    for (const point of group.series) {
-      const current = byTs.get(point.ts) ?? { rates: [], incidents: 0 }
-      if (Number.isFinite(point.success_rate)) {
-        current.rates.push(point.success_rate)
-        if (point.success_rate < 100) current.incidents += 1
-      }
-      byTs.set(point.ts, current)
-    }
-  }
-  return Array.from(byTs.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([ts, value]) => {
-      const uptime =
-        value.rates.length > 0
-          ? value.rates.reduce((sum, rate) => sum + rate, 0) /
-            value.rates.length
-          : 0
-      return {
-        date: new Date(ts * 1000).toISOString(),
-        uptime_pct: Math.round(uptime * 100) / 100,
-        incidents: value.incidents,
-        outage_minutes: 0,
-      }
-    })
-}
-
-function toGroupUptimeSeries(group: PerformanceGroup): UptimeDayPoint[] {
-  return group.series.map((point) => ({
-    date: new Date(point.ts * 1000).toISOString(),
-    uptime_pct: Math.round(point.success_rate * 100) / 100,
-    incidents: point.success_rate < 100 ? 1 : 0,
-    outage_minutes: 0,
-  }))
-}
-
-function average(
-  rows: PerformanceRow[],
-  field: 'avg_ttft_ms' | 'avg_latency_ms'
-) {
-  const values = rows.map((row) => row[field]).filter((value) => value > 0)
-  if (values.length === 0) return 0
-  return Math.round(
-    values.reduce((sum, value) => sum + value, 0) / values.length
-  )
-}
-
-export function ModelDetailsPerformance(props: { model: PricingModel }) {
+export function ModelDetailsPerformance(props: {
+  model: PricingModel
+  summaryOnly?: boolean
+}) {
   const { t } = useTranslation()
   const metricsQuery = useQuery({
     queryKey: ['perf-metrics', props.model.model_name],
     queryFn: () => getPerfMetrics(props.model.model_name, 24),
     staleTime: 60 * 1000,
   })
-  const groups = useMemo(
-    () => metricsQuery.data?.data.groups ?? [],
-    [metricsQuery.data]
-  )
-  const performances = useMemo<PerformanceRow[]>(
-    () =>
-      groups.map((group) => ({
-        group: group.group,
-        avg_ttft_ms: group.avg_ttft_ms,
-        avg_latency_ms: group.avg_latency_ms,
-        success_rate: group.success_rate,
-        avg_tps: group.avg_tps,
-      })),
-    [groups]
-  )
-  const latencySeries = useMemo(() => toLatencySeries(groups), [groups])
-  const uptimeSeries = useMemo(() => toUptimeSeries(groups), [groups])
-  const uptimeByGroup = useMemo<Record<string, UptimeDayPoint[]>>(() => {
-    const map: Record<string, UptimeDayPoint[]> = {}
-    for (const group of groups) {
-      map[group.group] = toGroupUptimeSeries(group)
-    }
-    return map
-  }, [groups])
+  const data: ModelPerformanceData | undefined = metricsQuery.data?.data
+  const summary = summarizePerformance(data)
+  const rate = summary.success_rate
+  const validRate = isSuccessRate(rate)
 
-  if (metricsQuery.isLoading || performances.length === 0) {
+  if (!props.summaryOnly && !data?.summary && !data?.groups?.length) {
     return (
       <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
         {t('Performance data is not yet available for this model.')}
@@ -194,62 +99,60 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
     )
   }
 
-  const tpsValues = performances
-    .map((p) => p.avg_tps)
-    .filter((value) => value > 0)
-  const avgTps =
-    tpsValues.length > 0
-      ? tpsValues.reduce((sum, value) => sum + value, 0) / tpsValues.length
-      : 0
-  const avgLatency = average(performances, 'avg_latency_ms')
-  const successRates = performances
-    .map((perf) => perf.success_rate)
-    .filter((value) => Number.isFinite(value))
-  const successRate =
-    successRates.length > 0
-      ? successRates.reduce((sum, value) => sum + value, 0) /
-        successRates.length
-      : 0
-  const incidentCount = uptimeSeries.reduce((s, p) => s + p.incidents, 0)
-  let intent: 'default' | 'warning' | 'success' = 'warning'
-  if (successRate >= 99.9) {
-    intent = 'success'
-  } else if (successRate >= 99) {
-    intent = 'default'
-  }
-
-  const headerCellClass =
-    'text-muted-foreground py-2 text-[10px] font-medium tracking-wider uppercase'
-
   return (
     <div className='flex flex-col gap-4'>
-      <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
+      <div className='grid grid-cols-2 gap-2 @xl/details:grid-cols-4'>
         <StatCard
-          icon={Timer}
+          icon={Gauge}
           label='TPS'
-          value={formatThroughput(avgTps)}
-          hint={t('Sustained tokens per second')}
+          title={t('Sustained tokens per second')}
+          value={formatThroughput(summary.avg_tps)}
+        />
+        <StatCard
+          icon={Zap}
+          label='TTFT'
+          title={t('Average first-token latency')}
+          value={formatLatency(summary.avg_ttft_ms ?? Number.NaN)}
         />
         <StatCard
           icon={Timer}
           label={t('Average latency')}
-          value={formatLatency(avgLatency)}
+          value={formatLatency(summary.avg_latency_ms)}
         />
         <StatCard
           icon={HeartPulse}
           label={t('Success rate')}
-          value={formatUptimePct(successRate)}
-          hint={
-            incidentCount > 0
-              ? t('{{count}} incidents in the last 24 hours', {
-                  count: incidentCount,
-                })
-              : t('No incidents in the last 24 hours')
-          }
-          intent={intent}
+          value={validRate ? formatUptimePct(rate) : '—'}
+          className={cn(
+            validRate && rate < 99 && 'text-amber-600 dark:text-amber-400',
+            validRate &&
+              rate >= 99.9 &&
+              'text-emerald-600 dark:text-emerald-400'
+          )}
         />
       </div>
+      {!props.summaryOnly && data && data.groups?.length > 0 && (
+        <PerformanceBreakdown data={data} />
+      )}
+    </div>
+  )
+}
 
+function PerformanceBreakdown(props: { data: ModelPerformanceData }) {
+  const { t } = useTranslation()
+  const minutes = bucketMinutes(props.data.series_schema)
+  const buckets = useMemo(
+    () => buildPerformanceBuckets(props.data.groups, minutes),
+    [props.data.groups, minutes]
+  )
+  const incidentCount = buckets.filter(
+    (bucket) => bucket.successRate !== null && bucket.successRate < 100
+  ).length
+  const headerCellClass =
+    'text-muted-foreground py-2 text-[10px] font-medium tracking-wider uppercase'
+
+  return (
+    <>
       <section>
         <SectionHeader
           icon={HeartPulse}
@@ -278,7 +181,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {performances.map((perf) => (
+              {props.data.groups.map((perf) => (
                 <TableRow key={perf.group}>
                   <TableCell className='py-2.5'>
                     <GroupBadge group={perf.group} size='sm' />
@@ -293,10 +196,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
                     {formatLatency(perf.avg_latency_ms)}
                   </TableCell>
                   <TableCell className='py-2.5'>
-                    <UptimeSparkline
-                      size='sm'
-                      series={uptimeByGroup[perf.group] ?? []}
-                    />
+                    <UptimeSparkline group={perf} buckets={buckets} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -310,8 +210,9 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
           icon={Timer}
           title={t('Latency trend (last 24h)')}
           description={t('Average TTFT')}
+          minutes={minutes}
         />
-        <LatencyTrendChart series={latencySeries} />
+        <PerformanceTrendChart buckets={buckets} metric='ttft' />
       </section>
 
       <section>
@@ -322,36 +223,32 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             incidentCount > 0
               ? t(
                   'Request success rate; {{incidents}} incident buckets in the last 24 hours',
-                  {
-                    incidents: incidentCount,
-                  }
+                  { incidents: incidentCount }
                 )
               : t('Request success rate sampled over the last 24 hours')
           }
-          accent={
-            incidentCount > 0 ? (
-              <span className='inline-flex items-center gap-1 text-amber-600 dark:text-amber-400'>
-                <AlertTriangle className='size-3.5' />
-                {t('{{count}} incidents', {
-                  count: incidentCount,
-                })}
-              </span>
-            ) : null
-          }
+          minutes={minutes}
         />
-        <UptimeTrendChart series={uptimeSeries} />
+        <PerformanceTrendChart buckets={buckets} metric='successRate' />
       </section>
-    </div>
+    </>
   )
 }
 
 function SectionHeader(props: {
   icon: React.ComponentType<{ className?: string }>
   title: string
-  description?: string
-  accent?: React.ReactNode
+  description: string
+  minutes?: number
 }) {
+  const { t } = useTranslation()
   const Icon = props.icon
+  let interval: string | undefined
+  if (props.minutes === 1) interval = t('1 minute')
+  if (props.minutes === 5) interval = t('5 minutes')
+  if (props.minutes === 10) interval = t('10 minutes')
+  if (props.minutes === 60) interval = t('1 hour')
+
   return (
     <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
       <div className='flex min-w-0 items-center gap-2'>
@@ -360,15 +257,13 @@ function SectionHeader(props: {
           <div className='text-foreground text-sm font-semibold'>
             {props.title}
           </div>
-          {props.description && (
-            <p className='text-muted-foreground/80 text-xs'>
-              {props.description}
-            </p>
-          )}
+          <p className='text-muted-foreground text-xs'>{props.description}</p>
         </div>
       </div>
-      {props.accent && (
-        <div className='shrink-0 text-xs font-medium'>{props.accent}</div>
+      {interval && (
+        <span className='text-muted-foreground text-xs'>
+          {t('Time Granularity')}: {interval}
+        </span>
       )}
     </div>
   )

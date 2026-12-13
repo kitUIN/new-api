@@ -41,12 +41,14 @@ export type PerformanceMetricsData = {
   data: {
     model_name: string
     series_schema?: string
+    summary?: PerfModelSummary
     groups: PerformanceGroup[]
   }
 }
 
 export type PerfModelSummary = {
   model_name: string
+  avg_ttft_ms: number
   avg_latency_ms: number
   success_rate: number
   avg_tps: number

@@ -24,226 +24,150 @@ import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VCHART_OPTION } from '@/lib/vchart'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
-import type { LatencyTimePoint, UptimeDayPoint } from '../lib/mock-stats'
+import { formatUptimePct } from '@/features/performance-metrics/lib/format'
+import {
+  formatBucketTime,
+  formatBucketTooltip,
+  type PerformanceBucket,
+} from '../lib/model-performance'
 
-function formatHourLabel(iso: string): string {
-  const date = new Date(iso)
-  const hours = date.getHours()
-  return `${String(hours).padStart(2, '0')}:00`
+type TrendPoint = {
+  ts: number
+  value: number | null
+  isolated: boolean
 }
 
-function formatDayLabel(date: string): string {
-  const parsed = new Date(date)
-  if (date.includes('T')) {
-    return parsed.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
+export function PerformanceTrendChart(props: {
+  buckets: PerformanceBucket[]
+  metric: 'ttft' | 'successRate'
+}) {
+  const { t } = useTranslation()
+  const { resolvedTheme, themeReady } = useChartTheme()
+  const uptime = props.metric === 'successRate'
+
+  const spec = useMemo(() => {
+    const dense = props.buckets.length > 60
+    const points = props.buckets.map((bucket, i) => {
+      const value = bucket[props.metric]
+      // A lone sample between two gaps has no line segment to draw.
+      const isolated =
+        value !== null &&
+        props.buckets[i - 1]?.[props.metric] == null &&
+        props.buckets[i + 1]?.[props.metric] == null
+      return { ts: bucket.ts, value, isolated }
     })
-  }
-  return parsed.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })
-}
+    if (!points.some((point) => point.value !== null)) return null
 
-// ---------------------------------------------------------------------------
-// Latency trend chart (24h, multi-group point-line chart)
-// ---------------------------------------------------------------------------
-
-export function LatencyTrendChart(props: {
-  series: LatencyTimePoint[]
-  className?: string
-}) {
-  const { t } = useTranslation()
-  const { resolvedTheme, themeReady } = useChartTheme()
-
-  const spec = useMemo(() => {
-    if (props.series.length === 0) return null
-    const data = props.series.map((point) => ({
-      time: formatHourLabel(point.timestamp),
-      group: point.group,
-      ttft: point.ttft_ms,
-    }))
-    return {
-      type: 'line' as const,
-      data: [{ id: 'latency', values: data }],
-      xField: 'time',
-      yField: 'ttft',
-      seriesField: 'group',
-      smooth: true,
-      point: {
-        visible: true,
-        style: { size: 5, stroke: '#ffffff', lineWidth: 1.5 },
-      },
-      line: {
-        style: { lineWidth: 2 },
-      },
-      legends: { visible: false },
-      tooltip: {
-        mark: {
-          title: { value: (d: { time: string }) => d.time },
-          content: [
-            {
-              key: t('Average TTFT'),
-              value: (d: { ttft: number }) => `${Math.round(d.ttft)} ms`,
-            },
-          ],
-        },
-      },
-      axes: [
+    const color = uptime ? '#10b981' : '#6366f1'
+    const tooltip = {
+      title: { value: (point: TrendPoint) => formatBucketTooltip(point.ts) },
+      content: [
         {
-          orient: 'bottom',
-          label: {
-            style: { fill: 'currentColor', fontSize: 10 },
+          key: uptime ? t('Success rate') : t('Average TTFT'),
+          value: (point: TrendPoint) => {
+            if (point.value == null) return '—'
+            if (uptime) return formatUptimePct(point.value)
+            return `${Math.round(point.value * 100) / 100} ms`
           },
-          tick: { visible: false },
-        },
-        {
-          orient: 'left',
-          label: {
-            formatMethod: (val: number | string) => `${val} ms`,
-            style: { fill: 'currentColor', fontSize: 10 },
-          },
-          grid: { visible: true, style: { lineDash: [3, 3] } },
         },
       ],
     }
-  }, [props.series, t])
-
-  if (props.series.length === 0) {
-    return (
-      <div
-        className={cn(
-          'text-muted-foreground flex h-48 items-center justify-center rounded-lg border text-xs',
-          props.className
-        )}
-      >
-        {t('No latency data available')}
-      </div>
+    const rateMin = points.reduce(
+      (min, point) => Math.min(min, Math.floor(point.value ?? min)),
+      95
     )
-  }
-
-  return (
-    <div className={cn('h-64 sm:h-72', props.className)}>
-      {themeReady && spec && (
-        <VChart
-          key={`latency-${resolvedTheme}`}
-          spec={{
-            ...spec,
-            theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-            background: 'transparent',
-          }}
-          option={VCHART_OPTION}
-        />
-      )}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Uptime trend chart (24h, point-line chart)
-// ---------------------------------------------------------------------------
-
-export function UptimeTrendChart(props: {
-  series: UptimeDayPoint[]
-  className?: string
-}) {
-  const { t } = useTranslation()
-  const { resolvedTheme, themeReady } = useChartTheme()
-
-  const spec = useMemo(() => {
-    if (props.series.length === 0) return null
-
-    const data = props.series.map((point) => ({
-      date: formatDayLabel(point.date),
-      uptime: point.uptime_pct,
-      incidents: point.incidents,
-      outage: point.outage_minutes,
-    }))
-
     return {
       type: 'line' as const,
-      data: [{ id: 'uptime', values: data }],
-      xField: 'date',
-      yField: 'uptime',
-      smooth: true,
-      line: {
-        style: { stroke: '#10b981', lineWidth: 2 },
-      },
+      data: [{ id: props.metric, values: points }],
+      // The label is not a dimension: distinct minutes (and DST repeats)
+      // must stay distinct even when their local clock labels coincide.
+      xField: 'ts',
+      yField: 'value',
+      invalidType: 'break',
+      animation: !dense,
+      line: { style: { stroke: color, lineWidth: dense ? 1.5 : 2 } },
       point: {
-        visible: true,
+        visible: !dense || points.some((point) => point.isolated),
         style: {
-          size: 5,
+          size: (point: TrendPoint) => {
+            if (!dense) return 5
+            return point.isolated ? 4 : 0
+          },
           stroke: '#ffffff',
-          lineWidth: 1.5,
-          fill: (datum: { uptime: number }) => {
-            if (datum.uptime >= 99.9) return '#10b981'
-            if (datum.uptime >= 99.0) return '#f59e0b'
-            return '#ef4444'
+          lineWidth: dense ? 0 : 1,
+          fill: (point: TrendPoint) => {
+            if (!uptime || point.value == null) return color
+            if (point.value < 99) return '#ef4444'
+            if (point.value < 99.9) return '#f59e0b'
+            return color
           },
         },
       },
+      // A hidden body-mounted tooltip can retain desktop coordinates on resize.
       tooltip: {
-        mark: {
-          title: { value: (d: { date: string }) => d.date },
-          content: [
-            {
-              key: t('Uptime'),
-              value: (d: { uptime: number }) => `${d.uptime.toFixed(2)}%`,
-            },
-            {
-              key: t('Incidents'),
-              value: (d: { incidents: number }) => `${d.incidents}`,
-            },
-            {
-              key: t('Outage'),
-              value: (d: { outage: number }) => `${d.outage} ${t('minutes')}`,
-            },
-          ],
-        },
+        renderMode: 'canvas',
+        confine: true,
+        mark: tooltip,
+        dimension: tooltip,
       },
+      dataZoom: dense
+        ? [
+            {
+              orient: 'bottom',
+              start: 0,
+              end: 1,
+              height: 20,
+              showDetail: false,
+            },
+          ]
+        : undefined,
       axes: [
         {
           orient: 'bottom',
+          type: 'band',
+          sampling: true,
           label: {
+            formatMethod: (ts: number | string) => formatBucketTime(Number(ts)),
             style: { fill: 'currentColor', fontSize: 10 },
-            autoLimit: true,
+            autoHide: true,
+            autoHideSeparation: 24,
+            autoRotate: false,
           },
-          tick: { visible: false },
+          tick: {
+            visible: false,
+            tickCount: ({ axisLength }: { axisLength: number }) =>
+              Math.max(2, Math.min(14, Math.floor(axisLength / 60))),
+          },
         },
         {
           orient: 'left',
-          min: 95,
-          max: 100,
+          ...(uptime && { min: rateMin, max: 100, zero: false }),
           label: {
-            formatMethod: (val: number | string) => `${val}%`,
+            formatMethod: (value: number | string) =>
+              uptime ? `${value}%` : `${value} ms`,
             style: { fill: 'currentColor', fontSize: 10 },
           },
           grid: { visible: true, style: { lineDash: [3, 3] } },
         },
       ],
     }
-  }, [props.series, t])
+  }, [props.buckets, props.metric, t, uptime])
 
-  if (props.series.length === 0) {
+  if (!spec) {
     return (
-      <div
-        className={cn(
-          'text-muted-foreground flex h-48 items-center justify-center rounded-lg border text-xs',
-          props.className
-        )}
-      >
-        {t('No uptime data available')}
+      <div className='text-muted-foreground flex h-48 items-center justify-center rounded-lg border text-xs'>
+        {uptime
+          ? t('No uptime data available')
+          : t('No latency data available')}
       </div>
     )
   }
 
   return (
-    <div className={cn('h-56 sm:h-64', props.className)}>
-      {themeReady && spec && (
+    <div className='relative h-64 min-w-0 overflow-hidden sm:h-72'>
+      {themeReady && (
         <VChart
-          key={`uptime-trend-${resolvedTheme}`}
+          key={`${props.metric}-${resolvedTheme}`}
           spec={{
             ...spec,
             theme: resolvedTheme === 'dark' ? 'dark' : 'light',
