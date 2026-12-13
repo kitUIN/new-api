@@ -58,7 +58,8 @@ type BuildInToolInfo struct {
 }
 
 type ResponsesUsageInfo struct {
-	BuiltInTools map[string]*BuildInToolInfo
+	BuiltInTools         map[string]*BuildInToolInfo
+	HasCompactionTrigger bool
 }
 
 type ChannelMeta struct {
@@ -425,7 +426,8 @@ func GenRelayInfoResponses(c *gin.Context, request *dto.OpenAIResponsesRequest) 
 	info.RelayFormat = types.RelayFormatOpenAIResponses
 
 	info.ResponsesUsageInfo = &ResponsesUsageInfo{
-		BuiltInTools: make(map[string]*BuildInToolInfo),
+		BuiltInTools:         make(map[string]*BuildInToolInfo),
+		HasCompactionTrigger: request.HasCompactionTrigger(),
 	}
 	if len(request.Tools) > 0 {
 		for _, tool := range request.GetToolsMap() {

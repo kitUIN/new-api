@@ -1,13 +1,17 @@
 package service
 
 import (
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,6 +81,42 @@ func TestAppendRelayTransportInfoMarksOnlyWebSocket(t *testing.T) {
 		Transport: types.RelayTransportHTTP,
 	}, httpOther)
 	require.NotContains(t, httpOther, "ws")
+}
+
+func TestResponsesCompactionLogMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, input  string
+		stream, want bool
+	}{
+		{"trigger", `[{"type":"message"},{"type":"compaction_trigger"}]`, true, true},
+		{"escaped and not last", `[{"type":"compaction\u005ftrigger"},{"type":"message"}]`, true, true},
+		{"not streaming", `[{"type":"compaction_trigger"}]`, false, false},
+		{"replay", `[{"type":"compaction","encrypted_content":"opaque"}]`, true, false},
+		{"nested", `[{"type":"message","content":[{"type":"compaction_trigger"}]}]`, true, false},
+		{"quoted example", `[{"type":"function_call_output","output":"{\"type\":\"compaction_trigger\"}"}]`, true, false},
+		{"ordinary summary", `"summarize compaction_trigger"`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+			c.Request.Header.Set("X-Codex-Beta-Features", "remote_compaction_v2")
+			req := &dto.OpenAIResponsesRequest{Input: []byte(tc.input), Stream: common.GetPointer(tc.stream)}
+			info := relaycommon.GenRelayInfoResponses(c, req)
+			require.Equal(t, tc.input, string(req.Input))
+			pending := map[string]any{}
+			AppendRelayTransportInfo(info, pending)
+			info.ChannelMeta = &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI}
+			info.UpstreamTransport = types.RelayTransportWebSocket
+			settled := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+			for _, other := range []map[string]any{pending, settled} {
+				if tc.want {
+					require.Equal(t, true, other["native_compaction_v2"])
+				} else {
+					require.NotContains(t, other, "native_compaction_v2")
+				}
+			}
+		})
+	}
 }
 
 func TestAppendRelayTimingSplitsPreparation(t *testing.T) {

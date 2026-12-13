@@ -56,6 +56,7 @@ import { formatBodySize, getRawRequestBodySize } from './request-body'
 import {
   fetchLogsByCategory,
   getChannelAffinitySessionKey,
+  getLogCompactionLabel,
   getLogTypeConfig,
   getLogRequestModeLabel,
   getLogUpstreamAccountLabel,
@@ -121,6 +122,7 @@ function getCommonLogCell(
       return joinLines([
         formatTimestampToDate(log.created_at),
         context.t(getLogTypeConfig(log.type, log.status).label),
+        getLogCompactionLabel(other, context.t),
       ])
     case 'upstream_account':
       return getLogUpstreamAccountLabel(

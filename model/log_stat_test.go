@@ -46,6 +46,33 @@ func TestLogStatConcurrencySeparateFromConsumption(t *testing.T) {
 	require.Zero(t, stat.Concurrency)
 }
 
+func TestCompactionLogLivePagination(t *testing.T) {
+	setupRelayRedis(t, `{}`)
+	history := Log{UserId: 42, Type: LogTypeConsume, Quota: 7, Other: `{"request_path":"/v1/responses/compact"}`}
+	require.NoError(t, LOG_DB.Create(&history).Error)
+	for _, other := range []map[string]any{
+		{"request_path": responsesCompactPath},
+		{"native_compaction_v2": true},
+		{"request_path": "/v1/responses"},
+	} {
+		c, info := relayRequest(42, "selected")
+		require.Nil(t, BeginRequestLog(c, info, other))
+		defer FinishRequestLog(c, info, nil)
+	}
+	filter := UsageLogFilter{CompactionOnly: true}
+	logs, total, err := GetUserLogs(42, 0, 0, 0, "", "", 1, 2, "", "", filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Len(t, logs, 2)
+	require.NotEmpty(t, logs[0].LiveID)
+	require.True(t, isCompactionLog(logs[0].Other))
+	require.Equal(t, history.Id, logs[1].Id)
+	stat, err := SumUsedQuota(0, 0, 0, "", "", 0, "", filter)
+	require.NoError(t, err)
+	require.Equal(t, 2, stat.Concurrency)
+	require.Equal(t, 7, stat.Quota)
+}
+
 func TestLogStatRedisConcurrency(t *testing.T) {
 	setupRelayRedis(t, `{"group_default":1}`)
 	c, info := relayRequest(42, "selected")

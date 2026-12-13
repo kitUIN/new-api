@@ -30,6 +30,7 @@ import {
 } from '../api'
 import {
   LOG_TYPES,
+  LOG_TYPE_COMPACTION_VALUE,
   DISPLAYABLE_LOG_TYPES,
   TIMING_LOG_TYPES,
 } from '../constants'
@@ -61,6 +62,17 @@ export function isDisplayableLogType(type: number): boolean {
  */
 export function isTimingLogType(type: number): boolean {
   return (TIMING_LOG_TYPES as readonly number[]).includes(type)
+}
+
+export function getLogCompactionLabel(
+  other: LogOtherData | null,
+  t: (key: string) => string
+): string {
+  if (other?.native_compaction_v2 === true) return t('usageLogs.compactionV2')
+  // The dedicated endpoint is also identifiable in logs predating the V2 flag.
+  if (other?.request_path === '/v1/responses/compact')
+    return t('usageLogs.compaction')
+  return ''
 }
 
 export function getLogRequestModeLabel(
@@ -265,27 +277,12 @@ export function buildApiParams(config: {
 }): GetLogsParams {
   const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
 
-  // Helper to process type parameter (single value from array)
-  const processType = (value: unknown): number | undefined => {
-    const parseType = (raw: unknown): number | undefined => {
-      const type = Number(raw)
-      return Number.isFinite(type) ? type : undefined
-    }
-
-    if (Array.isArray(value) && value.length === 1) {
-      return parseType(value[0])
-    }
-    if (typeof value === 'string' && value !== '') {
-      return parseType(value)
-    }
-    return undefined
-  }
+  let selectedType = searchParams.type
 
   // Build base params from search params
   const params: GetLogsParams = {
     p: page,
     page_size: pageSize,
-    ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
@@ -320,7 +317,7 @@ export function buildApiParams(config: {
 
       switch (id) {
         case 'type':
-          params.type = processType(value)
+          selectedType = value
           break
         case 'model_name':
           params.model_name = String(value)
@@ -341,6 +338,18 @@ export function buildApiParams(config: {
     })
   }
 
+  if (Array.isArray(selectedType)) {
+    selectedType = selectedType.length === 1 ? selectedType[0] : undefined
+  }
+  if (selectedType === LOG_TYPE_COMPACTION_VALUE) {
+    params.compaction = true
+  } else if (
+    typeof selectedType === 'number' ||
+    (typeof selectedType === 'string' && selectedType !== '')
+  ) {
+    const type = Number(selectedType)
+    if (Number.isFinite(type)) params.type = type
+  }
   return params
 }
 

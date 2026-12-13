@@ -89,6 +89,7 @@ import {
 import {
   formatChannelAffinitySessionKey,
   getChannelAffinitySessionKey,
+  getLogCompactionLabel,
   getLogRequestModeLabel,
   getLogTypeConfig,
   getLogUserName,
@@ -919,6 +920,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     showNonConsumeBillingSource
   )
 
+  const compaction = getLogCompactionLabel(other, t)
   const requestModeLabel = showTiming
     ? getLogRequestModeLabel(props.log.is_stream, other, t)
     : ''
@@ -949,6 +951,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
               size='sm'
               copyable={false}
             />
+            {compaction && (
+              <StatusBadge label={compaction} variant='info' copyable={false} />
+            )}
             {requestModeLabel && (
               <Badge
                 variant='outline'

@@ -18,17 +18,60 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { LOG_TYPE_FILTER_VALUES } from '../constants'
 import { buildSearchParams } from './filter'
 import {
   buildApiParams,
+  buildQueryParams,
   buildTodayUserStatsParams,
   formatChannelAffinitySessionKey,
   getChannelAffinitySessionKey,
+  getLogCompactionLabel,
   getLogTypeConfig,
   getLogUpstreamAccountLabel,
   getLogUserName,
   getUsageLogSessionKeyInfo,
 } from './utils'
+
+test('compaction labels require a native trigger flag or the dedicated endpoint', () => {
+  const t = (key: string) => key
+  const responses = { request_path: '/v1/responses', cache_tokens: 0 }
+  assert.equal(getLogCompactionLabel(null, t), '')
+  assert.equal(getLogCompactionLabel(responses, t), '')
+  assert.equal(
+    getLogCompactionLabel({ ...responses, native_compaction_v2: true }, t),
+    'usageLogs.compactionV2'
+  )
+  assert.equal(
+    getLogCompactionLabel({ request_path: '/v1/responses/compact' }, t),
+    'usageLogs.compaction'
+  )
+})
+
+test('the compaction selection filters lists, stats and exports without changing billing type', () => {
+  assert.ok(LOG_TYPE_FILTER_VALUES.includes('compaction'))
+  for (const isAdmin of [true, false]) {
+    const config = {
+      page: 2,
+      pageSize: 10,
+      isAdmin,
+      searchParams: { type: ['compaction'], requestClient: 'codex-desktop' },
+    }
+    const params = buildApiParams(config)
+    assert.equal(params.compaction, true)
+    assert.equal(params.type, undefined)
+    assert.equal(params.request_client, 'codex-desktop')
+    assert.equal(buildQueryParams({ ...params }).get('compaction'), 'true')
+    for (const value of ['0', '2', '7', '8', '9', '10']) {
+      const reset = buildApiParams({
+        ...config,
+        columnFilters: [{ id: 'type', value: [value] }],
+      })
+      assert.equal(reset.compaction, undefined)
+      assert.equal(reset.type, Number(value))
+    }
+  }
+})
 
 test('log and export labels use the upstream nickname, or the remote ID, and honor masking', () => {
   const account = { id: 42, account_id: 7, name: '  Aurora  ' }

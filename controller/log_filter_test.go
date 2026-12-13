@@ -67,6 +67,46 @@ func TestUsageLogFilterScopes(t *testing.T) {
 	}
 }
 
+func TestCompactionLogFilterScopes(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	require.NoError(t, db.Create(&[]model.Log{
+		{UserId: 42, Type: model.LogTypeConsume, Quota: 12, Other: `{"native_compaction_v2":true,"request_client":"codex"}`},
+		{UserId: 42, Type: model.LogTypeConsume, Quota: 7, Other: `{"request_path":"/v1/responses/compact"}`},
+		{UserId: 42, Type: model.LogTypeConsume, Quota: 20, Other: `{"request_path":"/v1/responses","native_compaction_v2":false}`},
+		{UserId: 42, Type: model.LogTypeConsume, Quota: 30, Other: `{"nested":{"native_compaction_v2":true,"request_path":"/v1/responses/compact"}}`},
+		{UserId: 42, Type: model.LogTypeConsume, Quota: 40, Other: `{"native_compaction_v2":"true"}`},
+		{UserId: 42, Type: model.LogTypeError, Other: `{"native_compaction_v2":true}`},
+		{UserId: 99, Type: model.LogTypeConsume, Quota: 77, Other: `{"request_path":"/v1/responses/compact"}`},
+	}).Error)
+	for _, tc := range []struct {
+		query        string
+		handler      gin.HandlerFunc
+		total, quota int
+	}{
+		{"compaction=true&page_size=1", GetAllLogs, 4, 0},
+		{"compaction=true&user_id=99", GetUserLogs, 3, 0},
+		{"compaction=true&type=2", GetUserLogs, 2, 0},
+		{"compaction=true&request_client=codex", GetAllLogs, 1, 0},
+		{"compaction=true", GetLogsStat, 0, 96},
+		{"compaction=true&user_id=99", GetLogsSelfStat, 0, 19},
+		{"type=2", GetUserLogs, 5, 0},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("id", 42)
+		c.Request = httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
+		tc.handler(c)
+		var result struct {
+			Success bool                       `json:"success"`
+			Data    struct{ Total, Quota int } `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		require.True(t, result.Success, tc.query)
+		require.Equal(t, tc.total, result.Data.Total, tc.query)
+		require.Equal(t, tc.quota, result.Data.Quota, tc.query)
+	}
+}
+
 func TestUsageLogStatConcurrencyScopes(t *testing.T) {
 	db := setupUserQuotaTest(t)
 	require.NoError(t, db.Create(&[]model.Log{

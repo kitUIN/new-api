@@ -86,7 +86,7 @@ func (q liveLogQuery) page(kind, offset, size int) ([]*Log, int) {
 	if q.end != 0 {
 		maxScore = strconv.FormatInt(q.end, 10) + "999999"
 	}
-	if q.channel == 0 && q.model == "" && q.group == "" && q.token == "" && q.request == "" && q.Username == "" && q.RequestClient == "" && q.ChannelAffinityKey == "" && (q.UserID <= 0 || q.UserID == owner) {
+	if !q.CompactionOnly && q.channel == 0 && q.model == "" && q.group == "" && q.token == "" && q.request == "" && q.Username == "" && q.RequestClient == "" && q.ChannelAffinityKey == "" && (q.UserID <= 0 || q.UserID == owner) {
 		var total *redis.IntCmd
 		var ids *redis.StringSliceCmd
 		_, err := common.RDB.Pipelined(ctx, func(pipe redis.Pipeliner) error {
@@ -146,6 +146,7 @@ func (q liveLogQuery) page(kind, offset, size int) ([]*Log, int) {
 				(q.group != "" && log.Group != q.group) || (q.token != "" && log.TokenName != q.token) ||
 				(q.request != "" && log.RequestId != q.request) || (q.channel != 0 && log.ChannelId != q.channel) ||
 				(pattern != nil && !pattern.MatchString(log.ModelName)) ||
+				(q.CompactionOnly && !isCompactionLog(log.Other)) ||
 				(q.RequestClient != "" && gjson.Get(log.Other, "request_client").String() != q.RequestClient) ||
 				(q.ChannelAffinityKey != "" && !strings.Contains(log.Other, strings.TrimSpace(q.ChannelAffinityKey))) {
 				continue
@@ -161,4 +162,9 @@ func (q liveLogQuery) page(kind, offset, size int) ([]*Log, int) {
 		maxScore = "(" + strconv.FormatInt(int64(entries[len(entries)-1].Score), 10)
 	}
 	return rows, count
+}
+
+func isCompactionLog(other string) bool {
+	return gjson.Get(other, "native_compaction_v2").Type == gjson.True ||
+		gjson.Get(other, "request_path").Str == responsesCompactPath
 }

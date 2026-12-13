@@ -12,6 +12,7 @@ import (
 
 func usageLogFilter(c *gin.Context) model.UsageLogFilter {
 	return model.UsageLogFilter{
+		CompactionOnly:     c.Query("compaction") == "true",
 		RequestClient:      c.Query("request_client"),
 		ChannelAffinityKey: c.Query("channel_affinity_key"),
 	}

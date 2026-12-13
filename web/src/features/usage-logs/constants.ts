@@ -74,6 +74,8 @@ export const LOG_TYPE_ENUM = {
  * Row rendering still displays records with type=0 as "Unknown".
  */
 export const LOG_TYPE_ALL_VALUE = '0' as const
+// Filter only: a compaction still has its own consumption/error/pending type.
+export const LOG_TYPE_COMPACTION_VALUE = 'compaction' as const
 
 // ============================================================================
 // Time Range Presets
@@ -120,10 +122,13 @@ export const LOG_TYPE_FILTERS = [
   ...LOG_TYPES.filter((type) => type.value !== LOG_TYPE_ENUM.UNKNOWN).map(
     (type) => ({
       label: type.label,
-      value: String(type.value),
+      value: `${type.value}` as const,
     })
   ),
+  { label: 'usageLogs.compaction', value: LOG_TYPE_COMPACTION_VALUE },
 ] as const
+
+export const LOG_TYPE_FILTER_VALUES = LOG_TYPE_FILTERS.map((item) => item.value)
 
 // ============================================================================
 // Drawing Logs (Midjourney) Constants

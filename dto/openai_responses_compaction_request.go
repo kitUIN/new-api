@@ -5,10 +5,22 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
+
+// HasCompactionTrigger checks the current input items, not a previously
+// compacted history item or an example embedded in message/tool text.
+func (r *OpenAIResponsesRequest) HasCompactionTrigger() bool {
+	if common.GetJsonType(r.Input) != "array" ||
+		(!bytes.Contains(r.Input, []byte("compaction_trigger")) && !bytes.Contains(r.Input, []byte(`\u`))) {
+		return false
+	}
+	return gjson.GetBytes(r.Input, `#(type=="compaction_trigger").type`).Exists()
+}
 
 type OpenAIResponsesCompactionRequest struct {
 	Model              string          `json:"model"`

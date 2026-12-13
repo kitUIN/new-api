@@ -6,6 +6,15 @@
 
 Responses WebSocket 在第一个生成回合连接上游前创建日志；回合开始后接管该记录。后续回合分别创建记录。无用量的预热不创建记录，预热意外产生用量时沿用原有消费记录逻辑。
 
+## 上下文压缩
+
+通用日志的「选择类型 → 上下文压缩」同时筛选以下两类请求，状态旁的标签也会出现在详情和导出中：
+
+- **上下文压缩 V2**：流式 Responses 请求或 WebSocket `response.create` 当轮的 `input` 数组含 `type: "compaction_trigger"` 的直接子项，记录 `other.native_compaction_v2=true`。它标记客户端的压缩请求，不代表压缩成功。仅有功能声明头、历史 `compaction` 项、普通文本总结或低缓存命中率都不算。
+- **上下文压缩**：`other.request_path` 为 `/v1/responses/compact`，也适用于已有路径的历史日志。未记录 V2 标记的历史 `/v1/responses` 无法仅凭路径判定。
+
+管理员和个人日志的列表、统计接口均支持 `compaction=true`。这是额外的筛选条件，不改变原有消费、进行中、错误等日志类型，也不影响计费。它与 gzip、zstd 等请求体传输压缩无关。
+
 ## 并发限制
 
 在系统设置的安全设置 → 速率限制中设置 `RelayConcurrency`。与按分钟统计的请求限流独立，关闭消费日志不关闭并发限制。示例：

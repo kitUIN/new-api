@@ -76,6 +76,7 @@ import {
 import {
   formatChannelAffinitySessionKey,
   getChannelAffinitySessionKey,
+  getLogCompactionLabel,
   getUsageLogSessionKeyInfo,
   isDisplayableLogType,
   isTimingLogType,
@@ -777,18 +778,28 @@ function createCommonLogsColumns(
         const log = row.original
         const timestamp = row.getValue('created_at') as number
         const config = getLogTypeConfig(log.type, log.status)
+        const compaction = getLogCompactionLabel(parseLogOther(log.other), t)
 
         return (
           <div className='flex flex-col gap-0.5'>
             <span className='font-mono text-xs tabular-nums'>
               {formatTimestampToDate(timestamp)}
             </span>
-            <StatusBadge
-              label={t(config.label)}
-              variant={config.color as StatusBadgeProps['variant']}
-              size='sm'
-              copyable={false}
-            />
+            <div className='flex flex-wrap items-center gap-1'>
+              <StatusBadge
+                label={t(config.label)}
+                variant={config.color as StatusBadgeProps['variant']}
+                size='sm'
+                copyable={false}
+              />
+              {compaction && (
+                <StatusBadge
+                  label={compaction}
+                  variant='info'
+                  copyable={false}
+                />
+              )}
+            </div>
           </div>
         )
       },

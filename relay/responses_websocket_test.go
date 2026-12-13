@@ -99,6 +99,23 @@ func TestResponsesWebSocketWarmupMarkerIsPerRound(t *testing.T) {
 	require.False(t, info.ResponsesWebSocketWarmup)
 }
 
+func TestResponsesWebSocketCompactionMarkerIsPerRound(t *testing.T) {
+	c, info := newResponsesWebSocketTestContext(t)
+	for i, raw := range []string{
+		`{"type":"response.create","model":"gpt-4o","input":[{"type":"compaction_trigger"}]}`,
+		`{"type":"response.create","model":"gpt-4o","input":[{"type":"compaction","encrypted_content":"opaque"}]}`,
+	} {
+		event, err := dto.ParseOpenAIResponsesWebSocketEvent([]byte(raw))
+		require.NoError(t, err)
+		round, _, apiErr := prepareResponsesWebSocketRound(c, info, event, []byte(raw), int64(i+1))
+		require.Nil(t, apiErr)
+		other := map[string]any{}
+		service.AppendRelayTransportInfo(round, other)
+		_, marked := other["native_compaction_v2"]
+		require.Equal(t, i == 0, marked)
+	}
+}
+
 func TestResponsesWebSocketRoundRequestIDLimitedTo64Runes(t *testing.T) {
 	tests := []struct {
 		name string

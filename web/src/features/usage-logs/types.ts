@@ -204,6 +204,7 @@ export interface LogOtherData {
   error_code?: string
   status_code?: number
   request_path?: string
+  native_compaction_v2?: boolean
   request_host?: string
   request_client?: string
   user_agent?: string
@@ -407,6 +408,7 @@ export interface GetLogsParams {
   p?: number
   page_size?: number
   type?: number
+  compaction?: boolean
   username?: string
   user_id?: number
   request_client?: string

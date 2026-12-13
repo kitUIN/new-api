@@ -459,9 +459,32 @@ func channelAffinityLogLikePattern(input string) (string, error) {
 type UsageLogFilter struct {
 	UserID             int
 	Username           string
+	CompactionOnly     bool
 	RequestClient      string
 	ChannelAffinityKey string
 	RequestID          string // Only narrows live statistics, not the existing consumption aggregates.
+}
+
+const responsesCompactPath = "/v1/responses/compact"
+
+// Compaction is a request attribute, not a billing type. Match only top-level
+// metadata, including older logs from the dedicated Responses endpoint.
+func filterCompactionLogs(tx *gorm.DB) *gorm.DB {
+	var predicate string
+	switch tx.Dialector.Name() {
+	case "postgres":
+		predicate = `(NULLIF(logs.other, '')::json -> 'native_compaction_v2')::text = 'true'
+			OR NULLIF(logs.other, '')::json ->> 'request_path' = ?`
+	case "mysql":
+		predicate = `CASE WHEN JSON_VALID(logs.other) THEN
+			JSON_CONTAINS(logs.other, 'true', '$.native_compaction_v2')
+			OR BINARY JSON_UNQUOTE(JSON_EXTRACT(logs.other, '$.request_path')) = ? END`
+	default: // SQLite
+		predicate = `CASE WHEN json_valid(logs.other) THEN
+			json_type(logs.other, '$.native_compaction_v2') = 'true'
+			OR json_extract(logs.other, '$.request_path') = ? END`
+	}
+	return tx.Where("("+predicate+")", responsesCompactPath)
 }
 
 func (filter UsageLogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -469,6 +492,9 @@ func (filter UsageLogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 		tx = tx.Where("logs.user_id = ?", filter.UserID)
 	} else if filter.Username != "" {
 		tx = tx.Where("logs.username = ?", filter.Username)
+	}
+	if filter.CompactionOnly {
+		tx = filterCompactionLogs(tx)
 	}
 	if filter.RequestClient != "" {
 		// Extract only the top-level ID. The log DB may use a different dialect from the main DB.

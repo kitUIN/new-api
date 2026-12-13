@@ -173,6 +173,11 @@ func AppendRelayTransportInfo(relayInfo *relaycommon.RelayInfo, other map[string
 	if relayInfo == nil || other == nil {
 		return
 	}
+	// Responses WebSocket rounds stream implicitly, without a stream field.
+	if usage := relayInfo.ResponsesUsageInfo; usage != nil && usage.HasCompactionTrigger &&
+		(relayInfo.IsStream || relayInfo.Transport == types.RelayTransportWebSocket) {
+		other["native_compaction_v2"] = true
+	}
 	if relayInfo.Transport == types.RelayTransportWebSocket {
 		other["ws"] = true
 		if relayInfo.ResponsesWebSocketWarmup {
