@@ -35,11 +35,10 @@ const (
 	responsesWebSocketStateGenerating = "generating"
 	responsesWebSocketStateClosing    = "closing"
 
-	responsesWebSocketMaxMessageBytes = 16 << 20
-	responsesWebSocketPongTimeout     = 75 * time.Second
-	responsesWebSocketPingInterval    = 25 * time.Second
-	responsesWebSocketReconnectAfter  = 55 * time.Minute
-	responsesWebSocketMaxLifetime     = time.Hour
+	responsesWebSocketPongTimeout    = 75 * time.Second
+	responsesWebSocketPingInterval   = 25 * time.Second
+	responsesWebSocketReconnectAfter = 55 * time.Minute
+	responsesWebSocketMaxLifetime    = time.Hour
 )
 
 var errResponsesWebSocketExpired = errors.New("Responses WebSocket connection expired; reconnect to continue")
@@ -282,7 +281,7 @@ func (s *responsesWebSocketSession) closeForReconnect() {
 }
 
 func (s *responsesWebSocketSession) configureConnection(conn *websocket.Conn) {
-	conn.SetReadLimit(responsesWebSocketMaxMessageBytes)
+	conn.SetReadLimit(constant.ResponsesWebSocketMessageLimit())
 	_ = conn.SetReadDeadline(time.Now().Add(responsesWebSocketPongTimeout))
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(responsesWebSocketPongTimeout))

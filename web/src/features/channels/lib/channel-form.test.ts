@@ -122,8 +122,9 @@ test('compression defaults to zstd and all three choices survive create and edit
   }
 })
 
-test('upstream WebSocket defaults off and survives channel settings round trips', () => {
+test('upstream WebSocket is opt-in with reuse on by default and an explicit opt-out', () => {
   assert.equal(CHANNEL_FORM_DEFAULT_VALUES.use_responses_websocket, false)
+  assert.equal(CHANNEL_FORM_DEFAULT_VALUES.reuse_responses_websocket, true)
   for (const type of [1, 3, 57]) {
     const form = channelFormSchema.parse({
       ...CHANNEL_FORM_DEFAULT_VALUES,
@@ -144,6 +145,7 @@ test('upstream WebSocket defaults off and survives channel settings round trips'
     const payload = transformFormDataToCreatePayload(form).channel
     const settings = JSON.parse(payload.settings!)
     assert.equal(settings.use_responses_websocket, true)
+    assert.equal(settings.reuse_responses_websocket, undefined)
     assert.equal(settings.supports_responses_websocket, false)
     const stored = channelSchema.parse({
       ...payload,
@@ -155,6 +157,28 @@ test('upstream WebSocket defaults off and survives channel settings round trips'
     })
     const edit = transformChannelToFormDefaults(stored)
     assert.equal(edit.use_responses_websocket, true)
+    assert.equal(edit.reuse_responses_websocket, true)
+    const disabled = transformFormDataToUpdatePayload(
+      { ...edit, reuse_responses_websocket: false },
+      stored.id
+    )
+    assert.ok(disabled.settings)
+    assert.equal(JSON.parse(disabled.settings).reuse_responses_websocket, false)
+    const reopened = transformChannelToFormDefaults({
+      ...stored,
+      settings: disabled.settings,
+    })
+    assert.equal(reopened.use_responses_websocket, true)
+    assert.equal(reopened.reuse_responses_websocket, false)
+    const enabled = transformFormDataToUpdatePayload(
+      { ...reopened, reuse_responses_websocket: true },
+      stored.id
+    )
+    assert.ok(enabled.settings)
+    assert.equal(
+      JSON.parse(enabled.settings).reuse_responses_websocket,
+      undefined
+    )
     assert.equal(edit.supports_responses_websocket, false)
     assert.equal(
       transformChannelToFormDefaults({ ...stored, settings: '{}' })
@@ -168,6 +192,7 @@ test('upstream WebSocket defaults off and survives channel settings round trips'
       const updated = transformFormDataToUpdatePayload(update, stored.id)
       const settings = JSON.parse(updated.settings!)
       assert.equal(settings.use_responses_websocket, undefined)
+      assert.equal(settings.reuse_responses_websocket, undefined)
       assert.equal(settings.custom_setting, 'preserved')
     }
   }

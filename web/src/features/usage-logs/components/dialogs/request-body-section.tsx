@@ -76,6 +76,13 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
             {imageCount}
           </span>
         </span>
+        {props.other.upstream_request_body?.ws_reused && (
+          <Badge variant='secondary'>
+            {props.other.upstream_request_body.ws_delta
+              ? t('usageLogs.wsDelta')
+              : t('usageLogs.wsReused')}
+          </Badge>
+        )}
       </div>
       <div className='border-border/70 overflow-hidden rounded-lg border'>
         <Table className='text-xs [&_td]:py-2 [&_td]:text-xs [&_td_*]:text-xs [&_th]:h-8 [&_th]:text-[11px] [&_th_*]:text-[11px]'>

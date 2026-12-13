@@ -370,6 +370,7 @@ export const channelFormSchema = z
     azure_responses_version: z.string().optional(), // Azure specific
     supports_responses_websocket: z.boolean().optional(), // Responses WebSocket capability
     use_responses_websocket: z.boolean().optional(),
+    reuse_responses_websocket: z.boolean().optional(),
     // Field passthrough controls (stored in settings JSON)
     allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
     disable_store: z.boolean().optional(), // OpenAI only
@@ -558,6 +559,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   azure_responses_version: '',
   supports_responses_websocket: true,
   use_responses_websocket: false,
+  reuse_responses_websocket: true,
   // Field passthrough controls
   allow_service_tier: false,
   disable_store: false,
@@ -837,6 +839,7 @@ export function transformChannelToFormDefaults(
   let responsesWebSearchToolEnabled = true
   let supportsResponsesWebSocket = true
   let useResponsesWebSocket = false
+  let reuseResponsesWebSocket = true
   let autoTestEnabled = true
   let codexAccess: ChannelClientAccess = 'unrestricted'
   let claudeCodeAccess: ChannelClientAccess = 'unrestricted'
@@ -868,6 +871,7 @@ export function transformChannelToFormDefaults(
       parsed.disable_responses_web_search_tool !== true
     supportsResponsesWebSocket = parsed.supports_responses_websocket !== false
     useResponsesWebSocket = parsed.use_responses_websocket === true
+    reuseResponsesWebSocket = parsed.reuse_responses_websocket !== false
     autoTestEnabled = parsed.auto_test_enabled !== false
     if (isJsonObjectValue(parsed.client_restrictions)) {
       codexAccess = parseClientAccess(parsed.client_restrictions.codex)
@@ -939,6 +943,7 @@ export function transformChannelToFormDefaults(
     azure_responses_version: azureResponsesVersion,
     supports_responses_websocket: supportsResponsesWebSocket,
     use_responses_websocket: useResponsesWebSocket,
+    reuse_responses_websocket: reuseResponsesWebSocket,
     aws_key_type: awsKeyType,
     allow_service_tier: allowServiceTier,
     disable_store: disableStore,
@@ -1069,22 +1074,25 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   }
 
   if (formData.type === 1 || formData.type === 3 || formData.type === 57) {
+    if (formData.reuse_responses_websocket === false) {
+      settingsObj.reuse_responses_websocket = false
+    } else {
+      delete settingsObj.reuse_responses_websocket
+    }
     if (formData.supports_responses_websocket === false) {
       settingsObj.supports_responses_websocket = false
     } else if ('supports_responses_websocket' in settingsObj) {
       delete settingsObj.supports_responses_websocket
     }
-  } else if ('supports_responses_websocket' in settingsObj) {
-    delete settingsObj.supports_responses_websocket
-  }
-
-  if (
-    (formData.type === 1 || formData.type === 3 || formData.type === 57) &&
-    formData.use_responses_websocket === true
-  ) {
-    settingsObj.use_responses_websocket = true
+    if (formData.use_responses_websocket === true) {
+      settingsObj.use_responses_websocket = true
+    } else {
+      delete settingsObj.use_responses_websocket
+    }
   } else {
+    delete settingsObj.supports_responses_websocket
     delete settingsObj.use_responses_websocket
+    delete settingsObj.reuse_responses_websocket
   }
 
   if (formData.auto_test_enabled === false) {

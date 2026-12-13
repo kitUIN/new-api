@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gorilla/websocket"
@@ -38,7 +39,7 @@ func (s *responsesWebSocketSession) handleSteer(data []byte) *types.NewAPIError 
 	for _, pending := range s.steering.pending {
 		pendingBytes += len(pending.Input)
 	}
-	if len(s.steering.pending) >= 128 || pendingBytes > responsesWebSocketMaxMessageBytes {
+	if len(s.steering.pending) >= 128 || int64(pendingBytes) > constant.ResponsesWebSocketMessageLimit() {
 		return types.NewErrorWithStatusCode(errors.New("too much pending steering input on this connection"), types.ErrorCodeInvalidRequest, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
 	}
 	request := &dto.OpenAIResponsesRequest{Input: event.Input}

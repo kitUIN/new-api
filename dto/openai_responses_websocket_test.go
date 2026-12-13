@@ -114,6 +114,24 @@ func TestParseResponsesWebSocketSteerRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketReuseDefaultsOnWithoutSelectingTransport(t *testing.T) {
+	var settings ChannelOtherSettings
+	require.True(t, settings.IsResponsesWebSocketReuseEnabled())
+	require.False(t, settings.UseResponsesWebSocket)
+	require.NoError(t, common.UnmarshalJsonStr(`{"use_responses_websocket":true,"supports_responses_websocket":false}`, &settings))
+	require.True(t, settings.IsResponsesWebSocketReuseEnabled())
+	require.False(t, settings.IsResponsesWebSocketEnabled())
+	for _, enabled := range []bool{false, true} {
+		settings.ReuseResponsesWebSocket = common.GetPointer(enabled)
+		data, err := common.Marshal(settings)
+		require.NoError(t, err)
+		var restored ChannelOtherSettings
+		require.NoError(t, common.Unmarshal(data, &restored))
+		require.Equal(t, enabled, restored.IsResponsesWebSocketReuseEnabled())
+		require.True(t, restored.UseResponsesWebSocket)
+	}
+}
+
 func TestResponsesWebSocketChannelCapabilityDefaultsOn(t *testing.T) {
 	settings := ChannelOtherSettings{}
 	require.True(t, settings.IsResponsesWebSocketEnabled())

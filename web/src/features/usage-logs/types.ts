@@ -149,6 +149,8 @@ export interface RequestBodyInfo {
   encoding: string
   raw_size?: number
   image_count?: number
+  ws_reused?: boolean
+  ws_delta?: boolean
 }
 
 export interface GroupRouteStep {

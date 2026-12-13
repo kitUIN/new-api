@@ -10,6 +10,8 @@ var GetMediaToken bool
 var GetMediaTokenNotStream bool
 var UpdateTask bool
 var MaxRequestBodyMB int
+var ResponsesWebSocketMaxMessageMB = 64
+
 var AzureDefaultAPIVersion string
 var NotifyLimitCount int
 var NotificationLimitDurationMinute int
@@ -24,3 +26,13 @@ var TaskPricePatches []string
 // TrustedRedirectDomains is a list of trusted domains for redirect URL validation.
 // Domains support subdomain matching (e.g., "example.com" matches "sub.example.com").
 var TrustedRedirectDomains []string
+
+const ResponsesWebSocketLimitHeader = "X-Codex-Websocket-Max-Message-Bytes"
+
+func ResponsesWebSocketMessageLimit() int64 {
+	mb := ResponsesWebSocketMaxMessageMB
+	if mb < 1 || mb > 256 {
+		mb = 64
+	}
+	return int64(mb) << 20
+}

@@ -371,24 +371,38 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 }
 
 func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocket.Conn, *http.Response, error) {
+	target, err := prepareWebSocketTarget(a, c, info)
+	if err != nil {
+		return nil, nil, err
+	}
+	return target.dial(c, info)
+}
+
+type webSocketTarget struct {
+	url    string
+	header http.Header
+}
+
+// Resolve overrides before deciding whether a previous handshake is reusable.
+func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (*webSocketTarget, error) {
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get request url failed: %w", err)
+		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
 	fullRequestURL, err = ToWebSocketURL(fullRequestURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("convert websocket request url failed: %w", err)
+		return nil, fmt.Errorf("convert websocket request url failed: %w", err)
 	}
 	targetHeader := http.Header{}
 	err = a.SetupRequestHeader(c, &targetHeader, info)
 	if err != nil {
-		return nil, nil, fmt.Errorf("setup request header failed: %w", err)
+		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
 	headerOverride, err := processHeaderOverride(info, c)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for key, value := range headerOverride {
 		targetHeader.Set(key, value)
@@ -396,6 +410,11 @@ func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocke
 	if targetHeader.Get("Content-Type") == "" {
 		targetHeader.Set("Content-Type", "application/json")
 	}
+	c.Set("upstream_request_headers", targetHeader.Clone())
+	return &webSocketTarget{url: fullRequestURL, header: targetHeader}, nil
+}
+
+func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*websocket.Conn, *http.Response, error) {
 	dialer := *websocket.DefaultDialer
 	if info.ChannelSetting.Proxy != "" {
 		proxyClient, proxyErr := service.NewProxyHttpClient(info.ChannelSetting.Proxy)
@@ -408,17 +427,13 @@ func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocke
 			dialer.TLSClientConfig = transport.TLSClientConfig
 		}
 	}
-	c.Set("upstream_request_headers", targetHeader.Clone())
 	info.MarkUpstreamRequestStart()
-	targetConn, response, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
+	targetConn, response, err := dialer.DialContext(c.Request.Context(), target.url, target.header)
 	if err != nil {
 		info.MarkUpstreamRequestEnd()
-		return nil, response, fmt.Errorf("dial failed to %s: %w", fullRequestURL, err)
+		return nil, response, fmt.Errorf("dial failed to %s: %w", target.url, err)
 	}
 	info.MarkUpstreamResponseHeader()
-	// send request body
-	//all, err := io.ReadAll(requestBody)
-	//err = service.WssString(c, targetConn, string(all))
 	return targetConn, response, nil
 }
 

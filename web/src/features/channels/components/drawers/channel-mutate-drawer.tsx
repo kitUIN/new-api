@@ -4121,6 +4121,36 @@ export function ChannelMutateDrawer({
                               />
                             )}
 
+                            {(currentType === 1 ||
+                              currentType === 3 ||
+                              currentType === 57) &&
+                              form.watch('use_responses_websocket') && (
+                                <FormField
+                                  control={form.control}
+                                  name='reuse_responses_websocket'
+                                  render={({ field }) => (
+                                    <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
+                                      <div className='space-y-0.5'>
+                                        <FormLabel className='text-sm'>
+                                          {t('channels.wsContinuation.label')}
+                                        </FormLabel>
+                                        <FormDescription>
+                                          {t(
+                                            'channels.wsContinuation.description'
+                                          )}
+                                        </FormDescription>
+                                      </div>
+                                      <FormControl>
+                                        <Switch
+                                          checked={field.value}
+                                          onCheckedChange={field.onChange}
+                                        />
+                                      </FormControl>
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
                             {(currentType === 1 || currentType === 57) && (
                               <>
                                 <FormField

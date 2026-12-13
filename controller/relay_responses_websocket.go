@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -23,10 +24,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const (
-	responsesWebSocketFirstFrameTimeout = 15 * time.Second
-	responsesWebSocketFirstFrameLimit   = 16 << 20
-)
+const responsesWebSocketFirstFrameTimeout = 15 * time.Second
 
 var responsesWebSocketUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -37,13 +35,16 @@ var responsesWebSocketUpgrader = websocket.Upgrader{
 }
 
 func RelayResponsesWebSocket(c *gin.Context) {
-	client, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, nil)
+	limit := constant.ResponsesWebSocketMessageLimit()
+	header := http.Header{}
+	header.Set(constant.ResponsesWebSocketLimitHeader, strconv.FormatInt(limit, 10))
+	client, err := responsesWebSocketUpgrader.Upgrade(c.Writer, c.Request, header)
 	if err != nil {
 		logger.LogError(c, "upgrade Responses WebSocket failed: "+err.Error())
 		return
 	}
 	defer client.Close()
-	client.SetReadLimit(responsesWebSocketFirstFrameLimit)
+	client.SetReadLimit(limit)
 	_ = client.SetReadDeadline(time.Now().Add(responsesWebSocketFirstFrameTimeout))
 	messageType, firstFrame, err := client.ReadMessage()
 	_ = client.SetReadDeadline(time.Time{})

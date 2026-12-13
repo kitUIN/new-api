@@ -49,6 +49,7 @@ type ChannelOtherSettings struct {
 	AzureResponsesVersion                 string        `json:"azure_responses_version,omitempty"`
 	SupportsResponsesWebSocket            *bool         `json:"supports_responses_websocket,omitempty"`
 	UseResponsesWebSocket                 bool          `json:"use_responses_websocket,omitempty"`
+	ReuseResponsesWebSocket               *bool         `json:"reuse_responses_websocket,omitempty"`
 	VertexKeyType                         VertexKeyType `json:"vertex_key_type,omitempty"` // "json" or "api_key"
 	OpenRouterEnterprise                  *bool         `json:"openrouter_enterprise,omitempty"`
 	ClaudeBetaQuery                       bool          `json:"claude_beta_query,omitempty"`         // Claude 渠道是否强制追加 ?beta=true
@@ -108,6 +109,12 @@ func (s *ChannelOtherSettings) IsResponsesWebSocketEnabled() bool {
 		return true
 	}
 	return *s.SupportsResponsesWebSocket
+}
+
+// Reuse defaults on for existing upstream WS channels. It does not select
+// the upstream transport or change the client's WebSocket capability.
+func (s *ChannelOtherSettings) IsResponsesWebSocketReuseEnabled() bool {
+	return s == nil || s.ReuseResponsesWebSocket == nil || *s.ReuseResponsesWebSocket
 }
 
 type BalanceQuery struct {

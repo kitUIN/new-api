@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -36,7 +38,7 @@ func UseResponsesWebSocket(info *relaycommon.RelayInfo) bool {
 	}
 }
 
-func responsesWebSocketPayload(requestBody io.Reader) ([]byte, error) {
+func responsesWebSocketFields(requestBody io.Reader) (map[string]json.RawMessage, error) {
 	var payload map[string]json.RawMessage
 	if err := common.DecodeJson(requestBody, &payload); err != nil {
 		return nil, err
@@ -54,7 +56,7 @@ func responsesWebSocketPayload(requestBody io.Reader) ([]byte, error) {
 	delete(payload, "stream")
 	delete(payload, "stream_options")
 	payload["type"] = json.RawMessage(`"response.create"`)
-	return common.Marshal(payload)
+	return payload, nil
 }
 
 func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (httpResponse *http.Response, requestErr error) {
@@ -71,38 +73,82 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			c.Set("upstream_response_body_buf", &capture)
 		}
 	}()
-	payload, err := responsesWebSocketPayload(requestBody)
+	fields, err := responsesWebSocketFields(requestBody)
 	if err != nil {
 		return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 	}
 	info.UpstreamTransport = types.RelayTransportWebSocket
-	conn, handshake, err := dialWebSocket(a, c, info)
+	target, err := prepareWebSocketTarget(a, c, info)
 	if err != nil {
-		// Preserve HTTP errors (including 401/429 and Retry-After) so the usual
-		// channel retry, status mapping and error handling remain effective.
-		if handshake != nil && handshake.StatusCode != http.StatusSwitchingProtocols {
-			return handshake, nil
-		}
-		if handshake != nil && handshake.Body != nil {
-			_ = handshake.Body.Close()
-		}
 		return nil, err
 	}
-	body := newResponsesWebSocketBody(c.Request.Context(), conn, info)
-	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-	if err = conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-		_ = body.Close()
-		return nil, fmt.Errorf("write Responses WebSocket request: %w", err)
-	}
-	common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, common.RequestBodyInfo{
-		Size: common.GetPointer(int64(len(payload))), Encoding: "identity",
-	})
-	// Read the first event before committing downstream headers. A first-frame
-	// error can still be returned as a regular HTTP error and retried safely.
-	data, event, err := body.readEvent()
-	if err != nil {
-		_ = body.Close()
-		return nil, err
+	turn, cached, delta := planResponsesContinuation(c, info, target, fields)
+	var body *responsesWebSocketBody
+	var data []byte
+	var event dto.ResponsesStreamResponse
+	for {
+		if cached != nil {
+			info.MarkUpstreamRequestStart()
+			body = newResponsesWebSocketBody(c.Request.Context(), cached.conn, info)
+			body.born, body.limit = cached.born, cached.limit
+			if !body.preflight() {
+				_ = body.Close()
+				body, cached, delta = nil, nil, nil
+			} else {
+				info.MarkUpstreamResponseHeader()
+			}
+		}
+		if err = c.Request.Context().Err(); err != nil {
+			if body != nil {
+				_ = body.Close()
+			}
+			return nil, err
+		}
+		payload := delta
+		if payload == nil {
+			payload, err = common.Marshal(fields)
+			if err != nil {
+				if body != nil {
+					_ = body.Close()
+				}
+				return nil, err
+			}
+		}
+		if body == nil {
+			body, httpResponse, err = dialResponsesWebSocketBody(c, info, target)
+			if body == nil {
+				return httpResponse, err
+			}
+		}
+		body.turn, body.automatic = turn, delta != nil
+		if body.limit > 0 && int64(len(payload)) > body.limit {
+			_ = body.Close()
+			return responsesWebSocketHTTPError(http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("upstream WebSocket message exceeds %d bytes", body.limit)), nil
+		}
+		_ = body.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		if err = body.conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			_ = body.Close()
+			return nil, types.NewError(fmt.Errorf("write Responses WebSocket request: %w", err), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, common.RequestBodyInfo{
+			Size: common.GetPointer(int64(len(payload))), Encoding: "identity",
+			WSReused: cached != nil, WSDelta: delta != nil,
+		})
+		data, event, err = body.readEvent()
+		if err != nil {
+			_ = body.Close()
+			// After a successful write a disconnect is ambiguous: never duplicate a generation.
+			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		// Retry only a gateway-injected ID explicitly rejected before any output.
+		// Never replay a client's own continuation or an interrupted stream.
+		if delta != nil && (event.Type == "error" || event.Type == "response.error") &&
+			(event.Code == "previous_response_not_found" || (event.Error != nil && event.Error.Code == "previous_response_not_found")) {
+			_ = body.Close()
+			body, cached, delta = nil, nil, nil
+			continue
+		}
+		break
 	}
 	info.MarkUpstreamFirstByte()
 	if response := responsesWebSocketEventError(event); response != nil {
@@ -131,13 +177,35 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			if err = common.Unmarshal(data, &envelope); err != nil {
 				return nil, err
 			}
+			if event.Type == "response.completed" {
+				body.finish(data)
+			}
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(envelope.Response))}, nil
 		}
 		data, event, err = body.readEvent()
 		if err != nil {
-			return nil, err
+			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
+}
+
+// A rejected handshake is an ordinary HTTP response, including Retry-After.
+func dialResponsesWebSocketBody(c *gin.Context, info *relaycommon.RelayInfo, target *webSocketTarget) (*responsesWebSocketBody, *http.Response, error) {
+	conn, handshake, err := target.dial(c, info)
+	if err != nil {
+		if handshake != nil && handshake.StatusCode != http.StatusSwitchingProtocols {
+			return nil, handshake, nil
+		}
+		if handshake != nil && handshake.Body != nil {
+			_ = handshake.Body.Close()
+		}
+		return nil, nil, err
+	}
+	body := newResponsesWebSocketBody(c.Request.Context(), conn, info)
+	if handshake != nil {
+		body.limit, _ = strconv.ParseInt(handshake.Header.Get(constant.ResponsesWebSocketLimitHeader), 10, 64)
+	}
+	return body, nil, nil
 }
 
 func responsesWebSocketHTTPError(status int, code, message string) *http.Response {
@@ -182,13 +250,20 @@ func isResponsesWebSocketTerminal(eventType string) bool {
 // responsesWebSocketBody exposes one WebSocket response as an SSE response body.
 // Reads provide backpressure; Close and context cancellation interrupt ReadMessage.
 type responsesWebSocketBody struct {
-	info        *relaycommon.RelayInfo
-	conn        *websocket.Conn
-	cancel      context.CancelFunc
-	closeOnce   sync.Once
-	pending     []byte
-	terminal    bool
-	idleTimeout time.Duration
+	info          *relaycommon.RelayInfo
+	conn          *websocket.Conn
+	cancel        context.CancelFunc
+	closeOnce     sync.Once
+	pending       []byte
+	terminal      bool
+	idleTimeout   time.Duration
+	turn          *wsContinuation
+	automatic     bool
+	born          time.Time
+	limit         int64
+	ctx           context.Context
+	stop, stopped chan struct{}
+	firstRead     <-chan wsFrame
 }
 
 func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn, info *relaycommon.RelayInfo) *responsesWebSocketBody {
@@ -203,19 +278,24 @@ func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn, inf
 	if idleTimeout <= 0 {
 		idleTimeout = helper.DefaultStreamingTimeout
 	}
-	body := &responsesWebSocketBody{info: info, conn: conn, cancel: cancel, idleTimeout: idleTimeout}
-	conn.SetReadLimit(16 << 20)
+	body := &responsesWebSocketBody{info: info, conn: conn, ctx: ctx, cancel: cancel, idleTimeout: idleTimeout,
+		born: time.Now(), stop: make(chan struct{}), stopped: make(chan struct{})}
+	conn.SetReadLimit(constant.ResponsesWebSocketMessageLimit())
 	go func() {
 		ticker := time.NewTicker(25 * time.Second)
 		defer ticker.Stop()
-		defer conn.Close()
+		defer close(body.stopped)
 		for {
 			select {
+			case <-body.stop:
+				return
 			case <-ctx.Done():
+				_ = conn.Close()
 				return
 			case <-ticker.C:
 				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
 					cancel()
+					_ = conn.Close()
 					return
 				}
 			}
@@ -225,14 +305,82 @@ func newResponsesWebSocketBody(parent context.Context, conn *websocket.Conn, inf
 }
 
 func (b *responsesWebSocketBody) Close() error {
-	b.closeOnce.Do(func() { b.cancel(); _ = b.conn.Close() })
+	b.finish(nil)
 	return nil
+}
+
+func (b *responsesWebSocketBody) finish(completed []byte) {
+	b.closeOnce.Do(func() {
+		// Detach the old cancellation/ping loop before the next request can lease the socket.
+		close(b.stop)
+		<-b.stopped
+		defer b.cancel()
+		if b.ctx.Err() != nil || !b.cacheCompleted(completed) {
+			_ = b.conn.Close()
+		}
+	})
+}
+
+type wsFrame struct {
+	kind int
+	data []byte
+	err  error
+}
+
+// Prove that a parked socket is still live before sending a generation. Gorilla
+// processes pong frames inside ReadMessage; this reader also owns the first
+// response frame. An unsolicited data frame or timeout invalidates the lease.
+func (b *responsesWebSocketBody) preflight() bool {
+	nonce := strconv.FormatInt(time.Now().UnixNano(), 10)
+	ready := make(chan struct{}, 1)
+	b.conn.SetPongHandler(func(value string) error {
+		if value == nonce {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	})
+	_ = b.conn.SetReadDeadline(time.Now().Add(b.idleTimeout))
+	first := make(chan wsFrame, 1)
+	b.firstRead = first
+	go func() {
+		kind, data, err := b.conn.ReadMessage()
+		b.conn.SetPongHandler(nil)
+		first <- wsFrame{kind, data, err}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	if err := b.conn.WriteControl(websocket.PingMessage, []byte(nonce), deadline); err != nil {
+		return false
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-ready:
+		return true
+	case <-first:
+		return false
+	case <-b.ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamResponse, error) {
 	var event dto.ResponsesStreamResponse
-	_ = b.conn.SetReadDeadline(time.Now().Add(b.idleTimeout))
-	kind, data, err := b.conn.ReadMessage()
+	var kind int
+	var data []byte
+	var err error
+	if b.firstRead != nil {
+		frame := <-b.firstRead
+		b.firstRead = nil
+		kind, data, err = frame.kind, frame.data, frame.err
+	} else {
+		_ = b.conn.SetReadDeadline(time.Now().Add(b.idleTimeout))
+		kind, data, err = b.conn.ReadMessage()
+	}
 	if err != nil {
 		return nil, event, fmt.Errorf("upstream Responses WebSocket ended before a terminal event: %w", err)
 	}
@@ -257,6 +405,12 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	if (event.Type == "response.completed" || event.Type == "response.incomplete") && event.Response == nil {
 		return nil, event, errors.New("upstream Responses WebSocket terminal event has no response")
 	}
+	if b.automatic && gjson.GetBytes(data, "response.previous_response_id").Exists() {
+		data, err = sjson.SetBytes(data, "response.previous_response_id", nil)
+		if err != nil {
+			return nil, event, err
+		}
+	}
 	b.info.CaptureUpstreamWindowEvent(event)
 	// WebSocket messages can contain pretty-printed JSON. SSE requires each
 	// JSON payload on one data line for the existing stream scanner.
@@ -272,7 +426,9 @@ func (b *responsesWebSocketBody) queueEvent(data []byte, event dto.ResponsesStre
 	b.pending = append([]byte("data: "), data...)
 	b.pending = append(b.pending, '\n', '\n')
 	b.terminal = isResponsesWebSocketTerminal(event.Type)
-	if b.terminal {
+	if event.Type == "response.completed" {
+		b.finish(data)
+	} else if b.terminal {
 		_ = b.Close()
 	}
 }

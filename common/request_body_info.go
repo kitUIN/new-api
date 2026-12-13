@@ -19,6 +19,8 @@ type RequestBodyInfo struct {
 	Encoding   string `json:"encoding"`
 	RawSize    *int64 `json:"raw_size,omitempty"`
 	ImageCount *int   `json:"image_count,omitempty"`
+	WSReused   bool   `json:"ws_reused,omitempty"`
+	WSDelta    bool   `json:"ws_delta,omitempty"`
 }
 
 // CountRequestImages counts input image parts without decoding base64 or fetching

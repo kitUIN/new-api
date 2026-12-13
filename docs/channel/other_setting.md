@@ -18,6 +18,12 @@
    - 声明渠道上游支持 Responses WebSocket 协议
    - 类型为布尔值，默认 true；只有显式设为 false 时才禁止处理 `GET /v1/responses`
 
+5. use_responses_websocket
+   - 仅将 HTTP/SSE 客户端的 Responses 和转为 Responses 的 Chat 请求通过 WebSocket 发送至上游，默认 false，独立于客户端 WebSocket 开关。
+
+6. reuse_responses_websocket
+   - 启用上游 WebSocket 时，允许复用已完成的连接，并在完整历史匹配时通过 `previous_response_id` 增量转发。默认 true，只有显式设为 false 时才关闭复用，不会自动开启上游 WebSocket。详见 [Responses WebSocket](../responses-websocket.md)。
+
 --------------------------------------------------------------
 
 ## JSON 格式示例

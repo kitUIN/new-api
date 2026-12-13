@@ -14,6 +14,10 @@
 
 该能力默认开启；旧渠道未保存该字段时也视为开启，只有显式设为 `false` 才会关闭。上游地址会按连接临时从 `https/http` 转换为 `wss/ws`，不会修改渠道保存的 Base URL。
 
+### 消息大小
+
+`RESPONSES_WS_MAX_MESSAGE_MB` 控制 Responses WebSocket 单条消息读取上限（MiB，默认 64，有效范围 1–256，超出范围使用默认值）。客户端原生 WS 首条及后续消息、网关读取上游事件均使用该值。握手响应通过 `x-codex-websocket-max-message-bytes` 公布本地接收上限。它不是对最终上游接收能力的保证。HTTP 请求体仍由 `MAX_REQUEST_BODY_MB` 单独控制；SSE 单行另受 `STREAM_SCANNER_MAX_BUFFER_MB` 限制。
+
 ## HTTP/SSE 客户端使用 WebSocket 上游
 
 OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，默认关闭。开启后：
@@ -38,7 +42,25 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 
 对于 HTTP/SSE 客户端，直接使用 Responses 或经 Responses 转换的 Chat Completions 都按首个语义事件记录通用日志的首字耗时（`frt`）。上游走 SSE 或 WebSocket 时，`response.created`、`response.queued`、`response.in_progress` 等前置事件不计入；`response.output_item.added` 即使内容为空也计入。若上游省略该事件，首个内容分块或增量也能触发计时。WebSocket 上游还会跳过 `codex.*` 带外事件和终止帧。此规则不改变上游首字节计时，也不适用于客户端直接连接的 WebSocket。
 
-每个 HTTP 请求建立独立的上游 WebSocket，完成或客户端断开后关闭。不会跨 HTTP 请求复用连接，因此 `previous_response_id` 能否续接取决于上游是否持久化该响应，不能依赖上一连接的临时缓存。
+显式关闭连接复用（`reuse_responses_websocket: false`）时，每个 HTTP 请求建立独立的上游 WebSocket，完成或客户端断开后关闭。此时跨请求的 `previous_response_id` 依赖上游持久化。若上游握手声明了消息大小上限，网关在发送前检查实际 `response.create` 大小，超限返回 413。
+
+### 复用上游连接，增量发送上下文（默认开启）
+
+客户端仍然 `POST /v1/responses`，`stream: true` 仍收到 SSE。打开渠道的“上游使用 WebSocket 连接”后，默认启用“复用上游 WebSocket，增量发送上下文”。已使用上游 WS 的旧渠道未设置复用字段时也默认开启，不用重新保存。未启用上游 WS 的渠道不受影响，不要求开放客户端 WS，也不需要图片临时 URL。以下示例只开放 HTTP/SSE 客户端：
+
+```json
+{
+  "supports_responses_websocket": false,
+  "use_responses_websocket": true
+}
+```
+
+- 首轮按原样发送。只有 `response.completed` 带响应 ID 的连接才可复用。保留连接、响应 ID 和 SHA-256 摘要，不在连接池中保存图片、输入或输出正文。空闲 2 分钟或连接年龄达到 55 分钟即淘汰（不打断正在生成的请求）；每进程最多 128 条空闲连接、每渠道最多 16 条。多副本部署应让同一会话尽量命中同一进程和渠道。
+- 客户端自带 `previous_response_id` 时，按 ID 匹配连接，保留输入和 ID，不自动删除或重放。连接不存在时照常转发；`store: false` 的跨连接续接可能失败，此时客户端需重建完整历史。
+- 发送完整数组 `input` 时，仅当用户、令牌、分组、渠道、上游凭证、实际握手请求头、地址、模型、会话头和请求选项一致，且前缀匹配“上次完整输入 + 上次全部输出”时，才自动填入 `previous_response_id` 并只发送剩余项。例如上一轮 `[图片提问]` 返回 `[回答]`，本轮 `[图片提问, 回答, 追问]` 只传 `[追问]`。常规纯文本助手回复和具备 `call_id` 的函数调用会忽略服务端附加的 ID 和完成标记。缺失推理项、历史有改动、连接忙或未命中时发送原请求，不靠 `prompt_cache_key` 猜测历史。Chat Completions 在转换为 Responses 之后使用同一规则。
+- 复用前用 ping/pong 确认连接有效。自动合成的 ID 在首个事件被明确拒绝为 `previous_response_not_found` 时，仅新建一次连接重发完整请求。已开始输出、写入后断线、取消或 `response.incomplete` 不入池、不做增量重放。预扣费仍基于客户端请求，结算依据上游 usage，传输减少并不等于计费 Token 减少。
+- 消费日志 → 请求体传输可查看实际发送字节数和“上游 WS · 增量发送”或“上游 WS · 连接复用”。对应 `upstream_request_body.ws_delta` 和 `ws_reused`。只统计这次发送的请求体，不含协议开销。客户端发到网关的完整历史没有缩短。
+- 上游为 Sub2API 时，确认账号允许 Responses WS V2。若大首包触发上游的 WS → HTTP 桥接，Sub2API 必须能重建包含助手回复的完整历史；上线前分别验证图片追问和对上轮回答的追问。此时 Sub2API 到模型侧仍可能发送完整历史。
 
 协议参考：[OpenAI Responses WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode)。
 
