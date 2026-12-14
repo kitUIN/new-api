@@ -28,7 +28,8 @@ import {
   transformProviderToCreateDefaults,
 } from './channel-form'
 
-test('channel concurrency preserves inheritance, unlimited and explicit limits', () => {
+test('hiding group concurrency preserves inherited, unlimited and explicit limits', () => {
+  assert.equal(CHANNEL_FORM_DEFAULT_VALUES.hide_group_concurrency, false)
   for (const limit of [null, 0, 12]) {
     const form = channelFormSchema.parse({
       ...CHANNEL_FORM_DEFAULT_VALUES,
@@ -38,9 +39,12 @@ test('channel concurrency preserves inheritance, unlimited and explicit limits',
       other: 'test',
       remark: 'test',
       concurrency_limit: limit,
+      hide_group_concurrency: true,
+      settings: JSON.stringify({ custom_setting: 'preserved' }),
     })
     const payload = transformFormDataToCreatePayload(form).channel
     assert.equal(payload.concurrency_limit, limit ?? -1)
+    assert.equal(JSON.parse(payload.settings!).hide_group_concurrency, true)
     const channel = channelSchema.parse({
       ...payload,
       id: 1,
@@ -51,9 +55,24 @@ test('channel concurrency preserves inheritance, unlimited and explicit limits',
     })
     const edit = transformChannelToFormDefaults(channel)
     assert.equal(edit.concurrency_limit, limit)
+    assert.equal(edit.hide_group_concurrency, true)
+    const update = transformFormDataToUpdatePayload(edit, 1)
+    assert.equal(update.concurrency_limit, limit ?? -1)
+    assert.equal(JSON.parse(update.settings!).hide_group_concurrency, true)
+    const visible = transformFormDataToUpdatePayload(
+      { ...edit, hide_group_concurrency: false },
+      1
+    )
+    assert.equal(visible.concurrency_limit, limit ?? -1)
     assert.equal(
-      transformFormDataToUpdatePayload(edit, 1).concurrency_limit,
-      limit ?? -1
+      JSON.parse(visible.settings!).hide_group_concurrency,
+      undefined
+    )
+    assert.equal(JSON.parse(visible.settings!).custom_setting, 'preserved')
+    assert.equal(
+      transformChannelToFormDefaults({ ...channel, settings: '{}' })
+        .hide_group_concurrency,
+      false
     )
   }
 })

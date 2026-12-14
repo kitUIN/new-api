@@ -45,8 +45,9 @@ const (
 )
 
 type ChannelOtherSettings struct {
-	ClientRestrictions *ChannelClientRestrictions `json:"client_restrictions,omitempty"`
-	DisabledUserIDs    []int                      `json:"disabled_user_ids,omitempty"`
+	HideGroupConcurrency bool                       `json:"hide_group_concurrency,omitempty"`
+	ClientRestrictions   *ChannelClientRestrictions `json:"client_restrictions,omitempty"`
+	DisabledUserIDs      []int                      `json:"disabled_user_ids,omitempty"`
 
 	DisableClaudeCode                     bool          `json:"disable_claude_code,omitempty"`
 	AzureResponsesVersion                 string        `json:"azure_responses_version,omitempty"`

@@ -220,6 +220,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.concurrency_limit != null ||
+    values.hide_group_concurrency ||
     values.disabled_user_ids.length > 0 ||
     values.weight ||
     values.proxy?.trim() ||
@@ -1057,6 +1058,7 @@ export function ChannelMutateDrawer({
   // Handle successful submission
   const handleSuccess = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    queryClient.invalidateQueries({ queryKey: ['perf-group-health'] })
     if (channelId) {
       queryClient.invalidateQueries({
         queryKey: channelsQueryKeys.detail(channelId),
@@ -2778,6 +2780,29 @@ export function ChannelMutateDrawer({
                         <RelayConcurrencyField
                           scope='channel'
                           id={currentRow?.id}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='hide_group_concurrency'
+                          render={({ field }) => (
+                            <FormItem className='flex items-center justify-between gap-4'>
+                              <div className='space-y-0.5'>
+                                <FormLabel>
+                                  {t('concurrency.hideInGroups')}
+                                </FormLabel>
+                                <FormDescription>
+                                  {t('concurrency.hideInGroupsHint')}
+                                </FormDescription>
+                              </div>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value === true}
+                                  onCheckedChange={field.onChange}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )}
                         />
 
                         <FormField

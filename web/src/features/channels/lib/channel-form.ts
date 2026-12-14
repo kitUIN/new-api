@@ -315,6 +315,7 @@ export const channelFormSchema = z
     priority: z.number().optional(),
     weight: z.number().optional(),
     concurrency_limit: concurrencyLimitSchema.nullable(),
+    hide_group_concurrency: z.boolean().optional(),
     test_model: z.string().optional(),
     auto_ban: z.number().optional(),
     auto_test_enabled: z.boolean().optional(),
@@ -527,6 +528,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   priority: 0,
   weight: 0,
   concurrency_limit: null,
+  hide_group_concurrency: false,
   test_model: '',
   auto_ban: 1,
   auto_test_enabled: true,
@@ -843,6 +845,7 @@ export function transformChannelToFormDefaults(
   let supportsResponsesWebSocket = true
   let useResponsesWebSocket = false
   let reuseResponsesWebSocket = true
+  let hideGroupConcurrency = false
   let autoTestEnabled = true
   let disabledUserIds: number[] = []
   let codexAccess: ChannelClientAccess = 'unrestricted'
@@ -878,6 +881,7 @@ export function transformChannelToFormDefaults(
     supportsResponsesWebSocket = parsed.supports_responses_websocket !== false
     useResponsesWebSocket = parsed.use_responses_websocket === true
     reuseResponsesWebSocket = parsed.reuse_responses_websocket !== false
+    hideGroupConcurrency = parsed.hide_group_concurrency === true
     autoTestEnabled = parsed.auto_test_enabled !== false
     if (isJsonObjectValue(parsed.client_restrictions)) {
       codexAccess = parseClientAccess(parsed.client_restrictions.codex)
@@ -923,6 +927,7 @@ export function transformChannelToFormDefaults(
     priority: channel.priority || 0,
     weight: channel.weight || 0,
     concurrency_limit: concurrencyFormValue(channel.concurrency_limit),
+    hide_group_concurrency: hideGroupConcurrency,
     test_model: channel.test_model || '',
     auto_ban: channel.auto_ban ?? 1,
     auto_test_enabled: autoTestEnabled,
@@ -1100,6 +1105,12 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.supports_responses_websocket
     delete settingsObj.use_responses_websocket
     delete settingsObj.reuse_responses_websocket
+  }
+
+  if (formData.hide_group_concurrency) {
+    settingsObj.hide_group_concurrency = true
+  } else {
+    delete settingsObj.hide_group_concurrency
   }
 
   if (formData.auto_test_enabled === false) {

@@ -112,6 +112,7 @@ type PerfGroupHealth struct {
 	RatioRange          *PerfGroupRatioRange           `json:"ratio_range,omitempty"`
 	CombinationMembers  []PerfGroupCombinationMember   `json:"combination_members,omitempty"`
 	ProviderCount       int                            `json:"provider_count"`
+	ConcurrencyHidden   bool                           `json:"concurrency_hidden,omitempty"`
 	ConcurrencyUsed     *int64                         `json:"concurrency_used"`
 	ConcurrencyLimit    int64                          `json:"concurrency_limit"`
 	BalanceLevel        int                            `json:"balance_level"`

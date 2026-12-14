@@ -147,6 +147,8 @@
     "concurrency.inherited": "Inherit system setting ({{limit}})",
     "concurrency.userHint": "Shared by all keys for this user. Leave blank to inherit the system setting, or enter 0 for unlimited.",
     "concurrency.channelHint": "Shared by all users and keys on this channel. Leave blank to inherit the system setting, or enter 0 for unlimited.",
+    "concurrency.hideInGroups": "Hide this channel’s concurrency in group metrics",
+    "concurrency.hideInGroupsHint": "Exclude running requests, queued requests, and the concurrency limit from group totals. The channel limit still applies.",
     "concurrency.groupDefault": "Default limit per group",
     "concurrency.userDefault": "Default limit per user",
     "concurrency.queueLimit": "Extra requests allowed to queue",

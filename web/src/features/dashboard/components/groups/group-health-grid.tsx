@@ -950,23 +950,25 @@ function GroupHealthCard(props: {
               timedMembers={getTimedMembers(group)}
             />
             <UsageBattery accounts={props.usageAccounts} showResetCountdown />
-            <Badge
-              variant='outline'
-              className='gap-1.5 font-mono tabular-nums'
-              title={concurrencyLabel}
-            >
-              <span className='sr-only'>{concurrencyLabel}</span>
-              {concurrency && (
-                <span
-                  className={cn(
-                    'size-2 shrink-0 rounded-full',
-                    concurrency.dot
-                  )}
-                  aria-hidden='true'
-                />
-              )}
-              <span aria-hidden='true'>{concurrency?.text ?? '—'}</span>
-            </Badge>
+            {!group.concurrency_hidden && (
+              <Badge
+                variant='outline'
+                className='gap-1.5 font-mono tabular-nums'
+                title={concurrencyLabel}
+              >
+                <span className='sr-only'>{concurrencyLabel}</span>
+                {concurrency && (
+                  <span
+                    className={cn(
+                      'size-2 shrink-0 rounded-full',
+                      concurrency.dot
+                    )}
+                    aria-hidden='true'
+                  />
+                )}
+                <span aria-hidden='true'>{concurrency?.text ?? '—'}</span>
+              </Badge>
+            )}
           </div>
         </div>
         <div className='shrink-0 text-right'>

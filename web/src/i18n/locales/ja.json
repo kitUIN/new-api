@@ -147,6 +147,8 @@
     "concurrency.inherited": "システム設定を継承（{{limit}}）",
     "concurrency.userHint": "このユーザーのすべてのキーで共有します。空欄でシステム設定を継承し、0 で無制限になります。",
     "concurrency.channelHint": "このチャネルのすべてのユーザーとキーで共有します。空欄でシステム設定を継承し、0 で無制限になります。",
+    "concurrency.hideInGroups": "グループ監視でこのチャネルの同時実行数を非表示にする",
+    "concurrency.hideInGroupsHint": "実行中・待機中のリクエスト数と同時実行上限をグループの集計から除外します。チャネルの上限は引き続き適用されます。",
     "concurrency.groupDefault": "グループごとの既定の上限",
     "concurrency.userDefault": "ユーザーごとの既定の上限",
     "concurrency.queueLimit": "上限を超えて待機できるリクエスト数",

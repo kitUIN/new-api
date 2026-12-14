@@ -147,6 +147,8 @@
     "concurrency.inherited": "Hériter du système ({{limit}})",
     "concurrency.userHint": "Limite partagée entre toutes les clés de cet utilisateur. Laisser vide pour hériter du réglage système, ou saisir 0 pour un accès illimité.",
     "concurrency.channelHint": "Limite partagée entre tous les utilisateurs et clés du canal. Laisser vide pour hériter du réglage système, ou saisir 0 pour un accès illimité.",
+    "concurrency.hideInGroups": "Masquer la simultanéité de ce canal dans les statistiques des groupes",
+    "concurrency.hideInGroupsHint": "Les requêtes en cours et en attente ainsi que la limite de simultanéité sont exclues des totaux des groupes. La limite du canal reste en vigueur.",
     "concurrency.groupDefault": "Limite par défaut par groupe",
     "concurrency.userDefault": "Limite par défaut par utilisateur",
     "concurrency.queueLimit": "Requêtes supplémentaires en attente",

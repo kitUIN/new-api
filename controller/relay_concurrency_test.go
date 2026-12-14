@@ -101,12 +101,13 @@ func TestRelayConcurrencyAdminOverrides(t *testing.T) {
 	common.RedisEnabled = false
 	provider := model.ChannelProvider{Name: "provider", BaseURL: "https://provider.example"}
 	require.NoError(t, db.Create(&provider).Error)
-	require.True(t, call(AddChannel, `{"mode":"single","channel":{"provider_id":1,"type":1,"name":"test","key":"key","models":"test-model","concurrency_limit":2}}`, common.RoleAdminUser))
+	require.True(t, call(AddChannel, `{"mode":"single","channel":{"provider_id":1,"type":1,"name":"test","key":"key","models":"test-model","concurrency_limit":2,"settings":"{\"hide_group_concurrency\":true}"}}`, common.RoleAdminUser))
 	require.False(t, call(UpdateChannel, `{"id":1,"concurrency_limit":100000001}`, common.RoleAdminUser))
 	require.True(t, call(UpdateChannel, `{"id":1,"name":"updated"}`, common.RoleAdminUser))
 	ch, err := model.GetChannelById(1, true)
 	require.NoError(t, err)
 	require.Equal(t, 2, *ch.ConcurrencyLimit)
+	require.True(t, ch.GetOtherSettings().HideGroupConcurrency)
 	for _, n := range []int{0, 5, -1} {
 		require.True(t, call(UpdateChannel, `{"id":1,"concurrency_limit":`+strconv.Itoa(n)+`}`, common.RoleAdminUser))
 		ch, err = model.GetChannelById(1, true)

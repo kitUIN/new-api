@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,4 +106,48 @@ func TestPerfGroupConcurrencyUnavailableIsNotIdle(t *testing.T) {
 	group := requirePerfGroupHealth(t, summary.Groups, "default")
 	require.Nil(t, group.ConcurrencyUsed)
 	require.EqualValues(t, 8, group.ConcurrencyLimit)
+}
+
+func TestPerfGroupConcurrencyExcludesHiddenChannels(t *testing.T) {
+	server := setupRelayRedis(t, `{}`)
+	original := ratio_setting.GroupCombinations2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(original)) })
+	require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(`{"legacy":{"m1":1,"m2":2}}`))
+
+	const hidden = `{"hide_group_concurrency":true}`
+	channels := []Channel{
+		{Id: 1, Group: "a,b", ConcurrencyLimit: common.GetPointer(5)},
+		{Id: 2, Group: "a,c", ConcurrencyLimit: common.GetPointer(0), OtherSettings: hidden},
+		{Id: 3, Group: "b,c", OtherSettings: hidden},
+	}
+	groups := []PerfGroupHealth{
+		{Group: "a"}, {Group: "b"}, {Group: "legacy"},
+		{Group: "combo", CombinationMembers: []PerfGroupCombinationMember{{Group: "a"}, {Group: "b"}, {Group: "c"}}},
+		{Group: "c"},
+	}
+	expires := float64(time.Now().Unix() + 120)
+	for _, channel := range channels {
+		for _, suffix := range []string{":run", ":wait"} {
+			_, err := server.ZAdd(relayChannelScope(channel.Id)+suffix, expires, "request")
+			require.NoError(t, err)
+		}
+	}
+	applyPerfGroupConcurrency(groups, channels)
+	for _, group := range groups[:4] {
+		require.False(t, group.ConcurrencyHidden, group.Group)
+		require.EqualValues(t, 5, group.ConcurrencyLimit, group.Group)
+		require.Equal(t, common.GetPointer(int64(2)), group.ConcurrencyUsed, group.Group)
+	}
+	require.True(t, groups[4].ConcurrencyHidden)
+	require.Nil(t, groups[4].ConcurrencyUsed)
+	require.Zero(t, groups[4].ConcurrencyLimit)
+
+	// Restoring visibility picks up existing leases and the original unlimited limit.
+	channels[1].OtherSettings = "{}"
+	applyPerfGroupConcurrency(groups, channels)
+	require.False(t, groups[4].ConcurrencyHidden)
+	require.Zero(t, groups[4].ConcurrencyLimit)
+	require.EqualValues(t, 2, *groups[4].ConcurrencyUsed)
+	require.Zero(t, groups[3].ConcurrencyLimit)
+	require.EqualValues(t, 4, *groups[3].ConcurrencyUsed)
 }

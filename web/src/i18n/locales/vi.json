@@ -147,6 +147,8 @@
     "concurrency.inherited": "Kế thừa cài đặt hệ thống ({{limit}})",
     "concurrency.userHint": "Dùng chung cho mọi khóa của người dùng này. Để trống để kế thừa cài đặt hệ thống, nhập 0 để không giới hạn.",
     "concurrency.channelHint": "Dùng chung cho mọi người dùng và khóa của kênh này. Để trống để kế thừa cài đặt hệ thống, nhập 0 để không giới hạn.",
+    "concurrency.hideInGroups": "Ẩn số yêu cầu đồng thời của kênh này trong thống kê nhóm",
+    "concurrency.hideInGroupsHint": "Không tính yêu cầu đang chạy, yêu cầu đang chờ và giới hạn đồng thời của kênh vào tổng của nhóm. Giới hạn của kênh vẫn có hiệu lực.",
     "concurrency.groupDefault": "Giới hạn mặc định mỗi nhóm",
     "concurrency.userDefault": "Giới hạn mặc định mỗi người dùng",
     "concurrency.queueLimit": "Số yêu cầu được xếp hàng vượt giới hạn",

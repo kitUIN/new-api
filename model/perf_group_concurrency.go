@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/go-redis/redis/v8"
@@ -74,6 +75,11 @@ func applyPerfGroupConcurrency(groups []PerfGroupHealth, channels []Channel) {
 	byID := make(map[int]*Channel, len(channels))
 	for i := range channels {
 		channel := &channels[i]
+		// Keep this snapshot read-only: GetOtherSettings can persist repairs.
+		var settings dto.ChannelOtherSettings
+		if channel.OtherSettings != "" && common.UnmarshalJsonStr(channel.OtherSettings, &settings) == nil && settings.HideGroupConcurrency {
+			continue
+		}
 		byID[channel.Id] = channel
 		names := channel.GetGroups()
 		if len(names) == 0 {
@@ -108,9 +114,10 @@ func applyPerfGroupConcurrency(groups []PerfGroupHealth, channels []Channel) {
 		if unlimited {
 			capacity = 0
 		}
+		groups[i].ConcurrencyHidden = len(channels) == 0
 		groups[i].ConcurrencyLimit = capacity
 		groups[i].ConcurrencyUsed = nil
-		if err == nil {
+		if err == nil && !groups[i].ConcurrencyHidden {
 			groups[i].ConcurrencyUsed = &used
 		}
 	}
