@@ -34,16 +34,18 @@ func calculateTrafficFee(size int64, free int, price, quotaPerUnit float64) *rel
 	}
 	const mib = 1 << 20
 	excess := size - int64(free)*mib
-	if excess < mib/2 {
+	if excess <= 0 {
 		return nil
 	}
-	units := excess / mib
-	if excess%mib >= mib/2 {
-		units++
-	}
-	quota := decimal.NewFromInt(units).Mul(decimal.NewFromFloat(price)).Mul(decimal.NewFromFloat(quotaPerUnit)).Round(0)
+	billableMiB := decimal.NewFromInt(excess).DivRound(decimal.NewFromInt(mib), 2)
+	quota := billableMiB.Mul(decimal.NewFromFloat(price)).Mul(decimal.NewFromFloat(quotaPerUnit)).Round(0)
 	if !quota.IsPositive() || quota.GreaterThan(decimal.NewFromInt(math.MaxInt)) {
 		return nil
 	}
-	return &relaycommon.RequestTrafficFee{FreeMiB: free, BillableMiB: units, USDPerMiB: price, Quota: int(quota.IntPart())}
+	return &relaycommon.RequestTrafficFee{
+		FreeMiB:     free,
+		BillableMiB: billableMiB.InexactFloat64(),
+		USDPerMiB:   price,
+		Quota:       int(quota.IntPart()),
+	}
 }

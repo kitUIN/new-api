@@ -20,17 +20,29 @@ import (
 
 func TestTrafficFeeRoundsOnlyExcess(t *testing.T) {
 	const mib = 1 << 20
-	for _, tc := range []struct{ size, units int64 }{
-		{0, 0}, {15 * mib, 0}, {15*mib + 1, 0}, {15*mib + mib/2 - 1, 0}, {15*mib + mib/2, 1},
-		{16 * mib, 1}, {20 * mib, 5}, {20*mib + mib/2, 6},
+	for _, tc := range []struct {
+		size  int64
+		units float64
+		quota int
+	}{
+		{0, 0, 0},
+		{15 * mib, 0, 0},
+		{15*mib + mib/200, 0, 0},
+		{15*mib + mib/200 + 1, 0.01, 5},
+		{15*mib + mib/8 - 1, 0.12, 60},
+		{15*mib + mib/8, 0.13, 65}, // Exactly 0.125 MiB rounds up before pricing.
+		{15*mib + mib/2, 0.50, 250},
+		{16 * mib, 1, 500},
+		{20*mib + mib/2, 5.50, 2750},
 	} {
 		fee := calculateTrafficFee(tc.size, 15, 0.001, 500000)
 		if tc.units == 0 {
-			require.Nil(t, fee)
+			require.Nil(t, fee, "size=%d", tc.size)
 			continue
 		}
-		require.Equal(t, tc.units, fee.BillableMiB)
-		require.EqualValues(t, tc.units*500, fee.Quota)
+		require.NotNil(t, fee, "size=%d", tc.size)
+		require.Equal(t, tc.units, fee.BillableMiB, "size=%d", tc.size)
+		require.Equal(t, tc.quota, fee.Quota, "size=%d", tc.size)
 	}
 	require.Equal(t, 2, calculateTrafficFee(3*mib, 0, 0.000001, 500000).Quota, "round total quota once")
 	for _, price := range []float64{0, -1, math.Inf(1), math.NaN()} {

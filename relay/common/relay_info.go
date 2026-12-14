@@ -94,7 +94,7 @@ type TokenCountMeta struct {
 // Quota is a flat surcharge, outside model, group and service-tier multipliers.
 type RequestTrafficFee struct {
 	FreeMiB     int     `json:"free_mib"`
-	BillableMiB int64   `json:"billable_mib"`
+	BillableMiB float64 `json:"billable_mib"`
 	USDPerMiB   float64 `json:"usd_per_mib"`
 	Quota       int     `json:"quota"`
 }

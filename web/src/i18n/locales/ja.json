@@ -4094,7 +4094,7 @@
     "Enable Responses web search tool": "Responses のウェブ検索ツールを有効化",
     "Turn off to remove web_search tools before forwarding Responses requests upstream": "オフにすると、Responses リクエストをアップストリームへ転送する前に web_search ツールを削除します",
     "billing.trafficFree": "リクエストごとの無料通信量（MiB）",
-    "billing.trafficFreeHint": "クライアントのリクエスト本文を解凍後、超過分のみを MiB 単位で四捨五入します。",
+    "billing.trafficFreeHint": "解凍後のリクエスト本文のうち、無料枠を超えた分のみが課金対象です。超過分（MiB）の小数第 3 位を四捨五入してから単価を掛けます。",
     "billing.trafficRate": "通信単価（米ドル/MiB）",
     "billing.trafficRateHint": "0 で無効。グループやモデルの倍率は適用されず、無料モデルも対象です。",
     "usageLogs.trafficFee": "通信料",

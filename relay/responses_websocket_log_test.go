@@ -101,16 +101,17 @@ func TestResponsesWebSocketTrafficFeeIsPerClientRound(t *testing.T) {
 	cfg.TrafficFreeMiB, cfg.TrafficUSDPerMiB = 0, 0.001
 	// Padding is part of the received frame, not the converted upstream body.
 	request := `{"type":"response.create","model":"gpt-4o","input":"hello"}`
-	for i, raw := range []string{request + strings.Repeat(" ", 1<<20), request} {
+	for i, raw := range []string{request + strings.Repeat(" ", 1<<17), request} {
 		require.Nil(t, s.handleClientFrame(websocket.TextMessage, []byte(raw)))
 		_ = readSteeringFrame(t, provider)
-		require.Equal(t, 500*(1-i), s.round.TrafficFeeQuota())
+		require.Equal(t, 65*(1-i), s.round.TrafficFeeQuota())
 		sendSteeringUpstreamEvent(t, s, client, `{"type":"response.completed","response":{"id":"resp_test","usage":{"input_tokens":20,"output_tokens":3,"total_tokens":23}}}`)
 	}
 	assertSteeringBilling(t, db, []int{20, 20}, []int{3, 3})
 	var logs []model.Log
 	require.NoError(t, db.Order("id").Find(&logs).Error)
-	require.Equal(t, 500, logs[0].Quota-logs[1].Quota)
-	require.EqualValues(t, 500, gjson.Get(logs[0].Other, "traffic_fee.quota").Int())
+	require.Equal(t, 65, logs[0].Quota-logs[1].Quota)
+	require.Equal(t, 0.13, gjson.Get(logs[0].Other, "traffic_fee.billable_mib").Float())
+	require.EqualValues(t, 65, gjson.Get(logs[0].Other, "traffic_fee.quota").Int())
 	require.False(t, gjson.Get(logs[1].Other, "traffic_fee").Exists())
 }

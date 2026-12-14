@@ -4094,7 +4094,7 @@
     "Enable Responses web search tool": "Enable Responses web search tool",
     "Turn off to remove web_search tools before forwarding Responses requests upstream": "Turn off to remove web_search tools before forwarding Responses requests upstream",
     "billing.trafficFree": "Free traffic per request (MiB)",
-    "billing.trafficFreeHint": "Only the part of the decoded client body above this limit is billed, rounded to the nearest MiB.",
+    "billing.trafficFreeHint": "Only the portion of the decoded client request body above this limit is billed. The excess is rounded to two decimal places in MiB before the rate is applied.",
     "billing.trafficRate": "Traffic rate (USD/MiB)",
     "billing.trafficRateHint": "Set to 0 to disable. No group or model multipliers apply, even on free models.",
     "usageLogs.trafficFee": "Traffic fee",

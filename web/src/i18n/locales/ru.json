@@ -4094,7 +4094,7 @@
     "Enable Responses web search tool": "Включить инструмент веб-поиска Responses",
     "Turn off to remove web_search tools before forwarding Responses requests upstream": "Отключите, чтобы удалять инструменты web_search перед отправкой запросов Responses вышестоящему провайдеру",
     "billing.trafficFree": "Бесплатный трафик на запрос (МиБ)",
-    "billing.trafficFreeHint": "Оплачивается только превышение размера распакованного тела запроса с округлением до целого МиБ.",
+    "billing.trafficFreeHint": "Оплачивается только часть распакованного тела запроса сверх лимита. Объём превышения в МиБ округляется до двух знаков после запятой и умножается на тариф.",
     "billing.trafficRate": "Цена трафика (USD/МиБ)",
     "billing.trafficRateHint": "0 отключает сбор. Действует и для бесплатных моделей, без множителей группы и модели.",
     "usageLogs.trafficFee": "Плата за трафик",

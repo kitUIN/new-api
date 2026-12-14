@@ -4094,7 +4094,7 @@
     "Enable Responses web search tool": "启用 Responses 网络搜索工具",
     "Turn off to remove web_search tools before forwarding Responses requests upstream": "关闭后，转发 Responses 请求到上游前会移除 web_search 工具",
     "billing.trafficFree": "每次请求免费流量（MiB）",
-    "billing.trafficFreeHint": "按解压后的客户端请求体大小计算。仅超出部分收费，四舍五入到整数 MiB。",
+    "billing.trafficFreeHint": "按解压后的客户端请求体大小计算。扣除免费流量后，将超出部分（MiB）四舍五入保留两位小数，再乘以单价。",
     "billing.trafficRate": "流量单价（美元/MiB）",
     "billing.trafficRateHint": "设为 0 不收费。流量费不乘分组或模型倍率，免费模型也适用。",
     "usageLogs.trafficFee": "流量费",
