@@ -60,10 +60,11 @@ func GetPricing(c *gin.Context) {
 			group = user.Group
 		}
 	}
-	usableGroup := service.GetUserUsableGroups(group)
-	// User groups classify accounts; they are not public pricing options.
+	usableGroup := service.GetUserSelectableGroups(group)
+	// Only publish configured billing groups. A fallback ratio is not evidence
+	// that a group referenced by an old selection rule still exists.
 	for g := range usableGroup {
-		if ratio_setting.GetGroupType(g) == ratio_setting.GroupTypeUser {
+		if !ratio_setting.ContainsGroupRatio(g) || ratio_setting.GetGroupType(g) == ratio_setting.GroupTypeUser {
 			delete(usableGroup, g)
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -116,30 +115,11 @@ func normalizeSessionFailoverGroups(groups []string, userGroup string) ([]string
 	return normalized, nil
 }
 
-func getRuntimeSessionFailoverUsableGroups(userGroup string) map[string]string {
-	groupsCopy := setting.GetUserUsableGroupsCopy()
-	if userGroup == "" {
-		return groupsCopy
-	}
-	if specialSettings, ok := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.Get(userGroup); ok {
-		for specialGroup, desc := range specialSettings {
-			if strings.HasPrefix(specialGroup, "-:") {
-				delete(groupsCopy, strings.TrimPrefix(specialGroup, "-:"))
-			} else if strings.HasPrefix(specialGroup, "+:") {
-				groupsCopy[strings.TrimPrefix(specialGroup, "+:")] = desc
-			} else {
-				groupsCopy[specialGroup] = desc
-			}
-		}
-	}
-	return groupsCopy
-}
-
 func isSessionFailoverGroupRuntimeAvailable(group string, userGroup string, modelName string) bool {
 	if group == "" {
 		return false
 	}
-	if _, ok := getRuntimeSessionFailoverUsableGroups(userGroup)[group]; !ok {
+	if _, ok := GetUserSelectableGroups(userGroup)[group]; !ok {
 		return false
 	}
 	if !ratio_setting.ContainsGroupRatio(group) {

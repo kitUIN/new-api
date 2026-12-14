@@ -31,7 +31,9 @@ type GroupCombinationMemberInfo struct {
 	TimedRatio *types.GroupTimedRatioSnapshot `json:"timed_ratio,omitempty"`
 }
 
-func GetUserUsableGroups(userGroup string) map[string]string {
+// GetUserSelectableGroups applies explicit group rules without the account-group
+// fallback used for routing. A selection rule can outlive the group's ratio.
+func GetUserSelectableGroups(userGroup string) map[string]string {
 	groupsCopy := setting.GetUserUsableGroupsCopy()
 	if userGroup != "" {
 		specialSettings, b := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.Get(userGroup)
@@ -52,10 +54,14 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 				}
 			}
 		}
-		// 如果userGroup不在UserUsableGroups中，返回UserUsableGroups + userGroup
-		if _, ok := groupsCopy[userGroup]; !ok {
-			groupsCopy[userGroup] = "用户分组"
-		}
+	}
+	return groupsCopy
+}
+
+func GetUserUsableGroups(userGroup string) map[string]string {
+	groupsCopy := GetUserSelectableGroups(userGroup)
+	if _, ok := groupsCopy[userGroup]; userGroup != "" && !ok {
+		groupsCopy[userGroup] = "用户分组"
 	}
 	return groupsCopy
 }

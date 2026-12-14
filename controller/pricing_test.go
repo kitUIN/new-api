@@ -29,11 +29,11 @@ func TestGetPricingExcludesUserGroups(t *testing.T) {
 		value    string
 		update   func(string) error
 	}{
-		{setting.UserUsableGroups2JSONString(), `{"group-a":"Billing","group-b":"User","free":"Free"}`, setting.UpdateUserUsableGroupsByJSONString},
-		{ratio_setting.GroupRatio2JSONString(), `{"group-a":2,"group-b":1,"user-own":1,"free":1}`, ratio_setting.UpdateGroupRatioByJSONString},
+		{setting.UserUsableGroups2JSONString(), `{"group-a":"Billing","group-b":"User","free":"Free","removed":"Old","__disabled_description__:closed":"Closed"}`, setting.UpdateUserUsableGroupsByJSONString},
+		{ratio_setting.GroupRatio2JSONString(), `{"group-a":2,"group-b":1,"user-own":1,"free":1,"closed":1}`, ratio_setting.UpdateGroupRatioByJSONString},
 		{ratio_setting.GroupTypes2JSONString(), `{"group-b":"user","user-own":"user","free":"billing"}`, ratio_setting.UpdateGroupTypesByJSONString},
 		{ratio_setting.GroupGroupRatio2JSONString(), `{"user-own":{"group-a":1.25}}`, ratio_setting.UpdateGroupGroupRatioByJSONString},
-		{setting.AutoGroups2JsonString(), `["group-b","group-a","user-own"]`, setting.UpdateAutoGroupsByJsonString},
+		{setting.AutoGroups2JsonString(), `["group-b","group-a","user-own","removed","closed","old-grant"]`, setting.UpdateAutoGroupsByJsonString},
 		{ratio_setting.GroupCombinations2JSONString(), `{}`, ratio_setting.UpdateGroupCombinationsByJSONString},
 	} {
 		t.Cleanup(func() { require.NoError(t, config.update(config.original)) })
@@ -43,6 +43,7 @@ func TestGetPricingExcludesUserGroups(t *testing.T) {
 	oldSpecial := special.ReadAll()
 	special.Clear()
 	t.Cleanup(func() { special.Clear(); special.AddAll(oldSpecial) })
+	special.Set("user-own", map[string]string{"+:old-grant": "Deleted special group"})
 	timed := ratio_setting.GetGroupRatioSetting().GroupTimedRatios
 	oldTimed, err := common.Marshal(timed)
 	require.NoError(t, err)
@@ -57,7 +58,12 @@ func TestGetPricingExcludesUserGroups(t *testing.T) {
 	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	user := model.User{Username: "pricing-user", Group: "user-own"}
 	require.NoError(t, db.Create(&user).Error)
-	require.NoError(t, db.Create(&model.Ability{Group: "user-own", Model: "own-only", ChannelId: 1, Enabled: true}).Error)
+	closed := model.User{Username: "pricing-closed", Group: "closed", AffCode: "closed"}
+	require.NoError(t, db.Create(&closed).Error)
+	// Old channel bindings can outlive a group's removal or deactivation.
+	for _, group := range []string{"user-own", "removed", "closed", "old-grant"} {
+		require.NoError(t, db.Create(&model.Ability{Group: group, Model: group + "-only", ChannelId: 1, Enabled: true}).Error)
+	}
 	model.RefreshPricing()
 
 	for _, tc := range []struct {
@@ -67,6 +73,7 @@ func TestGetPricingExcludesUserGroups(t *testing.T) {
 	}{
 		{"anonymous", 0, 2},
 		{"authenticated", user.Id, 1.25},
+		{"disabled account group", closed.Id, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
