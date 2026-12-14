@@ -47,15 +47,39 @@ export function remainingUsage(
   accounts: UsageAccount[],
   window: 'five_hour' | 'seven_day'
 ): number | null {
-  if (!accounts.length || accounts.some((account) => !account.available))
-    return null
-  let remaining = 0
+  if (!accounts.length) return null
+  let totalSpent = 0
+  let totalCapacity = 0
+  let remainingSum = 0
+  let hasAllEstimates = true
   for (const account of accounts) {
-    const value = account.usage?.[window]?.utilization
-    if (value == null || !Number.isFinite(value)) return null
-    remaining += 100 - Math.min(100, Math.max(0, value))
+    const usage = account.usage?.[window]
+    if (
+      !account.available ||
+      usage?.utilization == null ||
+      !Number.isFinite(usage.utilization)
+    )
+      return null
+
+    const remaining = 100 - Math.min(100, Math.max(0, usage.utilization))
+    if (accounts.length === 1) return remaining
+    remainingSum += remaining
+
+    const estimate = estimateUsageCapacity(usage)
+    if (!usage.window_stats || !estimate || estimate.cost <= 0) {
+      hasAllEstimates = false
+      continue
+    }
+    totalSpent += usage.window_stats.cost
+    totalCapacity += estimate.cost
   }
-  return remaining / accounts.length
+
+  // Preserve an exact zero for the reset countdown despite rounding in estimates.
+  if (remainingSum === 0) return 0
+  // Never drop an account (e.g. a fresh window at 0% used) from the group.
+  if (!hasAllEstimates || !Number.isFinite(totalCapacity))
+    return remainingSum / accounts.length
+  return Math.max(0, 100 - (totalSpent / totalCapacity) * 100)
 }
 
 export function usageColor(remaining: number | null): string {

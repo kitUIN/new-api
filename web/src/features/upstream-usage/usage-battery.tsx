@@ -200,7 +200,7 @@ export function UsageBattery(props: {
     return (
       <span
         className='inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums'
-        title={showCountdown ? undefined : t('upstreamUsage.averageHint')}
+        title={showCountdown ? undefined : t('upstreamUsage.batteryHint')}
       >
         {!showCountdown && (
           <span className='sr-only'>
@@ -272,7 +272,7 @@ export function UsageBattery(props: {
             </div>
           </div>
           <p className='text-muted-foreground mt-1 text-xs leading-relaxed text-pretty'>
-            {t('upstreamUsage.averageHint')}
+            {t('upstreamUsage.batteryHint')}
           </p>
         </div>
         <AccountDetails accounts={props.accounts} />

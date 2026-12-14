@@ -387,7 +387,7 @@
     "upstreamUsage.unavailable": "Unavailable",
     "upstreamUsage.fiveHourExhausted": "5h quota exhausted",
     "upstreamUsage.fiveHourRemaining": "5h remaining: {{percent}}%",
-    "upstreamUsage.averageHint": "Battery: average 7d remaining. Ring: average 5h remaining. The battery is hidden when data is missing or stale.",
+    "upstreamUsage.batteryHint": "The battery shows the remaining 7d quota and the ring shows the remaining 5h quota. Each uses total spend divided by the total estimated quota to calculate usage. The battery is hidden if usage data is missing or stale.",
     "upstreamUsage.noBinding": "No group binding",
     "upstreamUsage.usedRemaining": "Used {{used}}% · Remaining {{remaining}}%",
     "upstreamUsage.resetsAt": "Resets at",

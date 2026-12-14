@@ -387,7 +387,7 @@
     "upstreamUsage.unavailable": "Unavailable",
     "upstreamUsage.fiveHourExhausted": "5h quota exhausted",
     "upstreamUsage.fiveHourRemaining": "5h remaining: {{percent}}%",
-    "upstreamUsage.averageHint": "Battery: average 7d remaining. Ring: average 5h remaining. The battery is hidden when data is missing or stale.",
+    "upstreamUsage.batteryHint": "Батарея показывает остаток лимита за 7 дней, кольцо — за 5 часов. Доля использованного лимита равна сумме расходов, делённой на суммарный расчётный лимит. Если данные отсутствуют или устарели, батарея скрыта.",
     "upstreamUsage.noBinding": "No group binding",
     "upstreamUsage.usedRemaining": "Used {{used}}% · Remaining {{remaining}}%",
     "upstreamUsage.resetsAt": "Resets at",

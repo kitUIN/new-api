@@ -387,7 +387,7 @@
     "upstreamUsage.unavailable": "不可用",
     "upstreamUsage.fiveHourExhausted": "5h 用量已耗尽",
     "upstreamUsage.fiveHourRemaining": "5h 剩余：{{percent}}%",
-    "upstreamUsage.averageHint": "电池表示平均 7d 剩余量，圆环表示平均 5h 剩余量。数据缺失或过期时隐藏电池。",
+    "upstreamUsage.batteryHint": "电池显示 7d 剩余量，圆环显示 5h 剩余量。剩余比例 = 1 − 已用金额合计 ÷ 预计额度合计。用量数据缺失或过期时隐藏电池。",
     "upstreamUsage.noBinding": "未绑定分组",
     "upstreamUsage.usedRemaining": "已用 {{used}}% · 剩余 {{remaining}}%",
     "upstreamUsage.resetsAt": "重置时间",

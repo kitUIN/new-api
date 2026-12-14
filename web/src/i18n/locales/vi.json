@@ -387,7 +387,7 @@
     "upstreamUsage.unavailable": "Unavailable",
     "upstreamUsage.fiveHourExhausted": "5h quota exhausted",
     "upstreamUsage.fiveHourRemaining": "5h remaining: {{percent}}%",
-    "upstreamUsage.averageHint": "Battery: average 7d remaining. Ring: average 5h remaining. The battery is hidden when data is missing or stale.",
+    "upstreamUsage.batteryHint": "Pin hiển thị hạn mức còn lại trong 7 ngày, vòng tròn hiển thị hạn mức còn lại trong 5 giờ. Tỷ lệ sử dụng bằng tổng chi phí đã dùng chia cho tổng hạn mức ước tính. Pin sẽ ẩn khi dữ liệu bị thiếu hoặc đã cũ.",
     "upstreamUsage.noBinding": "No group binding",
     "upstreamUsage.usedRemaining": "Used {{used}}% · Remaining {{remaining}}%",
     "upstreamUsage.resetsAt": "Resets at",

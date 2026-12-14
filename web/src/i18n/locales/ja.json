@@ -387,7 +387,7 @@
     "upstreamUsage.unavailable": "Unavailable",
     "upstreamUsage.fiveHourExhausted": "5h quota exhausted",
     "upstreamUsage.fiveHourRemaining": "5h remaining: {{percent}}%",
-    "upstreamUsage.averageHint": "Battery: average 7d remaining. Ring: average 5h remaining. The battery is hidden when data is missing or stale.",
+    "upstreamUsage.batteryHint": "電池は 7 日間、リングは 5 時間の残量を示します。使用率は使用金額の合計を推定上限額の合計で割って算出します。使用量データがない場合や古い場合は電池を非表示にします。",
     "upstreamUsage.noBinding": "No group binding",
     "upstreamUsage.usedRemaining": "Used {{used}}% · Remaining {{remaining}}%",
     "upstreamUsage.resetsAt": "Resets at",

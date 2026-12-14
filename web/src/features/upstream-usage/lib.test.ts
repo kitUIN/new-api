@@ -58,6 +58,8 @@ function account(id: number, five: number, seven: number): UsageAccount {
 }
 
 describe('upstream usage battery', () => {
+  const stats = (cost: number) => ({ cost, tokens: 100, standard_cost: 1 })
+
   test('a known window with unknown utilization is not an unused window', () => {
     const entry = account(1, 50, 0)
     const week = entry.usage!.seven_day!
@@ -141,8 +143,29 @@ describe('upstream usage battery', () => {
       )
     }
   })
-  test('averages remaining quota across accounts, including explicit zero', () => {
+  test('uses total spend and total estimated capacity for each window', () => {
+    const first = account(1, 90, 20)
+    const second = account(2, 10, 80)
+    first.usage!.seven_day!.window_stats = stats(20)
+    second.usage!.seven_day!.window_stats = stats(240)
+    first.usage!.five_hour!.window_stats = stats(45)
+    second.usage!.five_hour!.window_stats = stats(15)
+
+    // 7d: 260 of 400 spent. 5h: 60 of 200 spent. Both simple averages are 50%.
+    assert.equal(remainingUsage([first, second], 'seven_day'), 35)
+    assert.equal(remainingUsage([first, second], 'five_hour'), 70)
+  })
+  test('fully spent accounts give exactly zero even with decimal costs', () => {
+    const accounts = [account(1, 100, 100), account(2, 100, 100)]
+    for (const entry of accounts) {
+      entry.usage!.seven_day!.window_stats = stats(0.45)
+    }
+    assert.equal(remainingUsage(accounts, 'seven_day'), 0)
+  })
+  test('keeps all accounts in the fallback when capacity cannot be estimated', () => {
     const accounts = [account(1, 0, 30), account(2, 80, 90)]
+    accounts[0].usage!.five_hour!.window_stats = stats(0)
+    accounts[1].usage!.five_hour!.window_stats = stats(80)
     assert.equal(remainingUsage(accounts, 'seven_day'), 40)
     assert.equal(remainingUsage(accounts, 'five_hour'), 60)
     assert.equal(remainingUsage([account(1, 0, 0)], 'five_hour'), 100)
