@@ -38,7 +38,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { getLogStats, getUserInfo } from '../../api'
-import { buildTodayUserStatsParams, getLogUserName } from '../../lib/utils'
+import { buildTodayUserStatsParams } from '../../lib/utils'
+import { useUsageLogsContext } from '../usage-logs-provider'
 
 interface UserInfoDialogProps {
   userId: number | null
@@ -60,6 +61,7 @@ function InfoItem(props: { label: string; value: ReactNode }) {
 
 export function UserInfoDialog(props: UserInfoDialogProps) {
   const { t } = useTranslation()
+  const { sensitiveVisible } = useUsageLogsContext()
   const userId = props.userId ?? 0
   const enabled = props.open && userId > 0
   const userQuery = useQuery({
@@ -69,6 +71,7 @@ export function UserInfoDialog(props: UserInfoDialogProps) {
     staleTime: 0,
   })
   const userInfo = userQuery.data?.success ? userQuery.data.data : undefined
+  const nickname = userInfo?.display_name?.trim()
   const todayParams = buildTodayUserStatsParams(userId)
   const statsQuery = useQuery({
     queryKey: ['usage-logs-stats', 'today', todayParams],
@@ -106,13 +109,17 @@ export function UserInfoDialog(props: UserInfoDialogProps) {
         {userInfo && (
           <div className='flex flex-col gap-4 py-1'>
             {/* Basic Info */}
-            <div className='grid grid-cols-2 gap-4'>
+            <div className='grid grid-cols-2 gap-4 sm:grid-cols-3'>
               <InfoItem
-                label={
-                  userInfo.display_name?.trim() ? t('Nickname') : t('Username')
-                }
-                value={getLogUserName(userInfo)}
+                label={t('Username')}
+                value={sensitiveVisible ? userInfo.username : '••••'}
               />
+              {nickname && nickname !== userInfo.username && (
+                <InfoItem
+                  label={t('Nickname')}
+                  value={sensitiveVisible ? nickname : '••••'}
+                />
+              )}
               {userInfo.group && (
                 <InfoItem label={t('User Group')} value={userInfo.group} />
               )}
