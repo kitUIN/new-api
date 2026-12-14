@@ -95,7 +95,16 @@ func WriteResponsesWebSocketError(c *gin.Context, ws *websocket.Conn, status int
 	return ws.WriteMessage(websocket.TextMessage, payload)
 }
 
-func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo) (*websocket.Conn, *types.NewAPIError) {
+// ResponsesWebSocketStart holds the first converted create for one dial attempt.
+// Do not run the override pipeline twice: header conditions can depend on body
+// edits, and the exact payload that produced the handshake must be sent once.
+type ResponsesWebSocketStart struct {
+	event   *dto.OpenAIResponsesWebSocketEvent
+	round   *relaycommon.RelayInfo
+	payload []byte
+}
+
+func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, raw []byte) (*ResponsesWebSocketStart, *types.NewAPIError) {
 	if info == nil {
 		return nil, types.NewError(errors.New("relay info is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -107,6 +116,17 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo)
 			http.StatusBadGateway,
 		)
 	}
+	if event == nil {
+		return nil, types.NewError(errors.New("missing first response.create"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+	first, apiErr := prepareResponsesWebSocketStart(c, info, event, raw)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	// Keep handshake timing on the connection and billing on the round. Each
+	// attempt gets fresh overrides, including when the next channel has none.
+	info.RuntimeHeadersOverride = first.round.RuntimeHeadersOverride
+	info.UseRuntimeHeadersOverride = first.round.UseRuntimeHeadersOverride
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
 		return nil, types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
@@ -125,7 +145,16 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo)
 		return nil, dialErr
 	}
 	info.TargetWs = target
-	return target, nil
+	return first, nil
+}
+
+func prepareResponsesWebSocketStart(c *gin.Context, info *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, raw []byte) (*ResponsesWebSocketStart, *types.NewAPIError) {
+	setResponsesWebSocketBodyInfo(c, raw, true)
+	round, payload, apiErr := prepareResponsesWebSocketRound(c, info, event, raw, 1)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &ResponsesWebSocketStart{event: event, round: round, payload: payload}, nil
 }
 
 type responsesWebSocketFrame struct {
@@ -146,16 +175,16 @@ type responsesWebSocketSession struct {
 	steering        responsesWebSocketSteering
 }
 
-func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFrame []byte) error {
+func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *ResponsesWebSocketStart) error {
 	reconnect := time.NewTimer(responsesWebSocketReconnectAfter)
 	lifetime := time.NewTimer(responsesWebSocketMaxLifetime)
 	defer reconnect.Stop()
 	defer lifetime.Stop()
-	return runResponsesWebSocket(c, info, firstFrame, reconnect.C, lifetime.C)
+	return runResponsesWebSocket(c, info, first, reconnect.C, lifetime.C)
 }
 
-func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFrame []byte, reconnect, lifetime <-chan time.Time) error {
-	if info == nil || info.ClientWs == nil || info.TargetWs == nil {
+func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *ResponsesWebSocketStart, reconnect, lifetime <-chan time.Time) error {
+	if info == nil || info.ClientWs == nil || info.TargetWs == nil || first == nil || first.round == nil || first.event == nil {
 		return errors.New("responses websocket connections are not initialized")
 	}
 	session := &responsesWebSocketSession{
@@ -186,7 +215,14 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 
 	session.configureConnection(session.client)
 	session.configureConnection(session.upstream)
-	if apiErr := session.handleClientFrame(websocket.TextMessage, firstFrame); apiErr != nil {
+	// Adopt the routed reservation and pre-charge only after a successful
+	// handshake. Do not retain a converted first frame for the session lifetime.
+	apiErr := session.admitRound(first.round, first.event, true)
+	if apiErr == nil {
+		apiErr = session.writeCreate(first.payload)
+	}
+	*first = ResponsesWebSocketStart{}
+	if apiErr != nil {
 		_ = WriteResponsesWebSocketError(c, session.client, apiErr.StatusCode, string(apiErr.GetErrorCode()), apiErr)
 		return apiErr
 	}
@@ -228,6 +264,9 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 			if frame.err != nil {
 				session.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, frame.err)
 				session.refundRound()
+				if session.forwardRetryClose(frame.err) {
+					return nil
+				}
 				if !websocket.IsCloseError(frame.err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 					_ = WriteResponsesWebSocketError(c, session.client, http.StatusBadGateway, string(types.ErrorCodeBadResponse), errors.New("upstream websocket disconnected"))
 				}
@@ -271,6 +310,30 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, firstFra
 func (s *responsesWebSocketSession) canReconnect() bool {
 	return s.state == responsesWebSocketStateIdle && s.round == nil &&
 		len(s.steering.pending) == 0 && !s.steering.waitingForInput
+}
+
+// Preserve retryable transport signals without forwarding arbitrary upstream
+// text, emitting a synthetic HTTP error, or replaying an in-flight generation.
+func (s *responsesWebSocketSession) forwardRetryClose(err error) bool {
+	var closeErr *websocket.CloseError
+	if !errors.As(err, &closeErr) {
+		return false
+	}
+	var reason string
+	switch closeErr.Code {
+	case websocket.CloseServiceRestart:
+		reason = "upstream restarting; reconnect to continue"
+	case websocket.CloseTryAgainLater:
+		reason = "upstream unavailable; try again later"
+		if closeErr.Text == "session preempted by a newer connection" {
+			reason = closeErr.Text
+		}
+	default:
+		return false
+	}
+	logger.LogWarn(s.c, fmt.Sprintf("Responses WebSocket upstream close %d: %s", closeErr.Code, reason))
+	_ = writeWebSocketClose(s.client, closeErr.Code, reason)
+	return true
 }
 
 func (s *responsesWebSocketSession) closeForReconnect() {
@@ -360,11 +423,15 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 	if apiErr != nil {
 		return apiErr
 	}
+	return s.writeCreate(payload)
+}
+
+func (s *responsesWebSocketSession) writeCreate(payload []byte) *types.NewAPIError {
 	_ = s.upstream.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	// The connection handshake belongs to connectionInfo; usage logs are
 	// generated from a fresh RelayInfo for each response.create.
 	s.round.MarkUpstreamRequestStart()
-	if err = s.upstream.WriteMessage(websocket.TextMessage, payload); err != nil {
+	if err := s.upstream.WriteMessage(websocket.TextMessage, payload); err != nil {
 		s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, err)
 		s.refundRound()
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelResponsesWebSocketDialFailed, http.StatusBadGateway)
@@ -375,22 +442,30 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 	return nil
 }
 
-func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, clientCreate bool) ([]byte, *types.NewAPIError) {
+func setResponsesWebSocketBodyInfo(c *gin.Context, data []byte, clientCreate bool) {
 	// Automatic steering continuations do not transmit a new create payload.
 	if clientCreate {
 		images, audio := common.CountRequestMedia(data)
 		size := int64(len(data))
-		common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, common.RequestBodyInfo{
+		common.SetContextKey(c, constant.ContextKeyClientRequestBodyInfo, common.RequestBodyInfo{
 			Size: &size, RawSize: &size, Encoding: "identity", ImageCount: images, AudioCount: audio,
 		})
 	} else {
-		common.SetContextKey(s.c, constant.ContextKeyClientRequestBodyInfo, nil)
+		common.SetContextKey(c, constant.ContextKeyClientRequestBodyInfo, nil)
 	}
-	common.SetContextKey(s.c, constant.ContextKeyUpstreamRequestBodyInfo, nil)
+	common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, nil)
+}
+
+func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, clientCreate bool) ([]byte, *types.NewAPIError) {
+	setResponsesWebSocketBodyInfo(s.c, data, clientCreate)
 	round, payload, apiErr := prepareResponsesWebSocketRound(s.c, s.connectionInfo, event, data, s.roundNumber+1)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	return payload, s.admitRound(round, event, clientCreate)
+}
+
+func (s *responsesWebSocketSession) admitRound(round *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, clientCreate bool) *types.NewAPIError {
 	if !clientCreate {
 		// Automatic successors inherit the effective effort, but their billing
 		// input contains only the steer, not the parent's configuration_update.
@@ -401,27 +476,27 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 		// Include it in billing estimates without sending it upstream twice.
 		request, err := common.DeepCopy(&event.OpenAIResponsesRequest)
 		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 		}
 		request.Input, err = s.steering.continuationInput(event.Input)
 		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 		}
 		round.Request = request
 		billingInput, err := helper.BuildBillingExprRequestInputFromRequest(request, round.RequestHeaders)
 		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 		}
 		round.BillingRequestInput = &billingInput
 	}
 	generate := event.Generate == nil || *event.Generate
-	if apiErr = service.BeginRelayLog(s.c, round); apiErr != nil {
+	if apiErr := service.BeginRelayLog(s.c, round); apiErr != nil {
 		model.FinishRequestLog(s.c, round, apiErr)
-		return nil, apiErr
+		return apiErr
 	}
-	if apiErr = preConsumeResponsesWebSocketRound(s.c, round, generate); apiErr != nil {
+	if apiErr := preConsumeResponsesWebSocketRound(s.c, round, generate); apiErr != nil {
 		model.FinishRequestLog(s.c, round, apiErr)
-		return nil, apiErr
+		return apiErr
 	}
 	s.roundNumber++
 	s.round = round
@@ -436,7 +511,7 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 		reasoningEffort: round.ReasoningEffort,
 		autoEffort:      round.ReasoningEffortAuto,
 	}
-	return payload, nil
+	return nil
 }
 
 func (s *responsesWebSocketSession) handleUpstreamFrame(messageType int, data []byte) error {
@@ -651,6 +726,9 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 	round.StartTime = time.Now()
 	round.FirstResponseTime = round.StartTime.Add(-time.Second)
 	round.InitChannelMeta(c)
+	if roundNumber == 1 {
+		round.RetryIndex, round.LastError = connectionInfo.RetryIndex, connectionInfo.LastError
+	}
 	c.Set("image_generation_call", false)
 	c.Set("image_generation_call_quality", "")
 	c.Set("image_generation_call_size", "")

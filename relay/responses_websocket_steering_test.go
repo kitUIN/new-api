@@ -330,11 +330,12 @@ func TestResponsesWebSocketSteeringDisconnectRefundsOnlySuccessor(t *testing.T) 
 
 func TestResponsesWebSocketSteeringRunClosesOnSuccessorQuotaFailure(t *testing.T) {
 	s, client, provider, db := newSteeringTestSession(t)
+	first := newTestWebSocketStart(t, s)
 	finished := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
 		defer close(finished)
-		result <- RunResponsesWebSocket(s.c, s.connectionInfo, []byte(`{"type":"response.create","model":"gpt-4o","input":"Initial request"}`))
+		result <- RunResponsesWebSocket(s.c, s.connectionInfo, first)
 	}()
 	t.Cleanup(func() {
 		_ = client.Close()

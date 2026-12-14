@@ -215,3 +215,35 @@ func TestProcessHeaderOverride_PassHeadersTemplateSetsRuntimeHeaders(t *testing.
 	require.Equal(t, "sess-123", upstreamReq.Header.Get("Session_id"))
 	require.Empty(t, upstreamReq.Header.Get("X-Codex-Beta-Features"))
 }
+
+func TestProcessHeaderOverride_PassedValuesRemainLiteral(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	ctx.Request.Header.Set("X-Trace", "configured-trace")
+	info := &relaycommon.RelayInfo{
+		RequestHeaders: map[string]string{
+			"Thread-Id":  "thread-{api_key}",
+			"Session-Id": "{client_header:X-Trace}",
+		},
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ApiKey: "upstream-key",
+			HeadersOverride: map[string]any{
+				"Authorization": "Bearer {api_key}",
+				"X-Configured":  "{client_header:X-Trace}",
+			},
+			ParamOverride: map[string]any{"operations": []any{
+				map[string]any{"mode": "pass_headers", "value": []string{"Thread-Id", "Session-Id"}},
+				map[string]any{"mode": "set_header", "path": "X-Explicit", "value": "key {api_key}"},
+			}},
+		},
+	}
+	_, err := relaycommon.ApplyParamOverrideWithRelayInfo([]byte(`{}`), info)
+	require.NoError(t, err)
+	headers, err := processHeaderOverride(info, ctx)
+	require.NoError(t, err)
+	require.Equal(t, "thread-{api_key}", headers["thread-id"])
+	require.Equal(t, "{client_header:X-Trace}", headers["session-id"])
+	require.Equal(t, "Bearer upstream-key", headers["authorization"])
+	require.Equal(t, "configured-trace", headers["x-configured"])
+	require.Equal(t, "key upstream-key", headers["x-explicit"])
+}

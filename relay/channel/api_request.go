@@ -251,6 +251,10 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 			continue
 		}
 
+		if literal, ok := v.(common.LiteralHeaderValue); ok {
+			headerOverride[key] = string(literal)
+			continue
+		}
 		str, ok := v.(string)
 		if !ok {
 			return nil, types.NewError(nil, types.ErrorCodeChannelHeaderOverrideInvalid)

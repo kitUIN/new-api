@@ -1,0 +1,148 @@
+package relay
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+func TestResponsesWebSocketHandshakeSeparatesParallelThreads(t *testing.T) {
+	// A side question shares the prompt prefix, not the execution identity.
+	// Keep the main connection open while the second one is established.
+	type handshake struct {
+		headers http.Header
+		conn    *websocket.Conn
+	}
+	accepted := make(chan handshake, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		accepted <- handshake{r.Header.Clone(), conn}
+	}))
+	t.Cleanup(server.Close)
+	const raw = `{"type":"response.create","model":"gpt-4o","input":"hello","prompt_cache_key":"shared-prefix","generate":false,"temperature":0}`
+	for _, thread := range []string{"main", "side", ""} {
+		c, info := newResponsesWebSocketTestContext(t)
+		client, downstream := responsesWebSocketPair(t)
+		info.ClientWs = downstream
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", strings.NewReader(raw))
+		h := c.Request.Header
+		h.Set("Content-Type", "application/json")
+		h.Set("Session-Id", "shared-session")
+		h.Set("Session_id", "legacy-session")
+		if thread != "" {
+			h.Set("Thread-Id", thread)
+			h.Set("X-Codex-Window-Id", thread+":1")
+			h.Set("X-Codex-Turn-Metadata", `{"thread_id":"`+thread+`"}`)
+		}
+		h.Set("Originator", "client-origin")
+		h.Set("Authorization", "Bearer client-token")
+		h.Set("Cookie", "not-forwarded")
+		h.Set("X-Unlisted", "not-forwarded")
+		h.Set("Sec-WebSocket-Key", "client-key")
+		h.Set("User-Agent", "omp/19.6.0")
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+		common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, map[string]any{"Originator": "configured-origin"})
+		service.EnsureChannelAffinitySessionKey(c, "gpt-4o", "default")
+		merged, applied := service.ApplyChannelAffinityOverrideTemplate(c, map[string]any{
+			"operations": []any{
+				map[string]any{"mode": "append", "path": "input", "value": "!"},
+				map[string]any{"mode": "set_header", "path": "X-Conditional", "value": "matched", "conditions": []any{
+					map[string]any{"path": "input", "mode": "full", "value": "hello!"},
+				}},
+			},
+		})
+		require.True(t, applied)
+		common.SetContextKey(c, constant.ContextKeyChannelParamOverride, merged)
+		common.CleanupBodyStorage(c)
+		c.Request.Body = http.NoBody
+		event, err := dto.ParseOpenAIResponsesWebSocketEvent([]byte(raw))
+		require.NoError(t, err)
+		first, apiErr := DialResponsesWebSocketUpstream(c, info, event, []byte(raw))
+		require.Nil(t, apiErr)
+		peer := <-accepted
+		done := make(chan error, 1)
+		go func() { done <- RunResponsesWebSocket(c, info, first) }()
+		t.Cleanup(func() {
+			_ = client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+			_ = peer.conn.Close()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Error("relay did not exit")
+			}
+		})
+		for _, name := range []string{"Session-Id", "Session_id", "Thread-Id", "X-Codex-Window-Id", "X-Codex-Turn-Metadata", "User-Agent"} {
+			require.Equal(t, h.Get(name), peer.headers.Get(name), name)
+		}
+		require.Equal(t, "configured-origin", peer.headers.Get("Originator"))
+		require.Equal(t, "matched", peer.headers.Get("X-Conditional"))
+		require.Equal(t, "Bearer upstream-key", peer.headers.Get("Authorization"))
+		require.NotEqual(t, "client-key", peer.headers.Get("Sec-WebSocket-Key"))
+		require.Empty(t, peer.headers.Get("Cookie"))
+		require.Empty(t, peer.headers.Get("X-Unlisted"))
+		body := readSteeringFrame(t, peer.conn)
+		require.Equal(t, "shared-prefix", gjson.Get(body, "prompt_cache_key").String())
+		require.Equal(t, "hello!", gjson.Get(body, "input").String())
+		require.Equal(t, "false", gjson.Get(body, "generate").Raw)
+		require.Equal(t, "0", gjson.Get(body, "temperature").Raw)
+	}
+}
+
+func TestResponsesWebSocketHandshakeRetryRebuildsHeaders(t *testing.T) {
+	attempts := make(chan http.Header, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts <- r.Header.Clone()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	c, info := newResponsesWebSocketTestContext(t)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"operations": []any{
+		map[string]any{"mode": "set_header", "path": "X-First", "value": "first-channel"},
+	}})
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":[]}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	_, dialErr := DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.NotNil(t, dialErr)
+	require.Equal(t, types.ErrorCodeChannelResponsesWebSocketDialFailed, dialErr.GetErrorCode())
+	require.Len(t, attempts, 1)
+	require.Equal(t, "first-channel", (<-attempts).Get("X-First"))
+	info.RetryIndex, info.LastError = 1, dialErr
+	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{})
+	common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, map[string]any{"X-Second": "second-channel"})
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "second-key")
+	_, dialErr = DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.NotNil(t, dialErr)
+	require.Equal(t, types.ErrorCodeChannelResponsesWebSocketDialFailed, dialErr.GetErrorCode())
+	require.Len(t, attempts, 1)
+	headers := <-attempts
+	require.Empty(t, headers.Get("X-First"))
+	require.Equal(t, "second-channel", headers.Get("X-Second"))
+	require.Equal(t, "Bearer second-key", headers.Get("Authorization"))
+	require.Nil(t, info.Billing)
+
+	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"operations": []any{
+		map[string]any{"mode": "return_error", "value": "blocked before handshake"},
+	}})
+	_, apiErr := DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.NotNil(t, apiErr)
+	require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	require.Contains(t, apiErr.Error(), "blocked before handshake")
+	require.Empty(t, attempts)
+}

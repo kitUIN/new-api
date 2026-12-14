@@ -300,6 +300,9 @@ const GEMINI_IMAGE_4K_TEMPLATE = {
 const CODEX_CLI_HEADER_PASSTHROUGH_HEADERS = [
   'Originator',
   'Session_id',
+  'Session-Id',
+  'Thread-Id',
+  'X-Codex-Window-Id',
   'User-Agent',
   'X-Codex-Beta-Features',
   'X-Codex-Turn-Metadata',

@@ -39,6 +39,9 @@ type ChannelAffinitySetting struct {
 var codexCliPassThroughHeaders = []string{
 	"Originator",
 	"Session_id",
+	"Session-Id",
+	"Thread-Id",
+	"X-Codex-Window-Id",
 	"User-Agent",
 	"X-Codex-Beta-Features",
 	"X-Codex-Turn-Metadata",

@@ -121,18 +121,23 @@ func RelayResponsesWebSocket(c *gin.Context) {
 			break
 		}
 		addUsedChannel(c, selectedChannel.Id)
-		target, dialErr := relay.DialResponsesWebSocketUpstream(c, info)
+		first, dialErr := relay.DialResponsesWebSocketUpstream(c, info, event, firstFrame)
 		if dialErr == nil {
-			info.TargetWs = target
+			finalErr = nil
 			service.RecordGroupCombinationSuccess(c)
 			service.RecordChannelAffinity(c, selectedChannel.Id)
-			if runErr := relay.RunResponsesWebSocket(c, info, firstFrame); runErr != nil && !websocket.IsCloseError(runErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+			if runErr := relay.RunResponsesWebSocket(c, info, first); runErr != nil && !websocket.IsCloseError(runErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				finalErr = types.NewError(runErr, types.ErrorCodeBadResponse)
 				logger.LogError(c, "Responses WebSocket relay ended: "+runErr.Error())
 			}
 			return
 		}
 		finalErr = dialErr
+		// Invalid first-round input or a configured rejection is not a failed
+		// handshake. Do not record a channel outage or retry it elsewhere.
+		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketDialFailed && dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketUnsupported {
+			break
+		}
 		info.LastError = dialErr
 		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketUnsupported {
 			processChannelError(c, *types.NewChannelError(selectedChannel.Id, selectedChannel.Type, selectedChannel.Name, selectedChannel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), selectedChannel.GetAutoBan()), dialErr, info)

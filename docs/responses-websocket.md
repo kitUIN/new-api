@@ -14,6 +14,14 @@
 
 该能力默认开启；旧渠道未保存该字段时也视为开启，只有显式设为 `false` 才会关闭。上游地址会按连接临时从 `https/http` 转换为 `wss/ws`，不会修改渠道保存的 Base URL。
 
+### 原生 WS 握手与并行会话
+
+`GET /v1/responses` 先读取首条 `response.create`，再为选中的渠道转换请求、执行参数覆盖和上游握手。`pass_headers`、`set_header` 等操作可以使用首帧条件。握手成功后使用同一次转换的结果发送首帧，不重复执行覆盖或预扣费；换渠道重试时按新渠道重新计算。后续回合仍执行各自的请求体覆盖，但不能改变已建立连接的握手头。
+
+默认 `codex cli trace` 亲和性规则按 `prompt_cache_key` 选路；命中规则时透传 `Session-Id`、`Session_id`、`Thread-Id`、`X-Codex-Window-Id` 和 `X-Codex-Turn-Metadata` 等白名单头。独立并行任务可共享缓存键，但应使用不同的 `Thread-Id` 和独立连接。网关不会把缓存键当作线程 ID，也不会生成缺失的线程 ID。显式渠道请求头覆盖优先于默认模板。
+
+升级不会改写已保存的自定义规则。若使用旧模板，请在对应规则的 `pass_headers` 列表中补充 `Session-Id`、`Thread-Id`、`X-Codex-Window-Id`，保留已有条目和 `keep_origin: true`。`Session-Id` 和 `Session_id` 是两个不同的头。若客户端或前置代理未发送线程标识，上游仍需正确处理共享缓存键的并发连接，参见 [Sub2API 交接说明](sub2api-ws-preemption-handoff.md)。
+
 ### 消息大小
 
 `RESPONSES_WS_MAX_MESSAGE_MB` 控制 Responses WebSocket 单条消息读取上限（MiB，默认 64，有效范围 1–256，超出范围使用默认值）。客户端原生 WS 首条及后续消息、网关读取上游事件均使用该值。握手响应通过 `x-codex-websocket-max-message-bytes` 公布本地接收上限。它不是对最终上游接收能力的保证。HTTP 请求体仍由 `MAX_REQUEST_BODY_MB` 单独控制；SSE 单行另受 `STREAM_SCANNER_MAX_BUFFER_MB` 限制。
@@ -154,6 +162,7 @@ PY
 - 单连接同一时刻只允许一个活动回合；生成期间允许 `response.steer` 插话，独立并行请求需建立多个连接。
 - 单连接最长保持 60 分钟。连接满 55 分钟后，网关会在当前回合结束、没有待处理插话且不等待工具结果时，以 WebSocket 关闭码 `1012` 通知客户端重新连接；已开始的回合仍可运行至 60 分钟硬上限。
 - 上游返回 `websocket_connection_limit_reached`（或同义的 60 分钟到期消息）时，网关会关闭两端连接，向客户端发送 `1012` 重连信号，不再将该错误作为普通 `400` 转发并保留失效连接。未结算回合沿用原有退款流程；原始上游错误保留在请求日志中。
+- 上游直接发送关闭帧 `1012`（服务重启）或 `1013`（稍后重试，包括会话被抢占）时，网关向客户端发送同码关闭帧，不先插入 `502` 错误事件，不自动重放，未结算回合仍退款。收到 `1013` 时应退避，若是会话抢占，先检查并行连接是否误用了相同执行标识。其他异常断连仍走原有错误处理。
 - 客户端应在收到 `1012` 后新建连接。网关不自动重放生成请求或已接受的插话；跨连接的 `previous_response_id` 依赖上游持久化能力，若不可用，客户端需使用 `previous_response_id: null` 和必要的完整上下文重建请求。
 
 握手后的错误使用 Responses WebSocket 事件返回：

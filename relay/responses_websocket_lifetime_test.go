@@ -4,19 +4,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
 
+func newTestWebSocketStart(t *testing.T, s *responsesWebSocketSession) *ResponsesWebSocketStart {
+	t.Helper()
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":"Hello"}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	start, apiErr := prepareResponsesWebSocketStart(s.c, s.connectionInfo, event, raw)
+	require.Nil(t, apiErr)
+	return start
+}
+
 func runResponsesWebSocketLifetimeTest(t *testing.T, s *responsesWebSocketSession, reconnect, lifetime <-chan time.Time) <-chan error {
 	t.Helper()
+	first := newTestWebSocketStart(t, s)
 	finished := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
 		defer close(finished)
-		result <- runResponsesWebSocket(s.c, s.connectionInfo,
-			[]byte(`{"type":"response.create","model":"gpt-4o","input":"Hello"}`), reconnect, lifetime)
+		result <- runResponsesWebSocket(s.c, s.connectionInfo, first, reconnect, lifetime)
 	}()
 	t.Cleanup(func() {
 		_ = s.client.Close()
@@ -215,4 +226,46 @@ func TestResponsesWebSocketOrdinaryErrorsRemainUsable(t *testing.T) {
 		return db.First(&user, 1).Error == nil && db.First(&token, 1).Error == nil &&
 			user.Quota == steeringTestQuota && token.RemainQuota == steeringTestQuota
 	}, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestResponsesWebSocketUpstreamRetryCloseRefundsWithout502(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		code   int
+		reason string
+	}{
+		{"restart", websocket.CloseServiceRestart, "internal restart details"},
+		{"preemption", websocket.CloseTryAgainLater, "session preempted by a newer connection"},
+		{"busy", websocket.CloseTryAgainLater, "internal load details"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, client, provider, db := newSteeringTestSession(t)
+			result := runResponsesWebSocketLifetimeTest(t, s, nil, nil)
+			readSteeringFrame(t, provider)
+			relayLifetimeEvent(t, provider, client, `{"type":"response.created","response":{"id":"resp_1"}}`)
+			require.NoError(t, writeWebSocketClose(provider, tc.code, tc.reason))
+			// A synthetic error event before the close would make this read succeed.
+			require.NoError(t, client.SetReadDeadline(time.Now().Add(3*time.Second)))
+			_, _, err := client.ReadMessage()
+			var closed *websocket.CloseError
+			require.ErrorAs(t, err, &closed)
+			require.Equal(t, tc.code, closed.Code)
+			require.NotContains(t, closed.Text, "internal")
+			if tc.name == "preemption" {
+				require.Equal(t, tc.reason, closed.Text)
+			}
+			requireResponsesWebSocketFinished(t, result)
+			require.Eventually(t, func() bool {
+				var user model.User
+				var token model.Token
+				return db.First(&user, 1).Error == nil && db.First(&token, 1).Error == nil &&
+					user.Quota == steeringTestQuota && token.RemainQuota == steeringTestQuota
+			}, 3*time.Second, 10*time.Millisecond)
+			var logs []model.Log
+			require.NoError(t, db.Find(&logs).Error)
+			require.Len(t, logs, 1)
+			require.Equal(t, "stream_interrupted", logs[0].Status)
+			require.Zero(t, logs[0].Quota)
+		})
+	}
 }

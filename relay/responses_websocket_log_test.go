@@ -23,10 +23,11 @@ func TestResponsesWebSocketDisconnectStatus(t *testing.T) {
 	} {
 		t.Run(tc.peer, func(t *testing.T) {
 			s, client, provider, db := newSteeringTestSession(t)
+			first := newTestWebSocketStart(t, s)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_ = RunResponsesWebSocket(s.c, s.connectionInfo, []byte(`{"type":"response.create","model":"gpt-4o","input":"Hello"}`))
+				_ = RunResponsesWebSocket(s.c, s.connectionInfo, first)
 			}()
 			t.Cleanup(func() {
 				_ = client.Close()

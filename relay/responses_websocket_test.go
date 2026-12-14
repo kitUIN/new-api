@@ -138,7 +138,7 @@ func TestDialResponsesWebSocketUpstreamRejectsExplicitDisable(t *testing.T) {
 	disabled := false
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{SupportsResponsesWebSocket: &disabled})
 
-	_, apiErr := DialResponsesWebSocketUpstream(c, info)
+	_, apiErr := DialResponsesWebSocketUpstream(c, info, nil, nil)
 
 	require.NotNil(t, apiErr)
 	require.Equal(t, types.ErrorCodeChannelResponsesWebSocketUnsupported, apiErr.GetErrorCode())
@@ -241,8 +241,7 @@ func TestResponsesWebSocketSequentialWarmupRounds(t *testing.T) {
 		_, first, err := client.ReadMessage()
 		require.NoError(t, err)
 
-		upstreamURL := "ws" + strings.TrimPrefix(upstreamServer.URL, "http")
-		upstream, _, err := websocket.DefaultDialer.Dial(upstreamURL, nil)
+		event, err := dto.ParseOpenAIResponsesWebSocketEvent(first)
 		require.NoError(t, err)
 		common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-4o")
 		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
@@ -257,8 +256,9 @@ func TestResponsesWebSocketSequentialWarmupRounds(t *testing.T) {
 		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{AcceptUnsetRatioModel: true})
 		info := relaycommon.GenRelayInfoResponsesWebSocket(c, &dto.OpenAIResponsesRequest{Model: "gpt-4o"}, client)
 		info.RequestId = "request-integration"
-		info.TargetWs = upstream
-		_ = RunResponsesWebSocket(c, info, first)
+		start, apiErr := DialResponsesWebSocketUpstream(c, info, event, first)
+		require.Nil(t, apiErr)
+		_ = RunResponsesWebSocket(c, info, start)
 		bodyInfo <- [2]*common.RequestBodyInfo{
 			common.GetRequestBodyInfo(c, constant.ContextKeyClientRequestBodyInfo),
 			common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo),

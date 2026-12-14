@@ -384,6 +384,10 @@ func getHeaderOverrideMap(info *RelayInfo) map[string]interface{} {
 	return info.ChannelMeta.HeadersOverride
 }
 
+// LiteralHeaderValue marks copied client data that looks like a channel
+// placeholder. It must remain data even after merging and normalizing headers.
+type LiteralHeaderValue string
+
 func sanitizeHeaderOverrideMap(source map[string]interface{}) map[string]interface{} {
 	if len(source) == 0 {
 		return map[string]interface{}{}
@@ -401,7 +405,11 @@ func sanitizeHeaderOverrideMap(source map[string]interface{}) map[string]interfa
 			}
 			continue
 		}
-		target[normalizedKey] = normalizedValue
+		if _, literal := value.(LiteralHeaderValue); literal {
+			target[normalizedKey] = LiteralHeaderValue(normalizedValue)
+		} else {
+			target[normalizedKey] = normalizedValue
+		}
 	}
 	return target
 }
@@ -842,7 +850,7 @@ func applyOperations(jsonStr string, operations []ParamOperation, conditionConte
 				}
 			}
 		case "set_header":
-			err = setHeaderOverrideInContext(context, op.Path, op.Value, op.KeepOrigin)
+			err = setHeaderOverrideInContext(context, op.Path, op.Value, op.KeepOrigin, true)
 			if err == nil {
 				auditRecorder.recordOperation("set_header", op.Path, "", "", op.Value)
 				contextJSON, err = marshalContextJSON(context)
@@ -1019,7 +1027,7 @@ func marshalContextJSON(context map[string]interface{}) (string, error) {
 	return string(ctxBytes), nil
 }
 
-func setHeaderOverrideInContext(context map[string]interface{}, headerName string, value interface{}, keepOrigin bool) error {
+func setHeaderOverrideInContext(context map[string]interface{}, headerName string, value interface{}, keepOrigin, configured bool) error {
 	headerName = normalizeHeaderContextKey(headerName)
 	if headerName == "" {
 		return fmt.Errorf("header name is required")
@@ -1044,7 +1052,11 @@ func setHeaderOverrideInContext(context map[string]interface{}, headerName strin
 		return nil
 	}
 
-	rawHeaders[headerName] = headerValue
+	if !configured && (strings.Contains(headerValue, "{api_key}") || strings.HasPrefix(headerValue, "{client_header:")) {
+		rawHeaders[headerName] = LiteralHeaderValue(headerValue)
+	} else {
+		rawHeaders[headerName] = headerValue
+	}
 	return nil
 }
 
@@ -1192,7 +1204,7 @@ func copyHeaderInContext(context map[string]interface{}, fromHeader, toHeader st
 	if !exists {
 		return fmt.Errorf("%w: %s", errSourceHeaderNotFound, fromHeader)
 	}
-	return setHeaderOverrideInContext(context, toHeader, value, keepOrigin)
+	return setHeaderOverrideInContext(context, toHeader, value, keepOrigin, false)
 }
 
 func moveHeaderInContext(context map[string]interface{}, fromHeader, toHeader string, keepOrigin bool) error {
@@ -1382,7 +1394,7 @@ func writeSyncTargetValue(jsonStr string, context map[string]interface{}, target
 		}
 		return nextJSON, nil
 	case "header":
-		if err := setHeaderOverrideInContext(context, target.key, value, false); err != nil {
+		if err := setHeaderOverrideInContext(context, target.key, value, false, false); err != nil {
 			return "", err
 		}
 		return jsonStr, nil
