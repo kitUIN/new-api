@@ -154,16 +154,52 @@ export function formatTimeStr(date: Date): string {
   return dayjs(date).format('HH:mm:ss')
 }
 
-/**
- * Format quota for usage logs with higher precision
- * Uses 6 decimal places to show very small costs accurately
- */
+const LOG_QUOTA_FORMAT = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
+
 export function formatLogQuota(quota: number): string {
-  return formatQuotaWithCurrency(quota, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatQuotaWithCurrency(quota, LOG_QUOTA_FORMAT)
+}
+
+// Use the same rounding as the currency formatter, independently of currency
+// symbols and the position of the decimal separator in the user's locale.
+const largeLogAmount = new Intl.NumberFormat('en', {
+  maximumFractionDigits: LOG_QUOTA_FORMAT.digitsLarge,
+})
+const smallLogAmount = new Intl.NumberFormat('en', {
+  maximumFractionDigits: LOG_QUOTA_FORMAT.digitsSmall,
+})
+
+function logQuotaFractionDigits(quota: number): number {
+  const amount = Math.abs(quotaUnitsToDollars(quota))
+  if (amount > 0 && amount < 10 ** -LOG_QUOTA_FORMAT.digitsSmall)
+    return LOG_QUOTA_FORMAT.digitsSmall
+  const format = amount >= 1 ? largeLogAmount : smallLogAmount
+  return (
+    format.formatToParts(amount).find((part) => part.type === 'fraction')?.value
+      .length ?? 0
+  )
+}
+
+export function formatLogCostAmounts(
+  quota: number,
+  trafficQuota?: number
+): {
+  settled: string
+  traffic?: string
+} {
+  if (!trafficQuota || trafficQuota <= 0)
+    return { settled: formatLogQuota(quota) }
+  const options = {
+    ...LOG_QUOTA_FORMAT,
+    minimumFractionDigits: Math.max(
+      logQuotaFractionDigits(quota),
+      logQuotaFractionDigits(trafficQuota)
+    ),
+  }
+  return {
+    settled: formatQuotaWithCurrency(quota, options),
+    traffic: formatQuotaWithCurrency(trafficQuota, options),
+  }
 }
 
 /**

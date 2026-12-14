@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ReactNode, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
 import { Layers01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -46,6 +46,7 @@ import {
 import {
   formatUseTime,
   formatLogQuota,
+  formatLogCostAmounts,
   formatTimestampToDate,
 } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -137,20 +138,6 @@ const DETAIL_TOOLTIP_BORDER_ROW_CLASS = cn(
   'border-border/60 border-t pt-1'
 )
 const DETAIL_TOOLTIP_VALUE_CLASS = 'text-right font-mono tabular-nums'
-
-function UnitPriceValue(props: { value: string; tierIcon: ReactNode }) {
-  return (
-    <span
-      className={cn(
-        DETAIL_TOOLTIP_VALUE_CLASS,
-        'inline-flex items-center gap-1'
-      )}
-    >
-      {props.value}
-      {props.tierIcon}
-    </span>
-  )
-}
 
 function formatRatioCompact(ratio: number | undefined): string {
   if (ratio == null || !Number.isFinite(ratio)) return '-'
@@ -1569,14 +1556,14 @@ function createCommonLogsColumns(
         const temporaryLabel = t('usageLogs.temporaryQuotaUsed')
 
         const fee = other?.traffic_fee
-        const trafficIcon =
-          fee && fee.quota > 0 ? (
-            <ArrowUpDown
-              className='size-3 shrink-0 text-amber-700 dark:text-amber-300'
-              role='img'
-              aria-label={`${t('usageLogs.trafficFee')}: ${formatLogQuota(fee.quota)}`}
-            />
-          ) : null
+        const amounts = formatLogCostAmounts(quota, fee?.quota)
+        const trafficIcon = amounts.traffic ? (
+          <ArrowUpDown
+            className='size-3 shrink-0 text-amber-700 dark:text-amber-300'
+            role='img'
+            aria-label={`${t('usageLogs.trafficFee')}: ${amounts.traffic}`}
+          />
+        ) : null
         const costTooltip = (
           <TooltipContent className={DETAIL_TOOLTIP_CONTENT_CLASS}>
             <div className='space-y-1 text-xs'>
@@ -1642,55 +1629,49 @@ function createCommonLogsColumns(
               {costDetail.inputUnitPrice != null && (
                 <div className={DETAIL_TOOLTIP_BORDER_ROW_CLASS}>
                   <span>{t('Input price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.inputUnitPrice)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.inputUnitPrice)}
+                  </span>
                 </div>
               )}
               {costDetail.outputUnitPrice != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Output price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.outputUnitPrice)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.outputUnitPrice)}
+                  </span>
                 </div>
               )}
               {costDetail.cacheReadUnitPrice != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Cache read price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.cacheReadUnitPrice)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.cacheReadUnitPrice)}
+                  </span>
                 </div>
               )}
               {costDetail.cacheWriteUnitPrice != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Cache write price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.cacheWriteUnitPrice)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.cacheWriteUnitPrice)}
+                  </span>
                 </div>
               )}
               {costDetail.cacheWriteUnitPrice5m != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Cache create price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.cacheWriteUnitPrice5m)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.cacheWriteUnitPrice5m)}
+                  </span>
                 </div>
               )}
               {costDetail.cacheWriteUnitPrice1h != null && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
                   <span>{t('Cache create (1h) price')}</span>
-                  <UnitPriceValue
-                    value={formatUnitPrice(costDetail.cacheWriteUnitPrice1h)}
-                    tierIcon={tierIcon}
-                  />
+                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                    {formatUnitPrice(costDetail.cacheWriteUnitPrice1h)}
+                  </span>
                 </div>
               )}
               {costDetail.extraAmounts?.map((entry) => (
@@ -1773,46 +1754,34 @@ function createCommonLogsColumns(
                   {`×${pricing.subscription}×${pricing.serviceTier}=${pricing.settlement}x`}
                 </span>
               </div>
-              {fee && fee.quota > 0 && (
-                <div className={DETAIL_TOOLTIP_BORDER_ROW_CLASS}>
-                  <span className='inline-flex items-center gap-1'>
-                    {trafficIcon}
-                    {t('usageLogs.trafficFee')}
-                  </span>
-                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
-                    {formatLogQuota(fee.quota)}
-                  </span>
-                  <span className='text-muted-foreground'>
-                    {t('usageLogs.trafficBillable')}
-                  </span>
-                  <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
-                    {fee.billable_mib} MiB ×{' '}
-                    {formatBillingCurrencyFromUSD(fee.usd_per_mib, {
-                      digitsLarge: 4,
-                      digitsSmall: 6,
-                      abbreviate: false,
-                    })}
-                    /MiB
-                  </span>
-                </div>
+              {fee && amounts.traffic && (
+                <>
+                  <div className={DETAIL_TOOLTIP_BORDER_ROW_CLASS}>
+                    <span>{t('usageLogs.trafficBillable')}</span>
+                    <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                      {fee.billable_mib} MiB ×{' '}
+                      {formatCostAmount(fee.usd_per_mib)}/MiB
+                    </span>
+                  </div>
+                  <div className={DETAIL_TOOLTIP_ROW_CLASS}>
+                    <span>{t('usageLogs.trafficFee')}</span>
+                    <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
+                      {amounts.traffic}
+                    </span>
+                  </div>
+                </>
               )}
               <div
                 className={cn(DETAIL_TOOLTIP_BORDER_ROW_CLASS, 'font-semibold')}
               >
                 <span>{t('usageLogs.settledCost')}</span>
                 <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
-                  {formatLogQuota(quota)}
+                  {amounts.settled}
                 </span>
               </div>
               {temporaryUsed > 0 && (
                 <div className={DETAIL_TOOLTIP_ROW_CLASS}>
-                  <span className='inline-flex items-center gap-1'>
-                    <Coins
-                      className='size-3 text-teal-600 dark:text-teal-400'
-                      aria-hidden='true'
-                    />
-                    {temporaryLabel}
-                  </span>
+                  <span>{temporaryLabel}</span>
                   <span className={DETAIL_TOOLTIP_VALUE_CLASS}>
                     {formatLogQuota(temporaryUsed)}
                   </span>
