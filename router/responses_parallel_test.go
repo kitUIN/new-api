@@ -101,6 +101,8 @@ func testParallelResponses(t *testing.T, wsClients int) {
 		}
 		if other.Get("upstream_request_body.ws_delta").Bool() {
 			require.True(t, other.Get("upstream_request_body.ws_reused").Bool())
+			require.True(t, other.Get("upstream_request_body.ws_preflight_ms").Exists())
+			require.Positive(t, other.Get("upstream_request_body.ws_input_saved_bytes").Int())
 			deltas++
 		}
 		charged += log.Quota
@@ -153,6 +155,11 @@ func parallelResponsesUpstream(t *testing.T, sockets *atomic.Int32) *httptest.Se
 			frame := gjson.ParseBytes(data)
 			assert.Equal(t, "response.create", frame.Get("type").Str)
 			assert.Equal(t, "shared-cache", frame.Get("prompt_cache_key").Str)
+			if thread == fmt.Sprintf("sse-%d", parallelClients-1) {
+				meta := gjson.Parse(frame.Get("client_metadata.x-codex-turn-metadata").Str)
+				assert.Equal(t, thread, meta.Get("thread_id").Str)
+				assert.Equal(t, fmt.Sprintf("turn-%d", turn), meta.Get("turn_id").Str)
+			}
 			assert.False(t, frame.Get("stream").Exists())
 			parent, items, question := "", 1, "start"
 			if turn > 0 {
@@ -234,6 +241,9 @@ func runResponsesThread(t *testing.T, client *http.Client, endpoint, key string,
 			}
 		} else {
 			body["stream"] = true
+			if thread == fmt.Sprintf("sse-%d", parallelClients-1) {
+				body["client_metadata"] = map[string]string{"x-codex-turn-metadata": fmt.Sprintf(`{"thread_id":%q,"turn_id":"turn-%d"}`, thread, turn)}
+			}
 		}
 		history = append(history, map[string]string{"role": "user", "content": question})
 		body["input"] = history

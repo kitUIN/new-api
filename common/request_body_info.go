@@ -16,13 +16,18 @@ import (
 // RequestBodyInfo describes the encoded payload, excluding headers and transport
 // framing. A missing size means the length is unknown and the read is incomplete.
 type RequestBodyInfo struct {
-	Size       *int64 `json:"size,omitempty"`
-	Encoding   string `json:"encoding"`
-	RawSize    *int64 `json:"raw_size,omitempty"`
-	ImageCount *int   `json:"image_count,omitempty"`
-	AudioCount *int   `json:"audio_count,omitempty"`
-	WSReused   bool   `json:"ws_reused,omitempty"`
-	WSDelta    bool   `json:"ws_delta,omitempty"`
+	Size          *int64 `json:"size,omitempty"`
+	Encoding      string `json:"encoding"`
+	RawSize       *int64 `json:"raw_size,omitempty"`
+	ImageCount    *int   `json:"image_count,omitempty"`
+	AudioCount    *int   `json:"audio_count,omitempty"`
+	WSReused      bool   `json:"ws_reused,omitempty"`
+	WSDelta       bool   `json:"ws_delta,omitempty"`
+	WSMissReason  string `json:"ws_miss_reason,omitempty"`
+	WSDialMS      *int64 `json:"ws_dial_ms,omitempty"`
+	WSPreflightMS *int64 `json:"ws_preflight_ms,omitempty"`
+	WSDeflate     bool   `json:"ws_deflate,omitempty"`
+	WSInputSaved  int64  `json:"ws_input_saved_bytes,omitempty"`
 }
 
 func CountRequestImages(data []byte) *int {

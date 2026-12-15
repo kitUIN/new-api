@@ -46,6 +46,22 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
       </DetailSection>
     )
   }
+  const upstream = props.other.upstream_request_body
+  const reasons: Record<string, string> = {
+    cold: t('usageLogs.wsCold'),
+    scope: t('usageLogs.wsScope'),
+    headers: t('usageLogs.wsHeaders'),
+    options: t('usageLogs.wsOptions'),
+    history: t('usageLogs.wsHistory'),
+    previous_id: t('usageLogs.wsPrevious'),
+    missing_reasoning: t('usageLogs.wsReasoning'),
+    disabled: t('usageLogs.wsDisabled'),
+    unsupported: t('usageLogs.wsUnsupported'),
+    stale: t('usageLogs.wsStale'),
+    rejected: t('usageLogs.wsRejected'),
+  }
+  const reason = upstream?.ws_miss_reason
+  const saved = formatBodySize(upstream?.ws_input_saved_bytes)
   const rows = [
     { label: t('客户端传入'), info: props.other.client_request_body },
     { label: t('发送给上游'), info: props.other.upstream_request_body },
@@ -86,12 +102,33 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
             </span>
           </span>
         )}
-        {props.other.upstream_request_body?.ws_reused && (
+        {upstream?.ws_reused && (
           <Badge variant='secondary'>
-            {props.other.upstream_request_body.ws_delta
+            {upstream.ws_delta
               ? t('usageLogs.wsDelta')
               : t('usageLogs.wsReused')}
           </Badge>
+        )}
+        {upstream?.ws_dial_ms != null && (
+          <Badge variant='outline'>
+            {t('usageLogs.wsDial', { ms: upstream.ws_dial_ms })}
+          </Badge>
+        )}
+        {upstream?.ws_preflight_ms != null && (
+          <Badge variant='outline'>
+            {t('usageLogs.wsCheck', { ms: upstream.ws_preflight_ms })}
+          </Badge>
+        )}
+        {saved && (
+          <Badge variant='outline'>
+            {t('usageLogs.wsSaved', { size: saved })}
+          </Badge>
+        )}
+        {upstream?.ws_deflate && (
+          <Badge variant='outline'>permessage-deflate</Badge>
+        )}
+        {reason && Object.hasOwn(reasons, reason) && (
+          <span className='text-muted-foreground'>{reasons[reason]}</span>
         )}
       </div>
       <div className='border-border/70 overflow-hidden rounded-lg border'>
@@ -143,7 +180,9 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
         </Table>
       </div>
       <p className='text-muted-foreground text-[11px] leading-relaxed'>
-        {t('记录编码后的请求体大小，不含请求头和传输协议开销。')}
+        {upstream?.ws_deflate
+          ? t('usageLogs.wsDeflateNote')
+          : t('记录编码后的请求体大小，不含请求头和传输协议开销。')}
       </p>
     </DetailSection>
   )

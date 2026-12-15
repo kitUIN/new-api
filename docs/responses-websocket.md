@@ -69,11 +69,34 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 
 - 首轮按原样发送。只有 `response.completed` 带响应 ID 的连接才可复用。保留连接、响应 ID 和 SHA-256 摘要，不在连接池中保存图片、输入或输出正文。空闲 2 分钟或连接年龄达到 55 分钟即淘汰（不打断正在生成的请求）；每进程最多 128 条空闲连接、每渠道最多 16 条。多副本部署应让同一会话尽量命中同一进程和渠道。
 - 客户端自带 `previous_response_id` 时，按 ID 匹配连接，保留输入和 ID，不自动删除或重放。连接不存在时照常转发；`store: false` 的跨连接续接可能失败，此时客户端需重建完整历史。
-- 发送完整数组 `input` 时，仅当用户、令牌、分组、渠道、上游凭证、实际握手请求头、地址、模型、会话头和请求选项一致，且前缀匹配“上次完整输入 + 上次全部输出”时，才自动填入 `previous_response_id` 并只发送剩余项。例如上一轮 `[图片提问]` 返回 `[回答]`，本轮 `[图片提问, 回答, 追问]` 只传 `[追问]`。常规纯文本助手回复和具备 `call_id` 的函数调用会忽略服务端附加的 ID 和完成标记。缺失推理项、历史有改动、连接忙或未命中时发送原请求，不靠 `prompt_cache_key` 猜测历史。Chat Completions 在转换为 Responses 之后使用同一规则。
+- 发送完整数组 `input` 时，仅当用户、令牌、分组、渠道、上游凭证、握手身份、地址、模型、会话头和请求选项一致，且前缀匹配“上次完整输入 + 上次全部输出”时，才自动填入 `previous_response_id` 并只发送剩余项。例如上一轮 `[图片提问]` 返回 `[回答]`，本轮 `[图片提问, 回答, 追问]` 只传 `[追问]`。常规纯文本助手回复、具备 `call_id` 的函数调用和携带非空 `encrypted_content` 的推理项会忽略服务端附加的 ID 和完成标记。推理密文及非空摘要必须匹配。缺失推理项、历史有改动、连接忙或未命中时发送原请求，不靠 `prompt_cache_key` 猜测历史。Chat Completions 在转换为 Responses 之后使用同一规则。
 - 即使渠道没有透传 `Session-Id`、`Thread-Id` 或 `X-Codex-Window-Id`，网关也会按客户端提供的这些标识隔离连接。并行线程可共享 `prompt_cache_key`，但每个线程应使用独立且跨回合稳定的 `Thread-Id`。
-- 复用前用 ping/pong 确认连接有效。自动合成的 ID 在首个事件被明确拒绝为 `previous_response_not_found` 时，仅新建一次连接重发完整请求。已开始输出、写入后断线、取消或 `response.incomplete` 不入池、不做增量重放。预扣费仍基于客户端请求，结算依据上游 usage，传输减少并不等于计费 Token 减少。
+- 空闲时继续处理 ping、pong 和关闭帧，收到关闭帧立即从池中移除。复用前用 ping/pong 确认连接有效。自动合成的 ID 在首个事件被明确拒绝为 `previous_response_not_found` 时，仅新建一次连接重发完整请求。已开始输出、写入后断线、取消或 `response.incomplete` 不入池、不做增量重放。预扣费仍基于客户端请求，结算依据上游 usage，传输减少并不等于计费 Token 减少。
 - 消费日志 → 请求体传输可查看实际发送字节数和“上游 WS · 增量发送”或“上游 WS · 连接复用”。对应 `upstream_request_body.ws_delta` 和 `ws_reused`。只统计这次发送的请求体，不含协议开销。客户端发到网关的完整历史没有缩短。
 - 上游为 Sub2API 时，确认账号允许 Responses WS V2。若大首包触发上游的 WS → HTTP 桥接，Sub2API 必须能重建包含助手回复的完整历史；上线前分别验证图片追问和对上轮回答的追问。此时 Sub2API 到模型侧仍可能发送完整历史。
+
+### Codex、Chat 复用边界
+
+- `client_metadata` 随请求转发。匹配 Codex 的 `x-codex-turn-metadata` 时，有明确 `thread_id` 才忽略每回合变化的 `turn_id` 和链路跟踪字段。会话、线程、窗口、`request_kind`、子任务、未知选项和认证头仍需匹配。摘要不修改实际发送的字段。
+- 握手头不能在连接中途更新。若请求体已携带同一份回合元数据，下一帧保留新值。对于只有握手头的客户端，只有上游在握手响应声明 `X-Responses-WebSocket-Turn-Metadata: client_metadata` 时，复用帧才可把本轮获准转发的 `X-Codex-Turn-Metadata` 放入 `client_metadata.x-codex-turn-metadata`。旧上游仍要求实际头值不变。
+- Chat 工具调用按转换器实际生成的空助手占位消息匹配，不忽略其他消息。若本次回放仅缺少上轮推理项，而之前的输入及可见输出均精确匹配，并有线程标识或匹配的 Chat 工具调用 ID，可以只复用连接、完整发送，不添加 `previous_response_id`。变更密文、工具参数或调用 ID 均不能用该路径缩短输入。
+- 渠道未关闭请求压缩时，桥接连接协商 `permessage-deflate`。双方支持时，32 KiB 及以上的 `response.create` 使用无跨帧字典的压缩；小帧或不支持的对端仍用普通 JSON。不把 HTTP 的 zstd/gzip 编码直接写入 WS，不改写图片地址。上游公布的帧大小限制仍以压缩前大小校验，读取也限制解压后大小。原生 WS 和 HTTP 请求压缩不受影响。
+
+### 诊断与操作
+
+在消费日志的“请求体传输”查看 `upstream_request_body`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `ws_reused` / `ws_delta` | 是否复用连接 / 是否合成续接 ID 并缩短输入。客户端显式 ID 不算自动增量。 |
+| `ws_input_saved_bytes` | 少发的 `input` 字节数，不是压缩节省量，也不代表减少了计费 Token。 |
+| `ws_dial_ms` / `ws_preflight_ms` | new-api 到直接上游的握手 / 复用探测耗时，缺失与 0 ms 不同。 |
+| `ws_deflate` | 使用 WS 帧压缩；`size` 仍是帧压缩前的 JSON 字节数。 |
+| `ws_miss_reason` | `cold` 无同一用户令牌渠道的空闲连接（含占用或过期），`scope` 身份或路由变化，`headers` 握手头变化，`options` 选项变化，`history` 历史不匹配，`previous_id` 显式 ID 不匹配，`disabled` 复用关闭，`unsupported` 不适用，`stale` 探测失败，`rejected` 自动续接被拒后完整重发，`missing_reasoning` 仅复用传输。 |
+
+`prepare_stages_ms.ws_decode` 和 `ws_plan` 分别记录 WS 请求解析和匹配准备耗时。Sub2API 的 `ingress_ws_upstream_connected.dial_ms` 对应它到模型侧的建连，不要把 `conn_pick_ms` 当作建连耗时。同一连接后续回合不重新拨号，按 `ingress_ws_turn_timing` 统计回合和出站体积。`ingress_ws_idle_replaced`（1000）表示空闲连接正常让位，`ingress_ws_session_preempted`（1013）表示占用中的执行被替换。首字对比须按同一客户端、模型、推理档位、上下文长度及图片量分层，使用同一侧的相同计时字段。
+
+升级建议先更新 Sub2API，再更新 new-api，从单渠道观察命中率、首字和中断率。需要停用桥接时仅关闭 `use_responses_websocket`；不要连带改动 `supports_responses_websocket`。如只想排查复用，设置 `reuse_responses_websocket: false` 保持逐请求 WS。
 
 协议参考：[OpenAI Responses WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode)。
 

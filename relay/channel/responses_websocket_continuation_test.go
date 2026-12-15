@@ -13,7 +13,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -22,9 +24,10 @@ import (
 )
 
 type observedRound struct {
-	socket       int32
-	size, items  int
-	parent, last string
+	socket               int32
+	size, items          int
+	parent, last         string
+	metadata, extensions string
 }
 
 type wsUpstream struct {
@@ -38,10 +41,13 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 	var connections, requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := http.Header{}
+		if mode == "frames" {
+			header.Set("X-Responses-WebSocket-Turn-Metadata", "client_metadata")
+		}
 		if mode == "limit" {
 			header.Set(constant.ResponsesWebSocketLimitHeader, "64")
 		}
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, header)
+		conn, err := (&websocket.Upgrader{EnableCompression: mode == "compress"}).Upgrade(w, r, header)
 		if err != nil {
 			return
 		}
@@ -56,6 +62,8 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 			root := gjson.ParseBytes(payload)
 			input := root.Get("input").Array()
 			obs := observedRound{socket: socket, size: len(payload), items: len(input), parent: root.Get("previous_response_id").Str}
+			obs.metadata = root.Get("client_metadata.x-codex-turn-metadata").Str
+			obs.extensions = r.Header.Get("Sec-WebSocket-Extensions")
 			if len(input) > 0 {
 				obs.last = strings.Clone(input[len(input)-1].Get("content").Str)
 			}
@@ -76,6 +84,9 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 			}
 			if mode == "incomplete" {
 				terminal = strings.ReplaceAll(terminal, "completed", "incomplete")
+			}
+			if mode == "codex" && seq == 1 {
+				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"sealed","status":"completed"},{"type":"function_call","status":"completed","id":"fc_1","call_id":"call_1","name":"test","arguments":"{}"}],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
 			}
 			if mode == "tools" && seq == 1 {
 				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"function_call","status":"completed","id":"fc_1","call_id":"call_1","name":"test","arguments":"{}"}],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
@@ -237,7 +248,7 @@ func TestResponsesWebSocketContinuationRecovery(t *testing.T) {
 			if mode == "explicit" {
 				input = explicit
 			}
-			resp, _, _, err := u.request(t, input, true, nil)
+			resp, c, _, err := u.request(t, input, true, nil)
 			if mode == "disconnect" {
 				require.Error(t, err)
 				require.True(t, types.IsSkipRetryError(err.(*types.NewAPIError)))
@@ -255,6 +266,12 @@ func TestResponsesWebSocketContinuationRecovery(t *testing.T) {
 			require.Equal(t, "resp_1", (<-u.observed).parent)
 			switch mode {
 			case "reject":
+				wire := common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
+				require.Equal(t, "rejected", wire.WSMissReason)
+				require.NotNil(t, wire.WSPreflightMS)
+				require.NotNil(t, wire.WSDialMS)
+				require.Zero(t, wire.WSInputSaved)
+				require.False(t, wire.WSDelta)
 				require.Contains(t, string(body), "response.completed")
 				full := <-u.observed
 				require.Equal(t, 3, full.items)
@@ -287,4 +304,239 @@ func TestResponsesWebSocketLeaseExclusiveAndAbandonedBody(t *testing.T) {
 	after := u.round(t, follow, true, nil)
 	require.NotEqual(t, first.socket, after.socket)
 	require.Empty(t, after.parent)
+}
+
+func TestResponsesWebSocketCodexReplay(t *testing.T) {
+	const reasoning = `{"encrypted_content":"sealed","type":"reasoning","summary":[]},`
+	const call = `{"call_id":"call_1","name":"test","arguments":"{}","type":"function_call"}`
+	const tool = `{"type":"function_call_output","call_id":"call_1","output":"ok"}`
+	for _, tc := range []struct {
+		name, replay, thread, lane string
+		delta                      bool
+	}{
+		{"codex", reasoning, "main", "turn", true},
+		{"other-thread", reasoning, "child", "turn", false},
+		{"memory", reasoning, "main", "memory", false},
+		{"altered-cipher", strings.Replace(reasoning, "sealed", "tampered", 1), "main", "turn", false},
+		{"missing-reasoning", "", "main", "turn", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newWSUpstream(t, "codex")
+			send := func(body, thread, lane, id string) observedRound {
+				meta := fmt.Sprintf(`{"thread_id":%q,"request_kind":%q,"turn_id":%q,"session_id":"shared"}`, thread, lane, id)
+				body = strings.Replace(body, `"model":`, fmt.Sprintf(`"client_metadata":{"x-codex-turn-metadata":%q,"traceparent":%q},"model":`, meta, id), 1)
+				resp, _, _, err := u.request(t, body, true, func(c *gin.Context, i *relaycommon.RelayInfo) {
+					c.Request.Header.Set("X-Codex-Turn-Metadata", meta)
+					i.HeadersOverride["X-Codex-Turn-Metadata"] = meta
+				})
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				_, err = io.Copy(io.Discard, resp.Body)
+				require.NoError(t, err)
+				observed := <-u.observed
+				require.Equal(t, meta, observed.metadata)
+				return observed
+			}
+			first := send(start, "main", "turn", "one")
+			second := send(strings.Replace(follow, answer+`,`+more, tc.replay+call+`,`+tool, 1), tc.thread, tc.lane, "two")
+			if tc.delta {
+				require.Equal(t, first.socket, second.socket)
+				require.Equal(t, "resp_1", second.parent)
+				require.Equal(t, 1, second.items)
+			} else {
+				require.Empty(t, second.parent)
+				require.GreaterOrEqual(t, second.items, 3)
+				if tc.name == "missing-reasoning" {
+					require.Equal(t, first.socket, second.socket)
+				} else {
+					require.NotEqual(t, first.socket, second.socket)
+				}
+			}
+		})
+	}
+}
+
+func (u *wsUpstream) traced(t *testing.T, input string, configure func(*gin.Context, *relaycommon.RelayInfo)) (observedRound, *common.RequestBodyInfo) {
+	t.Helper()
+	resp, c, _, err := u.request(t, input, true, configure)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	wire := common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
+	require.NotNil(t, wire)
+	return <-u.observed, wire
+}
+
+func TestResponsesWebSocketTurnHeaderProjection(t *testing.T) {
+	for _, mode := range []string{"frames", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			u := newWSUpstream(t, mode)
+			header := func(turn int) string { return fmt.Sprintf(`{"thread_id":"a","turn_id":"%d","window_id":"w"}`, turn) }
+			configure := func(turn int) func(*gin.Context, *relaycommon.RelayInfo) {
+				return func(c *gin.Context, i *relaycommon.RelayInfo) {
+					c.Request.Header.Set("X-Codex-Turn-Metadata", header(turn))
+					i.HeadersOverride["X-Codex-Turn-Metadata"] = header(turn)
+				}
+			}
+			first, w := u.traced(t, start, configure(1))
+			require.Empty(t, first.metadata)
+			require.NotNil(t, w.WSDialMS)
+			second, w := u.traced(t, follow, configure(2))
+			if mode == "frames" {
+				require.Equal(t, first.socket, second.socket)
+				require.Equal(t, header(2), second.metadata)
+				require.Equal(t, 1, second.items)
+				require.Nil(t, w.WSDialMS)
+				require.NotNil(t, w.WSPreflightMS)
+				require.True(t, w.WSDelta)
+				require.Positive(t, w.WSInputSaved)
+			} else {
+				require.NotEqual(t, first.socket, second.socket)
+				require.Empty(t, second.metadata)
+				require.Equal(t, "headers", w.WSMissReason)
+			}
+		})
+	}
+}
+
+func TestResponsesWebSocketCompressionAndTelemetry(t *testing.T) {
+	image := `{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("x", 256<<10) + `"}]}`
+	for _, tc := range []struct {
+		mode, setting     string
+		offer, compressed bool
+	}{
+		{"compress", "zstd", true, true}, {"compress", "none", false, false}, {"unavailable", "gzip", true, false},
+	} {
+		t.Run(tc.setting, func(t *testing.T) {
+			u := newWSUpstream(t, tc.mode)
+			cfg := func(_ *gin.Context, i *relaycommon.RelayInfo) { i.ChannelSetting.RequestBodyCompression = tc.setting }
+			first, w := u.traced(t, strings.Replace(start, user, image, 1), cfg)
+			require.Equal(t, tc.offer, strings.Contains(first.extensions, "permessage-deflate"))
+			require.Equal(t, tc.compressed, w.WSDeflate)
+			require.EqualValues(t, first.size, *w.Size)
+			require.NotNil(t, w.WSDialMS)
+			next, w := u.traced(t, strings.Replace(follow, user, image, 1), cfg)
+			require.Equal(t, first.socket, next.socket)
+			require.True(t, w.WSReused)
+			require.True(t, w.WSDelta)
+			require.Greater(t, w.WSInputSaved, int64(256<<10))
+			require.False(t, w.WSDeflate)
+			require.Empty(t, w.WSMissReason)
+			require.Less(t, next.size, 256)
+		})
+	}
+}
+
+func TestResponsesWebSocketMissReason(t *testing.T) {
+	for _, tc := range []struct {
+		reason, body string
+		cfg          func(*gin.Context, *relaycommon.RelayInfo)
+	}{
+		{"scope", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("Thread-Id", "another") }},
+		{"headers", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.HeadersOverride["X-Upstream-Test"] = "another" }},
+		{"options", strings.Replace(follow, `"store":false`, `"store":true`, 1), nil},
+		{"history", strings.Replace(follow, "hello", "modified", 1), nil},
+		{"previous_id", strings.Replace(explicit, "resp_1", "resp_other", 1), nil},
+		{"disabled", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) {
+			i.ChannelOtherSettings.ReuseResponsesWebSocket = common.GetPointer(false)
+		}},
+		{"unsupported", `{"model":"gpt-test","input":"hi"}`, nil},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			u := newWSUpstream(t, "")
+			u.traced(t, start, nil)
+			next, w := u.traced(t, tc.body, tc.cfg)
+			require.Equal(t, tc.reason, w.WSMissReason)
+			require.False(t, w.WSReused)
+			require.NotNil(t, w.WSDialMS)
+			require.Zero(t, w.WSInputSaved)
+			if tc.reason == "previous_id" {
+				require.Equal(t, "resp_other", next.parent)
+			} else {
+				require.Empty(t, next.parent)
+			}
+		})
+	}
+}
+
+func TestResponsesWebSocketParkedPeerClose(t *testing.T) {
+	closed := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			closed <- err
+			return
+		}
+		defer conn.Close()
+		if _, _, err = conn.ReadMessage(); err != nil {
+			closed <- err
+			return
+		}
+		if err = conn.WriteMessage(websocket.TextMessage, []byte(completedResponse)); err != nil {
+			closed <- err
+			return
+		}
+		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "idle connection replaced"), time.Now().Add(time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, _, err = conn.ReadMessage()
+		closed <- err
+	}))
+	defer srv.Close()
+	u := wsUpstream{url: srv.URL}
+	resp, _, _, err := u.request(t, start, true, nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	select {
+	case err = <-closed:
+		require.True(t, websocket.IsCloseError(err, websocket.CloseNormalClosure), "%v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("idle socket did not answer close")
+	}
+}
+
+func TestResponsesWebSocketConvertedChatTools(t *testing.T) {
+	convert := func(extra string) string {
+		var req dto.GeneralOpenAIRequest
+		require.NoError(t, common.UnmarshalJsonStr(`{"model":"gpt-test","messages":[{"role":"user","content":"q"}`+extra+`]}`, &req))
+		converted, err := service.ChatCompletionsRequestToResponsesRequest(&req)
+		require.NoError(t, err)
+		raw, err := common.Marshal(converted)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	const replay = `,{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"test","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":"ok"}`
+	cfg := func(_ *gin.Context, i *relaycommon.RelayInfo) { i.RelayFormat = types.RelayFormatOpenAI }
+	for _, mode := range []string{"tools", "codex", "modified"} {
+		t.Run(mode, func(t *testing.T) {
+			upstream := mode
+			body := replay
+			if mode == "modified" {
+				upstream = "codex"
+				body = strings.ReplaceAll(body, "call_1", "call_2")
+			}
+			u := newWSUpstream(t, upstream)
+			first, _ := u.traced(t, convert(""), cfg)
+			second, w := u.traced(t, convert(body), cfg)
+			switch mode {
+			case "tools":
+				require.Equal(t, first.socket, second.socket)
+				require.True(t, w.WSDelta)
+				require.Equal(t, 1, second.items)
+				require.Equal(t, "resp_1", second.parent)
+			case "codex":
+				require.Equal(t, first.socket, second.socket)
+				require.True(t, w.WSReused)
+				require.Equal(t, "missing_reasoning", w.WSMissReason)
+				require.Empty(t, second.parent)
+				require.Equal(t, 4, second.items)
+			case "modified":
+				require.NotEqual(t, first.socket, second.socket)
+				require.Empty(t, second.parent)
+				require.False(t, w.WSReused)
+			}
+		})
+	}
 }

@@ -383,8 +383,9 @@ func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocke
 }
 
 type webSocketTarget struct {
-	url    string
-	header http.Header
+	compress bool // HTTP bridge only; native WebSocket handshakes stay unchanged.
+	url      string
+	header   http.Header
 }
 
 // Resolve overrides before deciding whether a previous handshake is reusable.
@@ -420,6 +421,7 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 
 func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*websocket.Conn, *http.Response, error) {
 	dialer := *websocket.DefaultDialer
+	dialer.EnableCompression = target.compress
 	if info.ChannelSetting.Proxy != "" {
 		proxyClient, proxyErr := service.NewProxyHttpClient(info.ChannelSetting.Proxy)
 		if proxyErr != nil {

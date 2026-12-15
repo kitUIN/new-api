@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
@@ -27,8 +28,16 @@ const (
 type wsDigest = [sha256.Size]byte
 
 type wsContinuation struct {
-	channelID      int
-	scope, options wsDigest
+	channelID                      int
+	owner, scope, headers, options wsDigest
+	handshake                      wsDigest // exact headers when a peer cannot consume frame metadata
+	// If only opaque reasoning is omitted, an otherwise proven replay may
+	// reuse the same thread's transport (or a matching Chat tool call),
+	// but never its implicit history.
+	visibleHistory wsDigest
+	visibleCount   int
+	thread         bool
+	chat           bool
 	history        wsDigest
 	count          int // zero disables automatic history matching, not explicit continuation
 }
@@ -40,6 +49,11 @@ type idleResponsesSocket struct {
 	born, expires time.Time
 	limit         int64
 	timer         *time.Timer
+	deflate       bool
+	frameMetadata bool
+	nonce         string
+	ready         chan struct{}
+	first         chan wsFrame
 }
 
 type responsesSocketPool struct {
@@ -53,6 +67,9 @@ func (p *responsesSocketPool) discard(s *idleResponsesSocket) {
 	p.mu.Lock()
 	_, idle := p.idle[s]
 	delete(p.idle, s)
+	if idle {
+		s.timer.Stop()
+	}
 	p.mu.Unlock()
 	if idle {
 		_ = s.conn.Close()
@@ -96,6 +113,7 @@ func (p *responsesSocketPool) put(s *idleResponsesSocket) {
 		delete(p.idle, evict)
 		evict.timer.Stop()
 	}
+	s.watch(p)
 	p.idle[s] = struct{}{}
 	s.timer = time.AfterFunc(time.Until(s.expires), func() { p.discard(s) })
 	p.mu.Unlock()
@@ -106,13 +124,29 @@ func (p *responsesSocketPool) put(s *idleResponsesSocket) {
 
 // Take exclusive ownership. A concurrent request or a branch with different
 // history gets a new connection rather than waiting on a running generation.
-func (p *responsesSocketPool) take(turn *wsContinuation, parent string, prefixes []wsDigest) *idleResponsesSocket {
+func (p *responsesSocketPool) take(turn *wsContinuation, parent string, prefixes []wsDigest) (*idleResponsesSocket, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var best *idleResponsesSocket
+	var best, full *idleResponsesSocket
+	reason := "cold"
 	now := time.Now()
+	matches := func(count int, history wsDigest) bool {
+		return count > 0 && count < len(prefixes) && prefixes[count-1] == history
+	}
 	for s := range p.idle {
-		if s.scope != turn.scope || !now.Before(s.expires) {
+		if !now.Before(s.expires) || s.owner != turn.owner {
+			continue
+		}
+		if s.scope != turn.scope {
+			if reason == "cold" {
+				reason = "scope"
+			}
+			continue
+		}
+		if s.headers != turn.headers || (!s.frameMetadata && s.handshake != turn.handshake) {
+			if reason == "cold" || reason == "scope" {
+				reason = "headers"
+			}
 			continue
 		}
 		if parent != "" {
@@ -120,18 +154,34 @@ func (p *responsesSocketPool) take(turn *wsContinuation, parent string, prefixes
 				best = s
 				break
 			}
+			reason = "previous_id"
 			continue
 		}
-		if s.count > 0 && s.count < len(prefixes) && s.options == turn.options &&
-			prefixes[s.count-1] == s.history && (best == nil || s.count > best.count) {
+		if s.options != turn.options {
+			if reason != "history" {
+				reason = "options"
+			}
+			continue
+		}
+		reason = "history"
+		if matches(s.count, s.history) && (best == nil || s.count > best.count) {
 			best = s
 		}
+		if matches(s.visibleCount, s.visibleHistory) && (full == nil || s.visibleCount > full.visibleCount) {
+			full = s
+		}
+	}
+	if best != nil {
+		reason = ""
+	} else if full != nil {
+		best = full
+		reason = "missing_reasoning"
 	}
 	if best != nil {
 		delete(p.idle, best)
 		best.timer.Stop()
 	}
-	return best
+	return best, reason
 }
 
 // A Responses output message has server-only decorations which plain Chat
@@ -145,7 +195,8 @@ func wsItemDigest(item gjson.Result) wsDigest {
 	}
 	kind := item.Get("type").Str
 	isTool := (kind == "function_call" || kind == "custom_tool_call") && item.Get("call_id").Str != ""
-	if !isTool && (item.Get("role").Str != "assistant" || (kind != "" && kind != "message")) {
+	isReasoning := wsIsSealedReasoning(item)
+	if !isTool && !isReasoning && (item.Get("role").Str != "assistant" || (kind != "" && kind != "message")) {
 		return sha256.Sum256(raw)
 	}
 	var msg map[string]json.RawMessage
@@ -159,8 +210,11 @@ func wsItemDigest(item gjson.Result) wsDigest {
 		delete(msg, "status")
 	}
 	delete(msg, "id")
+	if isReasoning {
+		wsNormalizeReasoning(msg)
+	}
 	content := item.Get("content")
-	if !isTool && content.IsArray() && content.Get("#").Int() == 1 {
+	if !isTool && !isReasoning && content.IsArray() && content.Get("#").Int() == 1 {
 		part := content.Get("0")
 		if part.Get("type").Str == "output_text" && part.Get("text").Type == gjson.String {
 			fields := part.Map()
@@ -181,9 +235,8 @@ func wsItemDigest(item gjson.Result) wsDigest {
 	return sha256.Sum256(normalized)
 }
 
-func (turn *wsContinuation) append(item gjson.Result) {
+func (turn *wsContinuation) append(digest wsDigest) {
 	var pair [2 * sha256.Size]byte
-	digest := wsItemDigest(item)
 	copy(pair[:], turn.history[:])
 	copy(pair[sha256.Size:], digest[:])
 	turn.history = sha256.Sum256(pair[:])
@@ -198,82 +251,135 @@ func (turn *wsContinuation) complete(data []byte) {
 	}
 	output := gjson.GetBytes(data, "response.output")
 	before := turn.count
+	visible := *turn
+	anchored := turn.thread
 	if output.IsArray() {
 		output.ForEach(func(_, item gjson.Result) bool {
-			turn.append(item)
+			kind := item.Get("type").Str
+			if turn.chat && kind == "function_call" && strings.TrimSpace(item.Get("call_id").Str) != "" {
+				// ChatCompletionsRequestToResponsesRequest emits one empty
+				// assistant message before a tool-only assistant's calls. Prove
+				// that exact placeholder instead of ignoring arbitrary messages.
+				if visible.count == before {
+					empty := wsItemDigest(gjson.Parse(`{"role":"assistant","content":""}`))
+					turn.append(empty)
+					visible.append(empty)
+				}
+				// The visible replay must match the complete call, including
+				// its ID and arguments. Missing reasoning never permits a delta.
+				anchored = true
+			}
+			digest := wsItemDigest(item)
+			turn.append(digest)
+			if kind != "reasoning" {
+				visible.append(digest)
+			}
 			return turn.count <= maxResponsesHistoryItems
 		})
 	}
 	if before == turn.count || turn.count > maxResponsesHistoryItems {
 		turn.count = 0
+	} else if anchored && visible.count > before && visible.count < turn.count {
+		turn.visibleCount, turn.visibleHistory = visible.count, visible.history
 	}
 }
 
 // Returns a shortened wire payload only for a proven replay. The caller keeps
 // the unmodified fields for a safe pre-send miss or a rejected synthetic ID.
-func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, target *webSocketTarget, fields map[string]json.RawMessage) (*wsContinuation, *idleResponsesSocket, []byte) {
-	if !info.ChannelOtherSettings.IsResponsesWebSocketReuseEnabled() || info.UserId <= 0 || info.TokenId <= 0 || info.ChannelId <= 0 ||
+func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, target *webSocketTarget, fields map[string]json.RawMessage, wire *common.RequestBodyInfo) (*wsContinuation, *idleResponsesSocket, []byte) {
+	if !info.ChannelOtherSettings.IsResponsesWebSocketReuseEnabled() {
+		wire.WSMissReason = "disabled"
+		return nil, nil, nil
+	}
+	wire.WSMissReason = "unsupported"
+	if info.UserId <= 0 || info.TokenId <= 0 || info.ChannelId <= 0 ||
 		fields["conversation"] != nil || fields["prompt"] != nil || fields["generate"] != nil ||
 		(info.ResponsesUsageInfo != nil && info.ResponsesUsageInfo.HasCompactionTrigger) {
 		return nil, nil, nil
 	}
-	// Affinity rules may omit or override client identifiers in target.header.
-	// Identical histories on parallel threads must still use separate leases.
-	scope, err := common.Marshal([]any{info.UserId, info.TokenId, info.TokenKey, info.UsingGroup, info.ChannelId, info.ChannelType, info.ChannelMultiKeyIndex,
-		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.header, info.RelayFormat, info.OriginModelName, fields["model"],
-		c.GetHeader("Session_id"), c.GetHeader("Session-Id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID"),
-		c.GetHeader("Thread-Id"), c.GetHeader("X-Codex-Window-Id")})
+	// Include client identities even when the affinity rule drops them. Never
+	// key a socket by prompt_cache_key alone or retain unhashed credentials.
+	headers, metadata, thread := wsLeaseMetadata(target.header, fields["client_metadata"])
+	sourceMeta, sourceThread := wsTurnKey(c.GetHeader(codexTurnHeader))
+	owner, err := common.Marshal([]any{info.UserId, info.TokenId, info.TokenKey, info.ChannelId})
 	if err != nil {
 		return nil, nil, nil
 	}
-	turn := &wsContinuation{channelID: info.ChannelId, scope: sha256.Sum256(scope)}
+	scope, err := common.Marshal([]any{info.UsingGroup, info.ChannelType, info.ChannelMultiKeyIndex,
+		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.compress, info.RelayFormat, info.OriginModelName, fields["model"],
+		c.GetHeader("Session_id"), c.GetHeader("Session-Id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID"),
+		c.GetHeader("Thread-Id"), c.GetHeader("X-Codex-Window-Id"), c.GetHeader("X-OpenAI-Subagent"), sourceMeta, metadata != nil, metadata})
+	if err != nil {
+		return nil, nil, nil
+	}
+	headerBytes, err := common.Marshal(headers)
+	if err != nil {
+		return nil, nil, nil
+	}
+	turn := &wsContinuation{
+		channelID: info.ChannelId, owner: sha256.Sum256(owner), scope: sha256.Sum256(scope), headers: sha256.Sum256(headerBytes),
+		chat:   info.RelayFormat == types.RelayFormatOpenAI,
+		thread: thread || sourceThread || strings.TrimSpace(c.GetHeader("Thread-Id")) != "",
+	}
+	if fields["client_metadata"] == nil && target.header.Get(codexTurnHeader) != "" {
+		turn.handshake = sha256.Sum256([]byte(target.header.Get(codexTurnHeader)))
+	}
 	if raw, explicit := fields["previous_response_id"]; explicit {
 		var parent string
 		if common.Unmarshal(raw, &parent) != nil || parent == "" {
 			return turn, nil, nil
 		}
-		return turn, upstreamResponsesSockets.take(turn, parent, nil), nil
+		cached, reason := upstreamResponsesSockets.take(turn, parent, nil)
+		wire.WSMissReason = reason
+		return turn, cached, nil
 	}
 	input := fields["input"]
 	if len(input) == 0 || input[0] != '[' {
 		return turn, nil, nil
 	}
-	delete(fields, "input")
-	options, err := common.Marshal(fields)
-	fields["input"] = input
+	// The client metadata (including lane/window) is already in scope.
+	options := make(map[string]json.RawMessage, len(fields))
+	for k, v := range fields {
+		if k != "input" && k != "client_metadata" {
+			options[k] = v
+		}
+	}
+	encoded, err := common.Marshal(options)
 	if err != nil {
 		return nil, nil, nil
 	}
-	turn.options = sha256.Sum256(options)
-	var items []json.RawMessage
+	turn.options = sha256.Sum256(encoded)
 	var prefixes []wsDigest
+	var offsets []int
 	gjson.ParseBytes(input).ForEach(func(_, item gjson.Result) bool {
-		turn.append(item)
+		turn.append(wsItemDigest(item))
 		prefixes = append(prefixes, turn.history)
-		items = append(items, common.StringToByteSlice(item.Raw))
+		offsets = append(offsets, item.Index)
 		return turn.count <= maxResponsesHistoryItems
 	})
 	if turn.count > maxResponsesHistoryItems {
 		return nil, nil, nil
 	}
-	cached := upstreamResponsesSockets.take(turn, "", prefixes)
-	if cached == nil {
-		return turn, nil, nil
+	cached, reason := upstreamResponsesSockets.take(turn, "", prefixes)
+	wire.WSMissReason = reason
+	if cached == nil || reason != "" {
+		return turn, cached, nil
 	}
-	suffix, err := common.Marshal(items[cached.count:])
-	if err != nil {
-		_ = cached.conn.Close()
-		return turn, nil, nil
-	}
+	// Copy only the unmatched suffix. Preserve its original numeric values,
+	// unknown fields and the current frame's unmodified client_metadata.
+	offset := offsets[cached.count]
+	suffix := append([]byte{'['}, input[offset:]...)
 	fields["input"] = suffix
 	fields["previous_response_id"], _ = common.Marshal(cached.responseID)
-	delta, err := common.Marshal(fields)
+	delta, err := marshalWSFrame(fields, cached, target.header)
 	fields["input"] = input
 	delete(fields, "previous_response_id")
 	if err != nil {
 		_ = cached.conn.Close()
+		wire.WSMissReason = "unsupported"
 		return turn, nil, nil
 	}
+	wire.WSInputSaved = int64(len(input) - len(suffix))
 	return turn, cached, delta
 }
 
@@ -287,6 +393,9 @@ func (b *responsesWebSocketBody) cacheCompleted(data []byte) bool {
 		return false
 	}
 	b.turn.complete(data)
-	upstreamResponsesSockets.put(&idleResponsesSocket{wsContinuation: *b.turn, conn: b.conn, responseID: strings.Clone(id), born: b.born, limit: b.limit})
+	upstreamResponsesSockets.put(&idleResponsesSocket{
+		wsContinuation: *b.turn, conn: b.conn, responseID: strings.Clone(id),
+		born: b.born, limit: b.limit, deflate: b.deflate, frameMetadata: b.frameMetadata,
+	})
 	return true
 }

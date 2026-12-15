@@ -152,6 +152,11 @@ export interface RequestBodyInfo {
   audio_count?: number
   ws_reused?: boolean
   ws_delta?: boolean
+  ws_miss_reason?: string
+  ws_dial_ms?: number
+  ws_preflight_ms?: number
+  ws_deflate?: boolean
+  ws_input_saved_bytes?: number
 }
 
 export interface GroupRouteStep {
