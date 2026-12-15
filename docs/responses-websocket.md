@@ -22,6 +22,10 @@
 
 升级不会改写已保存的自定义规则。若使用旧模板，请在对应规则的 `pass_headers` 列表中补充 `Session-Id`、`Thread-Id`、`X-Codex-Window-Id`，保留已有条目和 `keep_origin: true`。`Session-Id` 和 `Session_id` 是两个不同的头。若客户端或前置代理未发送线程标识，上游仍需正确处理共享缓存键的并发连接，参见 [Sub2API 交接说明](sub2api-ws-preemption-handoff.md)。
 
+原生 WS 的一条客户端连接独占一条上游连接，多个回合按顺序执行。生成中再发 `response.create` 会收到 `409` 错误事件；要同时生成 8 路，需要 8 条客户端连接。下文两个上游 WS 开关只影响 HTTP/SSE 桥接，不会替原生 WS 客户端缩短历史。如需增量续接，原生 WS 客户端应自行发送 `previous_response_id` 和新增输入。
+
+原生 WS 和 SSE 共用[中继并发限制](live-usage-logs.md#并发限制)。默认同一用户 8 路同时请求时，4 路执行、4 路排队。要让 8 路同时执行，用户、分组和渠道都需要有足够的空闲名额。
+
 ### 消息大小
 
 `RESPONSES_WS_MAX_MESSAGE_MB` 控制 Responses WebSocket 单条消息读取上限（MiB，默认 64，有效范围 1–256，超出范围使用默认值）。客户端原生 WS 首条及后续消息、网关读取上游事件均使用该值。握手响应通过 `x-codex-websocket-max-message-bytes` 公布本地接收上限。它不是对最终上游接收能力的保证。HTTP 请求体仍由 `MAX_REQUEST_BODY_MB` 单独控制；SSE 单行另受 `STREAM_SCANNER_MAX_BUFFER_MB` 限制。
@@ -66,6 +70,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - 首轮按原样发送。只有 `response.completed` 带响应 ID 的连接才可复用。保留连接、响应 ID 和 SHA-256 摘要，不在连接池中保存图片、输入或输出正文。空闲 2 分钟或连接年龄达到 55 分钟即淘汰（不打断正在生成的请求）；每进程最多 128 条空闲连接、每渠道最多 16 条。多副本部署应让同一会话尽量命中同一进程和渠道。
 - 客户端自带 `previous_response_id` 时，按 ID 匹配连接，保留输入和 ID，不自动删除或重放。连接不存在时照常转发；`store: false` 的跨连接续接可能失败，此时客户端需重建完整历史。
 - 发送完整数组 `input` 时，仅当用户、令牌、分组、渠道、上游凭证、实际握手请求头、地址、模型、会话头和请求选项一致，且前缀匹配“上次完整输入 + 上次全部输出”时，才自动填入 `previous_response_id` 并只发送剩余项。例如上一轮 `[图片提问]` 返回 `[回答]`，本轮 `[图片提问, 回答, 追问]` 只传 `[追问]`。常规纯文本助手回复和具备 `call_id` 的函数调用会忽略服务端附加的 ID 和完成标记。缺失推理项、历史有改动、连接忙或未命中时发送原请求，不靠 `prompt_cache_key` 猜测历史。Chat Completions 在转换为 Responses 之后使用同一规则。
+- 即使渠道没有透传 `Session-Id`、`Thread-Id` 或 `X-Codex-Window-Id`，网关也会按客户端提供的这些标识隔离连接。并行线程可共享 `prompt_cache_key`，但每个线程应使用独立且跨回合稳定的 `Thread-Id`。
 - 复用前用 ping/pong 确认连接有效。自动合成的 ID 在首个事件被明确拒绝为 `previous_response_not_found` 时，仅新建一次连接重发完整请求。已开始输出、写入后断线、取消或 `response.incomplete` 不入池、不做增量重放。预扣费仍基于客户端请求，结算依据上游 usage，传输减少并不等于计费 Token 减少。
 - 消费日志 → 请求体传输可查看实际发送字节数和“上游 WS · 增量发送”或“上游 WS · 连接复用”。对应 `upstream_request_body.ws_delta` 和 `ws_reused`。只统计这次发送的请求体，不含协议开销。客户端发到网关的完整历史没有缩短。
 - 上游为 Sub2API 时，确认账号允许 Responses WS V2。若大首包触发上游的 WS → HTTP 桥接，Sub2API 必须能重建包含助手回复的完整历史；上线前分别验证图片追问和对上轮回答的追问。此时 Sub2API 到模型侧仍可能发送完整历史。

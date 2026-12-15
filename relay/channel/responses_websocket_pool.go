@@ -217,9 +217,12 @@ func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, targ
 		(info.ResponsesUsageInfo != nil && info.ResponsesUsageInfo.HasCompactionTrigger) {
 		return nil, nil, nil
 	}
+	// Affinity rules may omit or override client identifiers in target.header.
+	// Identical histories on parallel threads must still use separate leases.
 	scope, err := common.Marshal([]any{info.UserId, info.TokenId, info.TokenKey, info.UsingGroup, info.ChannelId, info.ChannelType, info.ChannelMultiKeyIndex,
 		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.header, info.RelayFormat, info.OriginModelName, fields["model"],
-		c.GetHeader("Session_id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID")})
+		c.GetHeader("Session_id"), c.GetHeader("Session-Id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID"),
+		c.GetHeader("Thread-Id"), c.GetHeader("X-Codex-Window-Id")})
 	if err != nil {
 		return nil, nil, nil
 	}

@@ -188,6 +188,9 @@ func TestResponsesWebSocketContinuationIsolation(t *testing.T) {
 		{"credential", "", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.ApiKey = "changed" }},
 		{"headers", "", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.HeadersOverride["X-Upstream-Test"] = "other" }},
 		{"session", "", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("Session_id", "new") }},
+		{"session-dash", "", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("Session-Id", "new") }},
+		{"thread", "", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("Thread-Id", "new") }},
+		{"window", "", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("X-Codex-Window-Id", "new") }},
 		{"disabled", "", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) {
 			i.ChannelOtherSettings.ReuseResponsesWebSocket = common.GetPointer(false)
 		}},
