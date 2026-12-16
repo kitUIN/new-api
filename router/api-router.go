@@ -418,6 +418,8 @@ func SetApiRouter(router *gin.Engine) {
 		dataRoute.GET("/seven_day_windows", middleware.AdminAuth(), controller.GetUpstreamWindowStats)
 		dataRoute.GET("/groups", middleware.AdminAuth(), controller.GetQuotaDatesByGroup)
 		dataRoute.GET("/group_users", middleware.AdminAuth(), controller.GetQuotaDataUsers)
+		dataRoute.GET("/channels", middleware.AdminAuth(), controller.GetQuotaDatesByChannel)
+		dataRoute.GET("/channel_users", middleware.AdminAuth(), controller.GetChannelQuotaUsers)
 		dataRoute.GET("/self/groups", middleware.UserAuth(), controller.GetUserQuotaDatesByGroup)
 		dataRoute.GET("/self", middleware.UserAuth(), controller.GetUserQuotaDates)
 

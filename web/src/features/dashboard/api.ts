@@ -18,11 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 import type {
-  GroupQuotaDataItem,
+  BreakdownQuotaDataItem,
   GroupQuotaUserItem,
   QuotaDataItem,
   UpstreamWindowStat,
   UptimeGroupResult,
+  UsageStatsScope,
 } from './types'
 
 // ============================================================================
@@ -101,32 +102,53 @@ export async function getUserQuotaDataByUsers(params: {
   return res.data
 }
 
-export async function getGroupQuotaData(
-  params: {
-    start_timestamp: number
-    end_timestamp: number
-    user_id?: number
-    dimension?: 'model' | 'user'
-  },
-  isAdmin = false
-) {
-  const endpoint = isAdmin ? '/api/data/groups' : '/api/data/self/groups'
-  const res = await api.get<{ success: boolean; data: GroupQuotaDataItem[] }>(
-    endpoint,
-    { params }
-  )
-  return res.data
+type StatsTimeRange = { start_timestamp: number; end_timestamp: number }
+
+async function getStatsRows<T>(
+  endpoint: string,
+  params: StatsTimeRange,
+  signal: AbortSignal
+): Promise<T[]> {
+  // React Query cancels superseded time ranges and breakdowns.
+  const config = {
+    params,
+    signal,
+    disableDuplicate: true,
+    skipErrorHandler: true,
+  }
+  const { data } = await api.get<{
+    success: boolean
+    message: string
+    data: T[]
+  }>(endpoint, config)
+  if (!data.success) throw new Error(data.message)
+  return data.data
 }
 
-export async function getGroupQuotaUsers(params: {
-  start_timestamp: number
-  end_timestamp: number
-}) {
-  const res = await api.get<{
-    success: boolean
-    data: GroupQuotaUserItem[]
-  }>('/api/data/group_users', { params })
-  return res.data
+export function getQuotaBreakdown(
+  scope: UsageStatsScope | 'self/groups',
+  params: StatsTimeRange & {
+    user_id?: number
+    dimension?: 'model' | 'user'
+    performance?: boolean
+  },
+  signal: AbortSignal
+) {
+  return getStatsRows<BreakdownQuotaDataItem>(
+    `/api/data/${scope}`,
+    params,
+    signal
+  )
+}
+
+export function getQuotaUsers(
+  scope: UsageStatsScope,
+  params: StatsTimeRange,
+  signal: AbortSignal
+) {
+  const endpoint =
+    scope === 'channels' ? '/api/data/channel_users' : '/api/data/group_users'
+  return getStatsRows<GroupQuotaUserItem>(endpoint, params, signal)
 }
 
 // Get uptime monitoring status for all services

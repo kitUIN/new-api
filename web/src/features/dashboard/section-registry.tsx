@@ -56,6 +56,12 @@ const DASHBOARD_SECTIONS = [
     titleKey: 'Group Analytics',
     build: () => null,
   },
+  {
+    id: 'channels',
+    titleKey: 'Channel Analytics',
+    adminOnly: true,
+    build: () => null,
+  },
 ] as const
 
 export type DashboardSectionId = (typeof DASHBOARD_SECTIONS)[number]['id']

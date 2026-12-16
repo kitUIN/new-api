@@ -74,32 +74,16 @@ export interface QuotaDataItem {
   avg_tps?: number
 }
 
-export interface GroupQuotaDataItem {
+export type UsageStatsScope = 'groups' | 'channels'
+
+export interface BreakdownQuotaDataItem extends Omit<
+  QuotaDataItem,
+  'id' | 'created_at'
+> {
+  channel_id?: number
+  channel_name?: string
   is_combination_group?: boolean
   member_groups?: string[]
-  user_id?: number
-  username?: string
-  display_name?: string
-  qq_id?: string
-  group?: string
-  model_name?: string
-  token_used?: number
-  prompt_tokens?: number
-  completion_tokens?: number
-  cache_read_tokens?: number
-  cache_write_tokens?: number
-  count?: number
-  quota?: number
-  perf_request_count?: number
-  latency_count?: number
-  total_latency_ms?: number
-  total_ttft_ms?: number
-  ttft_count?: number
-  perf_completion_tokens?: number
-  total_tps_latency_ms?: number
-  avg_ttft_ms?: number
-  avg_latency_ms?: number
-  avg_tps?: number
 }
 
 export interface GroupQuotaUserItem {

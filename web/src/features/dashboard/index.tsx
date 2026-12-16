@@ -49,6 +49,7 @@ import {
   type DashboardChartPreferences,
   type DashboardFilters,
   type QuotaDataItem,
+  type UsageStatsScope,
 } from './types'
 
 const route = getRouteApi('/_authenticated/dashboard/$section')
@@ -85,9 +86,9 @@ const LazyUserCharts = lazy(() =>
   }))
 )
 
-const LazyGroupStatsTable = lazy(() =>
-  import('./components/groups/group-stats-table').then((m) => ({
-    default: m.GroupStatsTable,
+const LazyUsageStatsTable = lazy(() =>
+  import('./components/usage-stats-table').then((m) => ({
+    default: m.UsageStatsTable,
   }))
 )
 
@@ -97,7 +98,10 @@ const LazyGroupHealthGrid = lazy(() =>
   }))
 )
 
-function UsageStats(props: { section: 'users' | 'groups'; isAdmin: boolean }) {
+function UsageStats(props: {
+  section: 'users' | UsageStatsScope
+  isAdmin: boolean
+}) {
   // AnimatedOutlet remounts Dashboard when the section path changes.
   const userId = useAuthStore((state) => state.auth.user?.id)
   const client = useQueryClient()
@@ -114,15 +118,19 @@ function UsageStats(props: { section: 'users' | 'groups'; isAdmin: boolean }) {
   })
   if (!filters) return <ModelChartsFallback />
 
-  const Panel = props.section === 'users' ? LazyUserCharts : LazyGroupStatsTable
+  const panelProps = {
+    isAdmin: props.isAdmin,
+    filters,
+    onChange: (next: StatsFilters) => client.setQueryData(queryKey, next),
+  }
   return (
     <FadeIn>
       <Suspense fallback={<ModelChartsFallback />}>
-        <Panel
-          isAdmin={props.isAdmin}
-          filters={filters}
-          onChange={(next) => client.setQueryData(queryKey, next)}
-        />
+        {props.section === 'users' ? (
+          <LazyUserCharts {...panelProps} />
+        ) : (
+          <LazyUsageStatsTable {...panelProps} scope={props.section} />
+        )}
       </Suspense>
     </FadeIn>
   )
@@ -263,7 +271,11 @@ export function Dashboard() {
         <div className='space-y-3 sm:space-y-4'>
           <div className='flex flex-wrap items-center justify-between gap-1.5 sm:gap-2'>
             {showSectionTabs ? (
-              <Tabs value={activeSection} onValueChange={handleSectionChange}>
+              <Tabs
+                className='max-w-full min-w-0'
+                value={activeSection}
+                onValueChange={handleSectionChange}
+              >
                 <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
                   {visibleSections.map((section) => (
                     <TabsTrigger key={section} value={section}>
@@ -329,7 +341,8 @@ export function Dashboard() {
             </>
           )}
           {(activeSection === 'groups' ||
-            (activeSection === 'users' && isAdmin)) && (
+            (isAdmin &&
+              (activeSection === 'users' || activeSection === 'channels'))) && (
             <UsageStats section={activeSection} isAdmin={isAdmin} />
           )}
           {activeSection === 'seven-day-windows' && isAdmin && (

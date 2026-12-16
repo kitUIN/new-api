@@ -483,6 +483,7 @@ export const STATIC_I18N_KEYS = [
   'dashboardWindows.title',
   'User Analytics',
   'Group Analytics',
+  'Channel Analytics',
   'System data statistics',
   'Token Management',
   'API token management',

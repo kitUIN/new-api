@@ -42,49 +42,86 @@ func GetQuotaDatesByUser(c *gin.Context) {
 	})
 }
 
+func quotaBreakdown(c *gin.Context) (userID int, dimension string, ok bool) {
+	if raw := c.Query("user_id"); raw != "" {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "user_id must be a positive integer"})
+			return 0, "", false
+		}
+		userID = id
+	}
+	dimension = c.DefaultQuery("dimension", "model")
+	if dimension != "model" && dimension != "user" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "dimension must be model or user"})
+		return 0, "", false
+	}
+	return userID, dimension, true
+}
+
 func GetQuotaDatesByGroup(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	userId := 0
-	if rawUserId := c.Query("user_id"); rawUserId != "" {
-		parsedUserId, err := strconv.Atoi(rawUserId)
-		if err != nil || parsedUserId <= 0 {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"success": false,
-				"message": "user_id must be a positive integer",
-			})
-			return
-		}
-		userId = parsedUserId
+	userID, dimension, ok := quotaBreakdown(c)
+	if !ok {
+		return
 	}
 
 	var dates []*model.QuotaData
 	var err error
-	switch c.DefaultQuery("dimension", "model") {
-	case "model":
-		if userId > 0 {
-			dates, err = model.GetQuotaDataGroupByUserGroupModel(userId, startTimestamp, endTimestamp)
-		} else {
-			dates, err = model.GetQuotaDataGroupByGroupModel(startTimestamp, endTimestamp)
-		}
-	case "user":
-		dates, err = model.GetQuotaDataGroupByGroupUser(userId, startTimestamp, endTimestamp)
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": "dimension must be model or user",
-		})
-		return
+	if dimension == "user" {
+		dates, err = model.GetQuotaDataGroupByGroupUser(userID, startTimestamp, endTimestamp)
+	} else if userID > 0 {
+		dates, err = model.GetQuotaDataGroupByUserGroupModel(userID, startTimestamp, endTimestamp)
+	} else {
+		dates, err = model.GetQuotaDataGroupByGroupModel(startTimestamp, endTimestamp)
 	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    dates,
-	})
+	common.ApiSuccess(c, dates)
+}
+
+func channelStatsRange(c *gin.Context) (int64, int64, bool) {
+	c.Header("Cache-Control", "private, no-store")
+	start, startErr := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	end, endErr := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	if startErr != nil || endErr != nil || start < 0 || end < start {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid time range"})
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+func GetQuotaDatesByChannel(c *gin.Context) {
+	start, end, ok := channelStatsRange(c)
+	if !ok {
+		return
+	}
+	userID, dimension, ok := quotaBreakdown(c)
+	if !ok {
+		return
+	}
+	rows, err := model.GetChannelQuotaData(c.Request.Context(), start, end, userID, dimension, c.Query("performance") == "true")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
+
+func GetChannelQuotaUsers(c *gin.Context) {
+	start, end, ok := channelStatsRange(c)
+	if !ok {
+		return
+	}
+	users, err := model.GetChannelQuotaUsers(c.Request.Context(), start, end)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, users)
 }
 
 func GetQuotaDataUsers(c *gin.Context) {

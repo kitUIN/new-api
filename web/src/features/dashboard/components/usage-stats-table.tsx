@@ -19,11 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { Fragment, useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  Activity,
   ChevronRight,
   CircleDollarSign,
   Hash,
   Layers3,
   Loader2,
+  Network,
   Sigma,
   Users,
 } from 'lucide-react'
@@ -31,6 +33,7 @@ import { useTranslation } from 'react-i18next'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -41,16 +44,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { getGroupQuotaData, getGroupQuotaUsers } from '@/features/dashboard/api'
+import { getQuotaBreakdown, getQuotaUsers } from '@/features/dashboard/api'
 import { buildGroupStatsRows } from '@/features/dashboard/lib/group-stats'
-import type { GroupQuotaDataItem } from '@/features/dashboard/types'
+import type {
+  BreakdownQuotaDataItem,
+  UsageStatsScope,
+} from '@/features/dashboard/types'
 import {
   formatLatency,
   formatThroughput,
 } from '@/features/performance-metrics/lib/format'
-import { formatUserLabel } from '../../lib/stats-user'
-import { StatsFilterBar, type StatsPanelProps } from '../stats-filter-bar'
-import { UserIdentity } from '../stats-user'
+import { formatUserLabel } from '../lib/stats-user'
+import { StatsFilterBar, type StatsPanelProps } from './stats-filter-bar'
+import { UserIdentity } from './stats-user'
 
 type GroupBreakdownDimension = 'model' | 'user'
 
@@ -78,6 +84,7 @@ interface GroupDetailStats {
 }
 
 interface GroupStats {
+  channelName?: string
   isCombinationGroup?: boolean
   memberGroups?: string[]
   group: string
@@ -129,7 +136,7 @@ function normalizeModel(model?: string) {
   return trimmed || 'Unknown'
 }
 
-function getTokenTotal(item: GroupQuotaDataItem) {
+function getTokenTotal(item: BreakdownQuotaDataItem) {
   const promptTokens = Number(item.prompt_tokens) || 0
   const completionTokens = Number(item.completion_tokens) || 0
   const cacheWriteTokens = Number(item.cache_write_tokens) || 0
@@ -194,14 +201,15 @@ function getPerformanceSummary(stats: GroupStats | GroupDetailStats) {
 }
 
 function processGroupStats(
-  data: GroupQuotaDataItem[],
+  data: BreakdownQuotaDataItem[],
   dimension: GroupBreakdownDimension
 ) {
   const groups = new Map<string, GroupStats>()
   const groupDetails = new Map<string, Map<string, GroupDetailStats>>()
 
   data.forEach((item) => {
-    const group = normalizeGroup(item.group)
+    // Channel names can change, collide, or be missing after deletion.
+    const group = item.channel_id?.toString() ?? normalizeGroup(item.group)
     const detailKey =
       dimension === 'user'
         ? String(item.user_id || item.username || 'unknown')
@@ -226,6 +234,7 @@ function processGroupStats(
     const totalTPSLatencyMs = Number(item.total_tps_latency_ms) || 0
 
     const groupStats = groups.get(group) ?? emptyGroupStats(group)
+    groupStats.channelName = item.channel_name
     groupStats.isCombinationGroup = item.is_combination_group
     groupStats.memberGroups = item.member_groups
     groupStats.quota += quota
@@ -385,7 +394,9 @@ function TableSkeletonRows({ columnCount }: { columnCount: number }) {
   )
 }
 
-export function GroupStatsTable(props: StatsPanelProps) {
+export function UsageStatsTable(
+  props: StatsPanelProps & { scope: UsageStatsScope }
+) {
   const { t } = useTranslation()
   const isAdmin = props.isAdmin
   const timeRange = props.filters.timeRange
@@ -394,47 +405,42 @@ export function GroupStatsTable(props: StatsPanelProps) {
     useState<GroupBreakdownDimension>('model')
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
-  const { data: quotaUsersData, isFetching: isUsersFetching } = useQuery({
-    queryKey: ['dashboard', 'group-quota-users', timeRange],
-    queryFn: () => getGroupQuotaUsers(timeRange),
-    select: (res) => (res.success ? res.data : []),
+  const isChannel = props.scope === 'channels'
+  const [channelPerformance, setChannelPerformance] = useState(false)
+  const showUserBreakdown = isAdmin && breakdownDimension === 'user'
+  const canShowPerformance = !showUserBreakdown && selectedUserId === undefined
+  const showPerformance =
+    canShowPerformance && (!isChannel || channelPerformance)
+  const scope = isAdmin ? props.scope : 'self/groups'
+  const params = {
+    ...timeRange,
+    ...(isAdmin
+      ? { user_id: selectedUserId, dimension: breakdownDimension }
+      : {}),
+    ...(isChannel && showPerformance ? { performance: true } : {}),
+  }
+  const users = useQuery({
+    queryKey: ['dashboard', 'quota-users', props.scope, timeRange],
+    queryFn: ({ signal }) => getQuotaUsers(props.scope, timeRange, signal),
     staleTime: 60_000,
     enabled: isAdmin,
   })
-
-  const { data, isLoading, isFetching } = useQuery({
-    queryKey: [
-      'dashboard',
-      'group-quota',
-      isAdmin,
-      timeRange,
-      selectedUserId,
-      breakdownDimension,
-    ],
-    queryFn: () =>
-      getGroupQuotaData(
-        {
-          ...timeRange,
-          user_id: selectedUserId,
-          ...(isAdmin ? { dimension: breakdownDimension } : {}),
-        },
-        isAdmin
-      ),
-    select: (res) => (res.success ? res.data : []),
+  const stats = useQuery({
+    queryKey: ['dashboard', 'quota-breakdown', scope, params],
+    queryFn: ({ signal }) => getQuotaBreakdown(scope, params, signal),
     staleTime: 60_000,
+    enabled: !isChannel || isAdmin,
   })
 
   const { rows, summary } = useMemo(
     () =>
-      processGroupStats(
-        isLoading ? [] : (data ?? []),
-        isAdmin ? breakdownDimension : 'model'
-      ),
-    [breakdownDimension, data, isAdmin, isLoading]
+      processGroupStats(stats.data ?? [], showUserBreakdown ? 'user' : 'model'),
+    [stats.data, showUserBreakdown]
   )
 
-  const showUserBreakdown = isAdmin && breakdownDimension === 'user'
-  const showPerformance = !showUserBreakdown && selectedUserId === undefined
+  let heading = showUserBreakdown ? t('Group / User') : t('Group / Model')
+  if (isChannel)
+    heading = showUserBreakdown ? t('Channel / User') : t('Channel / Model')
   const columnCount =
     7 + (showUserBreakdown ? 1 : 0) + (showPerformance ? 3 : 0)
 
@@ -455,7 +461,7 @@ export function GroupStatsTable(props: StatsPanelProps) {
       <div className='flex flex-wrap items-center gap-1.5 pb-1 sm:gap-2'>
         <StatsFilterBar
           {...props}
-          users={quotaUsersData}
+          users={users.data}
           onChange={(filters) => {
             setCollapsedGroups(new Set())
             props.onChange(filters)
@@ -463,7 +469,7 @@ export function GroupStatsTable(props: StatsPanelProps) {
         />
         {isAdmin && (
           <label
-            htmlFor='group-user-dimension'
+            htmlFor='stats-user-dimension'
             className='flex h-8 cursor-pointer items-center gap-2 px-1 text-xs font-medium whitespace-nowrap'
           >
             <Users
@@ -472,7 +478,7 @@ export function GroupStatsTable(props: StatsPanelProps) {
             />
             {t('User dimension')}
             <Switch
-              id='group-user-dimension'
+              id='stats-user-dimension'
               checked={breakdownDimension === 'user'}
               onCheckedChange={(checked) => {
                 setCollapsedGroups(new Set())
@@ -483,31 +489,71 @@ export function GroupStatsTable(props: StatsPanelProps) {
           </label>
         )}
 
-        {(isFetching || isUsersFetching) && (
+        {isChannel && canShowPerformance && (
+          <label
+            htmlFor='channel-performance'
+            className='flex h-8 cursor-pointer items-center gap-2 px-1 text-xs font-medium whitespace-nowrap'
+          >
+            <Activity
+              className='text-muted-foreground size-4'
+              aria-hidden='true'
+            />
+            {t('Performance')}
+            <Switch
+              id='channel-performance'
+              checked={channelPerformance}
+              onCheckedChange={setChannelPerformance}
+              aria-label={t('Performance')}
+            />
+          </label>
+        )}
+        {(stats.isFetching || users.isFetching) && (
           <Loader2 className='text-muted-foreground size-4 animate-spin' />
         )}
       </div>
 
+      {isChannel && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Channel totals use retained consumption logs and are grouped by channel ID.'
+          )}
+        </p>
+      )}
+      {(stats.isError || users.isError) && (
+        <div role='alert' className='flex items-center gap-2 text-sm'>
+          {t('Failed to load')}
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => {
+              if (stats.isError) void stats.refetch()
+              if (users.isError) void users.refetch()
+            }}
+          >
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
       <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
         <SummaryItem
           label={t('Total cost')}
-          value={formatCost(summary.totalQuota)}
+          value={stats.data ? formatCost(summary.totalQuota) : '—'}
           icon={CircleDollarSign}
         />
         <SummaryItem
           label={t('Total tokens')}
-          value={formatInt(summary.totalTokens)}
+          value={stats.data ? formatInt(summary.totalTokens) : '—'}
           icon={Sigma}
         />
         <SummaryItem
           label={t('Total calls')}
-          value={formatInt(summary.totalCount)}
+          value={stats.data ? formatInt(summary.totalCount) : '—'}
           icon={Hash}
         />
         <SummaryItem
-          label={t('Groups')}
-          value={formatInt(summary.groupCount)}
-          icon={Layers3}
+          label={isChannel ? t('Channels') : t('Groups')}
+          value={stats.data ? formatInt(summary.groupCount) : '—'}
+          icon={isChannel ? Network : Layers3}
         />
       </div>
 
@@ -515,9 +561,7 @@ export function GroupStatsTable(props: StatsPanelProps) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className='min-w-56'>
-                {showUserBreakdown ? t('Group / User') : t('Group / Model')}
-              </TableHead>
+              <TableHead className='min-w-56'>{heading}</TableHead>
               {showUserBreakdown && (
                 <TableHead className='text-right'>{t('Share')}</TableHead>
               )}
@@ -543,9 +587,8 @@ export function GroupStatsTable(props: StatsPanelProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? (
-              <TableSkeletonRows columnCount={columnCount} />
-            ) : rows.length === 0 ? (
+            {stats.isLoading && <TableSkeletonRows columnCount={columnCount} />}
+            {stats.isSuccess && rows.length === 0 && (
               <TableRow>
                 <TableCell
                   colSpan={columnCount}
@@ -554,89 +597,98 @@ export function GroupStatsTable(props: StatsPanelProps) {
                   {t('No data available')}
                 </TableCell>
               </TableRow>
-            ) : (
-              rows.map((row) => {
-                const group = row.stats
-                const expanded = !collapsedGroups.has(row.key)
+            )}
+            {rows.map((row) => {
+              const group = row.stats
+              const expanded = !collapsedGroups.has(row.key)
 
-                return (
-                  <Fragment key={row.key}>
-                    <TableRow
-                      aria-expanded={expanded}
-                      className='bg-muted/35 font-medium'
-                    >
-                      <TableCell className={cn(row.depth === 1 && 'pl-10')}>
-                        <button
-                          type='button'
-                          onClick={() => toggleGroup(row.key)}
-                          aria-expanded={expanded}
-                          className='focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-md outline-none focus-visible:ring-2'
-                        >
-                          <ChevronRight
-                            className={cn(
-                              'text-muted-foreground size-4 shrink-0 transition-transform',
-                              expanded && 'rotate-90'
-                            )}
-                            aria-hidden='true'
-                          />
-                          <span className='truncate'>{group.group}</span>
-                          <span className='text-muted-foreground text-xs'>
-                            {showUserBreakdown
-                              ? t('{{count}} users', {
-                                  count: group.details.length,
-                                })
-                              : t('{{count}} models', {
-                                  count: group.details.length,
-                                })}
-                          </span>
-                        </button>
-                      </TableCell>
-                      {showUserBreakdown && (
-                        <TableCell className='text-right'>100%</TableCell>
-                      )}
-                      <MetricCells
-                        stats={group}
-                        showPerformance={showPerformance}
-                      />
-                    </TableRow>
-                    {expanded &&
-                      group.details.map((detail) => (
-                        <TableRow key={`${group.group}-${detail.key}`}>
-                          <TableCell
-                            className={cn('pl-10', row.depth === 1 && 'pl-18')}
+              return (
+                <Fragment key={row.key}>
+                  <TableRow
+                    aria-expanded={expanded}
+                    className='bg-muted/35 font-medium'
+                  >
+                    <TableCell className={cn(row.depth === 1 && 'pl-10')}>
+                      <button
+                        type='button'
+                        onClick={() => toggleGroup(row.key)}
+                        aria-expanded={expanded}
+                        className='focus-visible:ring-ring flex min-w-0 cursor-pointer items-center gap-2 rounded-md outline-none focus-visible:ring-2'
+                      >
+                        <ChevronRight
+                          className={cn(
+                            'text-muted-foreground size-4 shrink-0 transition-transform',
+                            expanded && 'rotate-90'
+                          )}
+                          aria-hidden='true'
+                        />
+                        {isChannel && group.channelName && (
+                          <span
+                            className='max-w-64 truncate'
+                            title={group.channelName}
                           >
-                            {showUserBreakdown ? (
-                              <UserIdentity
-                                displayName={detail.displayName}
-                                username={detail.username}
-                                userId={detail.userId}
-                                qqId={detail.qqId}
-                              />
-                            ) : (
-                              <span className='block max-w-80 truncate'>
-                                {detail.label}
-                              </span>
+                            {group.channelName}
+                          </span>
+                        )}
+                        <span className='truncate'>
+                          {isChannel ? `#${group.group}` : group.group}
+                        </span>
+                        <span className='text-muted-foreground text-xs'>
+                          {showUserBreakdown
+                            ? t('{{count}} users', {
+                                count: group.details.length,
+                              })
+                            : t('{{count}} models', {
+                                count: group.details.length,
+                              })}
+                        </span>
+                      </button>
+                    </TableCell>
+                    {showUserBreakdown && (
+                      <TableCell className='text-right'>100%</TableCell>
+                    )}
+                    <MetricCells
+                      stats={group}
+                      showPerformance={showPerformance}
+                    />
+                  </TableRow>
+                  {expanded &&
+                    group.details.map((detail) => (
+                      <TableRow key={`${group.group}-${detail.key}`}>
+                        <TableCell
+                          className={cn('pl-10', row.depth === 1 && 'pl-18')}
+                        >
+                          {showUserBreakdown ? (
+                            <UserIdentity
+                              displayName={detail.displayName}
+                              username={detail.username}
+                              userId={detail.userId}
+                              qqId={detail.qqId}
+                            />
+                          ) : (
+                            <span className='block max-w-80 truncate'>
+                              {detail.label}
+                            </span>
+                          )}
+                        </TableCell>
+                        {showUserBreakdown && (
+                          <TableCell className='text-right font-medium'>
+                            {formatPercent(
+                              group.quota !== 0
+                                ? (detail.quota / group.quota) * 100
+                                : 0
                             )}
                           </TableCell>
-                          {showUserBreakdown && (
-                            <TableCell className='text-right font-medium'>
-                              {formatPercent(
-                                group.quota !== 0
-                                  ? (detail.quota / group.quota) * 100
-                                  : 0
-                              )}
-                            </TableCell>
-                          )}
-                          <MetricCells
-                            stats={detail}
-                            showPerformance={showPerformance}
-                          />
-                        </TableRow>
-                      ))}
-                  </Fragment>
-                )
-              })
-            )}
+                        )}
+                        <MetricCells
+                          stats={detail}
+                          showPerformance={showPerformance}
+                        />
+                      </TableRow>
+                    ))}
+                </Fragment>
+              )
+            })}
           </TableBody>
         </Table>
       </div>
