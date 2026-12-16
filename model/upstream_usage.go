@@ -95,10 +95,13 @@ func ListUpstreamUsageProviders() ([]UpstreamUsageProvider, error) {
 	return providers, err
 }
 
-func ListBoundUpstreamUsageProviders(includeAccountDetails bool) ([]UpstreamUsageProvider, error) {
+func ListBoundUpstreamUsageProviders(viewRole int) ([]UpstreamUsageProvider, error) {
 	columns := []string{"id", "provider_id", "account_id", "groups_json", "usage_json", "fetched_at", "last_error"}
-	if includeAccountDetails {
-		columns = append(columns, "name", "email", "subscription_tier", "subscription_expires_at", "status")
+	if viewRole >= common.RoleCommonUser {
+		columns = append(columns, "name", "subscription_tier")
+	}
+	if viewRole >= common.RoleAdminUser {
+		columns = append(columns, "email", "subscription_expires_at", "status")
 	}
 	var providers []UpstreamUsageProvider
 	err := DB.Select("id", "interval_minutes", "last_sync_error").Preload("Accounts", func(db *gorm.DB) *gorm.DB {

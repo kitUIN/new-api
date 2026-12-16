@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
 )
 
@@ -21,7 +22,7 @@ func SetUpstreamUsageExhaustedMessage(group string, apiErr *types.NewAPIError) {
 	if group == "" {
 		return
 	}
-	providers, err := ListBoundUpstreamUsage(false)
+	providers, err := ListBoundUpstreamUsage(common.RoleGuestUser)
 	if err != nil {
 		return
 	}

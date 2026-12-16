@@ -30,10 +30,11 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
+import { useAuthStore } from '@/stores/auth-store'
 import dayjs from '@/lib/dayjs'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
-import { useIsAdmin } from '@/hooks/use-admin'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -87,6 +88,7 @@ import type {
 import {
   getAdminGroupUpstreamUsage,
   getGroupUpstreamUsage,
+  getUserGroupUpstreamUsage,
 } from '@/features/upstream-usage/api'
 import type { GroupUsageAccount } from '@/features/upstream-usage/types'
 import { UsageBattery } from '@/features/upstream-usage/usage-battery'
@@ -428,7 +430,7 @@ function useDeferredVisibleRender<T extends HTMLElement>(enabled: boolean) {
 
 export function GroupHealthGrid() {
   const { t } = useTranslation()
-  const isAdmin = useIsAdmin()
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [showRatioHistory, setShowRatioHistory] = useState(false)
   const [sortMode, setSortMode] = useState<GroupSortMode>('ratio')
@@ -482,10 +484,12 @@ export function GroupHealthGrid() {
     retry: false,
   })
   const usageQuery = useQuery({
-    queryKey: isAdmin
-      ? ['group-upstream-usage', 'admin']
-      : ['group-upstream-usage'],
-    queryFn: isAdmin ? getAdminGroupUpstreamUsage : getGroupUpstreamUsage,
+    queryKey: ['group-upstream-usage', role],
+    queryFn: () => {
+      if (role >= ROLE.ADMIN) return getAdminGroupUpstreamUsage()
+      if (role >= ROLE.USER) return getUserGroupUpstreamUsage()
+      return getGroupUpstreamUsage()
+    },
     refetchInterval: autoRefresh ? HEALTH_REFRESH_INTERVAL_MS : false,
   })
 

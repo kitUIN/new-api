@@ -40,6 +40,10 @@ export function getGroupUpstreamUsage() {
   return fetchGroupUpstreamUsage('/api/perf-metrics/upstream-usage')
 }
 
+export function getUserGroupUpstreamUsage() {
+  return fetchGroupUpstreamUsage('/api/user/group-upstream-usage')
+}
+
 export function getAdminGroupUpstreamUsage() {
   return fetchGroupUpstreamUsage('/api/upstream-usage/groups')
 }

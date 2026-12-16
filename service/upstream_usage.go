@@ -58,8 +58,8 @@ func ListUpstreamUsage() ([]UpstreamUsageProviderView, error) {
 	return upstreamUsageViews(model.ListUpstreamUsageProviders())
 }
 
-func ListBoundUpstreamUsage(includeAccountDetails bool) ([]UpstreamUsageProviderView, error) {
-	return upstreamUsageViews(model.ListBoundUpstreamUsageProviders(includeAccountDetails))
+func ListBoundUpstreamUsage(viewRole int) ([]UpstreamUsageProviderView, error) {
+	return upstreamUsageViews(model.ListBoundUpstreamUsageProviders(viewRole))
 }
 
 func upstreamUsageViews(providers []model.UpstreamUsageProvider, err error) ([]UpstreamUsageProviderView, error) {

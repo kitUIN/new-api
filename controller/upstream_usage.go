@@ -18,7 +18,7 @@ func GetUpstreamUsage(c *gin.Context) {
 	common.ApiSuccess(c, data)
 }
 
-// Both group views omit provider details and the account’s other bindings.
+// All group views omit provider details and the account’s other bindings.
 type groupUpstreamUsage struct {
 	ID                    int                        `json:"id"`
 	AccountID             int64                      `json:"account_id"`
@@ -35,16 +35,22 @@ type groupUpstreamUsage struct {
 }
 
 func GetGroupUpstreamUsage(c *gin.Context) {
-	getGroupUpstreamUsage(c, false)
+	getGroupUpstreamUsage(c, common.RoleGuestUser)
+}
+
+func GetUserGroupUpstreamUsage(c *gin.Context) {
+	getGroupUpstreamUsage(c, common.RoleCommonUser)
 }
 
 func GetAdminGroupUpstreamUsage(c *gin.Context) {
-	c.Header("Cache-Control", "private, no-store")
-	getGroupUpstreamUsage(c, true)
+	getGroupUpstreamUsage(c, common.RoleAdminUser)
 }
 
-func getGroupUpstreamUsage(c *gin.Context, includeAccountDetails bool) {
-	providers, err := service.ListBoundUpstreamUsage(includeAccountDetails)
+func getGroupUpstreamUsage(c *gin.Context, viewRole int) {
+	if viewRole >= common.RoleCommonUser {
+		c.Header("Cache-Control", "private, no-store")
+	}
+	providers, err := service.ListBoundUpstreamUsage(viewRole)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -64,10 +70,12 @@ func getGroupUpstreamUsage(c *gin.Context, includeAccountDetails bool) {
 				ID: account.ID, AccountID: account.AccountID, FetchedAt: account.FetchedAt,
 				LastError: account.LastError, Groups: []string{}, Usage: account.Usage, Available: account.Available,
 			}
-			if includeAccountDetails {
+			if viewRole >= common.RoleCommonUser {
 				view.Name = account.DisplayName()
-				view.Email = model.MaskedUpstreamEmail(account.Email)
 				view.SubscriptionTier = account.SubscriptionTier
+			}
+			if viewRole >= common.RoleAdminUser {
+				view.Email = model.MaskedUpstreamEmail(account.Email)
 				view.SubscriptionExpiresAt = account.SubscriptionExpiresAt
 				view.Status = account.Status
 			}

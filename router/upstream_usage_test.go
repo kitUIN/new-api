@@ -107,13 +107,18 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.Contains(t, noResults, `"items":[]`)
 	require.Contains(t, adminView, `"groups":["shared"]`)
 	details := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
-	require.Contains(t, details, `"name":"Aurora"`)
 	require.Contains(t, details, `"email":"pr***@example.com"`)
-	require.Contains(t, details, `"subscription_tier":"prolite"`)
 	require.Contains(t, details, `"subscription_expires_at":"2027-01-01T00:00:00Z"`)
 	require.Contains(t, details, `"status":"active"`)
+	const userPath = "/api/user/group-upstream-usage"
+	require.Contains(t, request("GET", userPath, "", common.RoleGuestUser), `"success":false`)
+	userView := request("GET", userPath, "", common.RoleCommonUser)
+	for _, view := range []string{details, userView} {
+		require.Contains(t, view, `"name":"Aurora"`)
+		require.Contains(t, view, `"subscription_tier":"prolite"`)
+	}
 	publicView := request("GET", "/api/perf-metrics/upstream-usage", "", 0)
-	for _, view := range []string{details, publicView} {
+	for _, view := range []string{details, userView, publicView} {
 		require.Contains(t, view, `"shared":[{`)
 		require.Contains(t, view, `"account_id":11`)
 		require.Contains(t, view, `"groups":[]`)
@@ -123,7 +128,17 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 			require.NotContains(t, view, value)
 		}
 	}
-	for _, value := range []string{`"name"`, "Aurora", `"email"`, "example.com", "subscription_tier", "prolite", "subscription_expires_at", `"status"`} {
+	for _, view := range []string{userView, publicView} {
+		for _, value := range []string{`"email"`, "example.com", "subscription_expires_at", `"status"`} {
+			require.NotContains(t, view, value)
+		}
+	}
+	for _, value := range []string{`"name"`, "Aurora", "subscription_tier", "prolite"} {
 		require.NotContains(t, publicView, value)
 	}
+
+	require.NoError(t, model.DB.Model(&accounts[0]).Update("name", "private@example.com").Error)
+	masked := request("GET", userPath, "", common.RoleCommonUser)
+	require.Contains(t, masked, `"name":"pr***@example.com"`)
+	require.NotContains(t, masked, "private@example.com")
 }

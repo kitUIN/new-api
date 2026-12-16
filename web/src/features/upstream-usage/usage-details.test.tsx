@@ -67,6 +67,19 @@ test('account inventory and battery keep the nickname alongside the appropriate 
   assert.match(render({ name: 'Aurora' }, 'card'), /Aurora.*#104/)
 })
 
+test('group usage shows the nickname and tier without admin account details', () => {
+  const html = render(
+    {
+      name: 'Aurora',
+      subscription_tier: 'prolite',
+      available: true,
+      last_error: '',
+    },
+    'card'
+  )
+  assert.match(html, /Aurora.*#104.*Pro 100/)
+})
+
 test('one error covers both historical windows, not the account or window ID', () => {
   const html = render()
   assert.equal(html.match(/role="alert"/g)?.length, 1)
