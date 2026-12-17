@@ -356,6 +356,7 @@ export function CommonLogsFilterBar<TData>(
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
+        showYesterday
         start={filters.startTime}
         end={filters.endTime}
         onChange={({ start, end }) => {

@@ -111,8 +111,8 @@ function UsageStats(props: {
     queryFn: skipToken,
     gcTime: 60_000,
     initialData: (): StatsFilters => ({
-      period: 'all',
-      timeRange: getStatsTimeRange('all'),
+      period: 'today',
+      timeRange: getStatsTimeRange('today'),
       customRange: getPresetDateRange(7),
     }),
   })
