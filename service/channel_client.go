@@ -64,7 +64,13 @@ func IsCodexRequest(c *gin.Context) bool {
 }
 
 func IsChannelBlockedForRequest(c *gin.Context, channel *model.Channel) bool {
-	return channel != nil && ChannelAccessDenial(c, channel.GetOtherSettings()) != ""
+	if channel == nil {
+		return false
+	}
+	if session := currentRelaySession(c); session != nil && session.DisabledChannelID > 0 && session.DisabledChannelID == channel.Id {
+		return true
+	}
+	return ChannelAccessDenial(c, channel.GetOtherSettings()) != ""
 }
 
 // ChannelAccessDenial is shared by candidate selection and fixed routes. Only

@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -26,8 +25,9 @@ func relaySessionIdentity(c *gin.Context, modelName, group string) (string, stri
 	if meta, ok := resolveChannelAffinityMeta(c, modelName, group, false); ok {
 		// Use the original value, never the group-dependent affinity cache key.
 		if meta.KeySourceType == "gjson" {
-			return "body:" + meta.KeySourcePath, extractChannelAffinityValue(c, operation_setting.ChannelAffinityKeySource{Type: "gjson", Path: meta.KeySourcePath})
+			return "body:" + meta.KeySourcePath, meta.KeyValue
 		}
+		return meta.KeySourceType + ":" + meta.KeySourceKey, meta.KeyValue
 	}
 	for _, header := range []string{"Session_id", "X-Session-ID", "X-Conversation-ID"} {
 		if value := strings.TrimSpace(c.GetHeader(header)); value != "" {
@@ -61,11 +61,15 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	source, value := relaySessionIdentity(c, modelName, group)
-	if value == "" || len(value) > 1024 {
+	if value == "" {
 		return false, nil
 	}
 	now := time.Now().Unix()
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s:%s", userID, tokenID, source, value))))
+	// Bound the displayed key without letting oversized keys bypass the lock.
+	if len(value) > 1024 {
+		value = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(value)))
+	}
 	session := &model.RelaySession{
 		ID: id, UserID: userID, Username: c.GetString("username"),
 		TokenID: tokenID, TokenName: c.GetString("token_name"),
@@ -82,11 +86,12 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 			common.SysError("relay session cleanup failed: " + err.Error())
 		}
 	}
-	stored, err := model.GetActiveRelaySession(id)
+	stored, err := model.GetRelaySessionForRouting(id)
 	if err != nil {
 		return false, err
 	}
 	session.LastGroup, session.LastChannelID, session.CreatedAt = stored.LastGroup, stored.LastChannelID, stored.CreatedAt
+	session.OverrideGroup, session.DisabledChannelID = stored.OverrideGroup, stored.DisabledChannelID
 	if stored.OverrideGroup == "" {
 		return false, nil
 	}
@@ -107,24 +112,36 @@ func currentRelaySession(c *gin.Context) *model.RelaySession {
 	return session
 }
 
-func RecordRelaySessionRoute(c *gin.Context) {
+var errSessionChannelUnavailable = errors.New("会话锁定的渠道不可用，请联系管理员在活跃会话中修改渠道")
+
+func lockedRelaySession(c *gin.Context) *model.RelaySession {
+	if s := currentRelaySession(c); s != nil && s.LastChannelID > 0 {
+		return s
+	}
+	return nil
+}
+
+// Routes without an admission draw must claim before dialing. Never write
+// back the channel on completion, which could undo a concurrent admin edit.
+func ClaimRelaySessionRoute(c *gin.Context) error {
 	session := currentRelaySession(c)
 	if session == nil {
-		return
+		return nil
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
 	if group == "" {
 		group = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	}
 	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
-	if session.LastGroup == group && session.LastChannelID == channelID {
-		return
+	if session.LastChannelID == 0 {
+		if err := session.ClaimRoute(group, channelID); err != nil {
+			return err
+		}
 	}
-	if err := model.RecordRelaySessionRoute(session.ID, group, channelID, session.LastSeenAt); err != nil {
-		common.SysError("relay session route update failed: " + err.Error())
-		return
+	if session.LastChannelID != channelID || session.LastGroup != group {
+		return errSessionChannelUnavailable
 	}
-	session.LastGroup, session.LastChannelID = group, channelID
+	return nil
 }
 
 func validateRelaySessionGroup(group, userGroup, modelName string) error {
@@ -156,6 +173,9 @@ func GetRelaySessionGroups(session *model.RelaySession) ([]string, error) {
 }
 
 func SetRelaySessionGroup(session *model.RelaySession, group string) error {
+	if session.LastChannelID > 0 {
+		return errors.New("会话已锁定，请同时指定目标分组和渠道")
+	}
 	if group != "" {
 		user, err := model.GetUserById(session.UserID, false)
 		if err != nil {

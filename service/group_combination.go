@@ -175,23 +175,25 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 		BreakerScope:    breakerScope,
 		ConfigSignature: configSignature,
 	}
-	if cacheKey, ttlSeconds, currentIndex, resumed := groupCombinationSessionState(c, rootGroup, modelName, candidates); cacheKey != "" {
-		runtime.Resumed = resumed
-		runtime.CacheKey = cacheKey
-		runtime.TTLSeconds = ttlSeconds
-		runtime.CurrentIndex = currentIndex
-		if currentIndex > 0 {
-			model.TraceGroup(c, "resume", candidates[currentIndex].Group)
-		}
-	}
-	if session := currentRelaySession(c); session != nil && session.LastChannelID > 0 {
-		runtime.Resumed = true
-		for i, member := range candidates {
-			if member.Group == session.LastGroup && model.IsChannelEnabledForConcreteGroupModel(member.Group, modelName, session.LastChannelID) {
-				runtime.CurrentIndex = i
-				model.TraceGroup(c, "resume", member.Group)
-				break
+	if s := currentRelaySession(c); s == nil || (s.LastChannelID == 0 && s.DisabledChannelID == 0) {
+		if cacheKey, ttlSeconds, currentIndex, resumed := groupCombinationSessionState(c, rootGroup, modelName, candidates); cacheKey != "" {
+			runtime.Resumed = resumed
+			runtime.CacheKey = cacheKey
+			runtime.TTLSeconds = ttlSeconds
+			runtime.CurrentIndex = currentIndex
+			if currentIndex > 0 {
+				model.TraceGroup(c, "resume", candidates[currentIndex].Group)
 			}
+		}
+	} else if session := lockedRelaySession(c); session != nil {
+		runtime.Resumed = true
+		// Ignore stale cache entries. A removed, filtered or unavailable
+		// member must fail closed instead of selecting a different member.
+		runtime.CurrentIndex = slices.IndexFunc(candidates, func(m ratio_setting.GroupCombinationMember) bool {
+			return m.Group == session.LastGroup
+		})
+		if runtime.CurrentIndex >= 0 {
+			model.TraceGroup(c, "resume", session.LastGroup)
 		}
 	}
 	if c != nil {
@@ -224,8 +226,8 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 	}
 	preferredID, hit := cachedAffinityChannelID(c)
 	runtime.Resumed = runtime.Resumed || hit
-	if session := currentRelaySession(c); session != nil && session.LastChannelID > 0 && runtime.SelectedIndex < 0 {
-		preferredID = session.LastChannelID
+	if runtime.CurrentIndex < 0 {
+		return nil, combinationName, errSessionChannelUnavailable
 	}
 	for i := runtime.CurrentIndex; i < len(runtime.Members); i++ {
 		member := runtime.Members[i]
@@ -253,12 +255,19 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 }
 
 func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
+	session := lockedRelaySession(c)
+	if session != nil && (session.LastGroup != group || session.LastChannelID != preferredID) {
+		return nil, errSessionChannelUnavailable
+	}
 	if preferredID > 0 && !slices.Contains(excludedChannelIDs, preferredID) && model.IsChannelEnabledForConcreteGroupModel(group, modelName, preferredID) {
 		channel, err := model.CacheGetChannel(preferredID)
 		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled && !IsChannelBlockedForRequest(c, channel) {
 			MarkChannelAffinityUsed(c, group, channel.Id)
 			return channel, nil
 		}
+	}
+	if session != nil {
+		return nil, errSessionChannelUnavailable
 	}
 	return getRandomChannelForRequest(c, group, modelName, 0, excludedChannelIDs)
 }
@@ -311,7 +320,7 @@ func resolveGroupCombinationChannelWithContext(c *gin.Context, group, modelName 
 // PrepareGroupCombinationFailover advances a retryable request to the next
 // configured member and persists that downgrade for the same model/session.
 func PrepareGroupCombinationFailover(c *gin.Context, retryParam *RetryParam) bool {
-	if c == nil || retryParam == nil {
+	if c == nil || retryParam == nil || lockedRelaySession(c) != nil {
 		return false
 	}
 	anyRuntime, ok := c.Get(ginKeyGroupCombinationRuntime)

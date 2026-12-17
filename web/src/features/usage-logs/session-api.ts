@@ -30,6 +30,9 @@ export interface RelaySession {
   model_name: string
   requested_group: string
   last_group: string
+  channel_id?: number
+  channel_name?: string
+  channel_status?: number
   override_group: string
   created_at: number
   last_seen_at: number
@@ -44,16 +47,66 @@ interface ApiResponse<T> {
 export async function getRelaySessions(
   isAdmin: boolean,
   page: number,
-  search: string
+  search: string,
+  includeLocked = false
 ) {
   const path = isAdmin ? '/api/log/sessions' : '/api/log/self/sessions'
   const response = await api.get<
     ApiResponse<{ items: RelaySession[]; total: number }>
   >(path, {
-    params: { p: page, page_size: 20, search },
+    params: {
+      p: page,
+      page_size: 20,
+      search,
+      include_locked: isAdmin && includeLocked,
+    },
   })
   if (!response.data.success) throw new Error(response.data.message)
   return response.data.data
+}
+
+export interface SessionRouteOption {
+  group: string
+  channels: { id: number; name: string }[]
+}
+
+export function sessionSelection(sessions: RelaySession[]) {
+  return sessions.map(
+    ({ id, channel_id, last_group, override_group, model_name }) => ({
+      id,
+      channel_id,
+      last_group,
+      override_group,
+      model_name,
+    })
+  )
+}
+
+export async function getSessionChannelOptions(
+  sessions: ReturnType<typeof sessionSelection>
+) {
+  const response = await api.post<ApiResponse<SessionRouteOption[]>>(
+    '/api/log/sessions/channel-options',
+    { sessions }
+  )
+  if (!response.data.success) throw new Error(response.data.message)
+  return response.data.data
+}
+
+export async function updateSessionChannels(
+  sessions: RelaySession[],
+  group: string,
+  channelId: number
+) {
+  const response = await api.put<ApiResponse<null>>(
+    '/api/log/sessions/channels',
+    {
+      sessions: sessionSelection(sessions),
+      group,
+      channel_id: channelId,
+    }
+  )
+  if (!response.data.success) throw new Error(response.data.message)
 }
 
 export async function getRelaySessionGroups(id: string) {

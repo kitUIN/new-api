@@ -376,6 +376,24 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 		}
 		return
 	}
+	// An API key can advance for new conversations without migrating locks.
+	if s := lockedRelaySession(c); s != nil {
+		for _, group := range groups {
+			matches := group == s.LastGroup
+			if ratio_setting.IsGroupCombination(group) {
+				member, ok := ResolveGroupCombinationChannelGroup(group, modelName, s.LastChannelID)
+				matches = ok && member == s.LastGroup
+			}
+			if matches && isSessionFailoverGroupRuntimeAvailable(group, userGroup, modelName) {
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+				common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
+				model.TraceGroup(c, "resume", group)
+				return
+			}
+		}
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, apiKeyGroupFailoverUnavailableGroup)
+		return
+	}
 	threshold := common.GetContextKeyInt(c, constant.ContextKeyTokenSessionFailoverThreshold)
 	if threshold < 1 {
 		threshold = 3

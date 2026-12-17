@@ -55,6 +55,12 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		if ok {
+			if shouldSelectChannel {
+				if _, err := service.PrepareRelaySession(c, modelRequest.Model); err != nil {
+					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error())
+					return
+				}
+			}
 			id, err := strconv.Atoi(channelId.(string))
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
@@ -264,13 +270,13 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		if !service.PendingGroupRoute(c) {
-			service.RecordRelaySessionRoute(c)
+			if err := service.ClaimRelaySessionRoute(c); err != nil {
+				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error())
+				return
+			}
 			recordRelayGroupUserRequest(c, channel)
 		}
 		c.Next()
-		if !service.PendingGroupRoute(c) {
-			service.RecordRelaySessionRoute(c)
-		}
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest && !c.GetBool(skipDistributorPostAffinityContextKey) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}

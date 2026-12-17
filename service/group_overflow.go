@@ -80,12 +80,6 @@ const ginKeyFixedGroupRoute = "fixed_group_route"
 
 func selectInitialFixedGroupChannel(c *gin.Context, group, modelName string) (*model.Channel, error) {
 	preferredID, resumed := cachedAffinityChannelID(c)
-	if session := currentRelaySession(c); session != nil && session.LastChannelID > 0 {
-		resumed = true
-		if session.LastGroup == group {
-			preferredID = session.LastChannelID
-		}
-	}
 	ch, err := getGroupMemberChannel(c, group, modelName, preferredID, nil)
 	if err == nil && ch != nil {
 		c.Set(ginKeyFixedGroupRoute, &groupCombinationRuntime{

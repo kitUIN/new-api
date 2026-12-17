@@ -112,6 +112,9 @@ func RelayResponsesWebSocket(c *gin.Context) {
 			_ = relay.WriteResponsesWebSocketError(c, client, finalErr.StatusCode, string(finalErr.GetErrorCode()), finalErr)
 			return
 		}
+	} else if err := service.ClaimRelaySessionRoute(c); err != nil {
+		_ = relay.WriteResponsesWebSocketError(c, client, http.StatusServiceUnavailable, string(types.ErrorCodeGetChannelFailed), err)
+		return
 	}
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		info.RetryIndex = retryParam.GetRetry()

@@ -396,6 +396,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self/refresh", middleware.UserAuth(), controller.RefreshUserLogs)
 		logRoute.GET("/sessions", middleware.AdminAuth(), controller.GetAllRelaySessions)
 		logRoute.GET("/self/sessions", middleware.UserAuth(), controller.GetSelfRelaySessions)
+		logRoute.POST("/sessions/channel-options", middleware.AdminAuth(), controller.GetRelaySessionChannelOptions)
+		logRoute.PUT("/sessions/channels", middleware.AdminAuth(), controller.UpdateRelaySessionChannels)
 		logRoute.GET("/sessions/:id/groups", middleware.AdminAuth(), controller.GetRelaySessionGroups)
 		logRoute.PUT("/sessions/:id/group", middleware.AdminAuth(), controller.UpdateRelaySessionGroup)
 		logRoute.GET("/", middleware.AdminAuth(), controller.GetAllLogs)

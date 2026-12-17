@@ -365,6 +365,11 @@ func beginRoutedRelayLog(c *gin.Context, info *relaycommon.RelayInfo) *types.New
 			return err
 		}
 	}
+	if !info.IsCountTokens {
+		if err := service.ClaimRelaySessionRoute(c); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+	}
 	return service.BeginRelayLog(c, info)
 }
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -110,6 +111,9 @@ func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*m
 //	Retry=3: GroupB, priority1 (startRetryIndex=2, priorityRetry=1)
 //	         分组B, 优先级1
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel, selectedGroup string, selectionErr error) {
+	if lockedRelaySession(param.Ctx) != nil && (param.GetRetry() > 0 || len(param.ExcludedChannelIDs) > 0) {
+		return nil, param.TokenGroup, errSessionChannelUnavailable
+	}
 	if err := ratio_setting.CheckGroupOpenAt(param.TokenGroup, time.Now()); err != nil {
 		return nil, param.TokenGroup, err
 	}
@@ -135,6 +139,18 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 			common.SetContextKey(param.Ctx, constant.ContextKeyUsingGroup, selectGroup)
 		}
 		return channel, selectGroup, err
+	} else if s := lockedRelaySession(param.Ctx); s != nil && (param.TokenGroup == "auto" || IsRuleAutoGroup(param.TokenGroup)) {
+		groups := GetUserAutoGroup(userGroup)
+		if IsRuleAutoGroup(param.TokenGroup) {
+			groups = GetRuleAutoGroupCandidates(userGroup, param.TokenGroup)
+		}
+		index := slices.Index(groups, s.LastGroup)
+		if index < 0 {
+			return nil, s.LastGroup, errSessionChannelUnavailable
+		}
+		SetAutoGroupAffinityIndex(param.Ctx, s.LastGroup, index)
+		channel, err = getGroupMemberChannel(param.Ctx, s.LastGroup, param.ModelName, s.LastChannelID, nil)
+		return channel, s.LastGroup, err
 	} else if IsRuleAutoGroup(param.TokenGroup) {
 		runtime, ok := GetRuleAutoGroupRuntime(param.Ctx)
 		if !ok || runtime.SelectedGroup == "" || runtime.CurrentIndex >= len(runtime.Candidates) {
@@ -231,7 +247,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel,
 	} else {
 		// Retry counters may reset. Never replace the initial admission or
 		// restore a session preference once a channel has been bound.
-		if param.GetRetry() == 0 && len(param.ExcludedChannelIDs) == 0 &&
+		if lockedRelaySession(param.Ctx) != nil || param.GetRetry() == 0 && len(param.ExcludedChannelIDs) == 0 &&
 			common.GetContextKeyInt(param.Ctx, constant.ContextKeyChannelId) == 0 {
 			channel, err = selectInitialFixedGroupChannel(param.Ctx, param.TokenGroup, param.ModelName)
 		} else {

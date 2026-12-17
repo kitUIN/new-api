@@ -22,7 +22,7 @@ import (
 
 func TestRelaySessionAPIPermissions(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.RelaySession{}, &model.Log{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.RelaySession{}, &model.Log{}, &model.Channel{}))
 	now := time.Now().Unix()
 	require.NoError(t, model.DB.Create([]model.RelaySession{
 		{ID: "owner-session", UserID: 1, SessionKey: "owner-key", LastSeenAt: now, OverrideGroup: "B"},
@@ -74,6 +74,54 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stored.OverrideGroup)
 	require.Equal(t, false, request("GET", "/api/log/self/sessions", "", 0)["success"])
+
+	oldRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"A":1}`))
+	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "owner", Group: "A"}).Error)
+	require.NoError(t, model.DB.Create([]model.Channel{
+		{Id: 1, Name: "old", Key: "hidden", Status: common.ChannelStatusEnabled},
+		{Id: 2, Name: "new", Key: "hidden", Status: common.ChannelStatusEnabled},
+		{Id: 3, Name: "disabled", Key: "hidden", Status: common.ChannelStatusAutoDisabled},
+	}).Error)
+	require.NoError(t, model.DB.Create([]model.Ability{
+		{Group: "A", Model: "m", ChannelId: 2, Enabled: true}, {Group: "A", Model: "m", ChannelId: 3, Enabled: true},
+		{Group: "A", Model: "m2", ChannelId: 3, Enabled: true},
+	}).Error)
+	require.NoError(t, model.DB.Create([]model.RelaySession{
+		{ID: "s1", UserID: 1, LastSeenAt: now, LastGroup: "A", LastChannelID: 1, ModelName: "m", SessionKey: "locked-one"},
+		{ID: "s2", UserID: 1, LastSeenAt: now - 86400, LastGroup: "A", LastChannelID: 1, ModelName: "m2", SessionKey: "locked-two"},
+	}).Error)
+	const payload = `{"sessions":[{"id":"s1","last_group":"A","channel_id":1,"model_name":"m"},{"id":"s2","last_group":"A","channel_id":1,"model_name":"m2"}],"channel_id":2}`
+	const optionsPath = "/api/log/sessions/channel-options"
+	const updatePath = "/api/log/sessions/channels"
+	require.Equal(t, false, request("POST", optionsPath, payload, common.RoleCommonUser)["success"])
+	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleCommonUser)["success"])
+	require.Equal(t, false, request("PUT", "/api/log/sessions/s1/group", `{"group":""}`, common.RoleAdminUser)["success"])
+	self = request("GET", "/api/log/self/sessions?search=locked&include_locked=true", "", common.RoleCommonUser)
+	own := self["data"].(map[string]interface{})["items"].([]interface{})
+	require.Len(t, own, 1)
+	require.NotContains(t, own[0], "channel_id")
+	require.NotContains(t, own[0], "channel_name")
+	all = request("GET", "/api/log/sessions?search=locked&include_locked=true", "", common.RoleAdminUser)
+	adminRows := all["data"].(map[string]interface{})["items"].([]interface{})
+	require.Len(t, adminRows, 2)
+	require.Equal(t, "old", adminRows[0].(map[string]interface{})["channel_name"])
+	byChannel := request("GET", "/api/log/sessions?search=%231&include_locked=true", "", common.RoleAdminUser)
+	require.EqualValues(t, 2, byChannel["data"].(map[string]interface{})["total"])
+	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleAdminUser)["success"])
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "A", Model: "m2", ChannelId: 2, Enabled: true}).Error)
+	options := request("POST", optionsPath, payload, common.RoleAdminUser)
+	require.Equal(t, true, options["success"], options)
+	choices := options["data"].([]interface{})[0].(map[string]interface{})["channels"].([]interface{})
+	require.Len(t, choices, 1)
+	require.Equal(t, map[string]interface{}{"id": float64(2), "name": "new"}, choices[0])
+	result := request("PUT", updatePath, payload, common.RoleAdminUser)
+	require.Equal(t, true, result["success"], result)
+	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleAdminUser)["success"])
+	var changed int64
+	require.NoError(t, model.DB.Model(&model.RelaySession{}).Where("last_channel_id = ?", 2).Count(&changed).Error)
+	require.EqualValues(t, 2, changed)
 }
 
 func TestRelaySessionOverrideControlsDistributedChannel(t *testing.T) {

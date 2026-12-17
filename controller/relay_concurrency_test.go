@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,9 +13,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -193,6 +196,7 @@ func TestFixedGroupOverflowBindsSessionBeforeUpstream(t *testing.T) {
 }
 
 func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
+	require.NoError(t, i18n.Init())
 	db := setupUserQuotaTest(t)
 	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.Channel{}, &model.Ability{}))
 	oldPolicy, oldCombinations := setting.RelayConcurrencyJSON(), ratio_setting.GroupCombinations2JSONString()
@@ -238,6 +242,11 @@ func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
 		}
 		require.Equal(t, root, info.TokenGroup)
 		require.Equal(t, info.UsingGroup, c.GetString("group"))
+		if c.GetHeader("X-Session-ID") != "" {
+			upstream := types.NewErrorWithStatusCode(errors.New("upstream request failed"), types.ErrorCodeBadResponse, 502)
+			require.False(t, shouldRetry(c, upstream, 1))
+			require.False(t, service.PrepareGroupCombinationFailover(c, &service.RetryParam{Ctx: c, TokenGroup: root, ModelName: "m"}))
+		}
 		key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
 		if root == "fixed" {
 			require.Equal(t, root, info.UsingGroup)
@@ -303,4 +312,13 @@ func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
 	occupy(2)
 	request("sticky", 429, "") // A and C are idle, but this session must stay on B.
 	request("fresh", 200, "key-A")
+
+	// A disabled ability alone is not a disabled channel and cannot move a lock.
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", false).Error)
+	request("sticky", 503, "")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	request("sticky", 200, "key-A")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusEnabled).Error)
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", true).Error)
+	request("sticky", 200, "key-A")
 }

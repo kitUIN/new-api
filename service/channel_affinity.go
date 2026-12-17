@@ -636,6 +636,10 @@ func ApplyChannelAffinityOverrideTemplate(c *gin.Context, paramOverride map[stri
 }
 
 func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup string) (int, bool) {
+	// The selector validates a locked auto route against the current group list.
+	if lockedRelaySession(c) != nil {
+		return 0, false
+	}
 	meta, ok := resolveChannelAffinityMeta(c, modelName, usingGroup, true)
 	if !ok {
 		return 0, false
@@ -645,6 +649,16 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 }
 
 func cachedAffinityChannelID(c *gin.Context) (int, bool) {
+	// A stale success cache (including a late completion after an edit)
+	// must not override the authoritative route or bias its replacement.
+	if s := currentRelaySession(c); s != nil {
+		if s.LastChannelID > 0 {
+			return s.LastChannelID, true
+		}
+		if s.DisabledChannelID > 0 {
+			return 0, false
+		}
+	}
 	if c == nil {
 		return 0, false
 	}
@@ -664,7 +678,11 @@ func ShouldSkipRetryAfterChannelAffinityFailure(c *gin.Context) bool {
 	if c == nil {
 		return false
 	}
-	// Member combinations own their failover even when the selected channel was an affinity hit.
+	// A durable session lock takes precedence over every retry policy, even
+	// on the very first attempt before the success cache has been written.
+	if lockedRelaySession(c) != nil {
+		return true
+	}
 	if _, ok := c.Get(ginKeyGroupCombinationRuntime); ok {
 		return false
 	}

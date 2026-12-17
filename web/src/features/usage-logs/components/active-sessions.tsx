@@ -31,6 +31,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -49,6 +50,7 @@ import {
 } from '@/components/ui/tooltip'
 import { getLogUserName } from '../lib/utils'
 import { getRelaySessions, type RelaySession } from '../session-api'
+import { SessionChannelDialog } from './dialogs/session-channel-dialog'
 import { SessionGroupDialog } from './dialogs/session-group-dialog'
 
 export function ActiveSessions() {
@@ -59,14 +61,30 @@ export function ActiveSessions() {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<RelaySession | null>(null)
+  const [includeLocked, setIncludeLocked] = useState(false)
+  const [checked, setChecked] = useState<Map<string, RelaySession>>(new Map())
+  const [editing, setEditing] = useState<RelaySession[]>([])
   const query = useQuery({
-    queryKey: ['relay-sessions', userID, isAdmin, page, search],
-    queryFn: () => getRelaySessions(isAdmin, page, search),
+    queryKey: ['relay-sessions', userID, isAdmin, page, search, includeLocked],
+    queryFn: () => getRelaySessions(isAdmin, page, search, includeLocked),
     refetchInterval: 15000,
   })
   const sessions = query.data?.items ?? []
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / 20))
+
+  const locked = sessions.filter((s) => s.channel_id)
+  const pageCount = locked.filter((s) => checked.has(s.id)).length
+  function toggle(rows: RelaySession[], enabled: boolean) {
+    setChecked((previous) => {
+      const next = new Map(previous)
+      for (const row of rows) {
+        if (!enabled) next.delete(row.id)
+        else if (next.size < 100) next.set(row.id, row)
+      }
+      return next
+    })
+  }
 
   return (
     <div className='flex min-w-0 flex-col gap-4'>
@@ -77,6 +95,7 @@ export function ActiveSessions() {
             event.preventDefault()
             setPage(1)
             setSearch(searchInput.trim())
+            setChecked(new Map())
           }}
         >
           <Input
@@ -109,7 +128,41 @@ export function ActiveSessions() {
       </div>
       <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-sm'>
         <span>{t('usageLogs.sessions.count', { count: total })}</span>
-        <Badge variant='outline'>{t('usageLogs.sessions.activeWindow')}</Badge>
+        {!includeLocked && (
+          <Badge variant='outline'>
+            {t('usageLogs.sessions.activeWindow')}
+          </Badge>
+        )}
+        {isAdmin && (
+          <label className='inline-flex cursor-pointer items-center gap-2'>
+            <Checkbox
+              checked={includeLocked}
+              onCheckedChange={(value) => {
+                setIncludeLocked(value)
+                setPage(1)
+                setChecked(new Map())
+              }}
+            />
+            {t('usageLogs.sessions.includeLocked')}
+          </label>
+        )}
+        {isAdmin && checked.size > 0 && (
+          <div className='flex items-center gap-2 sm:ms-auto'>
+            <Button
+              variant='ghost'
+              size='sm'
+              onClick={() => setChecked(new Map())}
+            >
+              {t('Clear selection')}
+            </Button>
+            <Button
+              size='sm'
+              onClick={() => setEditing(Array.from(checked.values()))}
+            >
+              {t('usageLogs.sessions.batchChannel', { count: checked.size })}
+            </Button>
+          </div>
+        )}
       </div>
       {query.isError && (
         <p role='alert' className='text-destructive text-sm'>
@@ -132,6 +185,21 @@ export function ActiveSessions() {
         <Table>
           <TableHeader>
             <TableRow>
+              {isAdmin && (
+                <TableHead className='w-9'>
+                  <Checkbox
+                    aria-label={t('usageLogs.sessions.selectPage')}
+                    disabled={
+                      locked.length === 0 ||
+                      (checked.size + locked.length - pageCount > 100 &&
+                        pageCount === 0)
+                    }
+                    checked={pageCount > 0 && pageCount === locked.length}
+                    indeterminate={pageCount > 0 && pageCount < locked.length}
+                    onCheckedChange={(value) => toggle(locked, value)}
+                  />
+                </TableHead>
+              )}
               <TableHead>{t('usageLogs.sessions.session')}</TableHead>
               {isAdmin && (
                 <TableHead className='hidden md:table-cell'>
@@ -144,7 +212,12 @@ export function ActiveSessions() {
               <TableHead className='hidden md:table-cell'>
                 {t('Model')}
               </TableHead>
-              <TableHead>{t('usageLogs.sessions.currentGroup')}</TableHead>
+              <TableHead className='hidden md:table-cell'>
+                {t('usageLogs.sessions.currentGroup')}
+              </TableHead>
+              {isAdmin && (
+                <TableHead>{t('usageLogs.sessions.lockedChannel')}</TableHead>
+              )}
               <TableHead className='hidden md:table-cell'>
                 {t('usageLogs.sessions.lastSeen')}
               </TableHead>
@@ -155,7 +228,23 @@ export function ActiveSessions() {
           </TableHeader>
           <TableBody>
             {sessions.map((session) => (
-              <TableRow key={session.id}>
+              <TableRow
+                key={session.id}
+                data-state={checked.has(session.id) ? 'selected' : undefined}
+              >
+                {isAdmin && (
+                  <TableCell>
+                    <Checkbox
+                      aria-label={session.session_key}
+                      disabled={
+                        !session.channel_id ||
+                        (checked.size === 100 && !checked.has(session.id))
+                      }
+                      checked={checked.has(session.id)}
+                      onCheckedChange={(value) => toggle([session], value)}
+                    />
+                  </TableCell>
+                )}
                 <TableCell>
                   <span
                     className='block max-w-36 truncate font-mono text-xs md:max-w-64'
@@ -173,6 +262,11 @@ export function ActiveSessions() {
                       {session.token_name || `#${session.token_id}`}
                     </span>
                     <span className='truncate'>{session.model_name}</span>
+                    <span className='text-foreground truncate'>
+                      {session.override_group || session.last_group}
+                      {session.override_group &&
+                        ` · ${t('usageLogs.sessions.manual')}`}
+                    </span>
                     <span>
                       {dayjs
                         .unix(session.last_seen_at)
@@ -206,7 +300,7 @@ export function ActiveSessions() {
                     {session.model_name}
                   </span>
                 </TableCell>
-                <TableCell>
+                <TableCell className='hidden md:table-cell'>
                   <div className='flex flex-col items-start gap-2 md:flex-row md:items-center'>
                     <span
                       className='max-w-20 truncate md:max-w-40'
@@ -221,6 +315,29 @@ export function ActiveSessions() {
                     )}
                   </div>
                 </TableCell>
+                {isAdmin && (
+                  <TableCell>
+                    {session.channel_id ? (
+                      <div className='flex flex-col items-start gap-1'>
+                        <span
+                          className='block max-w-28 truncate text-xs md:max-w-48 md:text-sm'
+                          title={session.channel_name}
+                        >
+                          <span className='text-muted-foreground tabular-nums'>
+                            #{session.channel_id}
+                          </span>{' '}
+                          {session.channel_name}
+                        </span>
+                        {(session.channel_status === 2 ||
+                          session.channel_status === 3) && (
+                          <Badge variant='destructive'>{t('Disabled')}</Badge>
+                        )}
+                      </div>
+                    ) : (
+                      '—'
+                    )}
+                  </TableCell>
+                )}
                 <TableCell className='hidden md:table-cell'>
                   {dayjs.unix(session.last_seen_at).format('MM-DD HH:mm:ss')}
                 </TableCell>
@@ -232,15 +349,24 @@ export function ActiveSessions() {
                           <Button
                             variant='ghost'
                             size='icon'
-                            aria-label={t('usageLogs.sessions.changeGroup')}
-                            onClick={() => setSelected(session)}
+                            aria-label={
+                              session.channel_id
+                                ? t('usageLogs.sessions.changeChannel')
+                                : t('usageLogs.sessions.changeGroup')
+                            }
+                            onClick={() => {
+                              if (session.channel_id) setEditing([session])
+                              else setSelected(session)
+                            }}
                           />
                         }
                       >
                         <HugeiconsIcon icon={PencilEdit02Icon} />
                       </TooltipTrigger>
                       <TooltipContent>
-                        {t('usageLogs.sessions.changeGroup')}
+                        {session.channel_id
+                          ? t('usageLogs.sessions.changeChannel')
+                          : t('usageLogs.sessions.changeGroup')}
                       </TooltipContent>
                     </Tooltip>
                   </TableCell>
@@ -273,6 +399,16 @@ export function ActiveSessions() {
           <HugeiconsIcon icon={ArrowRight01Icon} />
         </Button>
       </div>
+      {isAdmin && editing.length > 0 && (
+        <SessionChannelDialog
+          sessions={editing}
+          onClose={() => setEditing([])}
+          onSaved={() => {
+            toggle(editing, false)
+            setEditing([])
+          }}
+        />
+      )}
       {isAdmin && selected && (
         <SessionGroupDialog
           key={selected.id}

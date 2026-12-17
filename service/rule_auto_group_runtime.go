@@ -199,7 +199,7 @@ func writeRuleAutoGroupState(key string, state RuleAutoGroupState, ttl time.Dura
 }
 
 func ApplyRuleAutoGroup(c *gin.Context, modelName string) bool {
-	if c == nil {
+	if c == nil || lockedRelaySession(c) != nil {
 		return false
 	}
 	selector := NormalizeRuleAutoGroupName(common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
@@ -288,6 +288,9 @@ func GetRuleAutoGroupRuntime(c *gin.Context) (*RuleAutoGroupRuntimeContext, bool
 }
 
 func RecordRuleAutoGroupResult(c *gin.Context, success bool, breakerFailure bool, ttftMs int64, hasTTFT bool) bool {
+	if lockedRelaySession(c) != nil {
+		return false
+	}
 	info, ok := GetRuleAutoGroupRuntime(c)
 	if !ok || info.StateKey == "" || len(info.Candidates) == 0 || info.CurrentIndex >= len(info.Candidates) {
 		return false

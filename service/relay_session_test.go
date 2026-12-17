@@ -27,7 +27,7 @@ func setupRelaySessionTest(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	model.DB, common.MemoryCacheEnabled = db, false
 	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled = previousDB, previousMemory; _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.User{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.User{}, &model.Ability{}, &model.Channel{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "owner", Group: "group-a"}).Error)
 	require.NoError(t, db.Create([]model.Ability{
 		{Group: "group-a", Model: "gpt-test", ChannelId: 1, Enabled: true},
@@ -99,6 +99,62 @@ func TestRelaySessionRejectsInvalidOrUnavailableGroup(t *testing.T) {
 	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", false).Error)
 	_, err = PrepareRelaySession(relaySessionTestContext(1, 11, "group-validation"), "gpt-test")
 	require.Error(t, err)
+}
+
+func TestRelaySessionLongKeysStayDistinct(t *testing.T) {
+	setupRelaySessionTest(t)
+	prepare := func(suffix string) *model.RelaySession {
+		c := relaySessionTestContext(1, 11, strings.Repeat("x", 1024)+suffix)
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		_, err := PrepareRelaySession(c, "gpt-test")
+		require.NoError(t, err)
+		return currentRelaySession(c)
+	}
+	first := prepare("a")
+	require.Less(t, len(first.SessionKey), 1024)
+	require.Equal(t, first.ID, prepare("a").ID)
+	require.NotEqual(t, first.ID, prepare("b").ID)
+}
+
+func TestRelaySessionManualChannelBeatsLateSuccessAndModelFallback(t *testing.T) {
+	setupRelaySessionTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Log{}))
+	oldLogDB := model.LOG_DB
+	model.LOG_DB = model.DB
+	t.Cleanup(func() { model.LOG_DB = oldLogDB })
+	require.NoError(t, model.DB.Create([]model.Channel{
+		{Id: 1, Name: "original", Group: "group-a", Models: "gpt-test", Key: "test", Status: common.ChannelStatusEnabled},
+		{Id: 2, Name: "manual", Group: "group-b", Models: "gpt-test", Key: "test", Status: common.ChannelStatusEnabled},
+	}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "group-b", ChannelId: 1, Model: "gpt-other", Enabled: true}).Error)
+	begin := func(modelName string) *gin.Context {
+		c := relaySessionTestContext(1, 11, t.Name())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		_, err := PrepareRelaySession(c, modelName)
+		require.NoError(t, err)
+		EnsureChannelAffinitySessionKey(c, modelName, "group-a")
+		return c
+	}
+	first := begin("gpt-test")
+	s := currentRelaySession(first)
+	require.NoError(t, s.ClaimRoute("group-a", 1))
+	require.True(t, ShouldSkipRetryAfterChannelAffinityFailure(first))
+	require.NoError(t, SetRelaySessionChannels([]model.LockedRelaySession{{RelaySession: *s, UserGroup: "group-a"}}, "group-b", 2, 10))
+	RecordChannelAffinity(first, 1)
+	meta, _ := getChannelAffinityMeta(first)
+	t.Cleanup(func() { _, _ = getChannelAffinityCache().DeleteMany([]string{meta.CacheKeySuffix}) })
+	next := begin("gpt-test")
+	require.Equal(t, "group-b", common.GetContextKeyString(next, constant.ContextKeyUsingGroup))
+	channel, _, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: next, TokenGroup: "group-b", ModelName: "gpt-test"})
+	require.NoError(t, err)
+	require.Equal(t, 2, channel.Id)
+	changed := begin("gpt-other")
+	channel, _, err = CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: changed, TokenGroup: "group-b", ModelName: "gpt-other"})
+	require.ErrorIs(t, err, errSessionChannelUnavailable)
+	require.Nil(t, channel)
+	stored, err := model.GetActiveRelaySession(s.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, stored.LastChannelID)
 }
 
 func TestRelaySessionIdentityDoesNotDependOnGroupOrAffinityEnabled(t *testing.T) {

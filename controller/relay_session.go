@@ -13,7 +13,7 @@ import (
 
 func getRelaySessions(c *gin.Context, userID int) {
 	page := common.GetPageQuery(c)
-	items, total, err := model.GetActiveRelaySessions(userID, strings.TrimSpace(c.Query("search")), page.GetStartIdx(), page.GetPageSize())
+	items, total, err := model.ListRelaySessions(userID, strings.TrimSpace(c.Query("search")), page.GetStartIdx(), page.GetPageSize(), c.Query("include_locked") == "true")
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -33,6 +33,51 @@ func GetSelfRelaySessions(c *gin.Context) {
 		return
 	}
 	getRelaySessions(c, c.GetInt("id"))
+}
+
+type sessionChannelRequest struct {
+	Sessions  []model.RelaySessionSelection `json:"sessions"`
+	Group     string                        `json:"group"`
+	ChannelID int                           `json:"channel_id"`
+}
+
+func readSessionChannelRequest(c *gin.Context) (sessionChannelRequest, []model.LockedRelaySession, bool) {
+	var req sessionChannelRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "会话参数无效")
+		return req, nil, false
+	}
+	sessions, err := model.GetLockedRelaySessions(req.Sessions)
+	if err != nil {
+		common.ApiError(c, err)
+		return req, nil, false
+	}
+	return req, sessions, true
+}
+
+func GetRelaySessionChannelOptions(c *gin.Context) {
+	_, sessions, ok := readSessionChannelRequest(c)
+	if !ok {
+		return
+	}
+	options, err := service.RelaySessionRouteOptions(sessions)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, options)
+}
+
+func UpdateRelaySessionChannels(c *gin.Context) {
+	req, sessions, ok := readSessionChannelRequest(c)
+	if !ok {
+		return
+	}
+	if err := service.SetRelaySessionChannels(sessions, req.Group, req.ChannelID, c.GetInt("id")); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
 }
 
 func GetRelaySessionGroups(c *gin.Context) {
