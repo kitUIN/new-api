@@ -28,7 +28,8 @@ const (
 	DefaultPingInterval         = 10 * time.Second
 )
 
-func getScannerBufferSize() int {
+// StreamScannerBufferSize is the byte limit for one upstream SSE line.
+func StreamScannerBufferSize() int {
 	if constant.StreamScannerMaxBufferMB > 0 {
 		return constant.StreamScannerMaxBufferMB << 20
 	}
@@ -119,7 +120,7 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 		close(stopChan)
 	}()
 
-	scanner.Buffer(make([]byte, InitialScannerBufferSize), getScannerBufferSize())
+	scanner.Buffer(make([]byte, InitialScannerBufferSize), StreamScannerBufferSize())
 	scanner.Split(bufio.ScanLines)
 	SetEventStreamHeaders(c)
 

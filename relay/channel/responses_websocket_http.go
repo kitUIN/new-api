@@ -287,6 +287,7 @@ type responsesWebSocketBody struct {
 	terminal      bool
 	idleTimeout   time.Duration
 	turn          *wsContinuation
+	output        wsOutputItems
 	automatic     bool
 	deflate       bool
 	frameMetadata bool
@@ -469,6 +470,14 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	encoded, err := common.Marshal(json.RawMessage(data))
 	if err != nil {
 		return nil, event, err
+	}
+	// Repair the same bytes read by SSE, buffered JSON and the continuation cache.
+	b.output.observe(encoded, event)
+	if event.Type == "response.completed" || event.Type == "response.incomplete" {
+		if len(event.Response.Output) == 0 {
+			encoded = b.restoreOutput(encoded)
+		}
+		b.output = wsOutputItems{}
 	}
 	return encoded, event, nil
 }

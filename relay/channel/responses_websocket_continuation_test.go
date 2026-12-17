@@ -92,6 +92,11 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"function_call","status":"completed","id":"fc_1","call_id":"call_1","name":"test","arguments":"{}"}],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
 			}
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created"}`))
+			if mode == "empty-output" && seq == 1 {
+				item := gjson.Get(terminal, "response.output.0").Raw
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_item.done","output_index":0,"item":`+item+`}`))
+				terminal = strings.Replace(terminal, "["+item+"]", "[]", 1)
+			}
 			if err = conn.WriteMessage(websocket.TextMessage, []byte(terminal)); err != nil || mode == "stale" {
 				return
 			}
@@ -179,6 +184,18 @@ func TestResponsesWebSocketLargeSSEContinuation(t *testing.T) {
 		require.Equal(t, 1, round.items)
 		require.Equal(t, fmt.Sprintf("resp_%d", i+1), round.parent)
 		require.Equal(t, "continue", round.last)
+	}
+}
+
+func TestResponsesWebSocketRestoredOutputContinuation(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		u := newWSUpstream(t, "empty-output")
+		first := u.round(t, start, stream, nil)
+		second := u.round(t, follow, stream, nil)
+		require.Equal(t, first.socket, second.socket)
+		require.Equal(t, "resp_1", second.parent)
+		require.Equal(t, 1, second.items)
+		require.Equal(t, "continue", second.last)
 	}
 }
 

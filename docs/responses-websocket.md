@@ -39,6 +39,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - 客户端 `stream: true` 仍接收 SSE，非流式请求仍接收 JSON；沿用原有用量结算流程。
 - 复用渠道的 Base URL、鉴权、代理和请求头覆盖设置，不需要填写 `ws://` 或 `wss://` 地址。
 - `response.completed`、`response.incomplete` 结束当前请求并按 usage 结算；流开始后的错误和非正常断连不会重试生成。
+- 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。已有非空输出、只有增量没有完成项、补齐后超出 WS 消息或 SSE 单行限制时均保留上游结果。索引缺失或不连续时，下一轮不会据此自动缩短输入。
 - `background: true` 不支持；`background: false`、`stream` 和 `stream_options` 在发送 WebSocket 请求前移除，其余参数保留显式零值和 `false`。
 - `/v1/responses/compact` 和其他 API 保持原有连接方式。上游不支持 WebSocket 时返回错误，不自动回退 HTTP。
 

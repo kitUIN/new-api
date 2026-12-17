@@ -131,6 +131,82 @@ func TestResponsesWebSocketHTTPBridge(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketHTTPBridgeRestoresOutput(t *testing.T) {
+	const reasoning = `{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"sealed"}`
+	const message = `{"type":"message","id":"msg_1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"hello"}]}`
+	const call = `{"type":"function_call","call_id":"call_1","name":"lookup","arguments":{"id":9007199254740993,"limit":0}}`
+	const image = `{"type":"image_generation_call","quality":"high","size":"1024x1024","result":"aW1hZ2U="}`
+	const restored = "[" + reasoning + "," + message + "," + call + "," + image + "]"
+	const original = `[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"authoritative"}]}]`
+	for _, tc := range []struct {
+		name, terminal, output, want string
+		stream                       bool
+	}{
+		{"sse", "response.completed", `"output":[],`, restored, true},
+		{"json", "response.completed", `"output":[],`, restored, false},
+		{"alias", "response.done", `"output":null,`, restored, true},
+		{"missing", "response.completed", "", restored, false},
+		{"incomplete", "response.incomplete", `"output":[],`, restored, true},
+		{"preserve", "response.completed", `"output":` + original + ",", original, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := []string{
+				`{"type":"response.created","response":{"id":"resp_1","output":[]}}`,
+				`{"type":"response.output_item.done","output_index":2,"item":` + call + `}`,
+				`{"type":"response.output_item.done","output_index":0,"item":` + reasoning + `}`,
+				`{"type":"response.output_text.delta","output_index":1,"delta":"hello"}`,
+				`{"type":"response.output_item.done","output_index":1,"item":` + message + `}`,
+				`{"type":"response.output_item.done","output_index":2,"item":` + call + `}`,
+				`{"type":"response.output_item.done","output_index":3,"item":` + image + `}`,
+				`{"type":"` + tc.terminal + `","sub2api":{"account_id":7},"response":{"id":"resp_1",` + tc.output + `"extra":9007199254740993,"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`,
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if !assert.NoError(t, err) {
+					return
+				}
+				defer conn.Close()
+				if _, _, err := conn.ReadMessage(); !assert.NoError(t, err) {
+					return
+				}
+				for _, frame := range frames {
+					if !assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(frame))) {
+						return
+					}
+				}
+			}))
+			defer server.Close()
+			ctx, info, adaptor := bridgeTestInfo(t, server.URL, constant.ChannelTypeOpenAI, tc.stream)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = ctx.Request
+			upstream, err := adaptor.DoRequest(c, info, strings.NewReader(start))
+			require.NoError(t, err)
+			usage, apiErr := adaptor.DoResponse(c, upstream.(*http.Response), info)
+			require.Nil(t, apiErr)
+			require.Equal(t, 11, usage.(*dto.Usage).TotalTokens)
+			body := recorder.Body.String()
+			require.NotContains(t, body, `"sub2api"`)
+			if tc.stream {
+				var events []string
+				for _, line := range strings.Split(body, "\n") {
+					if data, ok := strings.CutPrefix(line, "data: "); ok {
+						events = append(events, data)
+					}
+				}
+				require.Len(t, events, len(frames))
+				require.Equal(t, frames[:len(frames)-1], events[:len(events)-1])
+				last := events[len(events)-1]
+				require.Equal(t, strings.Replace(tc.terminal, "response.done", "response.completed", 1), gjson.Get(last, "type").Str)
+				body = gjson.Get(last, "response").Raw
+			}
+			require.Equal(t, "9007199254740993", gjson.Get(body, "extra").Raw)
+			require.Equal(t, tc.want, gjson.Get(body, "output").Raw)
+			require.Equal(t, tc.want == restored, c.GetBool("image_generation_call"))
+		})
+	}
+}
+
 func TestResponsesWebSocketHTTPBridgeLeavesOtherRequestsOnHTTP(t *testing.T) {
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
