@@ -144,6 +144,7 @@
     "concurrency.capacity": "Limits apply to the routed group, user and channel, in that order. A limit of 0 means unlimited. Individual user and channel limits take priority.",
     "concurrency.channelDefault": "Default limit per channel",
     "concurrency.limit": "Concurrency limit",
+    "concurrency.sharedAcrossKeys": "Shared across all API keys",
     "concurrency.inherited": "Inherit system setting ({{limit}})",
     "concurrency.userHint": "Shared by all keys for this user. Leave blank to inherit the system setting, or enter 0 for unlimited.",
     "concurrency.channelHint": "Shared by all users and keys on this channel. Leave blank to inherit the system setting, or enter 0 for unlimited.",

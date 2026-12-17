@@ -144,6 +144,7 @@
     "concurrency.capacity": "按实际分组、用户、渠道依次检查并发上限。上限为 0 表示不限。用户或渠道单独设置的上限优先。",
     "concurrency.channelDefault": "每个渠道的默认并发上限",
     "concurrency.limit": "并发上限",
+    "concurrency.sharedAcrossKeys": "所有 API 密钥共享",
     "concurrency.inherited": "继承系统设置（{{limit}}）",
     "concurrency.userHint": "该用户的所有密钥共享上限。留空继承系统设置，0 表示不限。",
     "concurrency.channelHint": "该渠道的所有用户和密钥共享上限。留空继承系统设置，0 表示不限。",

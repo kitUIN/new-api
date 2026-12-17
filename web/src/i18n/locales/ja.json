@@ -144,6 +144,7 @@
     "concurrency.capacity": "実際のグループ、ユーザー、チャネルの順で同時実行上限を確認します。上限 0 は無制限です。ユーザーとチャネルの個別設定が優先されます。",
     "concurrency.channelDefault": "チャネルごとの既定の上限",
     "concurrency.limit": "同時実行上限",
+    "concurrency.sharedAcrossKeys": "すべての API キーで共有",
     "concurrency.inherited": "システム設定を継承（{{limit}}）",
     "concurrency.userHint": "このユーザーのすべてのキーで共有します。空欄でシステム設定を継承し、0 で無制限になります。",
     "concurrency.channelHint": "このチャネルのすべてのユーザーとキーで共有します。空欄でシステム設定を継承し、0 で無制限になります。",

@@ -144,6 +144,7 @@
     "concurrency.capacity": "Kiểm tra giới hạn lần lượt theo nhóm định tuyến thực tế, người dùng và kênh. Giới hạn 0 là không giới hạn. Ưu tiên giới hạn riêng của người dùng và kênh.",
     "concurrency.channelDefault": "Giới hạn mặc định mỗi kênh",
     "concurrency.limit": "Giới hạn đồng thời",
+    "concurrency.sharedAcrossKeys": "Dùng chung cho tất cả khóa API",
     "concurrency.inherited": "Kế thừa cài đặt hệ thống ({{limit}})",
     "concurrency.userHint": "Dùng chung cho mọi khóa của người dùng này. Để trống để kế thừa cài đặt hệ thống, nhập 0 để không giới hạn.",
     "concurrency.channelHint": "Dùng chung cho mọi người dùng và khóa của kênh này. Để trống để kế thừa cài đặt hệ thống, nhập 0 để không giới hạn.",

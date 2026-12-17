@@ -205,22 +205,30 @@ func (channel *Channel) SetConcurrencyContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyChannelConcurrency, channel.ConcurrencyLimit)
 }
 
+func resolveConcurrencyLimit(inherited int, override *int) int {
+	if override != nil && *override >= 0 {
+		return *override
+	}
+	return inherited
+}
+
+func (user *User) EffectiveConcurrencyLimit() int {
+	_, inherited, _ := setting.RelayConcurrencyLimits("", user.Id, 0)
+	return resolveConcurrencyLimit(inherited, user.ConcurrencyLimit)
+}
+
 func resolveChannelLimit(id, inherited int, channelLimit *int) int {
 	if id <= 0 {
 		return 0 // Never pool unrelated requests under channel 0.
 	}
-	if channelLimit != nil && *channelLimit >= 0 {
-		return *channelLimit
-	}
-	return inherited
+	return resolveConcurrencyLimit(inherited, channelLimit)
 }
 
 func (p *pendingUsageLog) limits(c *gin.Context, channelLimit *int) relayLimits {
 	l := p.lease
 	gl, ul, cl, queue := setting.RelayAdmissionLimits(l.group, p.log.UserId, l.channelID)
-	if userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency); userLimit != nil && *userLimit >= 0 {
-		ul = *userLimit
-	}
+	userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency)
+	ul = resolveConcurrencyLimit(ul, userLimit)
 	cl = resolveChannelLimit(l.channelID, cl, channelLimit)
 	return relayLimits{caps: [3]int{gl, ul, cl}, queue: queue}
 }

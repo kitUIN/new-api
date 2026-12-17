@@ -62,6 +62,36 @@ func TestUserListGroupAndConcurrency(t *testing.T) {
 	require.Equal(t, int64(2), get(SearchUsers, "/search?group=vip&keyword=member&page_size=1").Get("total").Int())
 }
 
+func TestGetSelfEffectiveConcurrencyLimit(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	oldPolicy := setting.RelayConcurrencyJSON()
+	t.Cleanup(func() { _ = setting.UpdateRelayConcurrency(oldPolicy) })
+	require.NoError(t, setting.UpdateRelayConcurrency(`{"user_default":6,"users":{"2":8,"3":9,"4":10}}`))
+
+	for _, tc := range []struct {
+		id       int
+		override *int
+		want     int
+	}{
+		{1, nil, 6},
+		{2, common.GetPointer(-1), 8},
+		{3, common.GetPointer(0), 0},
+		{4, common.GetPointer(2), 2},
+	} {
+		name := "member" + strconv.Itoa(tc.id)
+		user := model.User{Id: tc.id, Username: name, AffCode: name, ConcurrencyLimit: tc.override}
+		require.NoError(t, db.Create(&user).Error)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/self", nil)
+		c.Set("id", tc.id)
+		c.Set("role", common.RoleCommonUser)
+		GetSelf(c)
+		require.Equal(t, strconv.Itoa(tc.want), gjson.Get(recorder.Body.String(), "data.concurrency_limit").Raw, name)
+	}
+}
+
 func TestRelayConcurrencyAdminOverrides(t *testing.T) {
 	db := setupUserQuotaTest(t)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.Ability{}))

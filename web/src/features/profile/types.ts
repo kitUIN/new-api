@@ -51,6 +51,8 @@ export interface UserProfile {
   used_quota: number
   /** Total request count */
   request_count: number
+  /** Effective limit shared across API keys. Zero means unlimited. */
+  concurrency_limit?: number
   /** Account status (1=启用, 2=禁用, 3=待审核, 4=已删除) */
   status: number
   /** Access token (system token) */

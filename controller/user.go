@@ -469,6 +469,7 @@ func GetSelf(c *gin.Context) {
 		"wallet_timestamp":  common.GetTimestamp(),
 		"used_quota":        user.UsedQuota,
 		"request_count":     user.RequestCount,
+		"concurrency_limit": user.EffectiveConcurrencyLimit(),
 		"aff_code":          user.AffCode,
 		"aff_count":         user.AffCount,
 		"aff_quota":         user.AffQuota,

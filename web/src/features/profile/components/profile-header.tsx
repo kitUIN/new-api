@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, BarChart3, WalletCards } from 'lucide-react'
+import { Activity, BarChart3, Gauge, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatCompactNumber, formatQuota } from '@/lib/format'
 import { getRoleLabel } from '@/lib/roles'
@@ -34,6 +34,10 @@ interface ProfileHeaderProps {
   profile: UserProfile | null
   loading: boolean
 }
+
+const statsGrid = 'bg-border/60 grid grid-cols-2 gap-px @3xl:grid-cols-4'
+const statCell =
+  'bg-card row-span-2 grid min-w-0 grid-rows-subgrid gap-y-0 px-3 py-3 sm:px-5 sm:py-4 md:row-span-3'
 
 export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
   const { t } = useTranslation()
@@ -57,13 +61,13 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
             </div>
           </div>
         </div>
-        <div className='border-t'>
-          <div className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className='px-4 py-3.5 sm:px-5 sm:py-4'>
+        <div className='@container border-t'>
+          <div className={statsGrid}>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className={statCell}>
                 <Skeleton className='h-3.5 w-20' />
-                <Skeleton className='mt-2 h-7 w-28' />
-                <Skeleton className='mt-1.5 h-3.5 w-24' />
+                <Skeleton className='mt-2 h-7 w-28 max-w-full' />
+                <Skeleton className='mt-1.5 hidden h-3.5 w-24 md:block' />
               </div>
             ))}
           </div>
@@ -95,6 +99,15 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
       value: formatCompactNumber(profile.request_count),
       description: t('Total requests made'),
       icon: Activity,
+    },
+    {
+      label: t('concurrency.limit'),
+      value:
+        profile.concurrency_limit === 0
+          ? t('Unlimited')
+          : (profile.concurrency_limit?.toLocaleString() ?? '—'),
+      description: t('concurrency.sharedAcrossKeys'),
+      icon: Gauge,
     },
   ]
 
@@ -143,21 +156,21 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
           </div>
         </div>
       </div>
-      <div className='border-t'>
-        <div className='divide-border/60 grid grid-cols-3 divide-x'>
+      <div className='@container border-t'>
+        <div className={statsGrid}>
           {stats.map((item) => (
-            <div key={item.label} className='min-w-0 px-3 py-3 sm:px-5 sm:py-4'>
-              <div className='flex items-center gap-2'>
+            <div key={item.label} className={statCell}>
+              <div className='flex items-start gap-2'>
                 <item.icon className='text-muted-foreground/60 size-3.5 shrink-0' />
-                <div className='text-muted-foreground truncate text-xs font-medium tracking-wider uppercase'>
+                <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                   {item.label}
                 </div>
               </div>
 
-              <div className='text-foreground mt-1.5 truncate font-mono text-lg font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl'>
+              <div className='text-foreground mt-1.5 font-mono text-lg font-bold tracking-tight wrap-anywhere tabular-nums sm:mt-2 sm:text-2xl'>
                 {item.value}
               </div>
-              <div className='text-muted-foreground/60 mt-1 hidden text-xs md:block'>
+              <div className='text-muted-foreground mt-1 hidden text-xs md:block'>
                 {item.description}
               </div>
             </div>

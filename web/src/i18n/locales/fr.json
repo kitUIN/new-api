@@ -144,6 +144,7 @@
     "concurrency.capacity": "Les limites s’appliquent au groupe de routage, à l’utilisateur puis au canal. 0 signifie illimité. Les limites individuelles des utilisateurs et des canaux sont prioritaires.",
     "concurrency.channelDefault": "Limite par défaut par canal",
     "concurrency.limit": "Limite de simultanéité",
+    "concurrency.sharedAcrossKeys": "Limite partagée entre toutes les clés API",
     "concurrency.inherited": "Hériter du système ({{limit}})",
     "concurrency.userHint": "Limite partagée entre toutes les clés de cet utilisateur. Laisser vide pour hériter du réglage système, ou saisir 0 pour un accès illimité.",
     "concurrency.channelHint": "Limite partagée entre tous les utilisateurs et clés du canal. Laisser vide pour hériter du réglage système, ou saisir 0 pour un accès illimité.",
