@@ -25,6 +25,8 @@ const (
 	logUserInterrupted    = "user_interrupted"
 	logRateLimited        = "rate_limited"
 	logStreamInterrupted  = "stream_interrupted"
+	relayShutdownReason   = "Request interrupted by server shutdown"
+	leaseExpiredReason    = "Request worker stopped reporting progress"
 	upstreamHTTP2Failure  = "Upstream HTTP/2 stream failed"
 	upstreamStreamFailure = "Upstream response stream was interrupted"
 )
@@ -41,6 +43,9 @@ func isUpstreamInterruptedMessage(msg string) bool {
 }
 
 func RelayInterruptionStatus(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) string {
+	if apiErr != nil && errors.Is(apiErr, errRelayShutdown) {
+		return "interrupted"
+	}
 	if apiErr != nil && (apiErr.StatusCode == http.StatusBadGateway || apiErr.UpstreamStatusCode == http.StatusBadGateway) &&
 		(isUpstreamInterruptedMessage(apiErr.Error()) || isUpstreamInterruptedMessage(apiErr.ToOpenAIError().Message)) {
 		return logStreamInterrupted
@@ -210,6 +215,11 @@ func (p *pendingUsageLog) saveLocalSnapshot(status string) {
 	if !p.record || p.lease.distributed {
 		return
 	}
+	relayAdmission.RLock()
+	defer relayAdmission.RUnlock()
+	if relayAdmission.stopping {
+		return
+	}
 	log := p.log
 	log.Status = status
 	p.addQueueTiming(&log)
@@ -333,6 +343,9 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 		log.Type, log.Status = LogTypeRateLimited, logRateLimited
 	} else if status := RelayInterruptionStatus(c, info, apiErr); status != "" {
 		log.Status = status
+		if errors.Is(apiErr, errRelayShutdown) {
+			log.Content = relayShutdownReason
+		}
 	}
 	log.classifyInterruption()
 	if apiErr == nil {
@@ -383,12 +396,25 @@ func DiscardRequestLog(c *gin.Context, info *relaycommon.RelayInfo) {
 	NotifyUsageLogChanged(pending.log.UserId)
 }
 
-func maintainUsageLogLeases(now int64) error {
+func activeUsageLogIDs() []int {
 	ids := make([]int, 0)
 	activeUsageLogs.Range(func(key, _ interface{}) bool {
 		ids = append(ids, key.(int))
 		return true
 	})
+	return ids
+}
+
+func interruptUsageLogs(tx *gorm.DB, now int64, reason string) error {
+	return tx.Model(&Log{}).Where("type = ?", LogTypePending).
+		Updates(map[string]interface{}{
+			"type": LogTypeInterrupted, "status": "interrupted", "finished_at": now,
+			"content": reason, "heartbeat_at": 0,
+		}).Error
+}
+
+func maintainUsageLogLeases(now int64) error {
+	ids := activeUsageLogIDs()
 	// Keep each statement below SQLite's parameter limit.
 	for start := 0; start < len(ids); start += 500 {
 		end := min(start+500, len(ids))
@@ -399,11 +425,37 @@ func maintainUsageLogLeases(now int64) error {
 	}
 	// Shared leases also cover requests on other nodes. Never clear every
 	// pending row on startup, which would interrupt healthy nodes' requests.
-	return LOG_DB.Model(&Log{}).Where("type = ? AND heartbeat_at < ?", LogTypePending, now-120).
-		Updates(map[string]interface{}{
-			"type": LogTypeInterrupted, "status": "interrupted", "finished_at": now,
-			"content": "Request worker stopped reporting progress", "heartbeat_at": 0,
-		}).Error
+	return interruptUsageLogs(LOG_DB.Where("heartbeat_at < ?", now-120), now, leaseExpiredReason)
+}
+
+// ShutdownRelayRequests runs only when this process is exiting. Other nodes
+// can share both stores, so only touch IDs registered by this process.
+func ShutdownRelayRequests(ctx context.Context) error {
+	relayAdmission.Lock()
+	relayAdmission.stopping = true
+	relayAdmission.Unlock()
+
+	if redisRelays() {
+		if err := updateOwnedRelayLeases(ctx, "interrupt"); err != nil {
+			return err
+		}
+		runningRelays.Clear()
+		return nil
+	}
+
+	localRelays.Lock()
+	clear(localRelays.scopes)
+	localRelays.Unlock()
+	now := time.Now().Unix()
+	ids := activeUsageLogIDs()
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		if err := interruptUsageLogs(LOG_DB.WithContext(ctx).Where("id IN ?", ids[start:end]), now, relayShutdownReason); err != nil {
+			return err
+		}
+	}
+	activeUsageLogs.Clear()
+	return nil
 }
 
 func StartUsageLogMaintenance(ctx context.Context) {

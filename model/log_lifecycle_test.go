@@ -254,6 +254,43 @@ func TestUsageLogLeasesPreserveLiveRequestsAcrossNodes(t *testing.T) {
 	FinishRequestLog(c, info, nil)
 }
 
+func TestLocalRelayShutdownInterruptsOnlyOwnedPendingLogs(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(resetRelayShutdown)
+	c, info, id := startTestUsageLog(t, "local")
+	remote := Log{Type: LogTypePending, Status: "in_progress", HeartbeatAt: time.Now().Unix()}
+	require.NoError(t, LOG_DB.Create(&remote).Error)
+	settled := Log{Type: LogTypeConsume, Status: "completed", Quota: 11}
+	require.NoError(t, LOG_DB.Create(&settled).Error)
+	// A concurrent settlement may have updated SQL just before unregistering.
+	activeUsageLogs.Store(settled.Id, settled.UserId)
+	t.Cleanup(func() { activeUsageLogs.Delete(settled.Id) })
+	require.NoError(t, ShutdownRelayRequests(context.Background()))
+	require.Empty(t, activeUsageLogIDs())
+	require.Empty(t, localRelays.scopes)
+	var row Log
+	require.NoError(t, LOG_DB.First(&row, id).Error)
+	require.Equal(t, LogTypeInterrupted, row.Type)
+	require.Equal(t, "interrupted", row.Status)
+	require.Equal(t, relayShutdownReason, row.Content)
+	require.Positive(t, row.FinishedAt)
+	require.Zero(t, row.HeartbeatAt)
+	require.NoError(t, LOG_DB.First(&remote, remote.Id).Error)
+	require.Equal(t, LogTypePending, remote.Type)
+	require.NoError(t, LOG_DB.First(&settled, settled.Id).Error)
+	require.Equal(t, LogTypeConsume, settled.Type)
+	require.Equal(t, 11, settled.Quota)
+	stat, err := SumUsedQuota(0, 0, 0, "", "", 0, "", UsageLogFilter{})
+	require.NoError(t, err)
+	require.Equal(t, 1, stat.Concurrency)
+	next, request := relayRequest(42, "default")
+	require.ErrorIs(t, BeginRequestLog(next, request, nil), errRelayShutdown)
+	RecordConsumeLog(c, info.UserId, RecordConsumeLogParams{Quota: 19})
+	require.NoError(t, LOG_DB.First(&row, id).Error)
+	require.Equal(t, LogTypeConsume, row.Type)
+	require.Equal(t, 19, row.Quota)
+}
+
 func TestUsageLogNotificationsAreScopedAndCoalesced(t *testing.T) {
 	owner, closeOwner := SubscribeUsageLogs(42)
 	defer closeOwner()

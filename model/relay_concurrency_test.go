@@ -332,6 +332,131 @@ func TestRedisRelayExpiredThenLateSettlement(t *testing.T) {
 	require.Equal(t, 25, rows[0].Quota)
 }
 
+func resetRelayShutdown() {
+	relayAdmission.Lock()
+	relayAdmission.stopping = false
+	relayAdmission.Unlock()
+}
+
+func TestRedisRelayCleanupAfterUnconfirmedRebind(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		t.Run("shutdown="+strconv.FormatBool(shutdown), func(t *testing.T) {
+			server := setupRelayRedis(t, `{"group_default":1,"channel_default":1}`)
+			t.Cleanup(resetRelayShutdown)
+			common.LogConsumeEnabled = false
+			ctx := context.Background()
+			c, info := relayRequest(42, "old")
+			common.SetContextKey(c, constant.ContextKeyChannelId, 7)
+			require.Nil(t, BeginRequestLog(c, info, nil))
+			old := pendingLog(c).lease
+			server.SetError("ERR rebind unavailable")
+			info.UsingGroup = "new"
+			apiErr := RebindRelayRoute(c, info, &Channel{Id: 8})
+			server.SetError("")
+			require.NotNil(t, apiErr)
+			if shutdown {
+				require.NoError(t, ShutdownRelayRequests(ctx))
+			} else {
+				FinishRequestLog(c, info, apiErr)
+			}
+			for _, scope := range old.scopes() {
+				require.Zero(t, common.RDB.ZCard(ctx, scope+":run").Val())
+			}
+		})
+	}
+}
+
+func TestRedisRelayShutdownReleasesOnlyOwnedSlots(t *testing.T) {
+	for _, logs := range []bool{true, false} {
+		t.Run("logs="+strconv.FormatBool(logs), func(t *testing.T) {
+			setupRelayRedis(t, `{"group_default":2,"user_default":2,"channel_default":2,"queue_limit":1}`)
+			t.Cleanup(resetRelayShutdown)
+			common.LogConsumeEnabled = logs
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			request := func() (*gin.Context, *relaycommon.RelayInfo) {
+				c, info := relayRequest(42, "g")
+				c.Request = c.Request.WithContext(ctx)
+				common.SetContextKey(c, constant.ContextKeyChannelId, 7)
+				return c, info
+			}
+			peer, other := request()
+			require.Nil(t, BeginRequestLog(peer, other, nil))
+			peerLease := pendingLog(peer).lease
+			runningRelays.Delete(peerLease.id) // A different worker owns this request.
+			current, info := request()
+			require.Nil(t, BeginRequestLog(current, info, nil))
+
+			// A retry queues on the busy channel. The old route must not be
+			// used to clean up its new group, channel and FIFO positions.
+			waiter, retry := relayRequest(43, "old")
+			waiter.Request = waiter.Request.WithContext(ctx)
+			common.SetContextKey(waiter, constant.ContextKeyChannelId, 8)
+			require.Nil(t, BeginRequestLog(waiter, retry, nil))
+			retry.UsingGroup = "g"
+			done := make(chan struct{})
+			var apiErr *types.NewAPIError
+			go func() {
+				defer close(done)
+				apiErr = RebindRelayRoute(waiter, retry, &Channel{Id: 7})
+			}()
+			defer func() { cancel(); <-done }()
+			require.Eventually(t, func() bool {
+				return common.RDB.ZCard(ctx, relayChannelScope(7)+":wait").Val() == 1
+			}, time.Second, 10*time.Millisecond)
+
+			reserved, probe := relayRequest(44, "probe")
+			slot, err := ReserveRelayRoute(reserved, probe, "probe", 9, nil, true)
+			require.Nil(t, err)
+			require.True(t, slot.Accepted)
+			require.NoError(t, ShutdownRelayRequests(ctx))
+			<-done
+			require.ErrorIs(t, apiErr, errRelayShutdown)
+			require.Equal(t, "interrupted", RelayInterruptionStatus(waiter, retry, apiErr))
+			require.NoError(t, ShutdownRelayRequests(ctx))
+			require.NoError(t, maintainRelayLeases(ctx))
+
+			for _, scope := range peerLease.scopes() {
+				require.Equal(t, []string{peerLease.id}, common.RDB.ZRange(ctx, scope+":run", 0, -1).Val())
+			}
+			for _, scope := range pendingLog(waiter).lease.scopes() {
+				require.Zero(t, common.RDB.ZCard(ctx, scope+":wait").Val())
+				require.Zero(t, common.RDB.ZCard(ctx, scope+":order").Val())
+			}
+			for _, scope := range pendingLog(reserved).lease.scopes() {
+				require.Zero(t, common.RDB.ZCard(ctx, scope+":run").Val())
+			}
+			counts := map[int]int64{7: 0, 8: 0, 9: 0}
+			require.NoError(t, readChannelOccupancy(counts))
+			require.Equal(t, map[int]int64{7: 1, 8: 0, 9: 0}, counts)
+			require.Zero(t, common.RDB.HLen(ctx, relayQueued).Val())
+			if !logs {
+				require.Zero(t, common.RDB.XLen(ctx, relayEvents).Val())
+				return
+			}
+			for _, key := range []string{relayLeases, relayAll, relayPrefix + "own:42"} {
+				require.Equal(t, []string{peerLease.id}, common.RDB.ZRange(ctx, key, 0, -1).Val())
+			}
+			require.Equal(t, []string{peerLease.id}, common.RDB.HKeys(ctx, relayLive).Val())
+			require.NoError(t, flushRelayEvents(ctx, false))
+			var rows []Log
+			require.NoError(t, LOG_DB.Find(&rows).Error)
+			require.Len(t, rows, 2)
+			for _, row := range rows {
+				require.Equal(t, LogTypeInterrupted, row.Type)
+				require.Equal(t, relayShutdownReason, row.Content)
+				require.Zero(t, row.Quota)
+			}
+			RecordConsumeLog(current, info.UserId, RecordConsumeLogParams{Quota: 23})
+			require.NoError(t, flushRelayEvents(ctx, false))
+			var settled Log
+			require.NoError(t, LOG_DB.Where("user_id = ?", info.UserId).First(&settled).Error)
+			require.Equal(t, LogTypeConsume, settled.Type)
+			require.Equal(t, 23, settled.Quota)
+		})
+	}
+}
+
 func TestRedisRelayBatchWriter(t *testing.T) {
 	setupRelayRedis(t, `{"group_default":2,"user_default":1}`)
 	ctx, cancel := context.WithCancel(context.Background())

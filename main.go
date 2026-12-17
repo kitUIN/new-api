@@ -8,8 +8,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -215,9 +217,19 @@ func main() {
 	// Log startup success message
 	common.LogStartupSuccess(startTime, port)
 
-	err = updatemaint.Serve(":"+port, server.Handler())
+	serveCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = updatemaint.Serve(serveCtx, ":"+port, server.Handler())
+	stop()
+
+	// systemd restarts the service with SIGTERM. Release our slots before
+	// exiting, including WebSocket rounds that outlive the HTTP listener.
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if cleanupErr := model.ShutdownRelayRequests(cleanupCtx); cleanupErr != nil {
+		common.SysError("failed to release relay requests on shutdown: " + cleanupErr.Error())
+	}
 	if err != nil {
-		common.FatalLog("failed to start HTTP server: " + err.Error())
+		common.FatalLog("HTTP server failed: " + err.Error())
 	}
 }
 

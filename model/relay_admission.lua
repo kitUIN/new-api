@@ -20,22 +20,29 @@ local function hide()
     redis.call('ZREM', own, id)
 end
 
-local function emit(kind, data)
-    redis.call('XADD', stream, '*', 'kind', kind, 'id', id, 'user', uid, 'data', data)
+local function emit(kind, data, ...)
+    redis.call('XADD', stream, '*', 'kind', kind, 'id', id, 'user', uid, 'data', data, ...)
+end
+
+local function interrupt()
+    local snapshot = redis.call('HGET', live, id)
+    if snapshot then emit('expired', snapshot, 'reason', action) end
 end
 
 if action == 'expire' then
     local deadline = redis.call('ZSCORE', leases, id)
     if deadline and tonumber(deadline) <= now then
-        local snapshot = redis.call('HGET', live, id)
-        if snapshot then emit('expired', snapshot) end
+        interrupt()
         hide()
     end
     return 1
 end
 
-if action == 'finish' then
-    if body ~= '' then emit('finished', body)
+if action == 'finish' or action == 'interrupt' then
+    -- Shutdown knows the actual route even for reservations without a log.
+    -- Use expiry semantics so a racing settlement always wins.
+    if action == 'interrupt' then interrupt()
+    elseif body ~= '' then emit('finished', body)
     elseif redis.call('HEXISTS', live, id) == 1 then emit('discarded', '') end
     drop(group)
     drop(user)

@@ -110,7 +110,10 @@ func commitRelayEvents(ctx context.Context, events []redis.XMessage) error {
 			log.Id, log.LifecycleID = 0, &id
 			if kind == "expired" {
 				log.Type, log.Status, log.FinishedAt = LogTypeInterrupted, "interrupted", time.Now().Unix()
-				log.Content = "Request worker stopped reporting progress"
+				log.Content = leaseExpiredReason
+				if event.Values["reason"] == "interrupt" {
+					log.Content = relayShutdownReason
+				}
 				expired = append(expired, &log)
 			} else if !seen[id] {
 				final = append(final, &log)
@@ -143,7 +146,7 @@ func commitRelayEvents(ctx context.Context, events []redis.XMessage) error {
 	return nil
 }
 
-func maintainRelayLeases(ctx context.Context) error {
+func updateOwnedRelayLeases(ctx context.Context, action string) error {
 	// Pipeline the script by SHA, independently of potentially slow SQL writes.
 	if err := admissionScript.Load(ctx, common.RDB).Err(); err != nil {
 		return err
@@ -153,7 +156,7 @@ func maintainRelayLeases(ctx context.Context) error {
 	var err error
 	runningRelays.Range(func(_, v any) bool {
 		l := v.(relayLease)
-		admissionScript.EvalSha(ctx, pipe, l.keys(), l.args("renew", "")...)
+		admissionScript.EvalSha(ctx, pipe, l.keys(), l.args(action, "")...)
 		if pipe.Len() >= 500 {
 			_, err = pipe.Exec(ctx)
 		}
@@ -162,13 +165,20 @@ func maintainRelayLeases(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err = pipe.Exec(ctx); err != nil {
+	_, err = pipe.Exec(ctx)
+	return err
+}
+
+func maintainRelayLeases(ctx context.Context) error {
+	if err := updateOwnedRelayLeases(ctx, "renew"); err != nil {
 		return err
 	}
 	now, err := common.RDB.Time(ctx).Result()
 	if err != nil {
 		return err
 	}
+	pipe := common.RDB.Pipeline()
+	defer pipe.Close()
 	for {
 		ids, err := common.RDB.ZRangeByScore(ctx, relayLeases, &redis.ZRangeBy{Min: "-inf", Max: strconv.FormatInt(now.Unix(), 10), Count: 500}).Result()
 		if err != nil || len(ids) == 0 {

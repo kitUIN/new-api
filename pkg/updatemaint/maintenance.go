@@ -2,6 +2,8 @@
 package updatemaint
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -58,19 +60,27 @@ func (n *notice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, n.message)
 }
 
-func Serve(addr string, app http.Handler) error {
+func Serve(ctx context.Context, addr string, app http.Handler) error {
 	listener, err := listen(addr)
 	if err != nil {
 		return err
 	}
 	publicListener = listener
-	return http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Close only this process's listener. During an upgrade the helper keeps
+	// its own copy open until the replacement service takes over.
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	err = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n := activeNotice.Load(); n != nil {
 			n.ServeHTTP(w, r)
 			return
 		}
 		app.ServeHTTP(w, r)
 	}))
+	if ctx.Err() != nil && errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
 }
 
 func Start(executable string, deadline time.Time) error {

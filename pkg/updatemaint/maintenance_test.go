@@ -1,6 +1,7 @@
 package updatemaint
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,21 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
 )
+
+func TestServeReturnsOnShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- Serve(ctx, "127.0.0.1:0", http.NotFoundHandler()) }()
+	cancel()
+	select {
+	case err := <-stopped:
+		require.NoError(t, err)
+		publicListener = nil
+	case <-time.After(3 * time.Second):
+		t.Fatal("service did not stop accepting requests")
+	}
+}
 
 func TestMaintenanceNotice(t *testing.T) {
 	deadline := time.Now().In(time.FixedZone("HKT", 8*60*60)).Add(3 * time.Minute)

@@ -33,13 +33,23 @@ const (
 //go:embed relay_admission.lua
 var admissionLua string
 var admissionScript = redis.NewScript(admissionLua)
-var runningRelays sync.Map // internal id -> immutable relayLease for heartbeat
+var runningRelays sync.Map // internal id -> this process's running or queued Redis lease
+
+// Stop new admissions before taking the shutdown snapshot. Only hold a read
+// lock for one transition, never while waiting in a queue or calling upstream.
+var relayAdmission struct {
+	sync.RWMutex
+	stopping bool
+}
+
+var errRelayShutdown = errors.New("relay server is shutting down")
 
 type relayLease struct {
 	id, uid, group string
 	channelID      int
 	distributed    bool
 	tracked        bool
+	uncertainOld   *relayLease // Only set if Redis didn't acknowledge a rebind.
 }
 
 func redisRelays() bool { return common.RedisEnabled && common.RDB != nil }
@@ -63,7 +73,12 @@ func (l relayLease) scopes() [3]string {
 
 func (l relayLease) args(action, body string) []interface{} {
 	scopes := l.scopes()
-	return []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body}
+	args := []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body}
+	if l.uncertainOld != nil && (action == "finish" || action == "interrupt") {
+		old := l.uncertainOld.scopes()
+		args = append(args, old[0], old[2])
+	}
+	return args
 }
 
 type relayLimits struct {
@@ -222,12 +237,17 @@ func concurrencyError(result int, group string, limits relayLimits) *types.NewAP
 }
 
 func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, previous *relayLease, skipQueue bool) (int, *types.NewAPIError) {
+	relayAdmission.RLock()
+	defer relayAdmission.RUnlock()
 	l := p.lease
-	if err := ctx.Err(); err != nil {
+	if ctx.Err() != nil || relayAdmission.stopping {
 		if previous != nil {
 			p.lease = *previous // The rebind never ran; release the old lease on exit.
 		}
-		return 0, types.NewErrorWithStatusCode(err, types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
+		if relayAdmission.stopping {
+			return 0, types.NewErrorWithStatusCode(errRelayShutdown, types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		return 0, types.NewErrorWithStatusCode(ctx.Err(), types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
 	}
 	var result int
 	if l.distributed {
@@ -248,11 +268,20 @@ func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, 
 		code, err := admissionScript.Run(cmdCtx, common.RDB, l.keys(), args...).Int()
 		cancel()
 		if err != nil {
+			// Either route may own the slot if the response was lost.
+			// Both normal completion and shutdown must release both routes.
+			l.uncertainOld = previous
+			p.lease = l
+			runningRelays.Store(l.id, l)
 			common.SysError("relay admission: " + err.Error())
 			if ctx.Err() != nil {
 				return 0, types.NewErrorWithStatusCode(ctx.Err(), types.ErrorCodeRelayConcurrency, 499, types.ErrOptionWithSkipRetry())
 			}
 			return 0, types.NewErrorWithStatusCode(errors.New("relay admission unavailable"), types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		if code >= 0 && p.queuedAt.IsZero() {
+			// Include reservations and waiters, including a retry on a new route.
+			runningRelays.Store(l.id, l)
 		}
 		result = code
 	} else {
@@ -294,9 +323,6 @@ func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string
 		}
 		return RelayReservation{}, concurrencyError(result, group, limits)
 	}
-	if p.lease.distributed {
-		runningRelays.Store(p.lease.id, p.lease)
-	}
 	return RelayReservation{Accepted: true}, nil
 }
 
@@ -332,9 +358,6 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 		previous = nil
 		switch result {
 		case 1:
-			if l.distributed {
-				runningRelays.Store(l.id, l)
-			}
 			return nil
 		case -1, -2, -3:
 			return concurrencyError(result, l.group, limits)
@@ -382,7 +405,8 @@ func (p *pendingUsageLog) release(log *Log) error {
 		localRelays.Unlock()
 		return nil
 	}
-	last, hadLease := runningRelays.LoadAndDelete(l.id)
+	// Keep the lease visible to shutdown until Redis has processed the finish.
+	defer runningRelays.Delete(l.id)
 	body := ""
 	if log != nil && p.record {
 		encoded, _ := common.Marshal(relayLogEvent{Log: *log, Window: log.UpstreamWindow})
@@ -391,13 +415,7 @@ func (p *pendingUsageLog) release(log *Log) error {
 	// Cleanup must survive client cancellation.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	args := l.args("finish", body)
-	// A cancelled retry may not know whether Redis executed its rebind.
-	if hadLease && last.(relayLease) != l {
-		old := last.(relayLease).scopes()
-		args = append(args, old[0], old[2])
-	}
-	err := admissionScript.Run(ctx, common.RDB, l.keys(), args...).Err()
+	err := admissionScript.Run(ctx, common.RDB, l.keys(), l.args("finish", body)...).Err()
 	if err != nil && body != "" {
 		common.SysError("relay finish event failed; persisting directly: " + err.Error())
 		log.LifecycleID = &l.id
