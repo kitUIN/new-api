@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
+	"github.com/tidwall/gjson"
 )
 
 func modelPriceNotConfiguredError(modelName string, userId int) error {
@@ -59,6 +61,21 @@ func preConsumeQuota(units, price, groupRatio float64) int {
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
+	if info.RelayFormat == types.RelayFormatOpenAIAlphaSearch {
+		search, ok := info.Request.(dto.OpenAIAlphaSearchRequest)
+		if !ok {
+			return types.PriceData{}, errors.New("invalid alpha/search request")
+		}
+		size := gjson.GetBytes(search["settings"], "search_context_size").String()
+		info.PriceData = types.PriceData{
+			ModelPrice:     -1,
+			GroupRatioInfo: HandleGroupRatio(c, info),
+			WebSearchPrice: operation_setting.GetWebSearchPricePerThousand(info.OriginModelName, size),
+		}
+		info.PriceData.QuotaToPreConsume = info.PriceData.AlphaSearchQuota(common.QuotaPerUnit)
+		info.PriceData.FreeModel = info.PriceData.QuotaToPreConsume == 0 && !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
+		return info.PriceData, nil
+	}
 	info.RefreshOpenAIFastModeBilling(c)
 	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
 

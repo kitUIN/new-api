@@ -28,6 +28,8 @@ var TaskPricePatches []string
 var TrustedRedirectDomains []string
 
 const ResponsesWebSocketLimitHeader = "X-Codex-Websocket-Max-Message-Bytes"
+const ResponsesLiteHeader = "X-OpenAI-Internal-Codex-Responses-Lite"
+const ResponsesLiteMetadataKey = "ws_request_header_x_openai_internal_codex_responses_lite"
 
 func ResponsesWebSocketMessageLimit() int64 {
 	mb := ResponsesWebSocketMaxMessageMB

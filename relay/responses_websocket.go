@@ -777,9 +777,16 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 			return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
-	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort)
+	if roundNumber == 1 {
+		headers, err := channel.ResolveHeaderOverride(round, c)
+		if err != nil {
+			return nil, nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid, types.ErrOptionWithSkipRetry())
+		}
+		connectionInfo.ResponsesWebSocketLite = strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
+	}
+	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite)
 	if err != nil {
-		return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		return nil, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	return round, payload, nil
 }
@@ -828,7 +835,7 @@ func responsesWebSocketRoundRequestID(base string, roundNumber int64) string {
 	return string(baseRunes) + suffix
 }
 
-func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string) ([]byte, error) {
+func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite bool) ([]byte, error) {
 	var output map[string]json.RawMessage
 	if err := common.Unmarshal(converted, &output); err != nil {
 		return nil, err
@@ -856,6 +863,11 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 	}
 	delete(output, "stream")
 	delete(output, "background")
+	if lite {
+		if err := channel.ApplyResponsesLiteMetadata(output); err != nil {
+			return nil, err
+		}
+	}
 	typeBytes, err := common.Marshal(dto.OpenAIResponsesWebSocketEventTypeCreate)
 	if err != nil {
 		return nil, err

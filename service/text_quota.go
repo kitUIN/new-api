@@ -48,6 +48,7 @@ type textQuotaSummary struct {
 	UsageSemantic            string
 	WebSearchPrice           float64
 	WebSearchCallCount       int
+	StandaloneSearch         bool
 	ClaudeWebSearchPrice     float64
 	ClaudeWebSearchCallCount int
 	FileSearchPrice          float64
@@ -65,7 +66,7 @@ type ToolSurchargeItem struct {
 }
 
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero()
+	return s.StandaloneSearch || s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero()
 }
 
 func calculateCustomToolCallSurcharge(relayInfo *relaycommon.RelayInfo, summary *textQuotaSummary) decimal.Decimal {
@@ -235,6 +236,14 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		UsageSemantic:        usageSemanticFromUsage(relayInfo, usage),
 	}
 	summary.IsClaudeUsageSemantic = summary.UsageSemantic == "anthropic"
+	if relayInfo.RelayFormat == types.RelayFormatOpenAIAlphaSearch {
+		// Successful standalone searches have no model token usage.
+		summary.StandaloneSearch = true
+		summary.WebSearchCallCount = 1
+		summary.WebSearchPrice = relayInfo.PriceData.WebSearchPrice
+		summary.Quota = relayInfo.PriceData.AlphaSearchQuota(common.QuotaPerUnit)
+		return summary
+	}
 
 	if usage == nil {
 		usage = &dto.Usage{

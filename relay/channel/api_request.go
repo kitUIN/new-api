@@ -28,6 +28,13 @@ import (
 )
 
 func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Header) {
+	if info.RelayMode == constant.RelayModeAlphaSearch {
+		for _, key := range []string{"X-Codex-Turn-Metadata", "Originator", "Version", "User-Agent"} {
+			if value := c.GetHeader(key); value != "" {
+				req.Set(key, value)
+			}
+		}
+	}
 	if info.RelayMode == constant.RelayModeAudioTranscription || info.RelayMode == constant.RelayModeAudioTranslation {
 		// multipart/form-data
 	} else if info.RelayMode == constant.RelayModeRealtime {
@@ -321,6 +328,14 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		return nil, err
 	}
 	applyHeaderOverrideToRequest(req, headerOverride)
+	if info.RelayMode == constant.RelayModeAlphaSearch {
+		// Standalone Codex SearchClient does not send Responses session state.
+		for _, name := range []string{globalconstant.ResponsesLiteHeader, "OpenAI-Beta", "Session_ID", "Conversation_ID", "X-Codex-Beta-Features", "X-Codex-Turn-State"} {
+			headers.Del(name)
+		}
+		headers.Set("Content-Type", "application/json")
+		headers.Set("Accept", "application/json")
+	}
 	resp, err := doRequest(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("do request failed: %w", err)

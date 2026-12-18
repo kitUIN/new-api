@@ -57,6 +57,7 @@ func TestResponsesParseInputPreservesTokenMetadata(t *testing.T) {
 		{"unsupported", `[null,1,{"content":[null,1,{}, {"type":"output_text","text":"skip"},{"type":"input_text","text":42},{"type":"input_image","image_url":false},{"type":"input_file","file_url":{"url":7}}]}]`, []MediaInput{{Type: "input_text"}, {Type: "input_image"}, {Type: "input_file"}}},
 		{"duplicate keys", `[{"content":[{"type":"input_text","text":"first","text":"last"}]}]`, []MediaInput{{Type: "input_text", Text: "last"}}},
 		{"case insensitive struct field", `[{"Content":"first","CONTENT":"last"}]`, []MediaInput{{Type: "input_text", Text: "last"}}},
+		{"lite tools", `[{"type":"additional_tools","tools":[{"name":"exec"}]},{"type":"message","tools":["ignored"],"content":"ok"}]`, []MediaInput{{Type: "input_text", Text: `[{"name":"exec"}]`}, {Type: "input_text", Text: "ok"}}},
 		{"empty", `[]`, nil}, {"null", `null`, nil}, {"object", `{}`, nil}, {"invalid", `[{`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

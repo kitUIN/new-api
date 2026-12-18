@@ -85,6 +85,11 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	if err != nil {
 		return nil, err
 	}
+	if fields["client_metadata"] != nil && strings.EqualFold(strings.TrimSpace(target.header.Get(constant.ResponsesLiteHeader)), "true") {
+		if err := ApplyResponsesLiteMetadata(fields); err != nil {
+			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
+		}
+	}
 	target.compress = info.ChannelSetting.GetRequestBodyCompression() != "none"
 	wire := common.RequestBodyInfo{Encoding: "identity"}
 	planStart := time.Now()

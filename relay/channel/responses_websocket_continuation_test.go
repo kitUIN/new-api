@@ -25,6 +25,7 @@ import (
 
 type observedRound struct {
 	socket               int32
+	lite                 string
 	size, items          int
 	parent, last         string
 	metadata, extensions string
@@ -63,6 +64,7 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 			input := root.Get("input").Array()
 			obs := observedRound{socket: socket, size: len(payload), items: len(input), parent: root.Get("previous_response_id").Str}
 			obs.metadata = root.Get("client_metadata.x-codex-turn-metadata").Str
+			obs.lite = root.Get("client_metadata." + constant.ResponsesLiteMetadataKey).Str
 			obs.extensions = r.Header.Get("Sec-WebSocket-Extensions")
 			if len(input) > 0 {
 				obs.last = strings.Clone(input[len(input)-1].Get("content").Str)
@@ -383,6 +385,25 @@ func (u *wsUpstream) traced(t *testing.T, input string, configure func(*gin.Cont
 	wire := common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
 	require.NotNil(t, wire)
 	return <-u.observed, wire
+}
+
+func TestResponsesLiteTurnHeaderProjection(t *testing.T) {
+	u := newWSUpstream(t, "frames")
+	configure := func(turn string) func(*gin.Context, *relaycommon.RelayInfo) {
+		return func(c *gin.Context, i *relaycommon.RelayInfo) {
+			metadata := fmt.Sprintf(`{"thread_id":"a","turn_id":%q}`, turn)
+			c.Request.Header.Set("X-Codex-Turn-Metadata", metadata)
+			i.HeadersOverride["X-Codex-Turn-Metadata"] = metadata
+			i.HeadersOverride[constant.ResponsesLiteHeader] = "true"
+		}
+	}
+	first := u.round(t, start, true, configure("one"))
+	second := u.round(t, follow, true, configure("two"))
+	require.Equal(t, first.socket, second.socket)
+	require.Equal(t, "true", first.lite)
+	require.Equal(t, "true", second.lite)
+	require.Equal(t, "two", gjson.Get(second.metadata, "turn_id").Str)
+	require.Equal(t, "resp_1", second.parent)
 }
 
 func TestResponsesWebSocketTurnHeaderProjection(t *testing.T) {

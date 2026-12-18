@@ -1058,15 +1058,20 @@ func (r *OpenAIResponsesRequest) SetModelName(modelName string) {
 }
 
 func (r *OpenAIResponsesRequest) GetToolsMap() []map[string]any {
-	var toolsMap []map[string]any
-	if len(r.Tools) > 0 {
-		_ = common.Unmarshal(r.Tools, &toolsMap)
+	var tools []any
+	if len(r.Tools) == 0 || common.Unmarshal(r.Tools, &tools) != nil {
+		return nil
 	}
-	return toolsMap
+	// Lite custom tool names are strings, not hosted tool declarations.
+	return lo.FilterMap(tools, func(raw any, _ int) (map[string]any, bool) {
+		tool, ok := raw.(map[string]any)
+		return tool, ok
+	})
 }
 
 type Reasoning struct {
 	Effort       string          `json:"effort,omitempty"`
+	Context      *string         `json:"context,omitempty"`
 	Summary      string          `json:"summary,omitempty"`
 	Experimental json.RawMessage `json:"experimental,omitempty"`
 }
@@ -1127,16 +1132,25 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 		return stringValue(value)
 	}
 	root.ForEach(func(_, input gjson.Result) bool {
-		var content gjson.Result
+		var content, tools gjson.Result
+		var itemType string
 		if !input.IsObject() {
 			return true
 		}
 		input.ForEach(func(key, value gjson.Result) bool {
 			if strings.EqualFold(key.Str, "content") {
 				content = value
+			} else if key.Str == "type" {
+				itemType = value.Str
+			} else if key.Str == "tools" {
+				tools = value
 			}
 			return true
 		})
+		// Codex Lite carries tool declarations in input instead of top-level tools.
+		if itemType == "additional_tools" && tools.IsArray() {
+			mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: tools.Raw})
+		}
 		if content.Type == gjson.String {
 			mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: content.Str})
 		} else if content.IsArray() {

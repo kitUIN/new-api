@@ -50,9 +50,18 @@ type PriceData struct {
 	AudioCompletionRatio float64
 	OtherRatios          map[string]float64
 	UsePrice             bool
-	Quota                int // 按次计费的最终额度（MJ / Task）
-	QuotaToPreConsume    int // 按量计费的预消耗额度
+	Quota                int     // 按次计费的最终额度（MJ / Task）
+	QuotaToPreConsume    int     // 按量计费的预消耗额度
+	WebSearchPrice       float64 // USD per thousand standalone searches
 	GroupRatioInfo       GroupRatioInfo
+}
+
+// A standalone web.run request is one search, regardless of the number of
+// commands. Use the original tool price and the currently routed group.
+func (p PriceData) AlphaSearchQuota(quotaPerUnit float64) int {
+	return int(decimal.NewFromFloat(p.WebSearchPrice).
+		Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(p.GroupRatioInfo.GroupRatio)).
+		Mul(decimal.NewFromFloat(quotaPerUnit)).Round(0).IntPart())
 }
 
 func (p *PriceData) AddOtherRatio(key string, ratio float64) {

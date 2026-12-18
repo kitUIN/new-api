@@ -14,6 +14,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,24 @@ func updateBillingSettingForTest(t *testing.T, modes map[string]string, exprs ma
 		"billing_mode": string(modeBytes),
 		"billing_expr": string(exprBytes),
 	}))
+}
+
+func TestAlphaSearchPriceFollowsRoutedGroupWithoutModelCharges(t *testing.T) {
+	oldRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"search-a":2,"search-b":0.5}`))
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		RelayFormat: types.RelayFormatOpenAIAlphaSearch, Request: dto.OpenAIAlphaSearchRequest{},
+		OriginModelName: "gpt-4o", UserGroup: "default", UsingGroup: "search-a",
+	}
+	price, err := ModelPriceHelper(ctx, info, 2_000_000, &types.TokenCountMeta{MaxTokens: 100_000})
+	require.NoError(t, err)
+	perCall := operation_setting.GetWebSearchPricePerThousand(info.OriginModelName, "medium") * common.QuotaPerUnit / 1000
+	require.Equal(t, int(perCall*2), price.QuotaToPreConsume)
+	require.NoError(t, RefreshPricingForSelectedGroup(ctx, info, "search-b"))
+	require.Equal(t, price.QuotaToPreConsume, info.PriceData.QuotaToPreConsume)
+	require.Equal(t, int(perCall*0.5), info.PriceData.AlphaSearchQuota(common.QuotaPerUnit))
 }
 
 func TestModelPriceHelperTieredUsesFinalGroup(t *testing.T) {

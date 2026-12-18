@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -35,6 +36,19 @@ func GetAndValidateRequest(c *gin.Context, format types.RelayFormat) (request dt
 		request, err = GetAndValidateClaudeRequest(c)
 	case types.RelayFormatOpenAIResponses:
 		request, err = GetAndValidateResponsesRequest(c)
+	case types.RelayFormatOpenAIAlphaSearch:
+		var search dto.OpenAIAlphaSearchRequest
+		if err = common.UnmarshalBodyReusable(c, &search); err != nil {
+			return nil, err
+		}
+		var model string
+		if common.Unmarshal(search["model"], &model) != nil || strings.TrimSpace(model) == "" {
+			return nil, types.NewErrorWithStatusCode(errors.New("model is required"), types.ErrorCodeInvalidRequest, http.StatusBadRequest)
+		}
+		if stream, ok := search["stream"]; ok && string(stream) != "false" {
+			return nil, types.NewErrorWithStatusCode(errors.New("alpha/search does not support streaming"), types.ErrorCodeInvalidRequest, http.StatusBadRequest)
+		}
+		request = search
 	case types.RelayFormatOpenAIResponsesCompaction:
 		request, err = GetAndValidateResponsesCompactionRequest(c)
 

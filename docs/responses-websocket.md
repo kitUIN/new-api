@@ -2,6 +2,31 @@
 
 `GET /v1/responses` 提供 Responses API 的 WebSocket 传输，原有 `POST /v1/responses` HTTP/SSE 接口保持不变。该协议与 `GET /v1/realtime` 的 Realtime 协议相互独立。
 
+## Codex Responses Lite
+
+使用 Sub2API 时，选择 OpenAI 渠道，将 Base URL 设为 Sub2API 的站点地址，填入该站点发放的 API Key。实际能否使用 Lite 还取决于 Sub2API 路由到的账号和模型。部分 API Key 账号的模型清单会将 `use_responses_lite` 设为 `false`。网关不会强制普通请求启用 Lite。
+
+| 客户端入口 | 选择 Lite 的方式 |
+| --- | --- |
+| `POST /v1/responses`（JSON 或 SSE） | 发送 `X-OpenAI-Internal-Codex-Responses-Lite: true` |
+| `GET /v1/responses`（WebSocket） | 在每个需要 Lite 的 `response.create` 中设置 `client_metadata.ws_request_header_x_openai_internal_codex_responses_lite` 为字符串 `"true"`。也可通过上述握手头为整条连接启用。 |
+| `POST /v1/responses/lite` 或 `GET /v1/responses/lite` | 本地兼容入口，自动添加上述请求头。上游仍使用普通 Responses 路径。 |
+
+OpenAI 和 Codex 渠道默认转发 Lite 标识，渠道请求头覆盖设置优先。使用 WebSocket 上游时，网关会将有效的 Lite 请求头转成每轮元数据，保留已有的线程、回合等字段。请求体可携带 `reasoning.context`、`parallel_tool_calls: false` 及 `input` 中的 `additional_tools`。如需转换工具声明，由 Sub2API 根据实际账号处理。主请求沿用 Responses 的用量结算。
+
+### 独立网页搜索
+
+Codex 的 `web.run` 通过 `POST /v1/alpha/search` 发送独立 JSON 请求。该请求必须指定 `model`，仅支持非流式 HTTP。OpenAI 渠道转发至 `/v1/alpha/search`，Codex 渠道转发至 `/backend-api/codex/alpha/search`。关闭渠道的「启用 Responses 网络搜索工具」后也会拒绝独立搜索。
+
+每次成功的请求按现有 Web Search（`web_search_preview`）价格计一次，单个请求中的多条命令合计一次。费用为每千次价格除以 1000，再乘以实际分组倍率。不会另计模型输入输出 token 或模型按次价。日志记录 `web_search_call_count` 和 `web_search_price`。失败时退还预扣额度。
+
+```sh
+curl "$BASE_URL/v1/alpha/search" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"YOUR_MODEL","commands":{"search_query":[{"q":"OpenAI API"}]}}'
+```
+
 ## 启用渠道
 
 在 OpenAI、Azure 或 Codex 渠道的设置中启用“Responses WebSocket”，或在渠道 `settings` JSON 中设置：

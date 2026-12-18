@@ -161,6 +161,7 @@ type RelayInfo struct {
 	Transport                     types.RelayTransport
 	UpstreamTransport             types.RelayTransport
 	ResponsesWebSocketState       string
+	ResponsesWebSocketLite        bool // Lite selected by the connection's handshake.
 	ResponsesWebSocketWarmup      bool // Whether this round explicitly requested generate: false.
 	SendResponseCount             int
 	ReceivedResponseCount         int
@@ -232,6 +233,17 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
 	paramOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelParamOverride)
 	headerOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelHeaderOverride)
+	// Seed an attempt-local default before channel parameter operations so
+	// explicit overrides and delete_header also work on the Lite alias.
+	if (info.RelayFormat == types.RelayFormatOpenAIResponses || info.RelayFormat == types.RelayFormatOpenAIResponsesWebSocket) &&
+		(channelType == constant.ChannelTypeOpenAI || channelType == constant.ChannelTypeCodex) &&
+		strings.EqualFold(strings.TrimSpace(c.GetHeader(constant.ResponsesLiteHeader)), "true") {
+		headerOverride = sanitizeHeaderOverrideMap(headerOverride)
+		name := normalizeHeaderContextKey(constant.ResponsesLiteHeader)
+		if _, configured := headerOverride[name]; !configured {
+			headerOverride[name] = "true"
+		}
+	}
 	apiType, _ := common.ChannelType2APIType(channelType)
 	channelMeta := &ChannelMeta{
 		ChannelType:          channelType,
@@ -441,6 +453,12 @@ func GenRelayInfoResponses(c *gin.Context, request *dto.OpenAIResponsesRequest) 
 	info := genBaseRelayInfo(c, request)
 	info.RelayMode = relayconstant.RelayModeResponses
 	info.RelayFormat = types.RelayFormatOpenAIResponses
+	// Lite uses the regular upstream endpoint. Keep the original path in access logs.
+	if c.Request.URL.Path == "/v1/responses/lite" {
+		upstream := *c.Request.URL
+		upstream.Path, upstream.RawPath = "/v1/responses", ""
+		info.RequestURLPath = upstream.RequestURI()
+	}
 
 	info.ResponsesUsageInfo = &ResponsesUsageInfo{
 		BuiltInTools:         make(map[string]*BuildInToolInfo),
@@ -626,6 +644,9 @@ func GenRelayInfo(c *gin.Context, relayFormat types.RelayFormat, request dto.Req
 			break
 		}
 		err = errors.New("request is not a OpenAIResponsesRequest")
+	case types.RelayFormatOpenAIAlphaSearch:
+		info = genBaseRelayInfo(c, request)
+		info.RelayFormat = relayFormat
 	case types.RelayFormatOpenAIResponsesWebSocket:
 		if request, ok := request.(*dto.OpenAIResponsesRequest); ok {
 			info = GenRelayInfoResponsesWebSocket(c, request, ws)

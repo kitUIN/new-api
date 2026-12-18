@@ -310,7 +310,7 @@ type OpenAIResponsesResponse struct {
 	Store              bool               `json:"store"`
 	Temperature        float64            `json:"temperature"`
 	ToolChoice         json.RawMessage    `json:"tool_choice"`
-	Tools              []map[string]any   `json:"tools"`
+	Tools              []any              `json:"tools"` // Lite can echo custom tool names alongside objects.
 	TopP               float64            `json:"top_p"`
 	Truncation         json.RawMessage    `json:"truncation"`
 	Usage              *Usage             `json:"usage"`

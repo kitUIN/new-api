@@ -246,6 +246,14 @@
       }
     },
     "/v1/responses": {
+      "parameters": [
+        {
+          "in": "header",
+          "name": "X-OpenAI-Internal-Codex-Responses-Lite",
+          "description": "值为 true 时对本次 HTTP 请求或整条 WebSocket 连接启用 Codex Responses Lite。WebSocket 客户端也可在每轮 response.create 中单独设置 client_metadata.ws_request_header_x_openai_internal_codex_responses_lite 为字符串 true。",
+          "schema": { "type": "boolean" }
+        }
+      ],
       "get": {
         "summary": "建立 Responses WebSocket 连接",
         "deprecated": false,
@@ -306,6 +314,69 @@
             "BearerAuth": []
           }
         ]
+      }
+    },
+    "/v1/responses/lite": {
+      "get": {
+        "summary": "建立 Codex Responses Lite WebSocket 连接",
+        "operationId": "createResponsesLiteWebSocket",
+        "tags": ["OpenAI格式(Responses)"],
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "101": { "description": "WebSocket 协议升级成功，后续回合默认启用 Lite" } }
+      },
+      "post": {
+        "summary": "创建 Codex Responses Lite 响应",
+        "description": "等效于向 /v1/responses 发送 Lite 请求头。支持 HTTP JSON 和 SSE。",
+        "operationId": "createResponseLite",
+        "tags": ["OpenAI格式(Responses)"],
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResponsesRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ResponsesResponse" } },
+              "text/event-stream": { "schema": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/alpha/search": {
+      "post": {
+        "summary": "执行 Codex web.run 独立搜索",
+        "description": "使用 OpenAI 或 Codex 渠道，每次成功请求按 Web Search 价格计一次。仅支持非流式 HTTP。",
+        "operationId": "createAlphaSearch",
+        "tags": ["OpenAI格式(Responses)"],
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["model"],
+                "properties": {
+                  "model": { "type": "string" },
+                  "id": { "type": "string" },
+                  "commands": { "type": "object", "example": { "search_query": [{ "q": "OpenAI API" }] } },
+                  "settings": { "type": "object" },
+                  "input": { "type": "array", "items": { "type": "object" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "搜索结果",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "403": { "description": "当前渠道禁用了搜索" }
+        }
       }
     },
 	    "/v1/responses/compact": {

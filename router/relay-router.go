@@ -10,6 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func enableResponsesLite(c *gin.Context) {
+	c.Request.Header.Set(constant.ResponsesLiteHeader, "true")
+}
+
 func SetRelayRouter(router *gin.Engine) {
 	router.Use(middleware.CORS())
 	router.Use(middleware.DecompressRequestMiddleware())
@@ -102,6 +106,7 @@ func SetRelayRouter(router *gin.Engine) {
 			controller.Relay(c, types.RelayFormatOpenAIRealtime)
 		})
 		wsRouter.GET("/responses", controller.RelayResponsesWebSocket)
+		wsRouter.GET("/responses/lite", enableResponsesLite, controller.RelayResponsesWebSocket)
 	}
 	{
 		//http router
@@ -125,8 +130,13 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 
 		// response related routes
-		httpRouter.POST("/responses", func(c *gin.Context) {
+		responses := func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIResponses)
+		}
+		httpRouter.POST("/responses", responses)
+		httpRouter.POST("/responses/lite", enableResponsesLite, responses)
+		httpRouter.POST("/alpha/search", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatOpenAIAlphaSearch)
 		})
 		httpRouter.POST("/responses/compact", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIResponsesCompaction)
