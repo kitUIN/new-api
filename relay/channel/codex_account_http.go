@@ -18,6 +18,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -25,7 +26,7 @@ import (
 
 // Normalize after overrides, including body passthrough. Raw fields preserve
 // extensions, false and exact numeric values across HTTP and WS.
-func PrepareCodexAccountFields(fields map[string]json.RawMessage) error {
+func PrepareCodexAccountFields(fields map[string]json.RawMessage, info *relaycommon.RelayInfo, ws, lite bool) error {
 	if fields == nil {
 		return errors.New("expected a Codex request object")
 	}
@@ -42,16 +43,22 @@ func PrepareCodexAccountFields(fields map[string]json.RawMessage) error {
 		fields["instructions"] = json.RawMessage(`""`)
 	}
 	if input := fields["input"]; common.GetJsonType(input) == "string" {
-		items, err := dto.ResponsesInputItems(input)
-		if err != nil {
-			return err
+		if strings.TrimSpace(gjson.ParseBytes(input).Str) == "" {
+			fields["input"] = json.RawMessage("[]")
+		} else {
+			items, err := dto.ResponsesInputItems(input)
+			if err != nil {
+				return err
+			}
+			fields["input"], err = common.Marshal(items)
+			if err != nil {
+				return err
+			}
 		}
-		fields["input"], err = common.Marshal(items)
-		if err != nil {
-			return err
-		}
+	} else if common.GetJsonType(input) == "object" {
+		fields["input"], _ = common.Marshal([]json.RawMessage{input})
 	}
-	return nil
+	return normalizeCodexPayload(fields, info, ws, lite)
 }
 
 func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (*http.Response, error) {
@@ -59,8 +66,13 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 	if err := common.DecodeJson(body, &fields); err != nil {
 		return nil, err
 	}
-	if err := PrepareCodexAccountFields(fields); err != nil {
+	headers, err := ResolveHeaderOverride(info, c)
+	if err != nil {
 		return nil, err
+	}
+	lite := strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
+	if err := PrepareCodexAccountFields(fields, info, false, lite); err != nil {
+		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
 	if compact {
@@ -80,6 +92,10 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 	}
 	buffered, err := collectCodexResponse(c.Request.Context(), resp)
 	if err != nil {
+		var apiErr *types.NewAPIError
+		if errors.As(err, &apiErr) {
+			return nil, apiErr
+		}
 		// The upstream may already have generated output. Do not replay a
 		// truncated or unreadable stream on another channel.
 		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
@@ -104,7 +120,8 @@ func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Respo
 	scanner := bufio.NewScanner(body)
 	limit := helper.StreamScannerBufferSize()
 	scanner.Buffer(make([]byte, helper.InitialScannerBufferSize), limit)
-	var output wsOutputItems
+	var output CodexOutput
+	var started bool
 	for scanner.Scan() {
 		timer.Reset(idle)
 		raw, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
@@ -115,29 +132,39 @@ func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Respo
 		if bytes.Equal(raw, []byte("[DONE]")) {
 			break
 		}
-		switch kind := gjson.GetBytes(raw, "type").Str; kind {
-		case dto.ResponsesOutputTypeItemDone:
+		kind := gjson.GetBytes(raw, "type").Str
+		if strings.HasSuffix(kind, ".delta") || kind == dto.ResponsesOutputTypeItemAdded || kind == dto.ResponsesOutputTypeItemDone {
+			started = true
+		}
+		switch kind {
+		case dto.ResponsesOutputTypeItemDone, "response.output_text.delta":
 			var event dto.ResponsesStreamResponse
 			if err := common.Unmarshal(raw, &event); err != nil {
 				return nil, err
 			}
-			output.observeBounded(raw, event, limit)
+			output.Observe(raw, event, limit)
+		case "response.cancelled", "response.canceled":
+			return nil, errors.New("upstream response cancelled")
 		case "error", "response.failed", "response.error":
 			var event dto.ResponsesStreamResponse
 			if err := common.Unmarshal(raw, &event); err != nil {
 				return nil, err
 			}
-			return responsesWebSocketEventError(event), nil
+			failure := responsesWebSocketEventError(event)
+			if started {
+				return nil, types.NewError(service.RelayErrorHandler(ctx, failure, false), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
+			}
+			return failure, nil
 		case "response.completed", "response.done", "response.incomplete":
 			response := gjson.GetBytes(raw, "response")
 			if !response.IsObject() || !gjson.ValidBytes(raw) {
 				return nil, errors.New("invalid Codex terminal response")
 			}
 			if len(response.Get("output").Array()) == 0 {
+				data := output.Restore(raw, limit)
 				if output.overflow {
 					return nil, errors.New("Codex output exceeds the response limit")
 				}
-				data := output.restore(raw, limit, nil)
 				response = gjson.GetBytes(data, "response")
 				if output.size > 0 && len(response.Get("output").Array()) == 0 {
 					return nil, errors.New("could not restore Codex output")

@@ -1,5 +1,10 @@
 {
   "translation": {
+    "openaiAccount.disableTraining": "Tenter de désactiver le partage des données d’entraînement à l’autorisation et au renouvellement. Désactiver cette option ne rétablit pas le partage.",
+    "openaiAccount.trainingOff": "Partage des données d’entraînement désactivé à la dernière mise à jour.",
+    "openaiAccount.trainingUnconfirmed": "Désactivation du partage non confirmée. Vérifiez les paramètres du compte.",
+    "openaiAccount.revoked": "Autorisation révoquée. Autorisez à nouveau le compte.",
+    "openaiAccount.cooldown": "Le fournisseur a refusé les identifiants. Nouvel essai possible après {{time}}.",
     "upstreamProxy.tab": "Proxys",
     "upstreamProxy.add": "Ajouter des proxys",
     "upstreamProxy.default": "Réseau par défaut du serveur",

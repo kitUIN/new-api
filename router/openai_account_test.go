@@ -137,6 +137,9 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 				status = 401
 			}
 			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true}}`
+		case "chatgpt.com/backend-api/subscriptions":
+			require.Equal(t, "workspace", r.URL.Query().Get("account_id"))
+			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
 		case "chatgpt.com/backend-api/codex/responses":
 			require.Equal(t, "Bearer "+current, r.Header.Get("Authorization"))
 			require.Equal(t, "workspace", r.Header.Get("chatgpt-account-id"))

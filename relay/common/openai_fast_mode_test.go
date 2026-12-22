@@ -51,6 +51,11 @@ func TestServiceTierFromRequestRecognizesOpenAIFastAliases(t *testing.T) {
 			want:    "ultrafast",
 		},
 		{
+			name:    "compact priority",
+			request: &dto.OpenAIResponsesCompactionRequest{ServiceTier: "priority"},
+			want:    "priority",
+		},
+		{
 			name: "invalid chat tier",
 			request: &dto.GeneralOpenAIRequest{
 				ServiceTier: []byte(`true`),

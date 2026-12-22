@@ -81,6 +81,9 @@ func TestOpenAIAccountRotatingRefresh(t *testing.T) {
 	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com")}
 	var count atomic.Int32
 	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/backend-api/subscriptions" {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}
 		n := count.Add(1)
 		assert.NoError(t, r.ParseForm())
 		assert.Equal(t, "refresh_token", r.Form.Get("grant_type"))
@@ -129,4 +132,110 @@ func TestOpenAIAccountRotatingRefresh(t *testing.T) {
 	require.Greater(t, renewed.ExpiresAt, time.Now().Add(30*time.Minute).Unix())
 	require.ErrorIs(t, model.ClaimOpenAIRefresh(failed), model.ErrAccountBusy)
 	require.Equal(t, int32(3), count.Load())
+}
+
+func TestOpenAIAccountAuthFailureIsolation(t *testing.T) {
+	setupLocalOpenAI(t)
+	a := model.OpenAIAccount{}
+	require.NoError(t, applyOpenAIAccountTokens(&a, mockOAuthTokens("user", "one", time.Hour), ""))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com")}
+	key, _, err := OpenAIChannelKey(t.Context(), ch)
+	require.NoError(t, err)
+	RejectOpenAIAccountToken(a.ID, key, "expired")
+	require.True(t, IsChannelBlockedForRequest(nil, ch))
+	sibling := *ch
+	sibling.Id = 2
+	_, _, err = OpenAIChannelKey(t.Context(), &sibling)
+	require.Error(t, err)
+	// A fresh authorization wins over an old request returning a delayed 401.
+	fresh := mockOAuthTokens("user", "two", time.Hour)
+	fresh.AccessToken = "new" + fresh.AccessToken
+	require.NoError(t, applyOpenAIAccountTokens(&a, fresh, ""))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	RejectOpenAIAccountToken(a.ID, key, "token_revoked")
+	require.False(t, model.OpenAIAccountBlocked(a.ID))
+	key, _, err = OpenAIChannelKey(t.Context(), ch)
+	require.NoError(t, err)
+	RejectOpenAIAccountToken(a.ID, key, "token_invalidated")
+	bad, err := model.GetOpenAIAccount(a.ID)
+	require.NoError(t, err)
+	require.True(t, bad.ReauthRequired)
+	ids, err := model.DueOpenAIAccountIDs(time.Now().Add(48 * time.Hour).Unix())
+	require.NoError(t, err)
+	require.Empty(t, ids)
+}
+
+func TestOpenAIAccountRefreshAfterCooldown(t *testing.T) {
+	setupLocalOpenAI(t)
+	a := model.OpenAIAccount{DisableTraining: true}
+	require.NoError(t, applyOpenAIAccountTokens(&a, mockOAuthTokens("user", "initial", time.Hour), ""))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	require.NoError(t, model.RejectOpenAICredential(&a, false))
+	require.NoError(t, model.DB.Model(&a).Update("retry_after", time.Now().Unix()-1).Error)
+	rotations := 0
+	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		body := "{}"
+		switch r.URL.Path {
+		case "/oauth/token":
+			rotations++
+			body = fmt.Sprintf(`{"access_token":%q,"refresh_token":"new","expires_in":3600}`, mockOAuthTokens("user", "new", 0).AccessToken)
+		case "/backend-api/subscriptions":
+			body = `{"active_until":"2027-01-02T03:04:05Z"}`
+		case "/backend-api/settings/account_user_setting":
+		default:
+			t.Fatal("unexpected endpoint")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	refreshDueOpenAIAccounts(t.Context())
+	stored, err := model.GetOpenAIAccount(a.ID)
+	require.NoError(t, err)
+	require.True(t, stored.Available())
+	require.Zero(t, stored.RetryAfter)
+	require.Equal(t, "training_off", stored.PrivacyMode)
+	require.Equal(t, "2027-01-02T03:04:05Z", stored.SubscriptionExpiresAt)
+	require.Equal(t, 1, rotations)
+}
+
+func TestOpenAIAccountPrivacyOptIn(t *testing.T) {
+	setupLocalOpenAI(t)
+	a := model.OpenAIAccount{}
+	tokens := mockOAuthTokens("user", "token", time.Hour)
+	require.NoError(t, applyOpenAIAccountTokens(&a, tokens, ""))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	patches := 0
+	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "chatgpt.com", r.URL.Host)
+		require.Equal(t, "Bearer "+tokens.AccessToken, r.Header.Get("Authorization"))
+		resp := &http.Response{StatusCode: 200, Body: http.NoBody}
+		switch r.URL.Path {
+		case "/backend-api/subscriptions":
+			require.Equal(t, "workspace", r.URL.Query().Get("account_id"))
+			resp.Body = io.NopCloser(strings.NewReader(`{"plan_type":"plus","active_until":"2027-01-02T03:04:05Z"}`))
+		case "/backend-api/settings/account_user_setting":
+			require.Equal(t, http.MethodPatch, r.Method)
+			require.Equal(t, "false", r.URL.Query().Get("value"))
+			require.Equal(t, "training_allowed", r.URL.Query().Get("feature"))
+			patches++
+			if patches == 2 {
+				resp.StatusCode = http.StatusForbidden
+			}
+		default:
+			t.Fatal("unexpected endpoint")
+		}
+		return resp, nil
+	})}
+	syncOpenAIAccountDetails(t.Context(), &a, tokens.AccessToken, "")
+	require.Zero(t, patches)
+	require.Equal(t, "2027-01-02T03:04:05Z", a.SubscriptionExpiresAt)
+	a.DisableTraining = true
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	for _, want := range []string{"training_off", "training_set_failed"} {
+		syncOpenAIAccountDetails(t.Context(), &a, tokens.AccessToken, "")
+		stored, err := model.GetOpenAIAccount(a.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, stored.PrivacyMode)
+		require.True(t, stored.Available())
+	}
 }

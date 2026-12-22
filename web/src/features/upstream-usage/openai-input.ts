@@ -75,6 +75,7 @@ export function proxyFormSchema(editing: boolean) {
 }
 
 export const accountInput = proxyChoice.extend({
+  disable_training: z.boolean().optional(),
   name: z.string().trim().max(128),
   input: z
     .string()

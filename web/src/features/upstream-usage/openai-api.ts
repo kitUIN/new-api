@@ -37,6 +37,10 @@ export type LocalAccount = {
   has_proxy: boolean
   proxy_id: number
   refresh_failed: boolean
+  disable_training: boolean
+  privacy_mode: string
+  retry_after: number
+  reauth_required: boolean
   channels: { id: number; name: string }[] | null
 }
 type Inventory = { accounts: LocalAccount[]; codex_models: string[] }

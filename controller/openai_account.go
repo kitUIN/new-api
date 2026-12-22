@@ -52,7 +52,8 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 		Input string `json:"input"`
 		Name  string `json:"name"`
 		service.OpenAIProxyChoice
-		AccountID int `json:"id"`
+		AccountID       int   `json:"id"`
+		DisableTraining *bool `json:"disable_training"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	if c.ShouldBindJSON(&req) != nil {
@@ -68,7 +69,7 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	a, err := service.AuthorizeOpenAIAccount(c.Request.Context(), req.AccountID, req.Name, req.OpenAIProxyChoice, code, verifier)
+	a, err := service.AuthorizeOpenAIAccount(c.Request.Context(), req.AccountID, req.Name, req.OpenAIProxyChoice, code, verifier, req.DisableTraining)
 	if err != nil {
 		common.ApiError(c, err)
 		return

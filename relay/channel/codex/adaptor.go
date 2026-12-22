@@ -198,7 +198,7 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	req.Set("Authorization", "Bearer "+accessToken)
 	req.Set("chatgpt-account-id", accountID)
 
-	if req.Get("OpenAI-Beta") == "" {
+	if info.OpenAIAccountID == 0 && req.Get("OpenAI-Beta") == "" {
 		req.Set("OpenAI-Beta", "responses=experimental")
 	}
 	if req.Get("originator") == "" {
@@ -209,7 +209,9 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	// Clients may omit it or include parameters like `application/json; charset=utf-8`,
 	// which can be rejected by the upstream. Force the exact media type.
 	req.Set("Content-Type", "application/json")
-	if info.IsStream || (info.OpenAIAccountID > 0 && info.RelayMode == relayconstant.RelayModeResponses) {
+	if info.OpenAIAccountID > 0 && info.RelayMode == relayconstant.RelayModeResponsesCompact {
+		req.Set("Accept", "application/json")
+	} else if info.IsStream || (info.OpenAIAccountID > 0 && info.RelayMode == relayconstant.RelayModeResponses) {
 		req.Set("Accept", "text/event-stream")
 	} else if req.Get("Accept") == "" {
 		req.Set("Accept", "application/json")

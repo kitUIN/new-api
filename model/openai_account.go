@@ -23,6 +23,10 @@ type OpenAIAccount struct {
 	HasProxy              bool                   `json:"has_proxy"`
 	ProxyID               int                    `json:"proxy_id" gorm:"index;default:0"`
 	RefreshFailed         bool                   `json:"refresh_failed"`
+	RetryAfter            int64                  `json:"retry_after" gorm:"not null;default:0"`
+	ReauthRequired        bool                   `json:"reauth_required" gorm:"not null;default:false"`
+	DisableTraining       bool                   `json:"disable_training" gorm:"not null;default:false"`
+	PrivacyMode           string                 `json:"privacy_mode" gorm:"size:32"`
 	UpdatedAt             int64                  `json:"updated_at"`
 	Credential            string                 `json:"-" gorm:"type:text;not null"`
 	Revision              int64                  `json:"-"`
@@ -37,7 +41,27 @@ type OpenAIChannelSummary struct {
 }
 
 func (a *OpenAIAccount) Available() bool {
-	return a.ExpiresAt > time.Now().Unix()
+	return !a.ReauthRequired && a.RetryAfter == 0 && a.ExpiresAt > time.Now().Unix()
+}
+
+// The account, including every channel bound to it, shares one cooldown.
+// A late 401 must never invalidate a concurrent token rotation.
+func RejectOpenAICredential(a *OpenAIAccount, revoked bool) error {
+	now := time.Now().Unix()
+	return DB.Model(&OpenAIAccount{}).
+		Where("id = ? AND revision = ? AND refresh_until <= ? AND reauth_required = ?", a.ID, a.Revision, now, false).
+		Updates(map[string]any{"retry_after": now + 600, "reauth_required": revoked, "revision": a.Revision + 1}).Error
+}
+
+func OpenAIAccountBlocked(id int) bool {
+	var a OpenAIAccount
+	err := DB.Select("retry_after", "reauth_required").First(&a, "id = ?", id).Error
+	return err != nil || a.ReauthRequired || a.RetryAfter > time.Now().Unix()
+}
+
+func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
+	return DB.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", a.ID, a.Revision).
+		UpdateColumns(map[string]any{"privacy_mode": a.PrivacyMode, "plan_type": a.PlanType, "subscription_expires_at": a.SubscriptionExpiresAt}).Error
 }
 
 func ListOpenAIAccounts() ([]OpenAIAccount, error) {
@@ -70,7 +94,9 @@ var ErrAccountBusy = errors.New("账号正在刷新或已更新，请稍后重�
 // Reauthorization preserves the local ID and every channel binding.
 func SaveOpenAIAccount(a *OpenAIAccount) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockUpstreamProxy(tx,a.ProxyID);err!=nil{return err}
+		if err := lockUpstreamProxy(tx, a.ProxyID); err != nil {
+			return err
+		}
 		var old OpenAIAccount
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OpenAIAccount{Identity: a.Identity}).Take(&old).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -119,6 +145,7 @@ func ClaimOpenAIRefresh(a *OpenAIAccount) error {
 func FinishOpenAIRefresh(a *OpenAIAccount, success bool) error {
 	updates := map[string]any{"refresh_until": 0, "refresh_failed": !success, "revision": a.Revision + 1}
 	if success {
+		updates["retry_after"], updates["reauth_required"] = 0, false
 		updates["credential"], updates["expires_at"] = a.Credential, a.ExpiresAt
 		updates["email"], updates["plan_type"], updates["subscription_expires_at"] = a.Email, a.PlanType, a.SubscriptionExpiresAt
 	}
@@ -134,7 +161,8 @@ func FinishOpenAIRefresh(a *OpenAIAccount, success bool) error {
 
 func DueOpenAIAccountIDs(before int64) ([]int, error) {
 	var ids []int
-	err := DB.Model(&OpenAIAccount{}).Where("expires_at <= ? AND refresh_until <= ?", before, time.Now().Unix()).Order("expires_at").Pluck("id", &ids).Error
+	now := time.Now().Unix()
+	err := DB.Model(&OpenAIAccount{}).Where("(expires_at <= ? OR retry_after > 0) AND retry_after <= ? AND refresh_until <= ? AND reauth_required = ?", before, now, now, false).Order("expires_at").Pluck("id", &ids).Error
 	return ids, err
 }
 

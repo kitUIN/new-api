@@ -245,7 +245,7 @@ func TestResponsesWebSocketHTTPBridgeLeavesOtherRequestsOnHTTP(t *testing.T) {
 }
 
 func TestResponsesWebSocketHTTPBridgeErrors(t *testing.T) {
-	for _, scenario := range []string{"handshake", "first-error", "later-error", "failed", "disconnect", "binary", "invalid-json", "missing-response", "incomplete"} {
+	for _, scenario := range []string{"handshake", "first-error", "later-error", "failed", "disconnect", "binary", "invalid-json", "missing-response", "incomplete", "cancelled", "canceled"} {
 		t.Run(scenario, func(t *testing.T) {
 			upgrader := websocket.Upgrader{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,6 +267,8 @@ func TestResponsesWebSocketHTTPBridgeErrors(t *testing.T) {
 					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created"}`))
 				}
 				switch scenario {
+				case "cancelled", "canceled":
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.`+scenario+`"}`))
 				case "first-error", "later-error":
 					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":429,"error":{"code":"rate_limit_exceeded","message":"busy"}}`))
 				case "failed":

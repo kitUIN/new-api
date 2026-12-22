@@ -52,6 +52,16 @@ func TestResponsesWebSocketOutputFallback(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketManagedDeltaOutput(t *testing.T) {
+	b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}, turn: &wsContinuation{count: 2}}
+	readOutputFrame(t, b, `{"type":"response.output_text.delta","output_index":0,"delta":"hel","item_id":"msg"}`)
+	readOutputFrame(t, b, `{"type":"response.output_text.delta","output_index":0,"delta":"lo","item_id":"msg"}`)
+	result := readOutputFrame(t, b, `{"type":"response.done","response":{"output":[]}}`)
+	require.Equal(t, "hello", gjson.Get(result, "response.output.0.content.0.text").Str)
+	require.Equal(t, "msg", gjson.Get(result, "response.output.0.id").Str)
+	require.Zero(t, b.turn.count)
+}
+
 func TestResponsesWebSocketOutputSizeLimits(t *testing.T) {
 	wsLimit, sseLimit := constant.ResponsesWebSocketMaxMessageMB, constant.StreamScannerMaxBufferMB
 	t.Cleanup(func() {

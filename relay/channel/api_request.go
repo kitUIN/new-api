@@ -330,6 +330,7 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		return nil, err
 	}
 	applyHeaderOverrideToRequest(req, headerOverride)
+	scopeCodexHeaders(info, headers)
 	if info.RelayMode == constant.RelayModeAlphaSearch {
 		// Standalone Codex SearchClient does not send Responses session state.
 		for _, name := range []string{globalconstant.ResponsesLiteHeader, "OpenAI-Beta", "Session_ID", "Conversation_ID", "X-Codex-Beta-Features", "X-Codex-Turn-State"} {
@@ -432,6 +433,7 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 	for key, value := range headerOverride {
 		targetHeader.Set(key, value)
 	}
+	scopeCodexHeaders(info, targetHeader)
 	if targetHeader.Get("Content-Type") == "" {
 		targetHeader.Set("Content-Type", "application/json")
 	}

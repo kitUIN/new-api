@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
@@ -60,22 +61,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	// compute usage
 	usage := dto.Usage{}
 	usage.ApplyResponsesUsage(responsesResponse.Usage)
-	if info == nil || info.ResponsesUsageInfo == nil || info.ResponsesUsageInfo.BuiltInTools == nil {
-		return &usage, nil
-	}
-	// 解析 Tools 用量
-	for _, raw := range responsesResponse.Tools {
-		tool, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		buildToolinfo, ok := info.ResponsesUsageInfo.BuiltInTools[common.Interface2String(tool["type"])]
-		if !ok || buildToolinfo == nil {
-			logger.LogError(c, fmt.Sprintf("BuiltInTools not found for tool type: %v", tool["type"]))
-			continue
-		}
-		buildToolinfo.CallCount++
-	}
+	info.ObserveResponsesOutput(&responsesResponse)
 	return &usage, nil
 }
 
@@ -119,6 +105,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var responseTextBuilder strings.Builder
 	var streamErr *types.NewAPIError
 	var receivedTerminal bool
+	var output channel.CodexOutput
+	collect := info.ChannelMeta != nil && info.OpenAIAccountID > 0 && info.UpstreamTransport != types.RelayTransportWebSocket
+	limit := helper.StreamScannerBufferSize() - len("data: \n")
 
 	helper.StreamScannerHandlerWithFirstResponse(c, resp, info, startsResponsesTTFT, func(data string, sr *helper.StreamResult) {
 
@@ -133,11 +122,18 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Stop(streamErr)
 			return
 		}
+		if collect && (streamResponse.Type == dto.ResponsesOutputTypeItemDone || streamResponse.Type == "response.output_text.delta") {
+			output.Observe([]byte(data), streamResponse, limit)
+		}
 		switch streamResponse.Type {
-		case "response.completed", "response.incomplete":
+		case "response.completed", "response.done", "response.incomplete":
 			receivedTerminal = true
 			if streamResponse.Response != nil {
+				if collect && len(streamResponse.Response.Output) == 0 {
+					data = string(output.Restore([]byte(data), limit))
+				}
 				usage.ApplyResponsesUsage(streamResponse.Response.Usage)
+				info.ObserveResponsesOutput(streamResponse.Response)
 				if streamResponse.Response.HasImageGenerationCall() {
 					c.Set("image_generation_call", true)
 					c.Set("image_generation_call_quality", streamResponse.Response.GetQuality())
@@ -151,17 +147,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			// 处理输出文本
 			responseTextBuilder.WriteString(streamResponse.Delta)
 		case dto.ResponsesOutputTypeItemDone:
-			// 函数调用处理
-			if streamResponse.Item != nil {
-				switch streamResponse.Item.Type {
-				case dto.BuildInCallWebSearchCall:
-					if info != nil && info.ResponsesUsageInfo != nil && info.ResponsesUsageInfo.BuiltInTools != nil {
-						if webSearchTool, exists := info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolWebSearchPreview]; exists && webSearchTool != nil {
-							webSearchTool.CallCount++
-						}
-					}
-				}
-			}
+			info.ObserveResponsesTool(streamResponse.Item, streamResponse.OutputIndex)
 		}
 		if echo := responsesInstructionsEcho(info); len(echo) > 0 && streamResponse.Response != nil && len(streamResponse.Response.Instructions) > 0 {
 			if restored, err := sjson.SetRaw(data, "response.instructions", string(echo)); err == nil {
@@ -173,11 +159,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	if streamErr != nil {
 		return nil, streamErr
 	}
-	if streamErr = responsesWebSocketStreamEndError(info, receivedTerminal); streamErr != nil {
+	if streamErr = responsesStreamEndError(info, receivedTerminal); streamErr != nil {
 		return nil, streamErr
 	}
 
-	if usage.CompletionTokens == 0 {
+	if usage.TotalTokens == 0 && usage.CompletionTokens == 0 {
 		// 计算输出文本的 token 数量
 		tempStr := responseTextBuilder.String()
 		if len(tempStr) > 0 {
@@ -187,16 +173,26 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 	}
 
-	if usage.PromptTokens == 0 && usage.CompletionTokens != 0 {
+	if usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens != 0 {
 		usage.PromptTokens = info.GetEstimatePromptTokens()
 	}
 
-	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	if usage.TotalTokens == 0 {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
 
 	return usage, nil
 }
 
 func responsesStreamEventError(event dto.ResponsesStreamResponse) *types.NewAPIError {
+	switch event.Type {
+	case "response.completed", "response.done", "response.incomplete":
+		if event.Response == nil {
+			return types.NewErrorWithStatusCode(fmt.Errorf("upstream Responses terminal event has no response"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+	case "response.cancelled", "response.canceled":
+		return types.NewErrorWithStatusCode(fmt.Errorf("upstream response cancelled"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
 	if event.Type != "error" && event.Type != "response.error" && event.Type != "response.failed" {
 		return nil
 	}
@@ -220,10 +216,14 @@ func responsesStreamEventError(event dto.ResponsesStreamResponse) *types.NewAPIE
 	return types.WithOpenAIError(*upstreamError, status, types.ErrOptionWithSkipRetry())
 }
 
-func responsesWebSocketStreamEndError(info *relaycommon.RelayInfo, receivedTerminal bool) *types.NewAPIError {
-	if info.UpstreamTransport != types.RelayTransportWebSocket || receivedTerminal {
+func responsesStreamEndError(info *relaycommon.RelayInfo, receivedTerminal bool) *types.NewAPIError {
+	if receivedTerminal || (info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone && info.UpstreamTransport != types.RelayTransportWebSocket) {
 		return nil
 	}
-	return types.NewErrorWithStatusCode(fmt.Errorf("upstream Responses WebSocket ended without a completed response"),
-		types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	err := fmt.Errorf("Upstream response stream was interrupted")
+	if info.UpstreamTransport == types.RelayTransportWebSocket {
+		err = fmt.Errorf("upstream Responses WebSocket ended without a completed response")
+	}
+	info.StreamStatus.RecordError(err.Error())
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 }

@@ -68,6 +68,16 @@ func (b *responsesWebSocketBody) restoreOutput(data []byte) []byte {
 	if b.info.IsStream {
 		limit = min(limit, helper.StreamScannerBufferSize()-len("data: \n"))
 	}
+	if len(b.output.messages) > 0 {
+		for index := range b.output.messages {
+			if b.output.indexed[index] == nil {
+				if b.turn != nil {
+					b.turn.count = 0 // synthesized content cannot prove an exact prefix
+				}
+				return b.output.Restore(data, limit)
+			}
+		}
+	}
 	return b.output.restore(data, limit, b.turn)
 }
 

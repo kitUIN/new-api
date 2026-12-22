@@ -399,6 +399,23 @@ func TestCalculateTextQuotaSummaryAppliesOpenAIFastModeMultiplier(t *testing.T) 
 	require.Equal(t, 8*standardSummary.Quota, ultrafastSummary.Quota)
 }
 
+func TestCalculateTextQuotaSummaryResponsesSearchCalls(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	usage := &dto.Usage{PromptTokens: 120, CompletionTokens: 7, TotalTokens: 127}
+	for _, name := range []string{dto.BuildInToolWebSearchPreview, dto.BuildInToolWebSearch} {
+		info := &relaycommon.RelayInfo{OriginModelName: "gpt-5", PriceData: types.PriceData{ModelRatio: 1, CompletionRatio: 1, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
+			ResponsesUsageInfo: &relaycommon.ResponsesUsageInfo{BuiltInTools: map[string]*relaycommon.BuildInToolInfo{name: {ToolName: name, SearchContextSize: "medium"}}}}
+		noCalls := calculateTextQuotaSummary(ctx, info, usage)
+		require.Zero(t, noCalls.WebSearchCallCount)
+		items := []dto.ResponsesOutput{{ID: "a", Type: "web_search_call"}, {ID: "b", Type: "web_search_call"}, {ID: "c", Type: "web_search_call", Status: "failed"}}
+		info.ObserveResponsesTool(&items[0], common.GetPointer(0))
+		info.ObserveResponsesOutput(&dto.OpenAIResponsesResponse{Output: items})
+		billed := calculateTextQuotaSummary(ctx, info, usage)
+		require.Equal(t, 2, billed.WebSearchCallCount)
+		require.Equal(t, int(2*operation_setting.GetWebSearchPricePerThousand("gpt-5", "medium")/1000*common.QuotaPerUnit), billed.Quota-noCalls.Quota)
+	}
+}
+
 func TestCalculateTextQuotaSummaryBillsGeminiGoogleSearch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())

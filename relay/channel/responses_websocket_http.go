@@ -82,8 +82,13 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	}
 	info.UpstreamTransport = types.RelayTransportWebSocket
 	if info.OpenAIAccountID > 0 {
-		if err = PrepareCodexAccountFields(fields); err != nil {
-			return nil, err
+		headers, headerErr := ResolveHeaderOverride(info, c)
+		if headerErr != nil {
+			return nil, headerErr
+		}
+		lite := strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
+		if err = PrepareCodexAccountFields(fields, info, true, lite); err != nil {
+			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 		}
 	}
 	target, err := prepareWebSocketTarget(a, c, info)
@@ -279,7 +284,7 @@ func responsesWebSocketEventError(event dto.ResponsesStreamResponse) *http.Respo
 
 func isResponsesWebSocketTerminal(eventType string) bool {
 	switch eventType {
-	case "response.completed", "response.incomplete", "response.failed", "response.error", "error":
+	case "response.completed", "response.incomplete", "response.failed", "response.error", "error", "response.cancelled", "response.canceled":
 		return true
 	default:
 		return false
@@ -297,7 +302,7 @@ type responsesWebSocketBody struct {
 	terminal      bool
 	idleTimeout   time.Duration
 	turn          *wsContinuation
-	output        wsOutputItems
+	output        CodexOutput
 	automatic     bool
 	deflate       bool
 	frameMetadata bool
@@ -452,6 +457,9 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	if err = common.Unmarshal(data, &event); err != nil || event.Type == "" {
 		return nil, event, errors.New("upstream Responses WebSocket returned an invalid event")
 	}
+	if event.Type == "response.cancelled" || event.Type == "response.canceled" {
+		return nil, event, errors.New("upstream response cancelled")
+	}
 	data, err = relaycommon.StripUpstreamWindowEvent(data, event)
 	if err != nil {
 		return nil, event, err
@@ -482,12 +490,17 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 		return nil, event, err
 	}
 	// Repair the same bytes read by SSE, buffered JSON and the continuation cache.
-	b.output.observe(encoded, event)
+	managed := b.info.ChannelMeta != nil && b.info.OpenAIAccountID > 0
+	if managed {
+		b.output.Observe(encoded, event, int(constant.ResponsesWebSocketMessageLimit()))
+	} else {
+		b.output.observe(encoded, event)
+	}
 	if event.Type == "response.completed" || event.Type == "response.incomplete" {
 		if len(event.Response.Output) == 0 {
 			encoded = b.restoreOutput(encoded)
 		}
-		b.output = wsOutputItems{}
+		b.output = CodexOutput{}
 	}
 	return encoded, event, nil
 }

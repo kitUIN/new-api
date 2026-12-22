@@ -1,5 +1,10 @@
 {
   "translation": {
+    "openaiAccount.disableTraining": "Try to turn off training data sharing for this account on authorization and renewal. Turning this switch off will not restore sharing.",
+    "openaiAccount.trainingOff": "Training data sharing was disabled at the last update.",
+    "openaiAccount.trainingUnconfirmed": "Could not confirm the training opt-out. Check your account settings.",
+    "openaiAccount.revoked": "Authorization revoked. Reauthorize this account.",
+    "openaiAccount.cooldown": "The upstream rejected the credential. Renewal can retry after {{time}}.",
     "upstreamProxy.tab": "Proxies",
     "upstreamProxy.add": "Add proxies",
     "upstreamProxy.default": "Server default network",

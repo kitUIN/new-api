@@ -302,7 +302,12 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 
 	var dWebSearchQuota decimal.Decimal
 	if relayInfo.ResponsesUsageInfo != nil {
-		if webSearchTool, exists := relayInfo.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolWebSearchPreview]; exists && webSearchTool.CallCount > 0 {
+		tools := relayInfo.ResponsesUsageInfo.BuiltInTools
+		webSearchTool := tools[dto.BuildInToolWebSearchPreview]
+		if webSearchTool == nil || webSearchTool.CallCount == 0 {
+			webSearchTool = tools[dto.BuildInToolWebSearch]
+		}
+		if webSearchTool != nil && webSearchTool.CallCount > 0 {
 			summary.WebSearchCallCount = webSearchTool.CallCount
 			summary.WebSearchPrice = operation_setting.GetWebSearchPricePerThousand(summary.ModelName, webSearchTool.SearchContextSize)
 			dWebSearchQuota = decimal.NewFromFloat(summary.WebSearchPrice).

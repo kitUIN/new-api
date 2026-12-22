@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useId } from 'react'
-import { FormProvider, useForm } from 'react-hook-form'
+import { Controller, FormProvider, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Copy, ExternalLink } from 'lucide-react'
@@ -35,6 +35,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import {
   initialProxyID,
   openAIAccountsKey,
@@ -59,6 +60,7 @@ export function OpenAIOAuthDialog(props: {
     resolver: zodResolver(accountInput),
     defaultValues: {
       name: props.account?.name ?? '',
+      disable_training: props.account?.disable_training ?? false,
       proxy_id: initialProxyID(props.account),
       proxy: '',
       input: '',
@@ -119,6 +121,23 @@ export function OpenAIOAuthDialog(props: {
             <FormProvider {...form}>
               <OpenAIProxyChoice account={props.account} />
             </FormProvider>
+            <div className='flex items-center justify-between gap-4'>
+              <label htmlFor={prefix + '-privacy'} className='text-sm'>
+                {t('openaiAccount.disableTraining')}
+              </label>
+              <Controller
+                control={form.control}
+                name='disable_training'
+                render={({ field }) => (
+                  <Switch
+                    id={prefix + '-privacy'}
+                    checked={Boolean(field.value)}
+                    onCheckedChange={field.onChange}
+                    disabled={busy}
+                  />
+                )}
+              />
+            </div>
             <div className='flex flex-wrap gap-2'>
               <Button type='button' onClick={() => start.mutate()}>
                 <ExternalLink aria-hidden='true' />

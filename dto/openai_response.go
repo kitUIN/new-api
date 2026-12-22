@@ -230,11 +230,12 @@ type Usage struct {
 	UsageSemantic        string `json:"usage_semantic,omitempty"`
 	UsageSource          string `json:"usage_source,omitempty"`
 
-	PromptTokensDetails    InputTokenDetails  `json:"prompt_tokens_details"`
-	CompletionTokenDetails OutputTokenDetails `json:"completion_tokens_details"`
-	InputTokens            int                `json:"input_tokens"`
-	OutputTokens           int                `json:"output_tokens"`
-	InputTokensDetails     *InputTokenDetails `json:"input_tokens_details"`
+	PromptTokensDetails    InputTokenDetails   `json:"prompt_tokens_details"`
+	CompletionTokenDetails OutputTokenDetails  `json:"completion_tokens_details"`
+	InputTokens            int                 `json:"input_tokens"`
+	OutputTokens           int                 `json:"output_tokens"`
+	InputTokensDetails     *InputTokenDetails  `json:"input_tokens_details"`
+	OutputTokensDetails    *OutputTokenDetails `json:"output_tokens_details,omitempty"`
 
 	// claude cache 1h
 	ClaudeCacheCreation5mTokens int `json:"claude_cache_creation_5_m_tokens"`
@@ -252,9 +253,11 @@ func (u *Usage) ApplyResponsesUsage(src *Usage) {
 	}
 	if src.InputTokens != 0 {
 		u.PromptTokens = src.InputTokens
+		u.InputTokens = src.InputTokens
 	}
 	if src.OutputTokens != 0 {
 		u.CompletionTokens = src.OutputTokens
+		u.OutputTokens = src.OutputTokens
 	}
 	if src.TotalTokens != 0 {
 		u.TotalTokens = src.TotalTokens
@@ -263,8 +266,13 @@ func (u *Usage) ApplyResponsesUsage(src *Usage) {
 	}
 	if details := src.InputTokensDetails; details != nil {
 		u.PromptTokensDetails.CachedTokens = details.CachedTokens
+		u.PromptTokensDetails.ImageTokens = details.ImageTokens
 		u.PromptTokensDetails.AudioTokens = details.AudioTokens
 		u.PromptTokensDetails.TextTokens = details.TextTokens
+	}
+	u.CompletionTokenDetails = src.CompletionTokenDetails
+	if src.OutputTokensDetails != nil {
+		u.CompletionTokenDetails = *src.OutputTokensDetails
 	}
 }
 

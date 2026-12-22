@@ -47,6 +47,11 @@ func serviceTierFromRequest(request dto.Request) string {
 			return ""
 		}
 		return normalizeServiceTier(req.ServiceTier)
+	case *dto.OpenAIResponsesCompactionRequest:
+		if req == nil {
+			return ""
+		}
+		return normalizeServiceTier(req.ServiceTier)
 	default:
 		return ""
 	}

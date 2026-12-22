@@ -97,6 +97,9 @@ func refreshOpenAIAccount(ctx context.Context, a *model.OpenAIAccount, key *open
 	if saveErr := model.FinishOpenAIRefresh(a, err == nil); saveErr != nil {
 		return saveErr
 	}
+	if err == nil {
+		syncOpenAIAccountDetails(ctx, a, result.AccessToken, key.Proxy)
+	}
 	return err
 }
 
@@ -104,6 +107,9 @@ func RefreshOpenAIAccount(ctx context.Context, id int) (*model.OpenAIAccount, er
 	a, err := model.GetOpenAIAccount(id)
 	if err != nil {
 		return nil, err
+	}
+	if a.ReauthRequired {
+		return nil, errors.New("OpenAI 账号需要重新授权")
 	}
 	key, err := openCredential(a)
 	if err != nil {
@@ -124,7 +130,7 @@ func refreshDueOpenAIAccounts(ctx context.Context) {
 	}
 	for _, id := range ids {
 		a, err := model.GetOpenAIAccount(id)
-		if err != nil || a.ExpiresAt > before {
+		if err != nil || a.ReauthRequired || a.RetryAfter > time.Now().Unix() || (a.RetryAfter == 0 && a.ExpiresAt > before) {
 			continue
 		}
 		key, err := openCredential(a)
@@ -146,6 +152,9 @@ func currentOpenAIAccount(ctx context.Context, id int) (*model.OpenAIAccount, *o
 		a, err := model.GetOpenAIAccount(id)
 		if err != nil {
 			return nil, nil, err
+		}
+		if a.ReauthRequired || a.RetryAfter > time.Now().Unix() {
+			return nil, nil, errors.New("OpenAI 账号暂不可用，请稍后重试或重新授权")
 		}
 		key, err := openCredential(a)
 		if err != nil {
@@ -200,6 +209,20 @@ func OpenAIAccountUsage(ctx context.Context, id int) (int, []byte, error) {
 		status, body, err := FetchCodexWhamUsage(ctx, client, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID)
 		if err != nil {
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
+		}
+		if status == http.StatusUnauthorized {
+			var detail struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			_ = common.Unmarshal(body, &detail)
+			if attempt > 0 || isRevokedOpenAIToken(detail.Error.Code) {
+				if model.RejectOpenAICredential(a, isRevokedOpenAIToken(detail.Error.Code)) != nil {
+					common.SysError("保存 OpenAI 账号授权状态失败")
+				}
+				return status, body, nil
+			}
 		}
 		if attempt > 0 || (status != http.StatusUnauthorized && status != http.StatusForbidden) {
 			return status, body, nil

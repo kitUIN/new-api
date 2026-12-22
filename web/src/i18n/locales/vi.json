@@ -1,5 +1,10 @@
 {
   "translation": {
+    "openaiAccount.disableTraining": "Thử tắt chia sẻ dữ liệu huấn luyện khi cấp quyền và gia hạn. Tắt tùy chọn này sẽ không bật lại chia sẻ.",
+    "openaiAccount.trainingOff": "Đã tắt chia sẻ dữ liệu huấn luyện ở lần cập nhật gần nhất.",
+    "openaiAccount.trainingUnconfirmed": "Chưa thể xác nhận đã tắt chia sẻ. Hãy kiểm tra cài đặt tài khoản.",
+    "openaiAccount.revoked": "Quyền truy cập đã bị thu hồi. Vui lòng cấp quyền lại.",
+    "openaiAccount.cooldown": "Nhà cung cấp từ chối thông tin xác thực. Có thể thử gia hạn lại sau {{time}}.",
     "upstreamProxy.tab": "Proxy",
     "upstreamProxy.add": "Thêm proxy",
     "upstreamProxy.default": "Mạng mặc định của máy chủ",

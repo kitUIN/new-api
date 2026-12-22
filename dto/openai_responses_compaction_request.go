@@ -28,12 +28,16 @@ type OpenAIResponsesCompactionRequest struct {
 	Instructions       json.RawMessage `json:"instructions,omitempty"`
 	Reasoning          *Reasoning      `json:"reasoning,omitempty"`
 	PreviousResponseID string          `json:"previous_response_id,omitempty"`
+	Tools              json.RawMessage `json:"tools,omitempty"`
+	ParallelToolCalls  *bool           `json:"parallel_tool_calls,omitempty"`
+	Text               json.RawMessage `json:"text,omitempty"`
+	ServiceTier        string          `json:"service_tier,omitempty"`
 }
 
 func (r *OpenAIResponsesCompactionRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	if bytes.Contains(r.Input, []byte(`"input_audio"`)) {
 		// Avoid feeding an entire inline recording to the text tokenizer.
-		return (&OpenAIResponsesRequest{Model: r.Model, Input: r.Input, Instructions: r.Instructions}).GetTokenCountMeta()
+		return (&OpenAIResponsesRequest{Model: r.Model, Input: r.Input, Instructions: r.Instructions, Tools: r.Tools, Text: r.Text}).GetTokenCountMeta()
 	}
 	var parts []string
 	if len(r.Instructions) > 0 {
@@ -41,6 +45,11 @@ func (r *OpenAIResponsesCompactionRequest) GetTokenCountMeta() *types.TokenCount
 	}
 	if len(r.Input) > 0 {
 		parts = append(parts, string(r.Input))
+	}
+	for _, raw := range []json.RawMessage{r.Tools, r.Text} {
+		if len(raw) > 0 {
+			parts = append(parts, string(raw))
+		}
 	}
 	return &types.TokenCountMeta{
 		CombineText: strings.Join(parts, "\n"),

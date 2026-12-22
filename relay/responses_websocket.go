@@ -126,6 +126,7 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 	// Keep handshake timing on the connection and billing on the round. Each
 	// attempt gets fresh overrides, including when the next channel has none.
 	info.RuntimeHeadersOverride = first.round.RuntimeHeadersOverride
+	info.CodexSessionID = first.round.CodexSessionID
 	info.UseRuntimeHeadersOverride = first.round.UseRuntimeHeadersOverride
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
@@ -605,16 +606,27 @@ func (s *responsesWebSocketSession) observeFirstToken(event dto.ResponsesStreamR
 }
 
 func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStreamResponse) {
-	s.observeBuiltInTool(event)
+	if event.Response != nil && event.Response.ID != "" && s.steering.responseID != "" && event.Response.ID != s.steering.responseID {
+		return
+	}
 	switch event.Type {
 	case "response.completed", "response.done", "response.incomplete":
-		if event.Response != nil && event.Response.ID != "" && s.steering.responseID != "" && event.Response.ID != s.steering.responseID {
-			return
+		if s.round != nil {
+			s.round.CaptureUpstreamWindowEvent(event)
 		}
-		s.round.CaptureUpstreamWindowEvent(event)
 		s.steering.waitingForInput = responsesWebSocketNeedsClientInput(event.Response)
 		s.completeRound(event.Response)
-	case "response.failed", "error":
+	case dto.ResponsesOutputTypeItemDone:
+		s.round.ObserveResponsesTool(event.Item, event.OutputIndex)
+	case "response.cancelled", "response.canceled":
+		s.steering = responsesWebSocketSteering{}
+		s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, errors.New("upstream response cancelled"))
+		if event.Response != nil && event.Response.Usage != nil && (event.Response.Usage.TotalTokens > 0 || event.Response.Usage.InputTokens > 0 || event.Response.Usage.OutputTokens > 0) {
+			s.completeRound(event.Response)
+		} else {
+			s.refundRound()
+		}
+	case "response.failed", "response.error", "error":
 		message := event.Message
 		if event.Error != nil {
 			message = event.Error.Message
@@ -628,23 +640,18 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 		if event.Status >= 400 && event.Status < 600 {
 			apiErr.StatusCode = event.Status
 		}
+		if event.Status == http.StatusUnauthorized && s.round != nil && s.round.ChannelMeta != nil && s.round.OpenAIAccountID > 0 {
+			code := event.Code
+			if event.Error != nil && event.Error.Code != nil {
+				code = fmt.Sprint(event.Error.Code)
+			}
+			service.RejectOpenAIAccountToken(s.round.OpenAIAccountID, s.round.ApiKey, code)
+		}
 		if s.round != nil && !model.SkipRelayHealthStats(s.c, s.round, apiErr) {
 			responsesWebSocketStats.rounds.Add(1)
 		}
 		model.FinishRequestLog(s.c, s.round, apiErr)
 		s.refundRound()
-	}
-}
-
-func (s *responsesWebSocketSession) observeBuiltInTool(event dto.ResponsesStreamResponse) {
-	if s.round == nil || event.Type != dto.ResponsesOutputTypeItemDone || event.Item == nil || s.round.ResponsesUsageInfo == nil {
-		return
-	}
-	if event.Item.Type != dto.BuildInCallWebSearchCall {
-		return
-	}
-	if tool := s.round.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolWebSearchPreview]; tool != nil {
-		tool.CallCount++
 	}
 }
 
@@ -655,6 +662,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 		return
 	}
 	s.round.MarkUpstreamRequestEnd()
+	s.round.ObserveResponsesOutput(response)
 	usage := &dto.Usage{}
 	if response != nil && response.Usage != nil {
 		usage.ApplyResponsesUsage(response.Usage)
@@ -676,8 +684,10 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 		s.c.Set(common.RequestIdKey, baseRequestID)
 	}
 	responsesWebSocketStats.rounds.Add(1)
-	responsesWebSocketStats.successfulRounds.Add(1)
-	service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
+	if model.RelayInterruptionStatus(s.c, s.round, nil) == "" {
+		responsesWebSocketStats.successfulRounds.Add(1)
+		service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
+	}
 	model.FinishRequestLog(s.c, s.round, nil)
 	s.round = nil
 	s.state = responsesWebSocketStateIdle
@@ -710,7 +720,9 @@ func (s *responsesWebSocketSession) markRoundDisconnect(reason relaycommon.Strea
 
 func (s *responsesWebSocketSession) refundRound() {
 	model.FinishRequestLog(s.c, s.round, nil)
-	s.round.MarkUpstreamRequestEnd()
+	if s.round != nil {
+		s.round.MarkUpstreamRequestEnd()
+	}
 	if s.round != nil && s.round.Billing != nil {
 		s.round.Billing.Refund(s.c)
 	}
@@ -789,7 +801,7 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		}
 		connectionInfo.ResponsesWebSocketLite = strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
 	}
-	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite, round.OpenAIAccountID > 0)
+	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite, round)
 	if err != nil {
 		return nil, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -840,7 +852,7 @@ func responsesWebSocketRoundRequestID(base string, roundNumber int64) string {
 	return string(baseRunes) + suffix
 }
 
-func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite, codexAccount bool) ([]byte, error) {
+func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite bool, round *relaycommon.RelayInfo) ([]byte, error) {
 	var output map[string]json.RawMessage
 	if err := common.Unmarshal(converted, &output); err != nil {
 		return nil, err
@@ -868,8 +880,8 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 	}
 	delete(output, "stream")
 	delete(output, "background")
-	if codexAccount {
-		if err := channel.PrepareCodexAccountFields(output); err != nil {
+	if round != nil && round.OpenAIAccountID > 0 {
+		if err := channel.PrepareCodexAccountFields(output, round, true, lite); err != nil {
 			return nil, err
 		}
 	}

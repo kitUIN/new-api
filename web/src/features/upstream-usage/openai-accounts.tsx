@@ -128,6 +128,7 @@ export function OpenAIAccounts(props: {
       <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,25rem),1fr))] gap-4'>
         {accounts.map((account) => {
           const expired = account.expires_at <= now / 1000
+          const cooling = account.retry_after > now / 1000
           const tier = parseSubscriptionTier(account.plan_type)
           const linked = Boolean(account.channels?.length)
           const busy =
@@ -164,6 +165,31 @@ export function OpenAIAccounts(props: {
                   <p>
                     {t('upstreamUsage.subscriptionExpires')} ·{' '}
                     {account.subscription_expires_at}
+                  </p>
+                )}
+                {account.disable_training && (
+                  <p
+                    className={
+                      account.privacy_mode === 'training_off'
+                        ? undefined
+                        : 'text-destructive'
+                    }
+                  >
+                    {account.privacy_mode === 'training_off'
+                      ? t('openaiAccount.trainingOff')
+                      : t('openaiAccount.trainingUnconfirmed')}
+                  </p>
+                )}
+                {account.reauth_required && (
+                  <p className='text-destructive' role='alert'>
+                    {t('openaiAccount.revoked')}
+                  </p>
+                )}
+                {cooling && !account.reauth_required && (
+                  <p role='status'>
+                    {t('openaiAccount.cooldown', {
+                      time: dayjs.unix(account.retry_after).format('HH:mm:ss'),
+                    })}
                   </p>
                 )}
                 {account.refresh_failed && (
@@ -207,7 +233,9 @@ export function OpenAIAccounts(props: {
               <footer className='flex flex-wrap items-center gap-1 border-t p-2.5'>
                 <Button
                   size='sm'
-                  disabled={expired || busy}
+                  disabled={
+                    expired || busy || cooling || account.reauth_required
+                  }
                   onClick={() => setCreating(account)}
                 >
                   <Plus aria-hidden='true' />
@@ -216,7 +244,7 @@ export function OpenAIAccounts(props: {
                 <Button
                   size='sm'
                   variant='ghost'
-                  disabled={busy}
+                  disabled={busy || account.reauth_required || cooling}
                   onClick={() => setViewing(account)}
                 >
                   {t('Usage')}
@@ -224,7 +252,7 @@ export function OpenAIAccounts(props: {
                 <Button
                   size='sm'
                   variant='ghost'
-                  disabled={busy}
+                  disabled={busy || account.reauth_required}
                   onClick={() => refresh.mutate(account.id)}
                 >
                   {t('Refresh credential')}

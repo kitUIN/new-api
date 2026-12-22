@@ -14,6 +14,8 @@
 
 OpenAI 和 Codex 渠道默认转发 Lite 标识，渠道请求头覆盖设置优先。使用 WebSocket 上游时，网关会将有效的 Lite 请求头转成每轮元数据，保留已有的线程、回合等字段。请求体可携带 `reasoning.context`、`parallel_tool_calls: false` 及 `input` 中的 `additional_tools`。如需转换工具声明，由 Sub2API 根据实际账号处理。主请求沿用 Responses 的用量结算。
 
+本地 OAuth 账号直连时由网关转换 Lite 请求，使用 `reasoning.context=all_turns` 和 `parallel_tool_calls=false`，将命名空间声明移到 `input` 的 `additional_tools` 中。普通 OpenAI 渠道和手填密钥的 Codex 渠道仍按原规则透传。
+
 ### 独立网页搜索
 
 Codex 的 `web.run` 通过 `POST /v1/alpha/search` 发送独立 JSON 请求。该请求必须指定 `model`，仅支持非流式 HTTP。OpenAI 渠道转发至 `/v1/alpha/search`，Codex 渠道转发至 `/backend-api/codex/alpha/search`。关闭渠道的「启用 Responses 网络搜索工具」后也会拒绝独立搜索。
@@ -51,6 +53,8 @@ curl "$BASE_URL/v1/alpha/search" \
 
 原生 WS 和 SSE 共用[中继并发限制](live-usage-logs.md#并发限制)。默认同一用户 8 路同时请求时，4 路执行、4 路排队。要让 8 路同时执行，用户、分组和渠道都需要有足够的空闲名额。
 
+原生 WS 收到 `response.cancelled`、`response.canceled` 或 `response.error` 后结束当前回合。取消事件附带有效用量时按用量结算，没有用量时退回预扣。后续回合可在原连接上继续发送。
+
 ### 消息大小
 
 `RESPONSES_WS_MAX_MESSAGE_MB` 控制 Responses WebSocket 单条消息读取上限（MiB，默认 64，有效范围 1–256，超出范围使用默认值）。客户端原生 WS 首条及后续消息、网关读取上游事件均使用该值。握手响应通过 `x-codex-websocket-max-message-bytes` 公布本地接收上限。它不是对最终上游接收能力的保证。HTTP 请求体仍由 `MAX_REQUEST_BODY_MB` 单独控制；SSE 单行另受 `STREAM_SCANNER_MAX_BUFFER_MB` 限制。
@@ -64,7 +68,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - 客户端 `stream: true` 仍接收 SSE，非流式请求仍接收 JSON；沿用原有用量结算流程。
 - 复用渠道的 Base URL、鉴权、代理和请求头覆盖设置，不需要填写 `ws://` 或 `wss://` 地址。
 - `response.completed`、`response.incomplete` 结束当前请求并按 usage 结算；流开始后的错误和非正常断连不会重试生成。
-- 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。已有非空输出、只有增量没有完成项、补齐后超出 WS 消息或 SSE 单行限制时均保留上游结果。索引缺失或不连续时，下一轮不会据此自动缩短输入。
+- 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。只有本地 OAuth 直连渠道还会用文本增量恢复缺少完成项的内容。已有非空输出、补齐后超出 WS 消息或 SSE 单行限制时均保留上游结果。索引缺失、不连续或使用增量重建时，下一轮不会据此自动缩短输入。
 - `background: true` 不支持；`background: false`、`stream` 和 `stream_options` 在发送 WebSocket 请求前移除，其余参数保留显式零值和 `false`。
 - `/v1/responses/compact` 和其他 API 保持原有连接方式。上游不支持 WebSocket 时返回错误，不自动回退 HTTP。
 

@@ -60,12 +60,15 @@ type BuildInToolInfo struct {
 type ResponsesUsageInfo struct {
 	BuiltInTools         map[string]*BuildInToolInfo
 	HasCompactionTrigger bool
+	countedCalls         map[string]struct{}
+	countedOutputs       map[int]string
 }
 
 type ChannelMeta struct {
 	ChannelType          int
 	ChannelId            int
 	OpenAIAccountID      int
+	CodexSessionID       string
 	ChannelIsMultiKey    bool
 	ChannelMultiKeyIndex int
 	ChannelBaseUrl       string
@@ -474,7 +477,7 @@ func GenRelayInfoResponses(c *gin.Context, request *dto.OpenAIResponsesRequest) 
 				CallCount: 0,
 			}
 			switch toolType {
-			case dto.BuildInToolWebSearchPreview:
+			case dto.BuildInToolWebSearchPreview, dto.BuildInToolWebSearch:
 				searchContextSize := common.Interface2String(tool["search_context_size"])
 				if searchContextSize == "" {
 					searchContextSize = "medium"

@@ -50,6 +50,12 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			Instructions:       req.Instructions,
 			Reasoning:          req.Reasoning,
 			PreviousResponseID: req.PreviousResponseID,
+			Tools:              req.Tools,
+			Text:               req.Text,
+			ServiceTier:        req.ServiceTier,
+		}
+		if req.ParallelToolCalls != nil {
+			responsesReq.ParallelToolCalls, _ = common.Marshal(*req.ParallelToolCalls)
 		}
 	default:
 		return types.NewErrorWithStatusCode(

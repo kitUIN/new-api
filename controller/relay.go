@@ -105,6 +105,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if newAPIError.ResponseMessage != "" {
 				newAPIError.ResponseMessage = common.MessageWithRequestId(newAPIError.ResponseMessage, requestId)
 			}
+			// A started Responses stream cannot switch to a JSON error document.
+			if relayInfo != nil && relayInfo.IsStream && c.Writer.Written() &&
+				(relayFormat == types.RelayFormatOpenAIResponses || relayFormat == types.RelayFormatOpenAI) &&
+				relayInfo.GetFinalRequestRelayFormat() == types.RelayFormatOpenAIResponses {
+				errBody := newAPIError.ToOpenAIErrorForResponse()
+				if relayFormat == types.RelayFormatOpenAIResponses {
+					data, _ := common.Marshal(gin.H{"type": "error", "code": errBody.Code, "message": errBody.Message})
+					helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error"}, string(data))
+				} else {
+					_ = helper.ObjectData(c, gin.H{"error": errBody})
+				}
+				return
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, newAPIError.ToOpenAIErrorForResponse())
@@ -498,7 +511,11 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	}
 	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
 	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
-	if !interrupted && service.ShouldDisableChannel(err) && channelError.AutoBan {
+	accountUnauthorized := info != nil && info.ChannelMeta != nil && info.OpenAIAccountID > 0 &&
+		(err.UpstreamStatusCode == http.StatusUnauthorized || (err.UpstreamStatusCode == 0 && err.StatusCode == http.StatusUnauthorized))
+	if accountUnauthorized {
+		service.RejectOpenAIAccountToken(info.OpenAIAccountID, info.ApiKey, string(err.GetErrorCode()))
+	} else if !interrupted && service.ShouldDisableChannel(err) && channelError.AutoBan {
 		gopool.Go(func() {
 			service.DisableChannel(channelError, err.ErrorWithStatusCode())
 		})

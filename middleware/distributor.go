@@ -263,6 +263,10 @@ func Distribute() func(c *gin.Context) {
 			return
 		}
 		if setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model); setupErr != nil {
+			if channel != nil && channel.OpenAIAccountID > 0 && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
+				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, setupErr.Error(), setupErr.GetErrorCode())
+				return
+			}
 			switch setupErr.GetErrorCode() {
 			case types.ErrorCodeGroupNotOpen, types.ErrorCodeClaudeCodeNotAllowed, types.ErrorCodeClientNotAllowed, types.ErrorCodeUserNotAllowed:
 				abortWithOpenAiMessage(c, http.StatusForbidden, setupErr.Error(), setupErr.GetErrorCode())

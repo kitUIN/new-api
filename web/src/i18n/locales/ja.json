@@ -1,5 +1,10 @@
 {
   "translation": {
+    "openaiAccount.disableTraining": "認証時と更新時に、このアカウントの学習用データ共有の停止を試みます。この設定をオフにしても共有は再開されません。",
+    "openaiAccount.trainingOff": "前回の更新時に学習用データ共有を停止しました。",
+    "openaiAccount.trainingUnconfirmed": "共有の停止を確認できません。アカウント設定をご確認ください。",
+    "openaiAccount.revoked": "認証が無効です。再認証してください。",
+    "openaiAccount.cooldown": "認証情報が拒否されました。{{time}} 以降に更新を再試行できます。",
     "upstreamProxy.tab": "プロキシ",
     "upstreamProxy.add": "プロキシを追加",
     "upstreamProxy.default": "サーバーの既定のネットワーク",

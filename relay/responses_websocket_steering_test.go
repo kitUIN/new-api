@@ -328,6 +328,30 @@ func TestResponsesWebSocketSteeringDisconnectRefundsOnlySuccessor(t *testing.T) 
 	assertSteeringBilling(t, db, []int{20}, []int{3})
 }
 
+func TestResponsesWebSocketCancellationRefundsAndAllowsNextRound(t *testing.T) {
+	s, client, provider, db := newSteeringTestSession(t)
+	startSteeringTestRound(t, s, client, provider)
+	sendSteeringUpstreamEvent(t, s, client, `{"type":"response.cancelled","response":{"id":"resp_1"}}`)
+	require.Nil(t, s.round)
+	require.Equal(t, responsesWebSocketStateIdle, s.state)
+	require.Eventually(t, func() bool {
+		var user model.User
+		var token model.Token
+		return db.First(&user, 1).Error == nil && db.First(&token, 1).Error == nil &&
+			user.Quota == steeringTestQuota && token.RemainQuota == steeringTestQuota
+	}, 3*time.Second, 10*time.Millisecond)
+	startSteeringTestRound(t, s, client, provider)
+	sendSteeringUpstreamEvent(t, s, client, `{"type":"response.done","response":{"id":"resp_1","usage":{"input_tokens":12,"output_tokens":5,"total_tokens":17}}}`)
+	require.Nil(t, s.round)
+	var user model.User
+	var token model.Token
+	require.NoError(t, db.First(&user, 1).Error)
+	require.NoError(t, db.First(&token, 1).Error)
+	require.Positive(t, user.UsedQuota)
+	require.Equal(t, steeringTestQuota-user.UsedQuota, user.Quota)
+	require.Equal(t, user.Quota, token.RemainQuota)
+}
+
 func TestResponsesWebSocketSteeringRunClosesOnSuccessorQuotaFailure(t *testing.T) {
 	s, client, provider, db := newSteeringTestSession(t)
 	first := newTestWebSocketStart(t, s)

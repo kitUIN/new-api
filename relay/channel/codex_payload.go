@@ -1,0 +1,211 @@
+package channel
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.RelayInfo, ws, lite bool) error {
+	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
+	meta := fields["client_metadata"]
+	if key := gjson.ParseBytes(fields["prompt_cache_key"]).Str; key != "" {
+		info.CodexSessionID = codexScopedID(info, "session", key)
+		fields["prompt_cache_key"], _ = common.Marshal(info.CodexSessionID)
+	}
+	if compact {
+		for key := range fields {
+			switch key {
+			case "model", "instructions", "input", "tools", "parallel_tool_calls", "reasoning", "service_tier", "text", "previous_response_id":
+			default:
+				delete(fields, key)
+			}
+		}
+		if len(gjson.ParseBytes(fields["tools"]).Array()) == 0 {
+			delete(fields, "parallel_tool_calls")
+		}
+	} else {
+		if len(meta) > 0 && common.GetJsonType(meta) != "null" {
+			scoped, err := scopeCodexMetadata(info, meta, false)
+			if err != nil {
+				return err
+			}
+			fields["client_metadata"] = scoped
+			if ws && strings.EqualFold(gjson.GetBytes(meta, constant.ResponsesLiteMetadataKey).Str, "true") {
+				lite = true
+			}
+		}
+		if lite {
+			if err := normalizeCodexLite(fields); err != nil {
+				return err
+			}
+		}
+		if r := gjson.ParseBytes(fields["reasoning"]); r.IsObject() && len(r.Map()) != 0 {
+			var include []string
+			if raw := fields["include"]; len(raw) > 0 && common.Unmarshal(raw, &include) != nil {
+				return errors.New("invalid Responses include")
+			}
+			if !slices.Contains(include, "reasoning.encrypted_content") {
+				fields["include"], _ = common.Marshal(append(include, "reasoning.encrypted_content"))
+			}
+		}
+	}
+	previous := !compact && !ws && gjson.ParseBytes(fields["previous_response_id"]).Str != ""
+	if !previous && !bytes.Contains(fields["input"], []byte("system")) && !bytes.Contains(fields["input"], []byte("internal_chat_message_metadata_passthrough")) && !bytes.Contains(fields["input"], []byte(`\u`)) {
+		return nil
+	}
+	var input []json.RawMessage
+	if err := common.Unmarshal(fields["input"], &input); err != nil {
+		return errors.New("invalid Codex input")
+	}
+	changed, history := false, false
+	for i, item := range input {
+		role := gjson.GetBytes(item, "role").Str
+		kind := gjson.GetBytes(item, "type").Str
+		if role == "assistant" || strings.HasSuffix(kind, "_call") || kind == "compaction" {
+			history = true
+		}
+		if gjson.GetBytes(item, "internal_chat_message_metadata_passthrough").Exists() {
+			item, _ = sjson.DeleteBytes(item, "internal_chat_message_metadata_passthrough")
+			changed = true
+		}
+		if role == "system" {
+			item, _ = sjson.SetBytes(item, "role", "developer")
+			if kind == "" {
+				item, _ = sjson.SetBytes(item, "type", "message")
+			}
+			if text := gjson.GetBytes(item, "content"); text.Type == gjson.String {
+				parts, _ := common.Marshal([]map[string]string{{"type": "input_text", "text": text.Str}})
+				item, _ = sjson.SetRawBytes(item, "content", parts)
+			}
+			changed = true
+		}
+		input[i] = item
+	}
+	// Stateless OAuth HTTP cannot resolve a parent. Never silently discard the
+	// only reference to prior turns when the client sent just a delta.
+	if previous {
+		if !history {
+			return errors.New("Codex HTTP requires full history for previous_response_id; send the full input or use Responses WebSocket")
+		}
+		delete(fields, "previous_response_id")
+	}
+	if changed {
+		data, err := common.Marshal(input)
+		if err != nil {
+			return err
+		}
+		fields["input"] = data
+	}
+	return nil
+}
+
+func normalizeCodexLite(fields map[string]json.RawMessage) error {
+	if p := fields["parallel_tool_calls"]; len(p) > 0 && common.GetJsonType(p) != "boolean" {
+		return errors.New("Lite requires a boolean parallel_tool_calls")
+	}
+	fields["parallel_tool_calls"] = json.RawMessage("false")
+	var reasoning map[string]json.RawMessage
+	if r := fields["reasoning"]; len(r) > 0 && common.Unmarshal(r, &reasoning) != nil {
+		return errors.New("Lite requires a reasoning object")
+	}
+	if reasoning == nil {
+		reasoning = make(map[string]json.RawMessage)
+	}
+	reasoning["context"] = json.RawMessage(`"all_turns"`)
+	fields["reasoning"], _ = common.Marshal(reasoning)
+	if len(fields["tools"]) == 0 {
+		return nil
+	}
+	var tools, keep, namespaces []json.RawMessage
+	if common.Unmarshal(fields["tools"], &tools) != nil {
+		return errors.New("Lite requires a tools array")
+	}
+	for _, tool := range tools {
+		if common.GetJsonType(tool) == "string" && strings.TrimSpace(gjson.ParseBytes(tool).Str) != "" {
+			keep = append(keep, tool)
+			continue
+		}
+		switch gjson.GetBytes(tool, "type").Str {
+		case "namespace":
+			namespaces = append(namespaces, tool)
+		case "function", "custom", "tool_search":
+			keep = append(keep, tool)
+		default:
+			return errors.New("unsupported top-level Responses Lite tool")
+		}
+	}
+	if len(namespaces) == 0 {
+		return nil
+	}
+	if len(keep) == 0 {
+		delete(fields, "tools")
+	} else {
+		fields["tools"], _ = common.Marshal(keep)
+	}
+	var items []json.RawMessage
+	if len(fields["input"]) > 0 && common.Unmarshal(fields["input"], &items) != nil {
+		return errors.New("Lite requires an input array")
+	}
+	seen := make(map[string]json.RawMessage)
+	at := len(items)
+	for i, item := range items {
+		kind := gjson.GetBytes(item, "type").Str
+		if kind == "additional_tools" {
+			var existing []json.RawMessage
+			if common.Unmarshal([]byte(gjson.GetBytes(item, "tools").Raw), &existing) != nil {
+				return errors.New("invalid additional_tools")
+			}
+			for _, tool := range existing {
+				if gjson.GetBytes(tool, "type").Str == "namespace" {
+					seen[gjson.GetBytes(tool, "name").Str] = tool
+				}
+			}
+		}
+		if at == len(items) && (gjson.GetBytes(item, "role").Str == "assistant" || kind == "reasoning" || strings.HasSuffix(kind, "_call") || strings.HasSuffix(kind, "_call_output") || kind == "compaction_trigger") {
+			at = i
+		}
+	}
+	if len(seen) > 0 {
+		at = len(items)
+		if at > 0 && gjson.GetBytes(items[at-1], "type").Str == "compaction_trigger" {
+			at--
+		}
+	}
+	var added []json.RawMessage
+	for _, tool := range namespaces {
+		name := gjson.GetBytes(tool, "name").Str
+		if name == "" {
+			return errors.New("Lite namespace must have a name")
+		}
+		if prev := seen[name]; prev != nil {
+			if !bytes.Equal(prev, tool) {
+				return errors.New("conflicting Lite namespace definitions")
+			}
+			continue
+		}
+		seen[name] = tool
+		decl, err := common.Marshal(map[string]any{"type": "additional_tools", "role": "developer", "tools": []json.RawMessage{tool}})
+		if err != nil {
+			return err
+		}
+		added = append(added, decl)
+	}
+	if len(added) > 0 {
+		data, err := common.Marshal(slices.Insert(items, at, added...))
+		if err != nil {
+			return err
+		}
+		fields["input"] = data
+	}
+	return nil
+}

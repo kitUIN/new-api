@@ -32,6 +32,8 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 	client.Transport = localOAuthRoundTrip(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
+		case "/backend-api/subscriptions":
+			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
 		case "/oauth/token":
 			require.NoError(t, req.ParseForm())
 			requests = append(requests, req.Form.Get("grant_type"))
@@ -45,11 +47,11 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	choice := OpenAIProxyChoice{ProxyID: &p.ID}
-	a, err := AuthorizeOpenAIAccount(t.Context(), 0, "Work", choice, "code", "verifier")
+	a, err := AuthorizeOpenAIAccount(t.Context(), 0, "Work", choice, "code", "verifier", nil)
 	require.NoError(t, err)
 	require.True(t, a.HasProxy)
 	require.Equal(t, p.ID, a.ProxyID)
-	a, err = AuthorizeOpenAIAccount(t.Context(), a.ID, "Work", OpenAIProxyChoice{}, "code2", "verifier2")
+	a, err = AuthorizeOpenAIAccount(t.Context(), a.ID, "Work", OpenAIProxyChoice{}, "code2", "verifier2", nil)
 	require.NoError(t, err)
 	a, err = RefreshOpenAIAccount(t.Context(), a.ID)
 	require.NoError(t, err)

@@ -1,5 +1,10 @@
 {
   "translation": {
+    "openaiAccount.disableTraining": "授权和续期时，尝试为此账号关闭训练数据共享。关闭此开关不会恢复共享。",
+    "openaiAccount.trainingOff": "上次设置成功，已关闭训练数据共享",
+    "openaiAccount.trainingUnconfirmed": "未能确认已关闭训练数据共享，请检查账号设置",
+    "openaiAccount.revoked": "授权已失效，请重新授权",
+    "openaiAccount.cooldown": "上游拒绝了凭据，将于 {{time}} 后重试续期",
     "upstreamProxy.tab": "代理",
     "upstreamProxy.add": "添加代理",
     "upstreamProxy.default": "使用服务器默认网络",
