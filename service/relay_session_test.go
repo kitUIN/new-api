@@ -5,11 +5,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -155,6 +157,61 @@ func TestRelaySessionManualChannelBeatsLateSuccessAndModelFallback(t *testing.T)
 	stored, err := model.GetActiveRelaySession(s.ID)
 	require.NoError(t, err)
 	require.Equal(t, 2, stored.LastChannelID)
+}
+
+func TestRelaySessionIdleExpiryRestartsRoutingDespiteLateAffinity(t *testing.T) {
+	setupRelaySessionTest(t)
+	require.NoError(t, model.DB.Create([]model.Channel{
+		{Id: 1, Name: "primary", Group: "group-a", Models: "gpt-test", Key: "test", Status: common.ChannelStatusEnabled},
+		{Id: 2, Name: "fallback", Group: "group-a,group-b", Models: "gpt-test", Key: "test", Status: common.ChannelStatusEnabled},
+	}).Error)
+	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", 1).Update("priority", 5).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "group-a", ChannelId: 2, Model: "gpt-test", Enabled: true}).Error)
+	begin := func() *gin.Context {
+		t.Helper()
+		c := relaySessionTestContext(1, 11, t.Name())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		manual, err := PrepareRelaySession(c, "gpt-test")
+		require.NoError(t, err)
+		require.False(t, manual)
+		EnsureChannelAffinitySessionKey(c, "gpt-test", "group-a")
+		return c
+	}
+	selectChannel := func(c *gin.Context) int {
+		t.Helper()
+		ch, _, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: "group-a", ModelName: "gpt-test"})
+		require.NoError(t, err)
+		require.NotNil(t, ch)
+		return ch.Id
+	}
+	s := currentRelaySession(begin())
+	require.NoError(t, s.ClaimRoute("group-a", 2))
+	now := time.Now().Unix()
+	require.NoError(t, model.DB.Model(s).Updates(map[string]any{"created_at": now - 3*86400, "last_seen_at": now - 23*3600}).Error)
+	previous := begin()
+	require.Equal(t, 2, selectChannel(previous))
+	meta, ok := getChannelAffinityMeta(previous)
+	require.True(t, ok)
+	members := []ratio_setting.GroupCombinationMember{{Group: "group-a"}, {Group: "group-b"}}
+	key, _, ok := groupCombinationSessionCacheKey(previous, "combo", "gpt-test", members)
+	require.True(t, ok)
+	t.Cleanup(func() {
+		_, _ = getChannelAffinityCache().DeleteMany([]string{meta.CacheKeySuffix})
+		_, _ = getGroupCombinationSessionCache().DeleteMany([]string{key})
+	})
+
+	require.NoError(t, model.DB.Model(s).Updates(map[string]any{"last_seen_at": now - 86400, "override_group": "group-b"}).Error)
+	fresh := begin()
+	require.Nil(t, lockedRelaySession(fresh))
+	// A late event from the old session can repopulate both caches.
+	RecordChannelAffinity(previous, 2)
+	require.NoError(t, getGroupCombinationSessionCache().SetWithTTL(key, "group-b", time.Hour))
+	_, _, index, resumed := groupCombinationSessionState(fresh, "combo", "gpt-test", members)
+	require.False(t, resumed)
+	require.Zero(t, index)
+	require.Equal(t, 1, selectChannel(fresh))
+	require.NoError(t, currentRelaySession(fresh).ClaimRoute("group-a", 1))
+	require.Equal(t, 1, lockedRelaySession(begin()).LastChannelID)
 }
 
 func TestRelaySessionIdentityDoesNotDependOnGroupOrAffinityEnabled(t *testing.T) {

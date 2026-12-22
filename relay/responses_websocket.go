@@ -257,8 +257,13 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 				_ = writeWebSocketClose(session.upstream, websocket.CloseGoingAway, "client disconnected")
 				return frame.err
 			}
+			// Only the first create goes through the distributor. Count later
+			// client creates and steers as activity, excluding transport pings.
+			receivedAt := time.Now()
 			if apiErr := session.handleClientFrame(frame.messageType, frame.data); apiErr != nil {
 				_ = WriteResponsesWebSocketError(c, session.client, apiErr.StatusCode, string(apiErr.GetErrorCode()), apiErr)
+			} else {
+				service.RefreshRelaySessionActivity(c, receivedAt)
 			}
 		case frame := <-upstreamFrames:
 			if frame.err != nil {

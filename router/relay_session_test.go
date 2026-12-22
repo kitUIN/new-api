@@ -90,7 +90,8 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	}).Error)
 	require.NoError(t, model.DB.Create([]model.RelaySession{
 		{ID: "s1", UserID: 1, LastSeenAt: now, LastGroup: "A", LastChannelID: 1, ModelName: "m", SessionKey: "locked-one"},
-		{ID: "s2", UserID: 1, LastSeenAt: now - 86400, LastGroup: "A", LastChannelID: 1, ModelName: "m2", SessionKey: "locked-two"},
+		{ID: "s2", UserID: 1, LastSeenAt: now - 23*3600, LastGroup: "A", LastChannelID: 1, ModelName: "m2", SessionKey: "locked-two"},
+		{ID: "s3", UserID: 1, LastSeenAt: now - 86400, LastGroup: "A", LastChannelID: 1, ModelName: "m2", SessionKey: "locked-expired"},
 	}).Error)
 	const payload = `{"sessions":[{"id":"s1","last_group":"A","channel_id":1,"model_name":"m"},{"id":"s2","last_group":"A","channel_id":1,"model_name":"m2"}],"channel_id":2}`
 	const optionsPath = "/api/log/sessions/channel-options"
@@ -111,6 +112,12 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	require.EqualValues(t, 2, byChannel["data"].(map[string]interface{})["total"])
 	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleAdminUser)["success"])
 	require.NoError(t, model.DB.Create(&model.Ability{Group: "A", Model: "m2", ChannelId: 2, Enabled: true}).Error)
+	expired := strings.Replace(payload, `"s2"`, `"s3"`, 1)
+	stale := strings.Replace(payload, `"id":"s2"`, `"id":"s2","created_at":1`, 1)
+	for _, invalid := range []string{expired, stale} {
+		require.Equal(t, false, request("POST", optionsPath, invalid, common.RoleAdminUser)["success"])
+		require.Equal(t, false, request("PUT", updatePath, invalid, common.RoleAdminUser)["success"])
+	}
 	options := request("POST", optionsPath, payload, common.RoleAdminUser)
 	require.Equal(t, true, options["success"], options)
 	choices := options["data"].([]interface{})[0].(map[string]interface{})["channels"].([]interface{})

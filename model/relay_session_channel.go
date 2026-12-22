@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -11,6 +12,7 @@ import (
 // keeps moving that timestamp while the dialog is open.
 type RelaySessionSelection struct {
 	ID            string `json:"id"`
+	CreatedAt     int64  `json:"created_at"`
 	ChannelID     int    `json:"channel_id"`
 	Group         string `json:"last_group"`
 	OverrideGroup string `json:"override_group"`
@@ -42,6 +44,7 @@ func GetLockedRelaySessions(selection []RelaySessionSelection) ([]LockedRelaySes
 		Select("relay_sessions.*, users."+channelSatisfyGroupCol()+" AS user_group").
 		Joins("JOIN users ON users.id = relay_sessions.user_id AND users.deleted_at IS NULL").
 		Where("relay_sessions.id IN ? AND relay_sessions.last_channel_id > 0", ids).
+		Where(liveRelaySession(time.Now().Unix())).
 		Order("relay_sessions.id").Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -51,6 +54,10 @@ func GetLockedRelaySessions(selection []RelaySessionSelection) ([]LockedRelaySes
 	}
 	for _, row := range rows {
 		e := expected[row.ID]
+		// The same ID may have been claimed again since the dialog opened.
+		if e.CreatedAt != 0 && e.CreatedAt != row.CreatedAt {
+			return nil, errSessionChanged
+		}
 		if e.ChannelID != row.LastChannelID || e.Group != row.LastGroup || e.OverrideGroup != row.OverrideGroup || e.ModelName != row.ModelName {
 			return nil, errSessionChanged
 		}
@@ -93,7 +100,8 @@ func UpdateLockedRelaySessions(changes []RelaySessionChange) error {
 				return errSessionChanged
 			}
 			q := tx.Model(&RelaySession{}).Where("id = ? AND last_channel_id = ? AND last_group = ? AND override_group = ? AND model_name = ? AND requested_group = ?",
-				s.ID, s.LastChannelID, s.LastGroup, s.OverrideGroup, s.ModelName, s.RequestedGroup)
+				s.ID, s.LastChannelID, s.LastGroup, s.OverrideGroup, s.ModelName, s.RequestedGroup).
+				Where("created_at = ?", s.CreatedAt).Where(liveRelaySession(time.Now().Unix()))
 			// Check availability again at write time. A channel can be disabled
 			// after the options were read, including during a batch.
 			q = q.Where("EXISTS (?)", tx.Model(&Channel{}).Select("1").Where("id = ? AND status = ?", change.ChannelID, common.ChannelStatusEnabled))

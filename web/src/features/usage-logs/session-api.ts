@@ -72,8 +72,16 @@ export interface SessionRouteOption {
 
 export function sessionSelection(sessions: RelaySession[]) {
   return sessions.map(
-    ({ id, channel_id, last_group, override_group, model_name }) => ({
+    ({
       id,
+      created_at,
+      channel_id,
+      last_group,
+      override_group,
+      model_name,
+    }) => ({
+      id,
+      created_at,
       channel_id,
       last_group,
       override_group,

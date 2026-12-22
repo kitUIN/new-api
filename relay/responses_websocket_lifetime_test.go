@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -71,6 +72,32 @@ func relayLifetimeEvent(t *testing.T, provider, client *websocket.Conn, event st
 	t.Helper()
 	require.NoError(t, provider.WriteMessage(websocket.TextMessage, []byte(event)))
 	require.JSONEq(t, event, readSteeringFrame(t, client))
+}
+
+func TestResponsesWebSocketRenewsSessionOnClientTurn(t *testing.T) {
+	s, client, provider, db := newSteeringTestSession(t)
+	require.NoError(t, db.AutoMigrate(&model.RelaySession{}))
+	s.c.Request.Header.Set("Session_id", t.Name())
+	_, err := service.PrepareRelaySession(s.c, s.connectionModel)
+	require.NoError(t, err)
+	require.NoError(t, service.ClaimRelaySessionRoute(s.c))
+	result := runResponsesWebSocketLifetimeTest(t, s, nil, nil)
+	readSteeringFrame(t, provider)
+	relayLifetimeEvent(t, provider, client, `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":20,"output_tokens":3,"total_tokens":23}}}`)
+
+	// Simulate a recent administrator change while the connection stays open.
+	now := time.Now().Unix()
+	require.NoError(t, db.Model(&model.RelaySession{}).Where("session_key = ?", t.Name()).
+		Updates(map[string]any{"last_seen_at": now - 600, "last_channel_id": 2}).Error)
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","input":"Next"}`)))
+	readSteeringFrame(t, provider)
+	relayLifetimeEvent(t, provider, client, `{"type":"response.completed","response":{"id":"resp_2","usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}`)
+	var stored model.RelaySession
+	require.NoError(t, db.First(&stored, "session_key = ?", t.Name()).Error)
+	require.GreaterOrEqual(t, stored.LastSeenAt, now)
+	require.Equal(t, 2, stored.LastChannelID)
+	require.NoError(t, provider.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, ""), time.Now().Add(time.Second)))
+	requireResponsesWebSocketFinished(t, result)
 }
 
 func TestResponsesWebSocketExpiredConnectionRequestsReconnect(t *testing.T) {

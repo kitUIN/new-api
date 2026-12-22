@@ -121,6 +121,14 @@ func lockedRelaySession(c *gin.Context) *model.RelaySession {
 	return nil
 }
 
+func RefreshRelaySessionActivity(c *gin.Context, at time.Time) {
+	if session := lockedRelaySession(c); session != nil {
+		if err := session.RefreshActivity(at.Unix()); err != nil {
+			common.SysError("relay session activity update failed: " + err.Error())
+		}
+	}
+}
+
 // Routes without an admission draw must claim before dialing. Never write
 // back the channel on completion, which could undo a concurrent admin edit.
 func ClaimRelaySessionRoute(c *gin.Context) error {

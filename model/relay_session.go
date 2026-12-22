@@ -11,7 +11,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const RelaySessionIdleSeconds int64 = 3600
+const (
+	RelaySessionIdleSeconds     int64 = 3600 // Active list and unclaimed sessions.
+	RelaySessionLockIdleSeconds int64 = 24 * 3600
+)
 
 // RelaySession identifies a client conversation within one user's API key.
 // Routing overrides are separate from activity fields so requests cannot undo an admin edit.
@@ -37,23 +40,42 @@ type RelaySession struct {
 	LastSeenAt        int64  `json:"last_seen_at" gorm:"index;index:idx_relay_session_user_seen,priority:2"`
 }
 
+// Use the same idle boundaries for routing, cleanup and the extended admin list.
+func liveRelaySession(now int64) clause.Expr {
+	return gorm.Expr("(relay_sessions.last_seen_at > ? OR (relay_sessions.last_channel_id > 0 AND relay_sessions.last_seen_at > ?))",
+		now-RelaySessionIdleSeconds, now-RelaySessionLockIdleSeconds)
+}
+
 func TouchRelaySession(session *RelaySession) error {
-	lastSeen := clause.Column{Table: "relay_sessions", Name: "last_seen_at"}
-	// The activity window only expires unclaimed sessions. A lock and its
-	// concrete billing group survive idle periods and cache eviction.
-	unbound := clause.Column{Table: "relay_sessions", Name: "last_channel_id"}
+	live := liveRelaySession(session.LastSeenAt)
 	reset := func(value any, column string) clause.Assignment {
 		return clause.Assignment{Column: clause.Column{Name: column}, Value: gorm.Expr(
-			"CASE WHEN ? = 0 AND ? <= ? THEN ? ELSE ? END", unbound, lastSeen,
-			session.LastSeenAt-RelaySessionIdleSeconds, value, clause.Column{Table: "relay_sessions", Name: column})}
+			"CASE WHEN ? THEN ? ELSE ? END", live, clause.Column{Table: "relay_sessions", Name: column}, value)}
 	}
-	updates := clause.Set{reset(session.LastGroup, "last_group"), reset("", "override_group"), reset(session.CreatedAt, "created_at")}
+	// MySQL evaluates assignments left to right. Read both expiry inputs
+	// before updating the channel and advancing last_seen_at.
+	updates := clause.Set{
+		reset(session.LastGroup, "last_group"),
+		reset("", "override_group"),
+		reset(session.CreatedAt, "created_at"),
+		reset(0, "last_channel_id"),
+	}
 	updates = append(updates, clause.AssignmentColumns([]string{"username", "token_name", "model_name", "requested_group"})...)
+	lastSeen := clause.Column{Table: "relay_sessions", Name: "last_seen_at"}
 	updates = append(updates, clause.Assignment{Column: clause.Column{Name: "last_seen_at"}, Value: gorm.Expr("CASE WHEN ? > ? THEN ? ELSE ? END", lastSeen, session.LastSeenAt, lastSeen, session.LastSeenAt)})
 	return DB.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
 		DoUpdates: updates,
 	}).Create(session).Error
+}
+
+// Subsequent turns on an open connection can extend only the same live
+// session. They must not restore a previous route or recreate a deleted row.
+func (session *RelaySession) RefreshActivity(at int64) error {
+	return DB.Model(&RelaySession{}).
+		Where("id = ? AND created_at = ? AND last_channel_id > 0 AND last_seen_at < ?", session.ID, session.CreatedAt, at).
+		Where(liveRelaySession(at)).
+		UpdateColumn("last_seen_at", at).Error
 }
 
 func GetActiveRelaySession(id string) (*RelaySession, error) {
@@ -67,7 +89,7 @@ func GetRelaySessionForRouting(id string) (*RelaySession, error) {
 	var session RelaySession
 	err := DB.Select("relay_sessions.*, channels.status AS channel_status").
 		Joins("LEFT JOIN channels ON channels.id = relay_sessions.last_channel_id").
-		Where("relay_sessions.id = ?", id).First(&session).Error
+		Where("relay_sessions.id = ?", id).Where(liveRelaySession(time.Now().Unix())).First(&session).Error
 	if err != nil {
 		return nil, err
 	}
@@ -90,11 +112,11 @@ func GetActiveRelaySessions(userID int, search string, offset, limit int) ([]Rel
 
 func ListRelaySessions(userID int, search string, offset, limit int, includeLocked bool) ([]RelaySession, int64, error) {
 	query := DB.Model(&RelaySession{})
-	cutoff := time.Now().Unix() - RelaySessionIdleSeconds
+	now := time.Now().Unix()
 	if includeLocked && userID == 0 {
-		query = query.Where("(relay_sessions.last_seen_at > ? OR relay_sessions.last_channel_id > 0)", cutoff)
+		query = query.Where(liveRelaySession(now))
 	} else {
-		query = query.Where("relay_sessions.last_seen_at > ?", cutoff)
+		query = query.Where("relay_sessions.last_seen_at > ?", now-RelaySessionIdleSeconds)
 	}
 	if userID > 0 {
 		query = query.Where("user_id = ?", userID)
@@ -146,7 +168,8 @@ func (session *RelaySession) ClaimRoute(group string, channelID int) error {
 	if channelID <= 0 || group == "" {
 		return errors.New("会话渠道或分组无效")
 	}
-	query := DB.Model(&RelaySession{}).Where("id = ? AND created_at = ? AND last_channel_id = ? AND override_group = ?", session.ID, session.CreatedAt, session.DisabledChannelID, session.OverrideGroup)
+	query := DB.Model(&RelaySession{}).Where("id = ? AND created_at = ? AND last_channel_id = ? AND override_group = ?", session.ID, session.CreatedAt, session.DisabledChannelID, session.OverrideGroup).
+		Where(liveRelaySession(time.Now().Unix()))
 	if session.DisabledChannelID > 0 {
 		if session.DisabledChannelID == channelID {
 			return errors.New("原渠道已禁用")
@@ -175,6 +198,6 @@ func (session *RelaySession) ClaimRoute(group string, channelID int) error {
 }
 
 func DeleteExpiredRelaySessions() error {
-	return DB.Where("last_channel_id = 0 AND last_seen_at <= ?", time.Now().Unix()-RelaySessionIdleSeconds).
+	return DB.Where("NOT ?", liveRelaySession(time.Now().Unix())).
 		Delete(&RelaySession{}).Error
 }

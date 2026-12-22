@@ -402,6 +402,11 @@ func resolveChannelAffinityMeta(c *gin.Context, modelName string, usingGroup str
 			ttlSeconds = 3600
 		}
 		cacheKeySuffix := buildChannelAffinityCacheKeySuffix(rule, modelName, usingGroup, affinityValue)
+		// A new claim after idle expiry must not inherit channel, combination
+		// or auto-group preferences, even if a previous request finishes late.
+		if session := currentRelaySession(c); session != nil {
+			cacheKeySuffix += fmt.Sprintf(":%s:%d", session.ID, session.CreatedAt)
+		}
 		cacheKeyFull := channelAffinityCacheNamespace + ":" + cacheKeySuffix
 		return channelAffinityMeta{
 			CacheKey:       cacheKeyFull,
