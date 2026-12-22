@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 
@@ -52,6 +53,7 @@ func TestRecordDetailModesAndStreamSnapshots(t *testing.T) {
 					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 					ctx.Set(common.RequestIdKey, t.Name())
 					ctx.Set("id", 7)
+					common.SetContextKey(ctx, constant.ContextKeyChannelOpenAIAccountID, 1)
 					body := bytes.NewBufferString("unread response tail")
 					resp := &http.Response{Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(body)}
 					recordDetail := buildRecordDetailFunc(ctx, &relaycommon.RelayInfo{IsStream: stream}, "request body", &resp)
@@ -63,8 +65,10 @@ func TestRecordDetailModesAndStreamSnapshots(t *testing.T) {
 					_, err := capture.Write([]byte(response))
 					require.NoError(t, err)
 					ctx.Set("upstream_response_body_buf", capture)
-					ctx.Set("upstream_request_headers", http.Header{"Content-Type": {"application/json"}})
+					headers := http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer private"}, "Chatgpt-Account-Id": {"workspace"}}
+					ctx.Set("upstream_request_headers", headers)
 					recordDetail(failed)
+					require.Equal(t, "Bearer private", headers.Get("Authorization"))
 					recordDetail(false) // The success defer must not duplicate a failed attempt.
 					require.Equal(t, "unread response tail", body.String())
 					query := db.Model(&model.RequestDetail{}).Where("request_id = ?", t.Name())
@@ -84,7 +88,7 @@ func TestRecordDetailModesAndStreamSnapshots(t *testing.T) {
 					require.Equal(t, 7, details[0].UserId)
 					require.Equal(t, "request body", details[0].RequestBody)
 					require.Equal(t, response, details[0].ResponseBody)
-					require.JSONEq(t, `{"Content-Type":["application/json"]}`, details[0].RequestHeaders)
+					require.JSONEq(t, `{"Content-Type":["application/json"],"Authorization":["[redacted]"],"Chatgpt-Account-Id":["[redacted]"]}`, details[0].RequestHeaders)
 				})
 			}
 		}

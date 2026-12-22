@@ -87,6 +87,7 @@ type CodexUsageDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   channelName?: string
+  accountName?: string
   channelId?: number
   response: CodexUsageDialogData | null
   onRefresh?: () => void
@@ -348,6 +349,7 @@ export function CodexUsageDialog({
   open,
   onOpenChange,
   channelName,
+  accountName,
   channelId,
   response,
   onRefresh,
@@ -421,7 +423,8 @@ export function CodexUsageDialog({
             {t('Codex Account & Usage')}
           </DialogTitle>
           <DialogDescription>
-            {t('Channel:')} <strong>{channelName || '-'}</strong>{' '}
+            {accountName ? t('upstreamUsage.title') : t('Channel:')}{' '}
+            <strong>{accountName || channelName || '-'}</strong>{' '}
             {channelId ? `(#${channelId})` : ''}
           </DialogDescription>
         </DialogHeader>

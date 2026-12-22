@@ -286,6 +286,8 @@ func migrateDB() error {
 		&GroupJuiceHistory{},
 		&UpstreamUsageProvider{},
 		&UpstreamUsageAccount{},
+		&OpenAIAccount{},
+		&UpstreamProxy{},
 		&UpstreamWindowSnapshot{},
 		&Midjourney{},
 		&TopUp{},
@@ -361,6 +363,8 @@ func migrateDBFast() error {
 		name  string
 	}{
 		{&Channel{}, "Channel"},
+		{&OpenAIAccount{}, "OpenAIAccount"},
+		{&UpstreamProxy{}, "UpstreamProxy"},
 		{&ChannelProvider{}, "ChannelProvider"},
 		{&Token{}, "Token"},
 		{&User{}, "User"},

@@ -32,8 +32,18 @@ import {
   getUpstreamUsage,
   refreshUpstreamUsage,
 } from './api'
+import { OpenAIAccounts } from './openai-accounts'
+import {
+  getLocalAccounts,
+  openAIAccountsKey,
+  type LocalAccount,
+} from './openai-api'
+import { OpenAIOAuthDialog } from './openai-oauth-dialog'
 import { ProviderForm } from './provider-form'
 import type { UsageProvider } from './types'
+import { UpstreamProxies } from './upstream-proxies'
+
+const proxyTab = -1
 
 function waitingForSync(provider: UsageProvider) {
   return (
@@ -49,6 +59,13 @@ export function UpstreamAccounts() {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [selected, setSelected] = useState<number>()
+  const [authorizing, setAuthorizing] = useState<LocalAccount | 'new'>()
+  const [recent, setRecent] = useState<number>()
+  const local = useQuery({
+    queryKey: openAIAccountsKey,
+    queryFn: getLocalAccounts,
+    refetchInterval: 30000,
+  })
   const [editing, setEditing] = useState<UsageProvider | 'new' | null>(null)
   const [deleting, setDeleting] = useState<UsageProvider | null>(null)
   const query = useQuery({
@@ -60,6 +77,10 @@ export function UpstreamAccounts() {
   const providers = query.data ?? []
   const provider =
     providers.find((item) => item.id === selected) ?? providers[0]
+  const showOAuth =
+    selected === 0 ||
+    (selected === undefined && Boolean(local.data?.accounts.length))
+  const activeTab = showOAuth ? 0 : (provider?.id ?? 0)
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ['upstream-usage'] })
     void client.invalidateQueries({ queryKey: ['group-upstream-usage'] })
@@ -94,13 +115,16 @@ export function UpstreamAccounts() {
           {t('upstreamUsage.title')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
-          <Button onClick={() => setEditing('new')}>
+          <Button onClick={() => setAuthorizing('new')}>
+            <Plus aria-hidden='true' />
+            {t('openaiAccount.add')}
+          </Button>
+          <Button variant='outline' onClick={() => setEditing('new')}>
             <Plus aria-hidden='true' />
             {t('upstreamUsage.addProvider')}
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          {query.isLoading && <p role='status'>{t('Loading...')}</p>}
           {query.isError && (
             <div role='alert' className='mb-3 flex items-center gap-3 text-sm'>
               {t('upstreamUsage.loadFailed')}
@@ -109,47 +133,71 @@ export function UpstreamAccounts() {
               </Button>
             </div>
           )}
-          {query.data?.length === 0 && (
-            <p className='text-muted-foreground rounded-xl border border-dashed px-4 py-16 text-center text-sm'>
-              {t('upstreamUsage.empty')}
-            </p>
-          )}
-          {provider && (
-            <Tabs
-              className='min-w-0 gap-4'
-              value={provider.id}
-              onValueChange={(value) => setSelected(Number(value))}
-            >
-              <div className='overflow-x-auto'>
-                <TabsList
-                  aria-label={t('upstreamUsage.title')}
-                  className='group-data-horizontal/tabs:h-10'
-                >
-                  {providers.map((item) => (
-                    <TabsTrigger
-                      className='flex-none px-3'
-                      key={item.id}
-                      value={item.id}
-                      title={item.base_url}
-                    >
-                      <span className='max-w-52 truncate'>
-                        {item.name || item.base_url}
+          <Tabs
+            className='min-w-0 gap-4'
+            value={selected === proxyTab ? proxyTab : activeTab}
+            onValueChange={(value) => setSelected(Number(value))}
+          >
+            <div className='overflow-x-auto'>
+              <TabsList
+                aria-label={t('upstreamUsage.title')}
+                className='group-data-horizontal/tabs:h-10'
+              >
+                <TabsTrigger className='flex-none px-3' value={0}>
+                  OpenAI OAuth
+                  <span className='text-muted-foreground text-xs tabular-nums'>
+                    {local.data?.accounts.length}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger className='flex-none px-3' value={proxyTab}>
+                  {t('upstreamProxy.tab')}
+                </TabsTrigger>
+                {providers.map((item) => (
+                  <TabsTrigger
+                    className='flex-none px-3'
+                    key={item.id}
+                    value={item.id}
+                    title={item.base_url}
+                  >
+                    <span className='max-w-52 truncate'>
+                      {item.name || item.base_url}
+                    </span>
+                    <span className='text-muted-foreground text-xs tabular-nums'>
+                      {item.accounts.length}
+                    </span>
+                    {item.last_sync_error && (
+                      <span
+                        className='text-destructive'
+                        aria-label={t('upstreamUsage.syncFailed')}
+                      >
+                        !
                       </span>
-                      <span className='text-muted-foreground text-xs tabular-nums'>
-                        {item.accounts.length}
-                      </span>
-                      {item.last_sync_error && (
-                        <span
-                          className='text-destructive'
-                          aria-label={t('upstreamUsage.syncFailed')}
-                        >
-                          !
-                        </span>
-                      )}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <TabsContent value={0} className='min-w-0 space-y-4'>
+              {local.isLoading && <p role='status'>{t('Loading...')}</p>}
+              {local.isError && (
+                <Button variant='outline' onClick={() => void local.refetch()}>
+                  {t('upstreamUsage.loadFailed')} · {t('Retry')}
+                </Button>
+              )}
+              {local.data && (
+                <OpenAIAccounts
+                  key={recent}
+                  recent={recent}
+                  accounts={local.data.accounts}
+                  models={local.data.codex_models}
+                  onAuthorize={(account) => setAuthorizing(account ?? 'new')}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value={proxyTab} className='min-w-0 space-y-4'>
+              <UpstreamProxies />
+            </TabsContent>
+            {provider && (
               <TabsContent
                 value={provider.id}
                 key={provider.id}
@@ -230,10 +278,21 @@ export function UpstreamAccounts() {
                   </p>
                 )}
               </TabsContent>
-            </Tabs>
-          )}
+            )}
+          </Tabs>
         </SectionPageLayout.Content>
       </SectionPageLayout>
+      {authorizing && (
+        <OpenAIOAuthDialog
+          account={authorizing === 'new' ? undefined : authorizing}
+          onClose={() => setAuthorizing(undefined)}
+          onSaved={(id) => {
+            setSelected(0)
+            setRecent(id)
+            setAuthorizing(undefined)
+          }}
+        />
+      )}
       {editing !== null && (
         <ProviderForm
           provider={editing === 'new' ? undefined : editing}

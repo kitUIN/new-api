@@ -200,7 +200,7 @@ func TestMergeResponsesWebSocketEnvelopePreservesExplicitEmptyStreamID(t *testin
 	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
 	require.NoError(t, err)
 
-	payload, err := mergeResponsesWebSocketEnvelope([]byte(`{"model":"gpt-4o"}`), raw, event, "", false)
+	payload, err := mergeResponsesWebSocketEnvelope([]byte(`{"model":"gpt-4o"}`), raw, event, "", false, false)
 	require.NoError(t, err)
 
 	var output map[string]json.RawMessage

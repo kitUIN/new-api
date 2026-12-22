@@ -1,0 +1,177 @@
+package model
+
+import (
+	"errors"
+	"time"
+
+	"github.com/QuantumNous/new-api/constant"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// OpenAIAccount is local. Remote inventory reconciliation must never touch it.
+type OpenAIAccount struct {
+	ID                    int                    `json:"id"`
+	Identity              string                 `json:"-" gorm:"size:64;uniqueIndex;not null"`
+	Name                  string                 `json:"name" gorm:"size:128"`
+	AccountID             string                 `json:"account_id" gorm:"size:255"`
+	UserID                string                 `json:"user_id" gorm:"size:255"`
+	Email                 string                 `json:"email" gorm:"size:320"`
+	PlanType              string                 `json:"plan_type" gorm:"size:128"`
+	SubscriptionExpiresAt string                 `json:"subscription_expires_at" gorm:"size:64"`
+	ExpiresAt             int64                  `json:"expires_at" gorm:"index"`
+	HasProxy              bool                   `json:"has_proxy"`
+	ProxyID               int                    `json:"proxy_id" gorm:"index;default:0"`
+	RefreshFailed         bool                   `json:"refresh_failed"`
+	UpdatedAt             int64                  `json:"updated_at"`
+	Credential            string                 `json:"-" gorm:"type:text;not null"`
+	Revision              int64                  `json:"-"`
+	RefreshUntil          int64                  `json:"-"`
+	Channels              []OpenAIChannelSummary `json:"channels" gorm:"-"`
+}
+
+type OpenAIChannelSummary struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	AccountID int    `json:"-" gorm:"column:openai_account_id"`
+}
+
+func (a *OpenAIAccount) Available() bool {
+	return a.ExpiresAt > time.Now().Unix()
+}
+
+func ListOpenAIAccounts() ([]OpenAIAccount, error) {
+	accounts := []OpenAIAccount{}
+	if err := DB.Omit("credential").Order("id DESC").Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	var channels []OpenAIChannelSummary
+	if err := DB.Model(&Channel{}).Select("id", "name", "openai_account_id").Where("openai_account_id > 0").Order("id").Scan(&channels).Error; err != nil {
+		return nil, err
+	}
+	links := make(map[int][]OpenAIChannelSummary)
+	for _, ch := range channels {
+		links[ch.AccountID] = append(links[ch.AccountID], ch)
+	}
+	for i := range accounts {
+		accounts[i].Channels = links[accounts[i].ID]
+	}
+	return accounts, nil
+}
+
+func GetOpenAIAccount(id int) (*OpenAIAccount, error) {
+	var a OpenAIAccount
+	err := DB.First(&a, "id = ?", id).Error
+	return &a, err
+}
+
+var ErrAccountBusy = errors.New("账号正在刷新或已更新，请稍后重试")
+
+// Reauthorization preserves the local ID and every channel binding.
+func SaveOpenAIAccount(a *OpenAIAccount) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockUpstreamProxy(tx,a.ProxyID);err!=nil{return err}
+		var old OpenAIAccount
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OpenAIAccount{Identity: a.Identity}).Take(&old).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if a.ID != 0 {
+				return gorm.ErrRecordNotFound
+			}
+			a.Revision = 1
+			if a.Name == "" && len(a.Email) <= 128 {
+				a.Name = a.Email
+			}
+			if a.Name == "" {
+				a.Name = "OpenAI " + a.Identity[:min(8, len(a.Identity))]
+			}
+			return tx.Create(a).Error
+		}
+		if err != nil {
+			return err
+		}
+		if old.RefreshUntil > time.Now().Unix() {
+			return ErrAccountBusy
+		}
+		if a.Name == "" {
+			a.Name = old.Name
+		}
+		a.ID, a.Revision = old.ID, old.Revision+1
+		return tx.Save(a).Error
+	})
+}
+
+// An expiring lease serializes rotating refresh tokens across nodes without
+// holding a database transaction open during the upstream call.
+func ClaimOpenAIRefresh(a *OpenAIAccount) error {
+	now := time.Now().Unix()
+	result := DB.Model(&OpenAIAccount{}).Where("id = ? AND revision = ? AND refresh_until <= ?", a.ID, a.Revision, now).
+		Updates(map[string]any{"refresh_until": now + 60, "revision": a.Revision + 1})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrAccountBusy
+	}
+	a.Revision++
+	return nil
+}
+
+func FinishOpenAIRefresh(a *OpenAIAccount, success bool) error {
+	updates := map[string]any{"refresh_until": 0, "refresh_failed": !success, "revision": a.Revision + 1}
+	if success {
+		updates["credential"], updates["expires_at"] = a.Credential, a.ExpiresAt
+		updates["email"], updates["plan_type"], updates["subscription_expires_at"] = a.Email, a.PlanType, a.SubscriptionExpiresAt
+	}
+	result := DB.Model(a).Where("revision = ?", a.Revision).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrAccountBusy
+	}
+	return nil
+}
+
+func DueOpenAIAccountIDs(before int64) ([]int, error) {
+	var ids []int
+	err := DB.Model(&OpenAIAccount{}).Where("expires_at <= ? AND refresh_until <= ?", before, time.Now().Unix()).Order("expires_at").Pluck("id", &ids).Error
+	return ids, err
+}
+
+func DeleteOpenAIAccount(id int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var a OpenAIAccount
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&a, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if a.RefreshUntil > time.Now().Unix() {
+			return ErrAccountBusy
+		}
+		var count int64
+		if err := tx.Model(&Channel{}).Where("openai_account_id = ?", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("请先删除已绑定的渠道")
+		}
+		return tx.Delete(&a).Error
+	})
+}
+
+func checkOpenAIChannel(tx *gorm.DB, ch *Channel) error {
+	var a OpenAIAccount
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Omit("credential").First(&a, "id = ?", ch.OpenAIAccountID).Error; err != nil {
+		return err
+	}
+	if !a.Available() {
+		return errors.New("账号凭证已过期，请先刷新或重新授权")
+	}
+	if !ch.ValidOpenAIAccountChannel() {
+		return errors.New("OpenAI 账号仅支持绑定对应的官方单账号渠道")
+	}
+	return nil
+}
+
+func (ch *Channel) ValidOpenAIAccountChannel() bool {
+	return ch.Type == constant.ChannelTypeCodex && ch.GetBaseURL() == constant.ChannelBaseURLs[constant.ChannelTypeCodex] && ch.Key == "" && !ch.ChannelInfo.IsMultiKey
+}

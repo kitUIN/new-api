@@ -55,6 +55,7 @@ func runCodexCredentialAutoRefreshOnce() {
 	defer codexCredentialRefreshRunning.Store(false)
 
 	ctx := context.Background()
+	refreshDueOpenAIAccounts(ctx)
 	now := time.Now()
 
 	var refreshed int
@@ -65,7 +66,7 @@ func runCodexCredentialAutoRefreshOnce() {
 		var channels []*model.Channel
 		err := model.DB.
 			Select("id", "name", "key", "status", "channel_info").
-			Where("type = ? AND status = 1", constant.ChannelTypeCodex).
+			Where("type = ? AND status = 1 AND openai_account_id = 0", constant.ChannelTypeCodex).
 			Order("id asc").
 			Limit(codexCredentialRefreshBatchSize).
 			Offset(offset).

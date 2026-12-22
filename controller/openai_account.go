@@ -1,0 +1,192 @@
+package controller
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/codex"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-gonic/gin"
+)
+
+// Keep account authorization separate from channel editing and key generation.
+const accountOAuthFlow = -1
+
+func StartOpenAIAccountOAuth(c *gin.Context) {
+	startCodexOAuthWithChannelID(c, accountOAuthFlow)
+}
+
+func consumeAccountOAuth(c *gin.Context, callback string) (string, string, error) {
+	code, state, err := parseCodexAuthorizationInput(callback)
+	if err != nil || code == "" || state == "" {
+		return "", "", errors.New("请粘贴包含 code 和 state 的完整回调地址")
+	}
+	session := sessions.Default(c)
+	key := func(field string) string { return codexOAuthSessionKey(accountOAuthFlow, field) }
+	expected, _ := session.Get(key("state")).(string)
+	verifier, _ := session.Get(key("verifier")).(string)
+	created, _ := session.Get(key("created_at")).(int64)
+	if expected != state || verifier == "" || time.Since(time.Unix(created, 0)) > 10*time.Minute {
+		return "", "", errors.New("授权会话已过期或不匹配，请重新发起授权")
+	}
+	for _, field := range []string{"state", "verifier", "created_at"} {
+		session.Delete(key(field))
+	}
+	if err = session.Save(); err != nil {
+		return "", "", errors.New("无法保存授权会话")
+	}
+	return code, verifier, nil
+}
+
+func CompleteOpenAIAccountOAuth(c *gin.Context) {
+	var req struct {
+		Input string `json:"input"`
+		Name  string `json:"name"`
+		service.OpenAIProxyChoice
+		AccountID int `json:"id"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	if c.ShouldBindJSON(&req) != nil {
+		common.ApiErrorMsg(c, "无效的授权请求")
+		return
+	}
+	if utf8.RuneCountInString(req.Name) > 128 || req.AccountID < 0 {
+		common.ApiErrorMsg(c, "请检查账号名称和 ID")
+		return
+	}
+	code, verifier, err := consumeAccountOAuth(c, req.Input)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	a, err := service.AuthorizeOpenAIAccount(c.Request.Context(), req.AccountID, req.Name, req.OpenAIProxyChoice, code, verifier)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"id": a.ID})
+}
+
+func ListOpenAIAccounts(c *gin.Context) {
+	accounts, err := model.ListOpenAIAccounts()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"accounts": accounts, "codex_models": codex.ModelList})
+}
+
+func localAccountID(c *gin.Context) int {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "无效的账号 ID")
+		return 0
+	}
+	return id
+}
+
+func DeleteOpenAIAccount(c *gin.Context) {
+	if id := localAccountID(c); id > 0 {
+		if err := model.DeleteOpenAIAccount(id); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, nil)
+	}
+}
+
+func RefreshOpenAIAccount(c *gin.Context) {
+	if id := localAccountID(c); id > 0 {
+		if _, err := service.RefreshOpenAIAccount(c.Request.Context(), id); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, nil)
+	}
+}
+
+func GetOpenAIAccountUsage(c *gin.Context) {
+	if id := localAccountID(c); id > 0 {
+		openAIUsage(c, id)
+	}
+}
+
+func openAIUsage(c *gin.Context, id int) {
+	status, body, err := service.OpenAIAccountUsage(c.Request.Context(), id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var data map[string]any
+	if status/100 != 2 || common.Unmarshal(body, &data) != nil || data == nil {
+		common.ApiErrorMsg(c, "获取账号用量失败，OpenAI HTTP "+strconv.Itoa(status))
+		return
+	}
+	usage := gin.H{}
+	for _, field := range []string{"account_id", "email", "user_id", "plan_type", "rate_limit", "additional_rate_limits"} {
+		if value, ok := data[field]; ok {
+			usage[field] = value
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "upstream_status": status, "data": usage})
+}
+
+func CreateOpenAIAccountChannel(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var req struct {
+		Name                       string   `json:"name"`
+		Models                     []string `json:"models"`
+		ConcurrencyLimit           *int     `json:"concurrency_limit"`
+		SupportsResponsesWebSocket *bool    `json:"supports_responses_websocket"`
+		UseResponsesWebSocket      bool     `json:"use_responses_websocket"`
+		ReuseResponsesWebSocket    *bool    `json:"reuse_responses_websocket"`
+	}
+	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 128 || len(req.Models) == 0 || len(req.Models) > 500 {
+		common.ApiErrorMsg(c, "请填写渠道名称和模型")
+		return
+	}
+	models := make([]string, 0, len(req.Models))
+	seen := map[string]bool{}
+	for _, name := range req.Models {
+		name = strings.TrimSpace(name)
+		if name == "" || len(name) > 255 || strings.ContainsAny(name, ",\n\r") {
+			common.ApiErrorMsg(c, "模型名称无效")
+			return
+		}
+		if !seen[name] {
+			models = append(models, name)
+			seen[name] = true
+		}
+	}
+	channels := []model.Channel{{
+		Name: strings.TrimSpace(req.Name), Type: constant.ChannelTypeCodex, OpenAIAccountID: id,
+		Models: strings.Join(models, ","), CreatedTime: common.GetTimestamp(), ConcurrencyLimit: req.ConcurrencyLimit,
+	}}
+	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
+		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,
+		UseResponsesWebSocket:      req.UseResponsesWebSocket,
+		ReuseResponsesWebSocket:    req.ReuseResponsesWebSocket,
+	})
+	if err := validateChannel(&channels[0], false); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.BatchInsertChannels(channels); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.InitChannelCache()
+	common.ApiSuccess(c, gin.H{"id": channels[0].Id})
+}

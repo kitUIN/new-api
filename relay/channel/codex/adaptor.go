@@ -124,6 +124,10 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
+	httpResponses := info.RelayMode == relayconstant.RelayModeResponses && !channel.UseResponsesWebSocket(info)
+	if info.OpenAIAccountID > 0 && (httpResponses || info.RelayMode == relayconstant.RelayModeResponsesCompact) {
+		return channel.DoCodexAccountHTTP(a, c, info, requestBody)
+	}
 	return channel.DoApiRequest(a, c, info, requestBody)
 }
 
@@ -205,7 +209,7 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	// Clients may omit it or include parameters like `application/json; charset=utf-8`,
 	// which can be rejected by the upstream. Force the exact media type.
 	req.Set("Content-Type", "application/json")
-	if info.IsStream {
+	if info.IsStream || (info.OpenAIAccountID > 0 && info.RelayMode == relayconstant.RelayModeResponses) {
 		req.Set("Accept", "text/event-stream")
 	} else if req.Get("Accept") == "" {
 		req.Set("Accept", "application/json")

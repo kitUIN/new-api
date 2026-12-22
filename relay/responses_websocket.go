@@ -789,7 +789,7 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		}
 		connectionInfo.ResponsesWebSocketLite = strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
 	}
-	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite)
+	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite, round.OpenAIAccountID > 0)
 	if err != nil {
 		return nil, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -840,7 +840,7 @@ func responsesWebSocketRoundRequestID(base string, roundNumber int64) string {
 	return string(baseRunes) + suffix
 }
 
-func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite bool) ([]byte, error) {
+func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite, codexAccount bool) ([]byte, error) {
 	var output map[string]json.RawMessage
 	if err := common.Unmarshal(converted, &output); err != nil {
 		return nil, err
@@ -868,6 +868,11 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 	}
 	delete(output, "stream")
 	delete(output, "background")
+	if codexAccount {
+		if err := channel.PrepareCodexAccountFields(output); err != nil {
+			return nil, err
+		}
+	}
 	if lite {
 		if err := channel.ApplyResponsesLiteMetadata(output); err != nil {
 			return nil, err

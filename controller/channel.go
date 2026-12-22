@@ -643,6 +643,10 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 	if addChannelRequest.Channel != nil {
+		if addChannelRequest.Channel.OpenAIAccountID != 0 {
+			common.ApiErrorMsg(c, "请在上游账号页创建绑定渠道")
+			return
+		}
 		if settings, _, err := model.StripChannelQuerySettings(addChannelRequest.Channel.OtherSettings); err != nil {
 			common.ApiError(c, err)
 			return
@@ -952,6 +956,20 @@ func UpdateChannel(c *gin.Context) {
 			"message": err.Error(),
 		})
 		return
+	}
+
+	if channel.OpenAIAccountID != 0 && channel.OpenAIAccountID != originChannel.OpenAIAccountID {
+		common.ApiErrorMsg(c, "不能更换渠道绑定的 OpenAI 账号")
+		return
+	}
+	if originChannel.OpenAIAccountID > 0 {
+		if channel.Key != "" || (channel.Type != 0 && channel.Type != originChannel.Type) ||
+			(channel.ProviderID != 0 && channel.ProviderID != originChannel.ProviderID) ||
+			(channel.BaseURL != nil && *channel.BaseURL != "" && model.NormalizeChannelProviderBaseURL(*channel.BaseURL) != originChannel.GetBaseURL()) {
+			common.ApiErrorMsg(c, "绑定 OpenAI 账号的渠道不能更换密钥、类型或供应商")
+			return
+		}
+		channel.ProviderID, channel.BaseURL = originChannel.ProviderID, originChannel.BaseURL
 	}
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.

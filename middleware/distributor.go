@@ -489,11 +489,12 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 		return types.NewError(errors.New(message), errorCode, types.ErrOptionWithSkipRetry(), types.ErrOptionWithStatusCode(http.StatusForbidden))
 	}
 	common.SetContextKey(c, constant.ContextKeyChannelId, channel.Id)
+	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, channel.OpenAIAccountID)
 	channel.SetConcurrencyContext(c)
 	common.SetContextKey(c, constant.ContextKeyChannelName, channel.Name)
 	common.SetContextKey(c, constant.ContextKeyChannelType, channel.Type)
 	common.SetContextKey(c, constant.ContextKeyChannelCreateTime, channel.CreatedTime)
-	common.SetContextKey(c, constant.ContextKeyChannelSetting, channel.GetSetting())
+	channelSettings := channel.GetSetting()
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, settings)
 	paramOverride := channel.GetParamOverride()
 	headerOverride := channel.GetHeaderOverride()
@@ -516,6 +517,14 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	if newAPIError != nil {
 		return newAPIError
 	}
+	if channel.OpenAIAccountID > 0 {
+		var err error
+		key, channelSettings.Proxy, err = service.OpenAIChannelKey(c.Request.Context(), channel)
+		if err != nil {
+			return types.NewError(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey)
+		}
+	}
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, channelSettings)
 	if channel.ChannelInfo.IsMultiKey {
 		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, true)
 		common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, index)

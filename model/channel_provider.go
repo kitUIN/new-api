@@ -487,6 +487,13 @@ func UpdateChannelProvider(provider *ChannelProvider) error {
 			return err
 		}
 		if origin.BaseURL != provider.BaseURL {
+			var linked int64
+			if err := tx.Model(&Channel{}).Where("provider_id = ? AND openai_account_id > 0", provider.Id).Count(&linked).Error; err != nil {
+				return err
+			}
+			if linked > 0 {
+				return errors.New("该供应商下的渠道已绑定 OpenAI 账号，不能更换地址")
+			}
 			if err := tx.Model(&Channel{}).Where("provider_id = ?", provider.Id).Update("base_url", provider.BaseURL).Error; err != nil {
 				return err
 			}

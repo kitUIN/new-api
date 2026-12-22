@@ -42,6 +42,10 @@ func GetCodexChannelUsage(c *gin.Context) {
 		return
 	}
 
+	if ch.OpenAIAccountID > 0 {
+		openAIUsage(c, ch.OpenAIAccountID)
+		return
+	}
 	oauthKey, err := codex.ParseOAuthKey(strings.TrimSpace(ch.Key))
 	if err != nil {
 		common.SysError("failed to parse oauth key: " + err.Error())

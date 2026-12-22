@@ -46,6 +46,7 @@ export const channelProviderSummarySchema = z.object({
 
 export const channelSchema = z.object({
   id: z.number(),
+  openai_account_id: z.number().optional(),
   provider_id: z.number().default(0),
   provider: channelProviderSummarySchema.optional(),
   type: z.number(),

@@ -23,6 +23,10 @@ type wsOutputItems struct {
 }
 
 func (o *wsOutputItems) observe(data []byte, event dto.ResponsesStreamResponse) {
+	o.observeBounded(data, event, int(constant.ResponsesWebSocketMessageLimit()))
+}
+
+func (o *wsOutputItems) observeBounded(data []byte, event dto.ResponsesStreamResponse, limit int) {
 	if o.overflow {
 		return
 	}
@@ -54,19 +58,22 @@ func (o *wsOutputItems) observe(data []byte, event dto.ResponsesStreamResponse) 
 	}
 	o.size += len(done.Item)
 	// Bound cumulative storage even when every individual frame fits.
-	if int64(o.size) > constant.ResponsesWebSocketMessageLimit() || len(o.indexed)+len(o.unindexed) > maxResponsesHistoryItems {
+	if o.size > limit || len(o.indexed)+len(o.unindexed) > maxResponsesHistoryItems {
 		*o = wsOutputItems{overflow: true}
 	}
 }
 
 func (b *responsesWebSocketBody) restoreOutput(data []byte) []byte {
-	o := &b.output
-	if o.size == 0 {
-		return data
-	}
 	limit := int(constant.ResponsesWebSocketMessageLimit())
 	if b.info.IsStream {
 		limit = min(limit, helper.StreamScannerBufferSize()-len("data: \n"))
+	}
+	return b.output.restore(data, limit, b.turn)
+}
+
+func (o *wsOutputItems) restore(data []byte, limit int, turn *wsContinuation) []byte {
+	if o.size == 0 {
+		return data
 	}
 	// The compact terminal can replace at most four bytes (null). Avoid
 	// building a second large image payload when it cannot possibly fit.
@@ -87,8 +94,8 @@ func (b *responsesWebSocketBody) restoreOutput(data []byte) []byte {
 		return data
 	}
 	// Missing indices leave the full history unproven. Explicit IDs still work.
-	if b.turn != nil && (len(o.unindexed) > 0 || o.maxIndex >= len(o.indexed)) {
-		b.turn.count = 0
+	if turn != nil && (len(o.unindexed) > 0 || o.maxIndex >= len(o.indexed)) {
+		turn.count = 0
 	}
 	return updated
 }

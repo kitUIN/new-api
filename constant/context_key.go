@@ -32,6 +32,7 @@ const (
 
 	/* channel related keys */
 	ContextKeyChannelId                ContextKey = "channel_id"
+	ContextKeyChannelOpenAIAccountID   ContextKey = "channel_openai_account_id"
 	ContextKeyChannelConcurrency       ContextKey = "channel_concurrency_limit"
 	ContextKeyChannelName              ContextKey = "channel_name"
 	ContextKeyChannelCreateTime        ContextKey = "channel_create_time"

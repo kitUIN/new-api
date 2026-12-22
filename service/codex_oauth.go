@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,6 +26,7 @@ const (
 )
 
 type CodexOAuthTokenResult struct {
+	IDToken      string
 	AccessToken  string
 	RefreshToken string
 	ExpiresAt    time.Time
@@ -115,6 +115,7 @@ func refreshCodexOAuthToken(
 	defer resp.Body.Close()
 
 	var payload struct {
+		IDToken      string `json:"id_token"`
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int    `json:"expires_in"`
@@ -127,11 +128,15 @@ func refreshCodexOAuthToken(
 		return nil, fmt.Errorf("codex oauth refresh failed: status=%d", resp.StatusCode)
 	}
 
-	if strings.TrimSpace(payload.AccessToken) == "" || strings.TrimSpace(payload.RefreshToken) == "" || payload.ExpiresIn <= 0 {
+	if strings.TrimSpace(payload.RefreshToken) == "" {
+		payload.RefreshToken = rt
+	}
+	if strings.TrimSpace(payload.AccessToken) == "" || payload.ExpiresIn <= 0 {
 		return nil, errors.New("codex oauth refresh response missing fields")
 	}
 
 	return &CodexOAuthTokenResult{
+		IDToken:      payload.IDToken,
 		AccessToken:  strings.TrimSpace(payload.AccessToken),
 		RefreshToken: strings.TrimSpace(payload.RefreshToken),
 		ExpiresAt:    time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second),
@@ -177,6 +182,7 @@ func exchangeCodexAuthorizationCode(
 	defer resp.Body.Close()
 
 	var payload struct {
+		IDToken      string `json:"id_token"`
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int    `json:"expires_in"`
@@ -191,6 +197,7 @@ func exchangeCodexAuthorizationCode(
 		return nil, errors.New("codex oauth token response missing fields")
 	}
 	return &CodexOAuthTokenResult{
+		IDToken:      payload.IDToken,
 		AccessToken:  strings.TrimSpace(payload.AccessToken),
 		RefreshToken: strings.TrimSpace(payload.RefreshToken),
 		ExpiresAt:    time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second),
@@ -310,7 +317,7 @@ func decodeJWTClaims(token string) (map[string]any, bool) {
 		return nil, false
 	}
 	var claims map[string]any
-	if err := json.Unmarshal(payloadRaw, &claims); err != nil {
+	if err := common.Unmarshal(payloadRaw, &claims); err != nil {
 		return nil, false
 	}
 	return claims, true

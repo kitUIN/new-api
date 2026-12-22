@@ -22,6 +22,7 @@ import (
 type Channel struct {
 	Id                 int     `json:"id"`
 	ProviderID         int     `json:"provider_id" gorm:"index;default:0"`
+	OpenAIAccountID    int     `json:"openai_account_id,omitempty" gorm:"column:openai_account_id;index;default:0;<-:create"`
 	Type               int     `json:"type" gorm:"default:0"`
 	Key                string  `json:"key" gorm:"not null"`
 	OpenAIOrganization *string `json:"openai_organization"`
@@ -485,6 +486,12 @@ func BatchInsertChannels(channels []Channel) error {
 		if _, err := EnsureProviderForChannel(tx, &channels[i]); err != nil {
 			tx.Rollback()
 			return err
+		}
+		if channels[i].OpenAIAccountID != 0 {
+			if err := checkOpenAIChannel(tx, &channels[i]); err != nil {
+				tx.Rollback()
+				return err
+			}
 		}
 	}
 

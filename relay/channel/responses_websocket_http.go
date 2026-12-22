@@ -81,6 +81,11 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 		return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 	}
 	info.UpstreamTransport = types.RelayTransportWebSocket
+	if info.OpenAIAccountID > 0 {
+		if err = PrepareCodexAccountFields(fields); err != nil {
+			return nil, err
+		}
+	}
 	target, err := prepareWebSocketTarget(a, c, info)
 	if err != nil {
 		return nil, err

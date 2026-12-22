@@ -204,6 +204,8 @@ const MODEL_MAPPING_PREVIEW_FALLBACK: Array<{
 
 const ADVANCED_SETTINGS_EXPANDED_KEY = 'channel-advanced-settings-expanded'
 const UPSTREAM_DETECTED_MODEL_PREVIEW_LIMIT = 8
+// Balance and group queries are configured at provider level.
+const SHOW_LEGACY_CHANNEL_QUERIES = false
 
 function readAdvancedSettingsPreference(): boolean {
   if (typeof window === 'undefined') return false
@@ -327,6 +329,8 @@ export function ChannelMutateDrawer({
     queryFn: () => getChannel(currentRow!.id),
     enabled: isEditing && Boolean(currentRow?.id),
   })
+  const openAIAccountID =
+    channelData?.data?.openai_account_id ?? currentRow?.openai_account_id
 
   // Fetch all available models
   const { data: allModelsData } = useQuery({
@@ -1314,23 +1318,29 @@ export function ChannelMutateDrawer({
                           <FormItem>
                             <FormLabel>{t('Type *')}</FormLabel>
                             <FormControl>
-                              <Combobox
-                                options={channelTypeOptions}
-                                value={String(field.value)}
-                                onValueChange={(value) => {
-                                  const nextType = Number(value)
-                                  if (
-                                    Number.isInteger(nextType) &&
-                                    nextType > 0
-                                  ) {
-                                    field.onChange(nextType)
-                                  }
-                                }}
-                                placeholder={t('Select channel type')}
-                                searchPlaceholder={t('Search channel type...')}
-                                emptyText={t('No channel type found.')}
-                                allowCustomValue
-                              />
+                              {openAIAccountID ? (
+                                <Input readOnly value='Codex' />
+                              ) : (
+                                <Combobox
+                                  options={channelTypeOptions}
+                                  value={String(field.value)}
+                                  onValueChange={(value) => {
+                                    const nextType = Number(value)
+                                    if (
+                                      Number.isInteger(nextType) &&
+                                      nextType > 0
+                                    ) {
+                                      field.onChange(nextType)
+                                    }
+                                  }}
+                                  placeholder={t('Select channel type')}
+                                  searchPlaceholder={t(
+                                    'Search channel type...'
+                                  )}
+                                  emptyText={t('No channel type found.')}
+                                  allowCustomValue
+                                />
+                              )}
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -1338,7 +1348,7 @@ export function ChannelMutateDrawer({
                       />
                     </div>
 
-                    {(isEditing || currentProvider) && (
+                    {!openAIAccountID && (isEditing || currentProvider) && (
                       <FormField
                         control={form.control}
                         name='provider_id'
@@ -2022,31 +2032,37 @@ export function ChannelMutateDrawer({
                     )}
 
                     {/* General base_url for other types */}
-                    {![3, 8, 22, 36, 45].includes(currentType) && (
-                      <FormField
-                        control={form.control}
-                        name='base_url'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Base URL')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder={t(FIELD_PLACEHOLDERS.BASE_URL)}
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t(
-                                'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
-                              )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    )}
+                    {!openAIAccountID &&
+                      ![3, 8, 22, 36, 45].includes(currentType) && (
+                        <FormField
+                          control={form.control}
+                          name='base_url'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Base URL')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t(FIELD_PLACEHOLDERS.BASE_URL)}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      )}
 
                     <ChannelAuthSection>
+                      {openAIAccountID && (
+                        <p className='text-muted-foreground text-sm'>
+                          {t('openaiAccount.managed', { id: openAIAccountID })}
+                        </p>
+                      )}
                       {!isEditing && (
                         <FormField
                           control={form.control}
@@ -2095,6 +2111,7 @@ export function ChannelMutateDrawer({
                         control={form.control}
                         name='key'
                         render={({ field }) => {
+                          if (openAIAccountID) return <></>
                           const keyPlaceholder = (() => {
                             if (isEditing) {
                               return t('Leave empty to keep existing key')
@@ -2235,7 +2252,7 @@ export function ChannelMutateDrawer({
                         }}
                       />
 
-                      {currentType === 57 && (
+                      {!openAIAccountID && currentType === 57 && (
                         <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
                           <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                             <div className='flex flex-col gap-0.5'>
@@ -3174,7 +3191,7 @@ export function ChannelMutateDrawer({
                       </div>
                     </div>
 
-                    {false && (
+                    {SHOW_LEGACY_CHANNEL_QUERIES && (
                       <>
                         {/* ── Balance Query ── */}
                         <div className={sideDrawerSectionClassName()}>
@@ -4576,23 +4593,29 @@ export function ChannelMutateDrawer({
                       <FormField
                         control={form.control}
                         name='proxy'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Proxy Address')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder={t('socks5://user:pass@host:port')}
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t(
-                                'Network proxy for this channel (supports socks5 protocol)'
-                              )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
+                        render={({ field }) =>
+                          openAIAccountID ? (
+                            <></>
+                          ) : (
+                            <FormItem>
+                              <FormLabel>{t('Proxy Address')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t(
+                                    'socks5://user:pass@host:port'
+                                  )}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Network proxy for this channel (supports socks5 protocol)'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )
+                        }
                       />
 
                       <FormField

@@ -28,7 +28,7 @@ func shouldConvertChatToResponses(info *relaycommon.RelayInfo, request *dto.Gene
 	if info.RelayMode != relayconstant.RelayModeChatCompletions {
 		return false
 	}
-	if channel.UseResponsesWebSocket(info) {
+	if channel.UseResponsesWebSocket(info) || (info.ChannelMeta != nil && info.OpenAIAccountID > 0) {
 		return true
 	}
 	if passthrough {

@@ -50,6 +50,17 @@ func RefreshCodexChannelCredential(ctx context.Context, channelID int, opts Code
 	if ch.Type != constant.ChannelTypeCodex {
 		return nil, nil, fmt.Errorf("channel type is not Codex")
 	}
+	if ch.OpenAIAccountID > 0 {
+		account, err := RefreshOpenAIAccount(ctx, ch.OpenAIAccountID)
+		if err != nil {
+			return nil, nil, err
+		}
+		result := &CodexOAuthKey{AccountID: account.AccountID, Email: account.Email, LastRefresh: time.Unix(account.UpdatedAt, 0).Format(time.RFC3339)}
+		if account.ExpiresAt > 0 {
+			result.Expired = time.Unix(account.ExpiresAt, 0).Format(time.RFC3339)
+		}
+		return result, ch, nil
+	}
 
 	oauthKey, err := parseCodexOAuthKey(strings.TrimSpace(ch.Key))
 	if err != nil {

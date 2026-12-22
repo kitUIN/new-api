@@ -1,0 +1,244 @@
+package router
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/codex"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+type oauthTransport func(*http.Request) (*http.Response, error)
+
+func (f oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestOpenAIAccountOAuthToChannel(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}))
+	oldSecret, oldCache := common.CryptoSecret, common.MemoryCacheEnabled
+	common.CryptoSecret, common.MemoryCacheEnabled = "account-test", false
+	t.Cleanup(func() { common.CryptoSecret, common.MemoryCacheEnabled = oldSecret, oldCache })
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	client := service.GetHttpClient()
+	transport := client.Transport
+	t.Cleanup(func() { client.Transport = transport })
+	role := common.RoleCommonUser
+	engine := gin.New()
+	engine.Use(sessions.Sessions("test", cookie.NewStore([]byte("account-session"))))
+	engine.Use(func(c *gin.Context) {
+		s := sessions.Default(c)
+		s.Set("id", 1)
+		s.Set("username", "operator")
+		s.Set("role", role)
+		s.Set("status", common.UserStatusEnabled)
+		c.Next()
+	})
+	SetApiRouter(engine)
+	const path = "/api/upstream-accounts/openai"
+	const proxies = "/api/upstream-accounts/proxies"
+	var session *http.Cookie
+	call := func(method, route, body string) gjson.Result {
+		t.Helper()
+		req := httptest.NewRequest(method, route, strings.NewReader(body))
+		req.Header.Set("New-Api-User", "1")
+		req.Header.Set("Content-Type", "application/json")
+		if session != nil {
+			req.AddCookie(session)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		for _, v := range rec.Result().Cookies() {
+			if v.Name == "test" {
+				session = v
+			}
+		}
+		require.NotContains(t, rec.Body.String(), "private-refresh")
+		require.NotContains(t, rec.Body.String(), "private-access")
+		require.NotContains(t, rec.Body.String(), "proxy-password")
+		return gjson.Parse(rec.Body.String())
+	}
+	require.False(t, call("GET", path, "").Get("success").Bool())
+	require.False(t, call("GET", proxies, "").Get("success").Bool())
+	require.False(t, call("POST", proxies, `{"items":[{"url":"http://localhost:1080"}]}`).Get("success").Bool())
+	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
+	require.False(t, call("POST", path+"/oauth/start", "").Get("success").Bool())
+	require.False(t, call("POST", path+"/1/channels", "{}").Get("success").Bool())
+	role = common.RoleAdminUser
+	auth := func() url.Values {
+		t.Helper()
+		result := call("POST", path+"/oauth/start", "")
+		require.True(t, result.Get("success").Bool(), result.Raw)
+		u, err := url.Parse(result.Get("data.authorize_url").Str)
+		require.NoError(t, err)
+		require.Equal(t, "auth.openai.com", u.Host)
+		require.Equal(t, "S256", u.Query().Get("code_challenge_method"))
+		require.NotEmpty(t, u.Query().Get("state"))
+		return u.Query()
+	}
+	flow := auth()
+	exchange := func(state string, id int) gjson.Result {
+		return call("POST", path+"/oauth/complete", fmt.Sprintf(`{"id":%d,"name":"Dev","input":"http://localhost:1455/auth/callback?code=valid&state=%s"}`, id, state))
+	}
+	token := func(prefix, payload string) string {
+		return prefix + "." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
+	}
+	account := "workspace"
+	version, usageCalls, relayCalls := 0, 0, 0
+	var current string
+	client.Transport = oauthTransport(func(r *http.Request) (*http.Response, error) {
+		status := 200
+		var body string
+		switch r.URL.Host + r.URL.Path {
+		case "auth.openai.com/oauth/token":
+			require.NoError(t, r.ParseForm())
+			if r.Form.Get("grant_type") == "authorization_code" {
+				require.Equal(t, "valid", r.Form.Get("code"))
+				digest := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+				require.Equal(t, flow.Get("code_challenge"), base64.RawURLEncoding.EncodeToString(digest[:]))
+			} else {
+				require.Equal(t, "refresh_token", r.Form.Get("grant_type"))
+				require.Equal(t, "private-refresh", r.Form.Get("refresh_token"))
+			}
+			version++
+			current = token(fmt.Sprintf("private-access-%d", version), fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":"%s","chatgpt_user_id":"member"}}`, account))
+			idToken := token("id", `{"email":"admin@example.org","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}`)
+			body = fmt.Sprintf(`{"access_token":"%s","id_token":"%s","expires_in":3600`, current, idToken)
+			if version == 1 || r.Form.Get("grant_type") == "authorization_code" {
+				body += `,"refresh_token":"private-refresh"`
+			}
+			body += "}"
+		case "chatgpt.com/backend-api/wham/usage":
+			require.Equal(t, "Bearer "+current, r.Header.Get("Authorization"))
+			require.Equal(t, "workspace", r.Header.Get("chatgpt-account-id"))
+			usageCalls++
+			if usageCalls == 1 {
+				status = 401
+			}
+			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true}}`
+		case "chatgpt.com/backend-api/codex/responses":
+			require.Equal(t, "Bearer "+current, r.Header.Get("Authorization"))
+			require.Equal(t, "workspace", r.Header.Get("chatgpt-account-id"))
+			relayCalls++
+			body = `{"id":"response","status":"completed"}`
+		default:
+			t.Fatalf("unexpected URL %s", r.URL)
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	require.False(t, exchange("incorrect", 0).Get("success").Bool())
+	require.Zero(t, version)
+	result := exchange(flow.Get("state"), 0)
+	require.True(t, result.Get("success").Bool(), result.Raw)
+	require.Equal(t, int64(1), result.Get("data.id").Int())
+	require.False(t, exchange(flow.Get("state"), 0).Get("success").Bool())
+	stored, err := model.GetOpenAIAccount(1)
+	require.NoError(t, err)
+	require.NotContains(t, stored.Credential, "private-")
+	require.Equal(t, "plus", stored.PlanType)
+	require.Equal(t, "admin@example.org", stored.Email)
+	require.Greater(t, stored.ExpiresAt, time.Now().Unix())
+	result = call("POST", proxies, `{"items":[{"url":"https://localhost:7890"},{"url":"socks5://proxy-password@bad:0"}]}`)
+	require.False(t, result.Get("success").Bool())
+	require.Equal(t, "[]", call("GET", proxies, "").Get("data").Raw)
+	result = call("POST", proxies, `{"items":[{"name":"office","url":"https://user:proxy-password@localhost:7890"},{"url":"socks5h://localhost:1080"}]}`)
+	require.True(t, result.Get("success").Bool(), result.Raw)
+	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":99}`).Get("success").Bool())
+	require.True(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
+	require.False(t, call("DELETE", proxies+"/1", "").Get("success").Bool())
+	result = call("GET", proxies, "")
+	require.Equal(t, "https://localhost:7890", result.Get("data.1.endpoint").Str)
+	require.True(t, result.Get("data.1.authenticated").Bool())
+	require.Equal(t, int64(1), result.Get("data.1.accounts").Int())
+	require.False(t, result.Get("data.1.secret").Exists())
+	require.True(t, call("PUT", proxies+"/1", `{"name":"renamed","url":""}`).Get("success").Bool())
+	for i := 1; i <= 2; i++ {
+		result = call("POST", path+"/1/channels", `{"name":"local","models":["gpt-5","gpt-5"],"group":"default","concurrency_limit":0,"base_url":"https://example.org","key":"ignored","supports_responses_websocket":true,"use_responses_websocket":false,"reuse_responses_websocket":false}`)
+		require.True(t, result.Get("success").Bool(), result.Raw)
+		ch, err := model.GetChannelById(i, true)
+		require.NoError(t, err)
+		require.Equal(t, constant.ChannelTypeCodex, ch.Type)
+		require.Equal(t, "https://chatgpt.com", ch.GetBaseURL())
+		require.Equal(t, 1, ch.OpenAIAccountID)
+		require.Empty(t, ch.Key)
+		require.Empty(t, ch.Group)
+		require.Equal(t, "gpt-5", ch.Models)
+		require.Equal(t, 0, *ch.ConcurrencyLimit)
+		settings := ch.GetOtherSettings()
+		require.True(t, settings.IsResponsesWebSocketEnabled())
+		require.False(t, settings.UseResponsesWebSocket)
+		require.False(t, settings.IsResponsesWebSocketReuseEnabled())
+		_, proxy, err := service.OpenAIChannelKey(t.Context(), ch)
+		require.NoError(t, err)
+		require.Equal(t, "https://user:proxy-password@localhost:7890", proxy)
+	}
+	require.True(t, call("PUT", proxies+"/1", `{"name":"updated","url":"socks5://localhost:1081"}`).Get("success").Bool())
+	ch, err := model.GetChannelById(1, true)
+	require.NoError(t, err)
+	_, proxy, err := service.OpenAIChannelKey(t.Context(), ch)
+	require.NoError(t, err)
+	require.Equal(t, "socks5://localhost:1081", proxy)
+	require.True(t, call("PUT", path+"/1/proxy", `{"proxy_id":2}`).Get("success").Bool())
+	require.True(t, call("DELETE", proxies+"/1", "").Get("success").Bool())
+	require.True(t, call("PUT", path+"/1/proxy", `{"proxy_id":0}`).Get("success").Bool())
+	require.True(t, call("DELETE", proxies+"/2", "").Get("success").Bool())
+	result = call("GET", path, "")
+	require.Equal(t, int64(2), result.Get("data.accounts.0.channels.#").Int(), result.Raw)
+	require.False(t, result.Get("data.accounts.0.credential").Exists())
+	require.False(t, call("DELETE", path+"/1", "").Get("success").Bool())
+	require.False(t, call("PUT", "/api/channel/", `{"id":1,"base_url":"https://example.org"}`).Get("success").Bool())
+	require.False(t, call("POST", "/api/channel/1/codex/oauth/start", "").Get("success").Bool())
+	result = call("PUT", "/api/channel/", `{"id":1,"name":"edited","type":57}`)
+	require.True(t, result.Get("success").Bool(), result.Raw)
+	require.NoError(t, model.SetGroupChannelBindings("default", []int{1, 2}, nil))
+	var abilities []model.Ability
+	require.NoError(t, db.Find(&abilities).Error)
+	require.Len(t, abilities, 2)
+	result = call("GET", path+"/1/usage", "")
+	require.True(t, result.Get("data.rate_limit.allowed").Bool(), result.Raw)
+	require.Equal(t, 2, usageCalls)
+	require.True(t, call("POST", path+"/1/refresh", "").Get("success").Bool())
+	require.Equal(t, 3, version)
+	flow = auth()
+	require.True(t, exchange(flow.Get("state"), 1).Get("success").Bool())
+	for i := 1; i <= 2; i++ {
+		ch, err := model.GetChannelById(i, true)
+		require.NoError(t, err)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+		require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, "gpt-5"))
+		info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeResponses}
+		info.InitChannelMeta(c)
+		require.NotContains(t, info.ApiKey, "private-refresh")
+		reply, err := (&codex.Adaptor{}).DoRequest(c, info, strings.NewReader(`{"model":"gpt-5","input":[]}`))
+		require.NoError(t, err)
+		require.NoError(t, reply.(*http.Response).Body.Close())
+	}
+	require.Equal(t, 2, relayCalls)
+	flow = auth()
+	account = "wrong-workspace"
+	require.False(t, exchange(flow.Get("state"), 1).Get("success").Bool())
+	require.NoError(t, model.BatchDeleteChannels([]int{1, 2}))
+	require.True(t, call("DELETE", path+"/1", "").Get("success").Bool())
+}

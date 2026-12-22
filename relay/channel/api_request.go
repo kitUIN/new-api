@@ -2,9 +2,11 @@ package channel
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -418,6 +420,9 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
+	if info.OpenAIAccountID > 0 {
+		targetHeader.Set("OpenAI-Beta", "responses_websockets=2026-02-06")
+	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
 	headerOverride, err := processHeaderOverride(info, c)
@@ -446,6 +451,20 @@ func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*we
 			dialer.Proxy = transport.Proxy
 			dialer.NetDialContext = transport.DialContext
 			dialer.TLSClientConfig = transport.TLSClientConfig
+			// Gorilla supports HTTP CONNECT but not the https proxy scheme.
+			// Establish TLS to the proxy first, then let Gorilla tunnel and
+			// independently verify the upstream WSS connection.
+			if proxyURL, err := url.Parse(info.ChannelSetting.Proxy); err == nil && proxyURL.Scheme == "https" {
+				proxyURL.Scheme = "http"
+				if proxyURL.Port() == "" {
+					proxyURL.Host = net.JoinHostPort(proxyURL.Hostname(), "443")
+				}
+				dialer.Proxy = http.ProxyURL(proxyURL)
+				tlsProxy := &tls.Dialer{Config: transport.TLSClientConfig}
+				dialer.NetDialContext = tlsProxy.DialContext
+			}
+		} else {
+			return nil, nil, errors.New("invalid websocket proxy transport")
 		}
 	}
 	info.MarkUpstreamRequestStart()

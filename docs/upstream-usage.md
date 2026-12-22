@@ -1,5 +1,51 @@
 # 上游账号与用量同步
 
+## 直接接入 OpenAI OAuth
+
+管理员打开「上游账号」→「添加 OpenAI 账号」，可直接授权 ChatGPT 账号，无需先配置 sub2api。该入口只接受浏览器 OAuth 授权。
+
+1. 可填写昵称，从「代理」列表选择代理，或者单独填写地址。浏览器登录走浏览器自己的网络。
+2. 点击「打开授权页」并登录。浏览器跳转到 `http://localhost:1455/auth/callback` 时，即使提示连接失败，也请复制地址栏的完整网址，在原页面粘贴并点击「完成授权」。链接有效期为 10 分钟。每次发起新授权都会替换当前会话上一次未完成的 OpenAI 账号授权。请勿分享回调地址。
+3. 在「OpenAI OAuth」标签下点击账号卡片的「创建渠道」，确认渠道名称、模型与并发上限。预填模型来自本项目的 Codex 默认列表，请按实际账号权限调整。并发上限按渠道生效，`-1` 继承，`0` 不限。
+4. 新渠道归属 `https://chatgpt.com` 供应商，类型为 Codex。到渠道页测试，再在分组管理中分配渠道。未分组的渠道不会参与正常分组路由。
+
+同一账号可创建多个渠道。渠道只引用本地账号 ID，授权和续期统一生效。重新授权请登录原账号，代理留空时保留已有代理。账号卡片可查询 Codex 用量及手动刷新凭据。移除账号前须先删除关联渠道。移除只删除本站保存的数据，不会撤销 OpenAI 侧的授权。远端同步清单、用量分组绑定和 7d 窗口对账保持独立。
+
+主节点启动时自动迁移 `open_ai_accounts`、`upstream_proxies` 和 `channels.openai_account_id`，请先升级主节点，再升级所有中继节点后开始使用。账号凭证和带认证信息的代理 URL 以 AES-GCM 加密保存，使用现有 `CRYPTO_SECRET`，未配置时沿用会话密钥。各节点需使用相同且稳定的密钥，备份时请一并保管。密钥改变会导致已有授权无法解密。已有手填密钥的 Codex 渠道不受影响。
+
+服务端每 10 分钟检查一次，在令牌到期前 20 分钟内尝试续期，已过期的令牌也可在请求时续期。用量查询遇到 HTTP 401 或 403 时会刷新一次并重试。令牌到期时间和订阅到期时间分别展示。
+
+### 代理列表
+
+管理员打开「上游账号 → 代理 → 添加代理」。每行填写一个 URL，一次最多 200 条。支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。SOCKS 代理需要端口。用户名或密码中的特殊字符请先进行 URL 编码。例如：
+
+```text
+http://proxy.example.com:8080
+https://user:password@proxy.example.com:8443
+socks5://127.0.0.1:1080
+socks5h://user:password@proxy.example.com:1080
+```
+
+- 可选名称批量添加时自动编号。提交前会去掉空行和相同的行，整批校验通过后写入。保存时只检查格式，连通性可通过账号用量查询和渠道测试验证。
+- 编辑时留空地址只改名称，填写新 URL 会替换原有地址及认证信息。列表只展示名称、公开地址、是否有认证和绑定数量。已绑定的代理须先解除绑定才可删除。
+- 点击账号卡片的「代理」可直接更换代理，不需要重新登录。选「使用服务器默认网络」会清除账号级设置，服务端原有环境代理仍可能生效。原来单独填写的地址可继续使用。
+- 代理按账号统一应用于兑换授权码、续期、用量查询以及关联渠道的 HTTP、SSE、WebSocket 请求。更改后，新请求会读取当前配置，进行中的请求和原生 WS 连接不受影响。上游 WS 复用按代理地址隔离。指定代理不可用时不会自动改走直连。
+
+### 请求方式
+
+| 客户端 | 默认上游 | 开启「上游使用 WebSocket 连接」 |
+| --- | --- | --- |
+| `POST /v1/responses` | HTTP | WebSocket |
+| `POST /v1/chat/completions` | 转为 Responses 后走 HTTP | 转为 Responses 后走 WebSocket |
+| `GET /v1/responses` WebSocket | WebSocket | WebSocket |
+| `POST /v1/responses/compact` | HTTP | HTTP |
+
+本地 OAuth 渠道在创建和编辑时可独立设置「启用 Responses WebSocket」（默认开，控制客户端原生 WS）和「上游使用 WebSocket 连接」（默认关，控制 HTTP/SSE 客户端的上游传输）。启用后可单独关闭上游 WS 连接复用。详见 [Responses WebSocket 接入](responses-websocket.md)。
+
+普通 HTTP 请求默认返回完整 JSON，`stream: true` 时返回 SSE。Codex 上游的普通 Responses HTTP 请求使用 `stream: true` 和 `store: false`，网关为非流式客户端收集合并结果，保留用量、工具调用和扩展字段。Chat Completions 的返回格式保持不变。Compact 不发送 `stream` 和 `store`。客户端使用本站令牌，OpenAI 凭证仅在服务端使用。
+
+## 同步远端上游
+
 管理员在「管理员 → 上游账号」（`/upstream-accounts`）添加上游。每个上游一个标签，名称留空时使用 Base URL。
 
 1. 填写 Base URL、access_token、refresh_token 和采集间隔（1–1440 分钟，默认 5 分钟）。

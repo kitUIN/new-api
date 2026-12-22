@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 
@@ -25,6 +26,7 @@ func buildRecordDetailFunc(c *gin.Context, info *relaycommon.RelayInfo, reqBody 
 
 	requestId := c.GetString(common.RequestIdKey)
 	userId := c.GetInt("id")
+	managedOpenAI := common.GetContextKeyInt(c, constant.ContextKeyChannelOpenAIAccountID) > 0
 	var recordOnce sync.Once
 	return func(failed bool) {
 		if !common.ShouldRecordRequestDetail(failed) {
@@ -39,6 +41,16 @@ func buildRecordDetailFunc(c *gin.Context, info *relaycommon.RelayInfo, reqBody 
 			reqHeaders := ""
 			if v, exists := c.Get("upstream_request_headers"); exists {
 				if h, ok := v.(http.Header); ok {
+					if managedOpenAI {
+						// The account's access token must not become a plaintext copy in the log DB.
+						h = h.Clone()
+						for name, values := range h {
+							if model.IsSensitiveHeader(name) || strings.EqualFold(name, "chatgpt-account-id") ||
+								(info != nil && info.ChannelMeta != nil && info.ApiKey != "" && strings.Contains(strings.Join(values, ""), info.ApiKey)) {
+								h[name] = []string{"[redacted]"}
+							}
+						}
+					}
 					reqHeaders = model.MarshalHeaders(h)
 				}
 			}

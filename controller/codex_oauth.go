@@ -65,8 +65,8 @@ func StartCodexOAuth(c *gin.Context) {
 
 func StartCodexOAuthForChannel(c *gin.Context) {
 	channelID, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		common.ApiError(c, fmt.Errorf("invalid channel id: %w", err))
+	if err != nil || channelID <= 0 {
+		common.ApiErrorMsg(c, "invalid channel id")
 		return
 	}
 	startCodexOAuthWithChannelID(c, channelID)
@@ -81,6 +81,10 @@ func startCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 		}
 		if ch == nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel not found"})
+			return
+		}
+		if ch.OpenAIAccountID > 0 {
+			common.ApiErrorMsg(c, "请在上游账号页重新授权")
 			return
 		}
 		if ch.Type != constant.ChannelTypeCodex {
@@ -99,7 +103,10 @@ func startCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 	session.Set(codexOAuthSessionKey(channelID, "state"), flow.State)
 	session.Set(codexOAuthSessionKey(channelID, "verifier"), flow.Verifier)
 	session.Set(codexOAuthSessionKey(channelID, "created_at"), time.Now().Unix())
-	_ = session.Save()
+	if err := session.Save(); err != nil {
+		common.ApiErrorMsg(c, "无法保存授权会话")
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -116,8 +123,8 @@ func CompleteCodexOAuth(c *gin.Context) {
 
 func CompleteCodexOAuthForChannel(c *gin.Context) {
 	channelID, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		common.ApiError(c, fmt.Errorf("invalid channel id: %w", err))
+	if err != nil || channelID <= 0 {
+		common.ApiErrorMsg(c, "invalid channel id")
 		return
 	}
 	completeCodexOAuthWithChannelID(c, channelID)
@@ -158,6 +165,10 @@ func completeCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 		}
 		if ch.Type != constant.ChannelTypeCodex {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel type is not Codex"})
+			return
+		}
+		if ch.OpenAIAccountID > 0 {
+			common.ApiErrorMsg(c, "请在上游账号页重新授权")
 			return
 		}
 		channelProxy = ch.GetSetting().Proxy
