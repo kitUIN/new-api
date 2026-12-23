@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/service"
@@ -36,6 +38,10 @@ func CheckSystemUpdate(c *gin.Context) {
 }
 
 func ApplySystemUpdate(c *gin.Context) {
+	applySystemUpdate(c, service.ApplySystemUpdate)
+}
+
+func applySystemUpdate(c *gin.Context, apply func(context.Context, string, string) (*service.SystemUpdateInfo, error)) {
 	var request systemUpdateRequest
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		common.ApiError(c, err)
@@ -45,10 +51,18 @@ func ApplySystemUpdate(c *gin.Context) {
 		request.Repository = configuredUpdateRepository()
 	}
 
-	info, err := service.ApplySystemUpdate(c.Request.Context(), request.Repository, strings.TrimSpace(request.Version))
+	// Once authorized, the update must survive a browser disconnect. Allow for
+	// three two-minute GitHub requests plus version checks and systemd handoff.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 8*time.Minute)
+	defer cancel()
+	info, err := apply(ctx, request.Repository, strings.TrimSpace(request.Version))
 	if err != nil {
+		if c.Request.Context().Err() != nil {
+			common.SysError("system update failed after client disconnected")
+		}
 		common.ApiError(c, err)
 		return
 	}
+	common.SysLog("system update installed, restart scheduled")
 	common.ApiSuccess(c, info)
 }
