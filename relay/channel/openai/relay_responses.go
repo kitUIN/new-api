@@ -43,25 +43,20 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	if responsesResponse.HasImageGenerationCall() {
-		c.Set("image_generation_call", true)
-		c.Set("image_generation_call_quality", responsesResponse.GetQuality())
-		c.Set("image_generation_call_size", responsesResponse.GetSize())
-	}
-
 	// Restore only existing echoes, preserving unknown fields and large IDs.
 	if echo := responsesInstructionsEcho(info); len(echo) > 0 && len(responsesResponse.Instructions) > 0 {
 		if restored, err := sjson.SetRawBytes(responseBody, "instructions", echo); err == nil {
 			responseBody = restored
 		}
 	}
+	service.BindCodexResponse(info, responsesResponse.ID)
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	// compute usage
 	usage := dto.Usage{}
 	usage.ApplyResponsesUsage(responsesResponse.Usage)
-	info.ObserveResponsesOutput(&responsesResponse)
+	observeResponseProducts(c, info, &responsesResponse)
 	return &usage, nil
 }
 
@@ -118,27 +113,22 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Error(err)
 			return
 		}
+		if collect {
+			data = string(output.Process(info, []byte(data), &streamResponse, limit))
+		}
+		channel.CaptureCodexInterruption(info, streamResponse)
 		if streamErr = responsesStreamEventError(streamResponse); streamErr != nil {
 			sr.Stop(streamErr)
 			return
 		}
-		if collect && (streamResponse.Type == dto.ResponsesOutputTypeItemDone || streamResponse.Type == "response.output_text.delta") {
-			output.Observe([]byte(data), streamResponse, limit)
-		}
+
 		switch streamResponse.Type {
 		case "response.completed", "response.done", "response.incomplete":
 			receivedTerminal = true
 			if streamResponse.Response != nil {
-				if collect && len(streamResponse.Response.Output) == 0 {
-					data = string(output.Restore([]byte(data), limit))
-				}
+				service.BindCodexResponse(info, streamResponse.Response.ID)
 				usage.ApplyResponsesUsage(streamResponse.Response.Usage)
-				info.ObserveResponsesOutput(streamResponse.Response)
-				if streamResponse.Response.HasImageGenerationCall() {
-					c.Set("image_generation_call", true)
-					c.Set("image_generation_call_quality", streamResponse.Response.GetQuality())
-					c.Set("image_generation_call_size", streamResponse.Response.GetSize())
-				}
+				observeResponseProducts(c, info, streamResponse.Response)
 			}
 			// Clients may close the connection as soon as this event is flushed.
 			// Record completion first so that cancellation cannot win the race.
@@ -226,4 +216,13 @@ func responsesStreamEndError(info *relaycommon.RelayInfo, receivedTerminal bool)
 	}
 	info.StreamStatus.RecordError(err.Error())
 	return types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+}
+
+func observeResponseProducts(c *gin.Context, info *relaycommon.RelayInfo, response *dto.OpenAIResponsesResponse) {
+	info.ObserveResponsesOutput(response)
+	if response.HasImageGenerationCall() && (info.ChannelMeta == nil || info.OpenAIAccountID == 0 || len(info.CodexImages) > 0) {
+		c.Set("image_generation_call", true)
+		c.Set("image_generation_call_quality", response.GetQuality())
+		c.Set("image_generation_call_size", response.GetSize())
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -68,16 +69,6 @@ func (b *responsesWebSocketBody) restoreOutput(data []byte) []byte {
 	if b.info.IsStream {
 		limit = min(limit, helper.StreamScannerBufferSize()-len("data: \n"))
 	}
-	if len(b.output.messages) > 0 {
-		for index := range b.output.messages {
-			if b.output.indexed[index] == nil {
-				if b.turn != nil {
-					b.turn.count = 0 // synthesized content cannot prove an exact prefix
-				}
-				return b.output.Restore(data, limit)
-			}
-		}
-	}
 	return b.output.restore(data, limit, b.turn)
 }
 
@@ -85,9 +76,8 @@ func (o *wsOutputItems) restore(data []byte, limit int, turn *wsContinuation) []
 	if o.size == 0 {
 		return data
 	}
-	// The compact terminal can replace at most four bytes (null). Avoid
-	// building a second large image payload when it cannot possibly fit.
-	if len(data)+o.size-len("null") > limit {
+	// Account for the existing array when replacing a partial terminal.
+	if len(data)+o.size-len(gjson.GetBytes(data, "response.output").Raw) > limit {
 		return data
 	}
 	items := make([]json.RawMessage, 0, len(o.indexed)+len(o.unindexed))

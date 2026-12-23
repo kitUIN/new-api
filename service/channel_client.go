@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -63,11 +64,22 @@ func IsCodexRequest(c *gin.Context) bool {
 	return false
 }
 
+// Exclusions survive channel-level retries, including sibling channels.
+func ExcludeOpenAIAccount(c *gin.Context, id int) {
+	if c != nil && id > 0 {
+		c.Set(fmt.Sprintf("skip_openai_account_%d", id), true)
+	}
+}
+
+func OpenAIAccountExcluded(c *gin.Context, id int) bool {
+	return c != nil && id > 0 && c.GetBool(fmt.Sprintf("skip_openai_account_%d", id))
+}
+
 func IsChannelBlockedForRequest(c *gin.Context, channel *model.Channel) bool {
 	if channel == nil {
 		return false
 	}
-	if channel.OpenAIAccountID > 0 && model.OpenAIAccountBlocked(channel.OpenAIAccountID) {
+	if channel.OpenAIAccountID > 0 && (OpenAIAccountExcluded(c, channel.OpenAIAccountID) || model.OpenAIAccountBlocked(channel.OpenAIAccountID)) {
 		return true
 	}
 	if session := currentRelaySession(c); session != nil && session.DisabledChannelID > 0 && session.DisabledChannelID == channel.Id {

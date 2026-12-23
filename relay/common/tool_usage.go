@@ -20,6 +20,21 @@ func (info *RelayInfo) ObserveResponsesTool(item *dto.ResponsesOutput, index *in
 		return
 	}
 	switch item.Type {
+	case dto.ResponsesOutputTypeImageGenerationCall:
+		if info.ChannelMeta != nil && info.OpenAIAccountID > 0 && item.ImageResultKey != "" {
+			if info.CodexImages == nil {
+				info.CodexImages = make(map[string]CodexImage)
+			}
+			image := info.CodexImages[item.ImageResultKey]
+			if item.Quality != "" {
+				image.Quality = item.Quality
+			}
+			if item.Size != "" {
+				image.Size = item.Size
+			}
+			info.CodexImages[item.ImageResultKey] = image
+		}
+		return
 	case dto.BuildInCallWebSearchCall, dto.BuildInCallFileSearchCall, dto.BuildInCallFunctionCall, dto.BuildInCallToolUse:
 	default:
 		return

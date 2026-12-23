@@ -165,6 +165,7 @@ type responsesWebSocketFrame struct {
 }
 
 type responsesWebSocketSession struct {
+	output          channel.CodexOutput
 	c               *gin.Context
 	connectionInfo  *relaycommon.RelayInfo
 	client          *websocket.Conn
@@ -546,6 +547,9 @@ func (s *responsesWebSocketSession) handleUpstreamFrame(messageType int, data []
 			s.round.MarkUpstreamFirstByte()
 			s.round.SendResponseCount++
 		}
+		if s.round != nil && s.round.ChannelMeta != nil && s.round.OpenAIAccountID > 0 && (event.Response == nil || event.Response.ID == "" || s.steering.responseID == "" || event.Response.ID == s.steering.responseID) {
+			data = s.output.Process(s.round, data, &event.ResponsesStreamResponse, int(constant.ResponsesWebSocketMessageLimit()))
+		}
 		s.observeSteeringEvent(event)
 		s.observeFirstToken(event.ResponsesStreamResponse)
 		s.handleUpstreamEvent(event.ResponsesStreamResponse)
@@ -614,6 +618,9 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 		if s.round != nil {
 			s.round.CaptureUpstreamWindowEvent(event)
 		}
+		if event.Response != nil {
+			service.BindCodexResponse(s.round, event.Response.ID)
+		}
 		s.steering.waitingForInput = responsesWebSocketNeedsClientInput(event.Response)
 		s.completeRound(event.Response)
 	case dto.ResponsesOutputTypeItemDone:
@@ -640,12 +647,15 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 		if event.Status >= 400 && event.Status < 600 {
 			apiErr.StatusCode = event.Status
 		}
-		if event.Status == http.StatusUnauthorized && s.round != nil && s.round.ChannelMeta != nil && s.round.OpenAIAccountID > 0 {
-			code := event.Code
-			if event.Error != nil && event.Error.Code != nil {
-				code = fmt.Sprint(event.Error.Code)
+		if s.round != nil && s.round.ChannelMeta != nil && s.round.OpenAIAccountID > 0 {
+			channel.CaptureCodexInterruption(s.round, event)
+			if s.round.CodexInterruptedUsage != nil {
+				s.steering = responsesWebSocketSteering{}
+				s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, apiErr)
+				s.round.LastError = apiErr
+				s.completeRound(event.Response)
+				return
 			}
-			service.RejectOpenAIAccountToken(s.round.OpenAIAccountID, s.round.ApiKey, code)
 		}
 		if s.round != nil && !model.SkipRelayHealthStats(s.c, s.round, apiErr) {
 			responsesWebSocketStats.rounds.Add(1)
@@ -666,7 +676,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 	usage := &dto.Usage{}
 	if response != nil && response.Usage != nil {
 		usage.ApplyResponsesUsage(response.Usage)
-		if response.HasImageGenerationCall() {
+		if response.HasImageGenerationCall() && (s.round.ChannelMeta == nil || s.round.OpenAIAccountID == 0 || len(s.round.CodexImages) > 0) {
 			s.c.Set("image_generation_call", true)
 			s.c.Set("image_generation_call_quality", response.GetQuality())
 			s.c.Set("image_generation_call_size", response.GetSize())
@@ -689,6 +699,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 		service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
 	}
 	model.FinishRequestLog(s.c, s.round, nil)
+	s.output = channel.CodexOutput{}
 	s.round = nil
 	s.state = responsesWebSocketStateIdle
 	s.connectionInfo.ResponsesWebSocketState = s.state
@@ -726,6 +737,7 @@ func (s *responsesWebSocketSession) refundRound() {
 	if s.round != nil && s.round.Billing != nil {
 		s.round.Billing.Refund(s.c)
 	}
+	s.output = channel.CodexOutput{}
 	s.round = nil
 	s.steering = responsesWebSocketSteering{}
 	s.state = responsesWebSocketStateIdle
@@ -743,6 +755,9 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 	round.StartTime = time.Now()
 	round.FirstResponseTime = round.StartTime.Add(-time.Second)
 	round.InitChannelMeta(c)
+	if roundNumber > 1 && round.OpenAIAccountID > 0 && model.OpenAIAccountBlocked(round.OpenAIAccountID) {
+		return nil, nil, types.NewErrorWithStatusCode(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
 	if roundNumber == 1 {
 		round.RetryIndex, round.LastError = connectionInfo.RetryIndex, connectionInfo.LastError
 	}

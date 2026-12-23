@@ -30,6 +30,14 @@ func PrepareCodexAccountFields(fields map[string]json.RawMessage, info *relaycom
 	if fields == nil {
 		return errors.New("expected a Codex request object")
 	}
+	// Validate the effective client-supplied parent after overrides, before
+	// any transport can send it. Automatic WS deltas use a separately scoped lease.
+	if parent := fields["previous_response_id"]; len(parent) > 0 && common.GetJsonType(parent) != "null" {
+		var id string
+		if common.Unmarshal(parent, &id) != nil || !service.OwnsCodexResponse(info, id) {
+			return errors.New("previous_response_id is not available for this request")
+		}
+	}
 	for _, name := range []string{
 		"stream", "stream_options", "max_output_tokens", "max_completion_tokens",
 		"temperature", "top_p", "frequency_penalty", "presence_penalty",
@@ -90,7 +98,7 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 		!strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		return resp, err
 	}
-	buffered, err := collectCodexResponse(c.Request.Context(), resp)
+	buffered, err := collectCodexResponse(c.Request.Context(), resp, info)
 	if err != nil {
 		var apiErr *types.NewAPIError
 		if errors.As(err, &apiErr) {
@@ -105,7 +113,7 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 
 // The regular SSE handler writes client headers and keepalives. A JSON client
 // must instead receive just the final response, with its original usage.
-func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Response, error) {
+func collectCodexResponse(ctx context.Context, resp *http.Response, info *relaycommon.RelayInfo) (*http.Response, error) {
 	body := resp.Body
 	closeBody := sync.OnceFunc(func() { _ = body.Close() })
 	defer closeBody()
@@ -132,24 +140,21 @@ func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Respo
 		if bytes.Equal(raw, []byte("[DONE]")) {
 			break
 		}
-		kind := gjson.GetBytes(raw, "type").Str
+		var event dto.ResponsesStreamResponse
+		if err := common.Unmarshal(raw, &event); err != nil {
+			return nil, err
+		}
+		raw = output.Process(info, raw, &event, limit)
+		kind := event.Type
 		if strings.HasSuffix(kind, ".delta") || kind == dto.ResponsesOutputTypeItemAdded || kind == dto.ResponsesOutputTypeItemDone {
 			started = true
 		}
 		switch kind {
-		case dto.ResponsesOutputTypeItemDone, "response.output_text.delta":
-			var event dto.ResponsesStreamResponse
-			if err := common.Unmarshal(raw, &event); err != nil {
-				return nil, err
-			}
-			output.Observe(raw, event, limit)
 		case "response.cancelled", "response.canceled":
+			CaptureCodexInterruption(info, event)
 			return nil, errors.New("upstream response cancelled")
 		case "error", "response.failed", "response.error":
-			var event dto.ResponsesStreamResponse
-			if err := common.Unmarshal(raw, &event); err != nil {
-				return nil, err
-			}
+			CaptureCodexInterruption(info, event)
 			failure := responsesWebSocketEventError(event)
 			if started {
 				return nil, types.NewError(service.RelayErrorHandler(ctx, failure, false), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -160,15 +165,8 @@ func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Respo
 			if !response.IsObject() || !gjson.ValidBytes(raw) {
 				return nil, errors.New("invalid Codex terminal response")
 			}
-			if len(response.Get("output").Array()) == 0 {
-				data := output.Restore(raw, limit)
-				if output.overflow {
-					return nil, errors.New("Codex output exceeds the response limit")
-				}
-				response = gjson.GetBytes(data, "response")
-				if output.size > 0 && len(response.Get("output").Array()) == 0 {
-					return nil, errors.New("could not restore Codex output")
-				}
+			if len(response.Get("output").Array()) == 0 && (output.overflow || output.size > 0) {
+				return nil, errors.New("could not restore Codex output within response limit")
 			}
 			resp.Body = io.NopCloser(strings.NewReader(response.Raw))
 			resp.Header.Set("Content-Type", "application/json")
@@ -184,4 +182,15 @@ func collectCodexResponse(ctx context.Context, resp *http.Response) (*http.Respo
 		return nil, err
 	}
 	return nil, errors.New("Codex stream closed without a terminal response")
+}
+
+// Keep credentials, cookies and account-specific state on the server.
+func filterCodexResponseHeaders(h http.Header) {
+	for key := range h {
+		switch strings.ToLower(key) {
+		case "content-type", "content-language", "cache-control", "x-request-id", "retry-after", "x-reasoning-included":
+		default:
+			delete(h, key)
+		}
+	}
 }

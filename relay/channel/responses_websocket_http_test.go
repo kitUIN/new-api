@@ -375,3 +375,43 @@ func TestResponsesWebSocketHTTPBridgeRejectsBackground(t *testing.T) {
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
+
+func TestManagedCodexBridgeMeteredFailure(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if _, _, err = conn.ReadMessage(); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, frame := range []string{
+			`{"type":"response.in_progress","usage":{"input_tokens":25,"output_tokens":5}}`,
+			`{"type":"response.failed","response":{"error":{"message":"failed","code":"server_error"}}}`,
+		} {
+			if err = conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}))
+	defer up.Close()
+	for _, stream := range []bool{true, false} {
+		c, info, a := bridgeTestInfo(t, up.URL, constant.ChannelTypeCodex, stream)
+		info.OpenAIAccountID = 7
+		resp, err := channel.DoApiRequest(a, c, info, strings.NewReader(`{"model":"gpt-test","input":"hi"}`))
+		require.NoError(t, err)
+		if stream {
+			_, apiErr := a.DoResponse(c, resp, info)
+			require.NotNil(t, apiErr)
+		} else {
+			require.Equal(t, 502, resp.StatusCode)
+			resp.Body.Close()
+		}
+		require.NotNil(t, info.CodexInterruptedUsage)
+		require.Equal(t, 30, info.CodexInterruptedUsage.TotalTokens)
+	}
+}

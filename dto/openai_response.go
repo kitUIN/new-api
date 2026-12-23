@@ -2,11 +2,14 @@ package dto
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -87,6 +90,7 @@ type ChatCompletionsStreamResponseChoice struct {
 }
 
 type ChatCompletionsStreamResponseChoiceDelta struct {
+	Refusal          *string            `json:"refusal,omitempty"`
 	Content          *string            `json:"content,omitempty"`
 	ReasoningContent *string            `json:"reasoning_content,omitempty"`
 	Reasoning        *string            `json:"reasoning,omitempty"`
@@ -277,9 +281,11 @@ func (u *Usage) ApplyResponsesUsage(src *Usage) {
 }
 
 type OpenAIVideoResponse struct {
-	Id        string `json:"id" example:"file-abc123"`
-	Object    string `json:"object" example:"file"`
-	Bytes     int64  `json:"bytes" example:"120000"`
+	Id     string `json:"id" example:"file-abc123"`
+	Object string `json:"object" example:"file"`
+	Bytes  int64  `json:"bytes"
+ "crypto/sha256"
+ "strings" example:"120000"`
 	CreatedAt int64  `json:"created_at" example:"1677610602"`
 	ExpiresAt int64  `json:"expires_at" example:"1677614202"`
 	Filename  string `json:"filename" example:"mydata.jsonl"`
@@ -383,6 +389,8 @@ type ResponsesOutput struct {
 	Name      string                   `json:"name,omitempty"`
 	Arguments string                   `json:"arguments,omitempty"`
 	Action    json.RawMessage          `json:"action,omitempty"`
+
+	ImageResultKey string `json:"-"`
 }
 
 func (r *ResponsesOutput) UnmarshalJSON(data []byte) error {
@@ -397,6 +405,23 @@ func (r *ResponsesOutput) UnmarshalJSON(data []byte) error {
 	}
 
 	*r = ResponsesOutput(aux.responsesOutputAlias)
+	// Retain only a deduplication key, never a second copy of image data.
+	if r.Type == ResponsesOutputTypeImageGenerationCall && (r.Status == "" || r.Status == "completed") {
+		for _, field := range []string{"result", "b64_json", "url"} {
+			result := strings.TrimSpace(gjson.GetBytes(data, field).Str)
+			if result == "" {
+				continue
+			}
+			r.ImageResultKey = r.ID
+			if r.ImageResultKey == "" {
+				r.ImageResultKey = r.CallId
+			}
+			if r.ImageResultKey == "" {
+				r.ImageResultKey = fmt.Sprintf("image:%x", sha256.Sum256([]byte(result)))
+			}
+			break
+		}
+	}
 	content, err := normalizeResponsesOutputContent(aux.Content)
 	if err != nil {
 		return err
@@ -455,6 +480,7 @@ func normalizeJSONArgumentString(data json.RawMessage) (string, error) {
 }
 
 type ResponsesOutputContent struct {
+	Refusal     string        `json:"refusal,omitempty"`
 	Type        string        `json:"type"`
 	Text        string        `json:"text"`
 	Annotations []interface{} `json:"annotations"`
@@ -463,6 +489,7 @@ type ResponsesOutputContent struct {
 func (r *ResponsesOutputContent) UnmarshalJSON(data []byte) error {
 	var aux struct {
 		Type        string          `json:"type"`
+		Refusal     string          `json:"refusal"`
 		Text        json.RawMessage `json:"text"`
 		Annotations []interface{}   `json:"annotations"`
 	}
@@ -475,6 +502,7 @@ func (r *ResponsesOutputContent) UnmarshalJSON(data []byte) error {
 	}
 	r.Type = aux.Type
 	r.Text = text
+	r.Refusal = aux.Refusal
 	r.Annotations = aux.Annotations
 	return nil
 }
@@ -522,6 +550,7 @@ const (
 
 // ResponsesStreamResponse 用于处理 /v1/responses 流式响应
 type ResponsesStreamResponse struct {
+	Usage           *Usage                   `json:"usage,omitempty"`
 	Sub2API         json.RawMessage          `json:"sub2api,omitempty"`
 	Type            string                   `json:"type"`
 	Error           *types.OpenAIError       `json:"error,omitempty"`
@@ -583,4 +612,17 @@ func GetOpenAIError(errorField any) *types.OpenAIError {
 			Message: fmt.Sprintf("%v", err),
 		}
 	}
+}
+
+func (o *OpenAIResponsesResponse) ChatFinishReason(incomplete, hasCalls bool) string {
+	if incomplete || (o != nil && string(o.Status) == `"incomplete"`) {
+		if o != nil && o.IncompleteDetails != nil && o.IncompleteDetails.Reason == "content_filter" {
+			return "content_filter"
+		}
+		return "length"
+	}
+	if hasCalls {
+		return "tool_calls"
+	}
+	return "stop"
 }

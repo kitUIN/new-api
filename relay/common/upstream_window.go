@@ -26,6 +26,10 @@ func (info *RelayInfo) setUpstreamWindow(accountID int64, windowID string) {
 	}
 }
 
+func (info *RelayInfo) SetLocalOpenAIWindow(id string) {
+	info.setUpstreamWindow(int64(info.OpenAIAccountID), id)
+}
+
 func (info *RelayInfo) UpstreamWindow() (int64, string) {
 	info.upstreamTimingMu.Lock()
 	defer info.upstreamTimingMu.Unlock()
@@ -57,11 +61,13 @@ func (info *RelayInfo) CaptureUpstreamWindowHeaders(h http.Header) {
 	if len(windows) == 1 {
 		windowID = windows[0]
 	}
-	info.setUpstreamWindow(accountID, windowID)
+	if info.ChannelMeta == nil || info.OpenAIAccountID == 0 {
+		info.setUpstreamWindow(accountID, windowID)
+	}
 }
 
 func (info *RelayInfo) CaptureUpstreamWindowEvent(event dto.ResponsesStreamResponse) {
-	if info == nil || (event.Type != "response.completed" && event.Type != "response.done") {
+	if info == nil || (info.ChannelMeta != nil && info.OpenAIAccountID > 0) || (event.Type != "response.completed" && event.Type != "response.done") {
 		return
 	}
 	var meta struct {

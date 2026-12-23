@@ -10,12 +10,15 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/openaicompat"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func responsesStreamIndexKey(itemID string, idx *int) string {
@@ -59,7 +62,7 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	info.ObserveResponsesOutput(&responsesResp)
+	observeResponseProducts(c, info, &responsesResp)
 	chatId := helper.GetResponseID(c)
 	chatResp, usage, err := service.ResponsesResponseToChatCompletionsResponse(&responsesResp, chatId)
 	if err != nil {
@@ -104,7 +107,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 	var (
 		usage            = &dto.Usage{}
-		outputText       strings.Builder
+		output           channel.CodexOutput
 		usageText        strings.Builder
 		sentStart        bool
 		sentStop         bool
@@ -118,6 +121,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	toolCallArgsByID := make(map[string]string)
 	toolCallNameSent := make(map[string]bool)
 	toolCallCanonicalIDByItemID := make(map[string]string)
+	toolCallByIndex := make(map[int]string)
 	hasSentReasoningSummary := false
 	needsReasoningSummarySeparator := false
 	//reasoningSummaryTextByKey := make(map[string]string)
@@ -236,8 +240,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if callID == "" {
 			return true
 		}
-		if outputText.Len() > 0 {
-			// Prefer streaming assistant text over tool calls to match non-stream behavior.
+		if toolCallNameSent[callID] && argsDelta == "" {
 			return true
 		}
 		if !sendStartIfNeeded() {
@@ -298,6 +301,40 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	}
 
+	var sentText, sentRefusal strings.Builder
+	sendContent := func(value string, refusal, terminal bool) bool {
+		sent := &sentText
+		if refusal {
+			sent = &sentRefusal
+		}
+		if terminal {
+			// Never duplicate a delivered prefix or append conflicting replacement text.
+			suffix, ok := strings.CutPrefix(value, sent.String())
+			if !ok {
+				return true
+			}
+			value = suffix
+		}
+		if value == "" {
+			return true
+		}
+		if !sendStartIfNeeded() {
+			return false
+		}
+		delta := dto.ChatCompletionsStreamResponseChoiceDelta{}
+		if refusal && info.RelayFormat == types.RelayFormatOpenAI {
+			delta.Refusal = &value
+		} else {
+			delta.Content = &value
+		}
+		sent.WriteString(value)
+		usageText.WriteString(value)
+		return sendChatChunk(&dto.ChatCompletionsStreamResponse{
+			Id: responseId, Object: "chat.completion.chunk", Created: createAt, Model: model,
+			Choices: []dto.ChatCompletionsStreamResponseChoice{{Index: 0, Delta: delta}},
+		})
+	}
+
 	helper.StreamScannerHandlerWithFirstResponse(c, resp, info, startsResponsesTTFT, func(data string, sr *helper.StreamResult) {
 		if streamErr != nil {
 			sr.Stop(streamErr)
@@ -310,6 +347,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			sr.Error(err)
 			return
 		}
+		if info.ChannelMeta != nil && info.OpenAIAccountID > 0 && info.UpstreamTransport != types.RelayTransportWebSocket {
+			output.Process(info, []byte(data), &streamResp, helper.StreamScannerBufferSize())
+		}
+		channel.CaptureCodexInterruption(info, streamResp)
 		if streamErr = responsesStreamEventError(streamResp); streamErr != nil {
 			sr.Stop(streamErr)
 			return
@@ -363,34 +404,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		//		return
 		//	}
 
-		case "response.output_text.delta":
-			if !sendStartIfNeeded() {
+		case "response.output_text.delta", "response.refusal.delta":
+			if !sendContent(streamResp.Delta, streamResp.Type == "response.refusal.delta", false) {
 				sr.Stop(streamErr)
 				return
-			}
-
-			if streamResp.Delta != "" {
-				outputText.WriteString(streamResp.Delta)
-				usageText.WriteString(streamResp.Delta)
-				delta := streamResp.Delta
-				chunk := &dto.ChatCompletionsStreamResponse{
-					Id:      responseId,
-					Object:  "chat.completion.chunk",
-					Created: createAt,
-					Model:   model,
-					Choices: []dto.ChatCompletionsStreamResponseChoice{
-						{
-							Index: 0,
-							Delta: dto.ChatCompletionsStreamResponseChoiceDelta{
-								Content: &delta,
-							},
-						},
-					},
-				}
-				if !sendChatChunk(chunk) {
-					sr.Stop(streamErr)
-					return
-				}
 			}
 
 		case "response.output_item.added", "response.output_item.done":
@@ -412,44 +429,49 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			if itemID != "" && callID != "" {
 				toolCallCanonicalIDByItemID[itemID] = callID
 			}
+			if streamResp.OutputIndex != nil && callID != "" {
+				toolCallByIndex[*streamResp.OutputIndex] = callID
+			}
 			name := strings.TrimSpace(streamResp.Item.Name)
 			if name != "" {
 				toolCallNameByID[callID] = name
 			}
 
-			newArgs := streamResp.Item.Arguments
-			prevArgs := toolCallArgsByID[callID]
-			argsDelta := ""
-			if newArgs != "" {
-				if strings.HasPrefix(newArgs, prevArgs) {
-					argsDelta = newArgs[len(prevArgs):]
-				} else {
-					argsDelta = newArgs
-				}
-				toolCallArgsByID[callID] = newArgs
+			argsDelta, ok := strings.CutPrefix(streamResp.Item.Arguments, toolCallArgsByID[callID])
+			if !ok {
+				argsDelta = ""
 			}
-
+			toolCallArgsByID[callID] += argsDelta
 			if !sendToolCallDelta(callID, name, argsDelta) {
 				sr.Stop(streamErr)
 				return
 			}
 
-		case "response.function_call_arguments.delta":
+		case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 			itemID := strings.TrimSpace(streamResp.ItemID)
 			callID := toolCallCanonicalIDByItemID[itemID]
+			if callID == "" && streamResp.OutputIndex != nil {
+				callID = toolCallByIndex[*streamResp.OutputIndex]
+			}
 			if callID == "" {
 				callID = itemID
 			}
 			if callID == "" {
 				break
 			}
-			toolCallArgsByID[callID] += streamResp.Delta
-			if !sendToolCallDelta(callID, "", streamResp.Delta) {
+			args := streamResp.Delta
+			if streamResp.Type == "response.function_call_arguments.done" {
+				suffix, ok := strings.CutPrefix(gjson.Get(data, "arguments").Str, toolCallArgsByID[callID])
+				if !ok || suffix == "" {
+					break
+				}
+				args = suffix
+			}
+			toolCallArgsByID[callID] += args
+			if !sendToolCallDelta(callID, "", args) {
 				sr.Stop(streamErr)
 				return
 			}
-
-		case "response.function_call_arguments.done":
 
 		case "response.completed", "response.done", "response.incomplete":
 			receivedTerminal = true
@@ -461,7 +483,29 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 					createAt = int64(streamResp.Response.CreatedAt)
 				}
 				usage.ApplyResponsesUsage(streamResp.Response.Usage)
-				info.ObserveResponsesOutput(streamResp.Response)
+				observeResponseProducts(c, info, streamResp.Response)
+				if !sendContent(service.ExtractOutputTextFromResponses(streamResp.Response), false, true) ||
+					!sendContent(openaicompat.ExtractResponsesRefusal(streamResp.Response), true, true) {
+					sr.Stop(streamErr)
+					return
+				}
+				for _, item := range streamResp.Response.Output {
+					if item.Type != "function_call" || item.Name == "" {
+						continue
+					}
+					id := item.CallId
+					if id == "" {
+						id = item.ID
+					}
+					args, ok := strings.CutPrefix(item.Arguments, toolCallArgsByID[id])
+					if !ok {
+						args = ""
+					}
+					if !sendToolCallDelta(id, item.Name, args) {
+						sr.Stop(streamErr)
+						return
+					}
+				}
 			}
 
 			if !sendStartIfNeeded() {
@@ -472,13 +516,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 				if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil {
 					info.ClaudeConvertInfo.Usage = usage
 				}
-				finishReason := "stop"
-				if sawToolCall && outputText.Len() == 0 {
-					finishReason = "tool_calls"
-				}
-				if streamResp.Type == "response.incomplete" {
-					finishReason = "length"
-				}
+				finishReason := streamResp.Response.ChatFinishReason(streamResp.Type == "response.incomplete", sawToolCall)
 				stop := helper.GenerateStopResponse(responseId, createAt, model, finishReason)
 				if !sendChatChunk(stop) {
 					sr.Stop(streamErr)
@@ -513,7 +551,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			info.ClaudeConvertInfo.Usage = usage
 		}
 		finishReason := "stop"
-		if sawToolCall && outputText.Len() == 0 {
+		if sawToolCall {
 			finishReason = "tool_calls"
 		}
 		stop := helper.GenerateStopResponse(responseId, createAt, model, finishReason)

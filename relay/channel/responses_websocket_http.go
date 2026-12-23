@@ -193,6 +193,7 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	}
 	info.MarkUpstreamFirstByte()
 	if response := responsesWebSocketEventError(event); response != nil {
+		CaptureCodexInterruption(info, event)
 		_ = body.Close()
 		return response, nil
 	}
@@ -208,7 +209,12 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	defer info.MarkUpstreamRequestEnd()
 	for {
 		if response := responsesWebSocketEventError(event); response != nil {
+			CaptureCodexInterruption(info, event)
 			return response, nil
+		}
+		if event.Type == "response.cancelled" || event.Type == "response.canceled" {
+			CaptureCodexInterruption(info, event)
+			return nil, types.NewError(errors.New("upstream response cancelled"), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 		if isResponsesWebSocketTerminal(event.Type) {
 			// Keep the original response object, including fields unknown to our DTO.
@@ -457,7 +463,7 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	if err = common.Unmarshal(data, &event); err != nil || event.Type == "" {
 		return nil, event, errors.New("upstream Responses WebSocket returned an invalid event")
 	}
-	if event.Type == "response.cancelled" || event.Type == "response.canceled" {
+	if (event.Type == "response.cancelled" || event.Type == "response.canceled") && (b.info.ChannelMeta == nil || b.info.OpenAIAccountID == 0) {
 		return nil, event, errors.New("upstream response cancelled")
 	}
 	data, err = relaycommon.StripUpstreamWindowEvent(data, event)
@@ -492,12 +498,20 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 	// Repair the same bytes read by SSE, buffered JSON and the continuation cache.
 	managed := b.info.ChannelMeta != nil && b.info.OpenAIAccountID > 0
 	if managed {
-		b.output.Observe(encoded, event, int(constant.ResponsesWebSocketMessageLimit()))
+		limit := int(constant.ResponsesWebSocketMessageLimit())
+		if b.info.IsStream {
+			limit = min(limit, helper.StreamScannerBufferSize()-len("data: \n"))
+		}
+		originalSize := len(encoded)
+		encoded = b.output.Process(b.info, encoded, &event, limit)
+		if b.turn != nil && (b.output.synthesized || (len(encoded) != originalSize && (len(b.output.unindexed) > 0 || b.output.maxIndex >= len(b.output.indexed)))) {
+			b.turn.count = 0
+		}
 	} else {
 		b.output.observe(encoded, event)
 	}
 	if event.Type == "response.completed" || event.Type == "response.incomplete" {
-		if len(event.Response.Output) == 0 {
+		if !managed && len(event.Response.Output) == 0 {
 			encoded = b.restoreOutput(encoded)
 		}
 		b.output = CodexOutput{}

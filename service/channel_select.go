@@ -66,6 +66,9 @@ func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*m
 	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
 		return nil, err
 	}
+	if id := preferredCodexChannel(p.Ctx, group, p.ModelName); id > 0 && !slices.Contains(p.ExcludedChannelIDs, id) {
+		return getGroupMemberChannel(p.Ctx, group, p.ModelName, id, p.ExcludedChannelIDs)
+	}
 	for {
 		channel, err := getRandomChannelForRequest(p.Ctx, group, p.ModelName, retry, p.ExcludedChannelIDs)
 		if channel != nil || err != nil || len(p.ExcludedChannelIDs) == 0 {

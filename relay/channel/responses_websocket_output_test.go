@@ -83,3 +83,52 @@ func TestResponsesWebSocketOutputSizeLimits(t *testing.T) {
 		require.Equal(t, terminal, readOutputFrame(t, b, terminal))
 	}
 }
+
+func TestManagedCodexWSProgressiveUsage(t *testing.T) {
+	for _, kind := range []string{"response.done", "response.incomplete", "response.cancelled"} {
+		b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}}
+		readOutputFrame(t, b, `{"type":"response.in_progress","usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":20}}}`)
+		readOutputFrame(t, b, `{"type":"response.in_progress","response":{"usage":{"output_tokens":6}}}`)
+		got := readOutputFrame(t, b, `{"type":"`+kind+`","response":{"usage":{"input_tokens":0},"output":[]}}`)
+		require.EqualValues(t, 56, gjson.Get(got, "response.usage.total_tokens").Int())
+		require.EqualValues(t, 20, gjson.Get(got, "response.usage.input_tokens_details.cached_tokens").Int())
+	}
+}
+
+func TestManagedCodexWSMissingFields(t *testing.T) {
+	const msg = `{"type":"message","id":"m","content":[{"type":"output_text","text":"","annotations":[{"x":9007199254740993}]}]}`
+	b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}, turn: &wsContinuation{count: 2}}
+	readOutputFrame(t, b, `{"type":"response.output_text.delta","output_index":0,"item_id":"m","delta":"hello"}`)
+	readOutputFrame(t, b, `{"type":"response.output_item.done","output_index":0,"item":`+msg+`}`)
+	readOutputFrame(t, b, `{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"clock","id":"f","call_id":"c"}}`)
+	readOutputFrame(t, b, `{"type":"response.function_call_arguments.done","item_id":"f","arguments":"{}"}`)
+	got := readOutputFrame(t, b, `{"type":"response.done","response":{"output":[`+msg+`]}}`)
+	require.Equal(t, "hello", gjson.Get(got, "response.output.0.content.0.text").Str)
+	require.Equal(t, "9007199254740993", gjson.Get(got, "response.output.0.content.0.annotations.0.x").Raw)
+	require.Equal(t, "{}", gjson.Get(got, "response.output.1.arguments").Str)
+	require.Zero(t, b.turn.count)
+}
+
+func TestManagedCodexWSFailureClassification(t *testing.T) {
+	for _, failure := range []string{
+		`{"type":"response.failed","response":{"error":{"type":"usage_limit_reached","resets_in_seconds":120}}}`,
+		`{"type":"error","error":{"type":"rate_limit_error"}}`,
+		`{"type":"response.error","code":"rate_limit_exceeded"}`,
+	} {
+		b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}}
+		readOutputFrame(t, b, `{"type":"response.in_progress","usage":{"input_tokens":40,"output_tokens":2}}`)
+		got := readOutputFrame(t, b, failure)
+		require.EqualValues(t, 429, gjson.Get(got, "status").Int())
+		require.EqualValues(t, 42, gjson.Get(got, "response.usage.total_tokens").Int())
+	}
+}
+
+func TestManagedCodexCompletedMessageFillsBlankTerminal(t *testing.T) {
+	const msg = `{"type":"message","id":"m","content":[{"type":"output_text","text":"done only"}]}`
+	for _, tc := range []struct{ terminal, want string }{{"", "done only"}, {"authoritative", "authoritative"}} {
+		b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}}
+		readOutputFrame(t, b, `{"type":"response.output_item.done","output_index":0,"item":`+msg+`}`)
+		got := readOutputFrame(t, b, `{"type":"response.completed","response":{"output":[`+strings.Replace(msg, "done only", tc.terminal, 1)+`]}}`)
+		require.Equal(t, tc.want, gjson.Get(got, "response.output.0.content.0.text").Str)
+	}
+}

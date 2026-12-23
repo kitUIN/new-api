@@ -23,8 +23,9 @@ import (
 )
 
 type ModelRequest struct {
-	Model string `json:"model"`
-	Group string `json:"group,omitempty"`
+	PreviousResponseID string `json:"previous_response_id"`
+	Model              string `json:"model"`
+	Group              string `json:"group,omitempty"`
 }
 
 func Distribute() func(c *gin.Context) {
@@ -35,6 +36,9 @@ func Distribute() func(c *gin.Context) {
 		if err != nil {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
+		}
+		if modelRequest.PreviousResponseID != "" && strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
+			c.Set("codex_previous_response", modelRequest.PreviousResponseID)
 		}
 		if err := service.CheckRequestGroupOpeningHours(c); err != nil {
 			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
@@ -410,6 +414,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			return nil, false, err
 		}
 		modelRequest.Model = req.Model
+		modelRequest.PreviousResponseID = req.PreviousResponseID
 	}
 	if strings.HasPrefix(c.Request.URL.Path, "/v1/realtime") {
 		//wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-10-01

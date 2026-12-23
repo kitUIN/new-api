@@ -149,7 +149,12 @@ func TestManagedCodexCompactRequest(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5")
 	var req dto.OpenAIResponsesCompactionRequest
 	require.NoError(t, common.UnmarshalJsonStr(raw, &req))
+	c.Set("id", 12)
+	c.Set("token_id", 42)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	info := relaycommon.GenRelayInfoResponsesCompaction(c, &req)
+	info.InitChannelMeta(c)
+	service.BindCodexResponse(info, "resp_1")
 	apiErr := ResponsesHelper(c, info)
 	require.NotNil(t, apiErr)
 	require.Equal(t, http.StatusBadRequest, apiErr.UpstreamStatusCode)

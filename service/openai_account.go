@@ -192,6 +192,9 @@ func OpenAIChannelKey(ctx context.Context, ch *model.Channel) (string, string, e
 	if err != nil {
 		return "", "", err
 	}
+	if a.LimitedUntil > time.Now().Unix() {
+		return "", "", errors.New("OpenAI 账号暂时限流")
+	}
 	data, err := common.Marshal(CodexOAuthKey{AccessToken: key.AccessToken, AccountID: a.AccountID, Type: "codex"})
 	return string(data), key.Proxy, err
 }
@@ -209,6 +212,9 @@ func OpenAIAccountUsage(ctx context.Context, id int) (int, []byte, error) {
 		status, body, err := FetchCodexWhamUsage(ctx, client, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID)
 		if err != nil {
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
+		}
+		if status == http.StatusOK {
+			captureCodexUsage(id, body, false)
 		}
 		if status == http.StatusUnauthorized {
 			var detail struct {

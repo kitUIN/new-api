@@ -217,7 +217,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// Only return quota if downstream failed and quota was actually pre-consumed
 		if newAPIError != nil {
 			newAPIError = service.NormalizeViolationFeeError(newAPIError)
-			if relayInfo.Billing != nil {
+			if relayInfo.ChannelMeta != nil && relayInfo.CodexInterruptedUsage != nil {
+				service.PostTextConsumeQuota(c, relayInfo, relayInfo.CodexInterruptedUsage, []string{"OpenAI 中断回合，按上游用量结算"})
+			} else if relayInfo.Billing != nil {
 				relayInfo.Billing.Refund(c)
 			}
 			service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
@@ -294,6 +296,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.SetUpstreamUsageExhaustedMessage(relayInfo.UsingGroup, newAPIError)
 		relayInfo.LastError = newAPIError
 
+		if relayInfo.ChannelMeta != nil && relayInfo.CodexInterruptedUsage != nil {
+			service.RecordRelayGroupOutcome(c, relayInfo, newAPIError, false)
+			return
+		}
 		shouldRetryNow := shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
 		ruleAutoGroupSwitched := false
 		groupCombinationSwitched := false
@@ -511,10 +517,13 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	}
 	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
 	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
-	accountUnauthorized := info != nil && info.ChannelMeta != nil && info.OpenAIAccountID > 0 &&
-		(err.UpstreamStatusCode == http.StatusUnauthorized || (err.UpstreamStatusCode == 0 && err.StatusCode == http.StatusUnauthorized))
-	if accountUnauthorized {
-		service.RejectOpenAIAccountToken(info.OpenAIAccountID, info.ApiKey, string(err.GetErrorCode()))
+	status := err.UpstreamStatusCode
+	if status == 0 {
+		status = err.StatusCode
+	}
+	if info != nil && info.ChannelMeta != nil && info.OpenAIAccountID > 0 && (status == 401 || status == 403 || status == 429) {
+		service.ExcludeOpenAIAccount(c, info.OpenAIAccountID)
+		service.RecordCodexFailure(info, status, string(err.GetErrorCode()), err.ResponseBody)
 	} else if !interrupted && service.ShouldDisableChannel(err) && channelError.AutoBan {
 		gopool.Go(func() {
 			service.DisableChannel(channelError, err.ErrorWithStatusCode())

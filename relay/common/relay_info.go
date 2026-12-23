@@ -64,6 +64,8 @@ type ResponsesUsageInfo struct {
 	countedOutputs       map[int]string
 }
 
+type CodexImage struct{ Quality, Size string }
+
 type ChannelMeta struct {
 	ChannelType          int
 	ChannelId            int
@@ -84,6 +86,10 @@ type ChannelMeta struct {
 	UpstreamModelName    string
 	IsModelMapped        bool
 	SupportStreamOptions bool // 是否支持流式选项
+
+	// Billing evidence belongs to this attempt, never a retry or a later WS round.
+	CodexImages           map[string]CodexImage `json:"-"`
+	CodexInterruptedUsage *dto.Usage            `json:"-"`
 
 	// Per-attempt: restore the client's instructions if the adapter moved them into input.
 	ResponsesInstructionsEcho json.RawMessage `json:"-"`

@@ -54,6 +54,17 @@ func NewUpstreamWindow(rawURL string, accountID int64, windowID string) *Upstrea
 	if baseURL == "" {
 		return nil
 	}
+	return makeUpstreamWindow(baseURL, accountID, windowID)
+}
+
+// Local windows cannot collide with a remotely configured HTTP(S) provider.
+const LocalOpenAIProvider = "local://openai"
+
+func LocalOpenAIWindow(id int, windowID string) *UpstreamWindow {
+	return makeUpstreamWindow(LocalOpenAIProvider, int64(id), windowID)
+}
+
+func makeUpstreamWindow(baseURL string, accountID int64, windowID string) *UpstreamWindow {
 	if strings.TrimSpace(windowID) == "" {
 		return &UpstreamWindow{BaseURL: baseURL, AccountID: accountID}
 	}

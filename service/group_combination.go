@@ -256,6 +256,9 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 
 func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
 	session := lockedRelaySession(c)
+	if session == nil && preferredID <= 0 {
+		preferredID = preferredCodexChannel(c, group, modelName)
+	}
 	if session != nil && (session.LastGroup != group || session.LastChannelID != preferredID) {
 		return nil, errSessionChannelUnavailable
 	}

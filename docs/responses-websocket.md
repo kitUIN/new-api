@@ -68,7 +68,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - 客户端 `stream: true` 仍接收 SSE，非流式请求仍接收 JSON；沿用原有用量结算流程。
 - 复用渠道的 Base URL、鉴权、代理和请求头覆盖设置，不需要填写 `ws://` 或 `wss://` 地址。
 - `response.completed`、`response.incomplete` 结束当前请求并按 usage 结算；流开始后的错误和非正常断连不会重试生成。
-- 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。只有本地 OAuth 直连渠道还会用文本增量恢复缺少完成项的内容。已有非空输出、补齐后超出 WS 消息或 SSE 单行限制时均保留上游结果。索引缺失、不连续或使用增量重建时，下一轮不会据此自动缩短输入。
+- 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。只有本地 OAuth 直连渠道还会用文本增量恢复缺少完成项的内容。本地 OAuth 直连也会修复仅包含部分已完成项的终帧。其他渠道已有非空输出时保留原值。补齐后超出 WS 消息或 SSE 单行限制时保留上游结果。索引缺失、不连续或使用增量重建时，下一轮不会据此自动缩短输入。
 - `background: true` 不支持；`background: false`、`stream` 和 `stream_options` 在发送 WebSocket 请求前移除，其余参数保留显式零值和 `false`。
 - `/v1/responses/compact` 和其他 API 保持原有连接方式。上游不支持 WebSocket 时返回错误，不自动回退 HTTP。
 
@@ -236,7 +236,14 @@ PY
 }
 ```
 
-一个连接可以顺序执行多个回合。`response.completed` 和 `response.incomplete` 会按实际 usage 结算，`response.failed`、终止 `error` 或连接中断会退回尚未结算的预扣额度。每个生成回合单独记录消费日志；零 usage 的 `generate: false` 预热回合不生成消费结算记录。
+一个连接可以顺序执行多个回合。`response.completed` 和 `response.incomplete` 会按实际 usage 结算。每个生成回合单独记录消费日志，零 usage 的 `generate: false` 预热回合不生成消费结算记录。连接直接中断且未收到终止事件时，按原有流程退回尚未结算的预扣额度。
+
+### 本地 OpenAI OAuth 账号的续接与结算
+
+- 客户端传入 `previous_response_id` 时，网关会核对本站用户、令牌、实际分组和本地上游账号。归属记录有效期一小时。启用 Redis 时由各节点共享，未启用时仅保存在本进程内。升级前的响应、已过期或无法验证的记录不能续接，网关会返回 400。此时请清空父响应 ID 并发送完整历史。渠道偏好和连接复用仍需分别检查。普通 HTTP 直连依然要求完整历史。
+- 对 HTTP、SSE、WebSocket 及其桥接请求，`response.failed`、终止错误和取消事件带有有效用量时按已报告的用量结算一次，保留客户端错误，不再重放。终帧未提供有效计数时使用本轮已报告的累计用量。无用量时退回预扣。其他渠道沿用原有错误退款规则。
+- 只有 `total_tokens` 且缺少可核对的输入输出拆分时，结算按输入 token 计，日志标明 `codex_total_only`，保留客户端的原始用量格式。图片工具按实际返回的结果去重，按每张图的质量和尺寸分别计费。失败或没有产物的图片项不加收图片费。
+- 流内错误从 `error.code` 或 `error.type` 及对应的 `response.error` 字段识别限流。确认限流时按上游恢复时间冷却账号，已经写出 SSE 的请求仍通过流内错误结束。
 
 使用日志详情中的上游时间按回合记录：发送 `response.create` 前记录开始时间，收到该回合首个上游事件时记录“上游返回首字”，收到终止事件时记录结束时间，不复用连接握手时间。“返回给用户首字”仍以首个非空内容增量计时，生命周期事件不计入该首字耗时。插话自动续接没有新的 `response.create`，其上游计时从网关接纳续接的 `response.created` 开始。旧日志缺失的时间无法回填，更新后生成的新日志才包含这些时间点。
 

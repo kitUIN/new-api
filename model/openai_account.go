@@ -22,6 +22,11 @@ type OpenAIAccount struct {
 	ExpiresAt             int64                  `json:"expires_at" gorm:"index"`
 	HasProxy              bool                   `json:"has_proxy"`
 	ProxyID               int                    `json:"proxy_id" gorm:"index;default:0"`
+	LimitedUntil          int64                  `json:"limited_until" gorm:"not null;default:0"`
+	WindowID              string                 `json:"-" gorm:"size:64"`
+	WindowEnd             int64                  `json:"-" gorm:"not null;default:0"`
+	UsageJSON             string                 `json:"-" gorm:"type:text"`
+	FetchedAt             int64                  `json:"fetched_at" gorm:"not null;default:0"`
 	RefreshFailed         bool                   `json:"refresh_failed"`
 	RetryAfter            int64                  `json:"retry_after" gorm:"not null;default:0"`
 	ReauthRequired        bool                   `json:"reauth_required" gorm:"not null;default:false"`
@@ -55,8 +60,9 @@ func RejectOpenAICredential(a *OpenAIAccount, revoked bool) error {
 
 func OpenAIAccountBlocked(id int) bool {
 	var a OpenAIAccount
-	err := DB.Select("retry_after", "reauth_required").First(&a, "id = ?", id).Error
-	return err != nil || a.ReauthRequired || a.RetryAfter > time.Now().Unix()
+	err := DB.Select("retry_after", "reauth_required", "limited_until").First(&a, "id = ?", id).Error
+	now := time.Now().Unix()
+	return err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now
 }
 
 func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
@@ -122,7 +128,17 @@ func SaveOpenAIAccount(a *OpenAIAccount) error {
 			a.Name = old.Name
 		}
 		a.ID, a.Revision = old.ID, old.Revision+1
-		return tx.Save(a).Error
+		// Scheduling and window data may have changed during code exchange.
+		a.LimitedUntil, a.UsageJSON, a.FetchedAt = old.LimitedUntil, old.UsageJSON, old.FetchedAt
+		a.WindowID, a.WindowEnd = old.WindowID, old.WindowEnd
+		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", old.ID, old.Revision).Select("*").Omit("id", "identity", "limited_until", "usage_json", "fetched_at", "window_id", "window_end").Updates(a)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrAccountBusy
+		}
+		return nil
 	})
 }
 

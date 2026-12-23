@@ -293,6 +293,7 @@ func (r *GeneralOpenAIRequest) parseInput() (texts []string, images []*types.Fil
 }
 
 type Message struct {
+	Refusal          *string         `json:"refusal,omitempty"`
 	Role             string          `json:"role"`
 	Content          any             `json:"content"`
 	Name             *string         `json:"name,omitempty"`

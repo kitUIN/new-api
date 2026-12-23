@@ -48,7 +48,11 @@ type windowIndex struct {
 func loadWindowIndex(ctx context.Context, windows []model.UpstreamWindow, searchOnly bool) (*windowIndex, error) {
 	keys := make([]string, len(windows))
 	ids := make([]int64, len(windows))
+	var localIDs []int64
 	for i, w := range windows {
+		if w.BaseURL == model.LocalOpenAIProvider {
+			localIDs = append(localIDs, w.AccountID)
+		}
 		keys[i], ids[i] = w.WindowKey, w.AccountID
 	}
 	snapshots, err := model.LoadUpstreamWindowSnapshots(ctx, keys, searchOnly)
@@ -60,6 +64,20 @@ func loadWindowIndex(ctx context.Context, windows []model.UpstreamWindow, search
 		return nil, err
 	}
 	index := &windowIndex{names: make(map[string]string), accounts: make(map[windowAccountKey]UpstreamUsageAccountView), snapshots: snapshots}
+	if len(localIDs) > 0 {
+		rows, err := model.OpenAIWindowAccounts(localIDs)
+		if err != nil {
+			return nil, err
+		}
+		index.names[model.LocalOpenAIProvider] = "OpenAI OAuth"
+		for _, a := range rows {
+			v := UpstreamUsageAccountView{UpstreamUsageAccount: a}
+			if common.UnmarshalJsonStr(a.UsageJSON, &v.Usage) == nil && v.Usage != nil && v.Usage.SevenDay != nil {
+				v.Available = windowTimestamp(v.Usage.SevenDay.ResetsAt) > time.Now().Unix() && time.Now().Unix()-a.FetchedAt <= 900
+			}
+			index.accounts[windowAccountKey{model.LocalOpenAIProvider, a.AccountID}] = v
+		}
+	}
 	for _, provider := range providers {
 		base := model.UpstreamWindowBaseURL(provider.BaseURL)
 		index.names[base] = provider.Name

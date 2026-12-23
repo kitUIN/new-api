@@ -425,3 +425,26 @@ func TestResponsesWebSocketSteeringRejectsInvalidTargetsWithoutChangingRound(t *
 	sendSteeringUpstreamEvent(t, s, client, `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":20,"output_tokens":3,"total_tokens":23}}}`)
 	assertSteeringBilling(t, db, []int{20}, []int{3})
 }
+
+func TestManagedCodexWebSocketFailedUsageAndParent(t *testing.T) {
+	s, client, provider, db := newSteeringTestSession(t)
+	require.NoError(t, db.AutoMigrate(&model.OpenAIAccount{}))
+	require.NoError(t, db.Create(&model.OpenAIAccount{ID: 7, Identity: "managed"}).Error)
+	common.SetContextKey(s.c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+	common.SetContextKey(s.c, constant.ContextKeyChannelOpenAIAccountID, 7)
+	startSteeringTestRound(t, s, client, provider)
+	sendSteeringUpstreamEvent(t, s, client, `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":20,"output_tokens":3}}}`)
+	create := func(parent string) *types.NewAPIError {
+		return s.handleClientFrame(websocket.TextMessage, []byte(fmt.Sprintf(`{"type":"response.create","input":"More","previous_response_id":%q}`, parent)))
+	}
+	err := create("resp_unavailable")
+	require.NotNil(t, err)
+	require.Equal(t, 400, err.StatusCode)
+	require.Nil(t, s.round)
+	require.Nil(t, create("resp_1"))
+	require.Contains(t, readSteeringFrame(t, provider), `"previous_response_id":"resp_1"`)
+	sendSteeringUpstreamEvent(t, s, client, `{"type":"response.failed","response":{"id":"resp_2","error":{"code":"server_error","message":"failed"},"usage":{"input_tokens":30,"output_tokens":5}}}`)
+	require.Nil(t, s.round)
+	require.NotNil(t, create("resp_2"))
+	assertSteeringBilling(t, db, []int{20, 30}, []int{3, 5})
+}

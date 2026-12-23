@@ -21,6 +21,13 @@ func (log *Log) setUpstreamAccount(info *relaycommon.RelayInfo) {
 		return
 	}
 	accountID, windowID := info.UpstreamWindow()
+	if info.OpenAIAccountID > 0 {
+		if accountID != int64(info.OpenAIAccountID) || windowID == "" {
+			windowID = LocalOpenAIWindowID(info.OpenAIAccountID)
+		}
+		log.UpstreamWindow = LocalOpenAIWindow(info.OpenAIAccountID, windowID)
+		return
+	}
 	log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, accountID, windowID)
 }
 
@@ -32,6 +39,7 @@ func fillLogUpstreamAccounts(logs []*Log) error {
 		id      int64
 	}
 	ids := types.NewSet[int64]()
+	var localIDs []int64
 	accounts := make(map[accountKey]*LogUpstreamAccount)
 	for _, log := range logs {
 		ref := log.UpstreamWindow
@@ -40,10 +48,23 @@ func fillLogUpstreamAccounts(logs []*Log) error {
 		}
 		key := accountKey{ref.BaseURL, ref.AccountID}
 		if accounts[key] == nil {
-			ids.Add(ref.AccountID)
+			if ref.BaseURL == LocalOpenAIProvider {
+				localIDs = append(localIDs, ref.AccountID)
+			} else {
+				ids.Add(ref.AccountID)
+			}
 			accounts[key] = &LogUpstreamAccount{AccountID: ref.AccountID}
 		}
 		log.UpstreamAccount = accounts[key]
+	}
+	locals, err := OpenAIWindowAccounts(localIDs)
+	if err != nil {
+		return err
+	}
+	for _, a := range locals {
+		item := accounts[accountKey{LocalOpenAIProvider, a.AccountID}]
+		item.Name = a.DisplayName()
+		item.ID = a.ID
 	}
 	for batch := range slices.Chunk(ids.Items(), 500) {
 		var rows []struct {

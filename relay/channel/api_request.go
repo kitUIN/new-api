@@ -471,6 +471,9 @@ func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*we
 	}
 	info.MarkUpstreamRequestStart()
 	targetConn, response, err := dialer.DialContext(c.Request.Context(), target.url, target.header)
+	if response != nil {
+		service.ObserveCodexHeaders(info, response.Header, response.StatusCode)
+	}
 	if err != nil {
 		info.MarkUpstreamRequestEnd()
 		return nil, response, fmt.Errorf("dial failed to %s: %w", target.url, err)
@@ -663,6 +666,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 	info.MarkUpstreamResponseHeader()
 	info.CaptureUpstreamWindowHeaders(resp.Header)
+	if info.ChannelMeta != nil && info.OpenAIAccountID > 0 {
+		service.ObserveCodexHeaders(info, resp.Header, resp.StatusCode)
+		filterCodexResponseHeaders(resp.Header)
+	}
 
 	if resp.Body != nil {
 		resp.Body = &assetResponseBody{ReadCloser: resp.Body, release: cleanupEncoding}

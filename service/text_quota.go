@@ -49,6 +49,7 @@ type textQuotaSummary struct {
 	WebSearchPrice           float64
 	WebSearchCallCount       int
 	StandaloneSearch         bool
+	ManagedToolUsage         bool
 	ClaudeWebSearchPrice     float64
 	ClaudeWebSearchCallCount int
 	FileSearchPrice          float64
@@ -66,7 +67,7 @@ type ToolSurchargeItem struct {
 }
 
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.StandaloneSearch || s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero()
+	return s.StandaloneSearch || s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero() || s.ManagedToolUsage
 }
 
 func calculateCustomToolCallSurcharge(relayInfo *relaycommon.RelayInfo, summary *textQuotaSummary) decimal.Decimal {
@@ -352,7 +353,14 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	}
 
 	var dImageGenerationCallQuota decimal.Decimal
-	if ctx.GetBool("image_generation_call") {
+	if relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 {
+		for _, image := range relayInfo.CodexImages {
+			price := operation_setting.GetGPTImage1PriceOnceCall(image.Quality, image.Size)
+			dImageGenerationCallQuota = dImageGenerationCallQuota.Add(decimal.NewFromFloat(price))
+		}
+		summary.ImageGenerationCallPrice = dImageGenerationCallQuota.InexactFloat64()
+		dImageGenerationCallQuota = dImageGenerationCallQuota.Mul(dGroupRatio).Mul(dQuotaPerUnit)
+	} else if ctx.GetBool("image_generation_call") {
 		summary.ImageGenerationCallPrice = operation_setting.GetGPTImage1PriceOnceCall(ctx.GetString("image_generation_call_quality"), ctx.GetString("image_generation_call_size"))
 		dImageGenerationCallQuota = decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(dGroupRatio).Mul(dQuotaPerUnit)
 	}
@@ -444,6 +452,12 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		summary.Quota = int(quotaCalculateDecimal.Round(0).IntPart())
 	}
 
+	if relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 {
+		// Completed hosted calls can be the only billable product of the round.
+		summary.ManagedToolUsage = summary.ImageGenerationCallPrice > 0 ||
+			(summary.WebSearchCallCount > 0 && summary.WebSearchPrice > 0 && relayInfo.ResponsesUsageInfo != nil) ||
+			(summary.FileSearchCallCount > 0 && summary.FileSearchPrice > 0)
+	}
 	if !summary.hasBillableUsage() {
 		summary.Quota = 0
 	} else if !ratio.IsZero() && summary.Quota == 0 {
@@ -464,6 +478,15 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
+	// A total without a breakdown is still metered. Attribute unknown tokens
+	// to input, without changing the usage returned to the caller.
+	totalOnly := relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 && usage != nil && usage.TotalTokens > 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0
+	if totalOnly {
+		adjusted := *usage
+		adjusted.InputTokens, adjusted.PromptTokens = usage.TotalTokens, usage.TotalTokens
+		usage = &adjusted
+		extraContent = append(extraContent, "上游仅返回总用量，按输入费率结算")
+	}
 	originUsage := usage
 	if usage == nil {
 		extraContent = append(extraContent, "上游无计费信息")
@@ -539,6 +562,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	} else {
 		other = GenerateTextOtherInfo(ctx, relayInfo, summary.ModelRatio, summary.GroupRatio, summary.CompletionRatio, summary.CacheTokens, summary.CacheRatio, summary.ModelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
+	if totalOnly {
+		other["codex_total_only"] = true
+	}
 	if summary.hasBillableUsage() && relayInfo.TrafficFee != nil {
 		other["traffic_fee"] = relayInfo.TrafficFee
 	}
@@ -590,6 +616,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if summary.ImageGenerationCallPrice > 0 {
 		other["image_generation_call"] = true
 		other["image_generation_call_price"] = summary.ImageGenerationCallPrice
+		if relayInfo.ChannelMeta != nil && len(relayInfo.CodexImages) > 0 {
+			other["image_generation_call_count"] = len(relayInfo.CodexImages)
+		}
 	}
 	if len(summary.ToolSurchargeItems) > 0 {
 		other["tool_surcharges"] = summary.ToolSurchargeItems

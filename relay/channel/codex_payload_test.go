@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -16,7 +17,8 @@ func TestManagedCodexIdentityAndReplay(t *testing.T) {
 	build := func(token, account int, ws bool) string {
 		var fields map[string]json.RawMessage
 		require.NoError(t, common.UnmarshalJsonStr(`{"input":[{"role":"system","content":"rules","internal_chat_message_metadata_passthrough":{}},{"role":"assistant","content":"prior"}],"reasoning":{"effort":"high"},"include":["ext"],"prompt_cache_key":"session","previous_response_id":"resp_1","client_metadata":{"session_id":"session","thread_id":"thread","x-codex-turn-metadata":"{\"thread_id\":\"thread\"}","extra":9007199254740993}}`, &fields))
-		info := &relaycommon.RelayInfo{UserId: 1, TokenId: token, ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: account}}
+		info := &relaycommon.RelayInfo{UserId: 1, TokenId: token, UsingGroup: "test", ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: account}}
+		service.BindCodexResponse(info, "resp_1")
 		require.NoError(t, PrepareCodexAccountFields(fields, info, ws, false))
 		headers := http.Header{}
 		headers.Set("Session-Id", "session")
@@ -51,7 +53,7 @@ func TestManagedCodexIdentityAndReplay(t *testing.T) {
 }
 
 func TestManagedCodexLiteAndCompact(t *testing.T) {
-	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}
+	info := &relaycommon.RelayInfo{UserId: 1, TokenId: 2, UsingGroup: "test", ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}
 	var fields map[string]json.RawMessage
 	require.NoError(t, common.UnmarshalJsonStr(`{"input":"hi","parallel_tool_calls":true,"reasoning":{"context":"current_turn"},"tools":[{"type":"namespace","name":"ns","tools":[{"type":"function","name":"example"}]},{"type":"function","name":"clock"}]}`, &fields))
 	require.NoError(t, PrepareCodexAccountFields(fields, info, false, true))
@@ -64,6 +66,7 @@ func TestManagedCodexLiteAndCompact(t *testing.T) {
 	require.Len(t, gjson.ParseBytes(fields["input"]).Array(), 2)
 	fields["tools"] = []byte(`[{"type":"web_search"}]`)
 	require.Error(t, normalizeCodexLite(fields))
+	service.BindCodexResponse(info, "parent")
 	fields["previous_response_id"] = []byte(`"parent"`)
 	require.ErrorContains(t, PrepareCodexAccountFields(fields, info, false, false), "full history")
 	info.RelayMode = relayconstant.RelayModeResponsesCompact
@@ -76,4 +79,34 @@ func TestManagedCodexLiteAndCompact(t *testing.T) {
 	for _, k := range []string{"stream", "store", "prompt_cache_key", "include"} {
 		require.NotContains(t, fields, k)
 	}
+}
+
+func TestManagedCodexParentAuthorization(t *testing.T) {
+	info := &relaycommon.RelayInfo{UserId: 33, TokenId: 71, UsingGroup: "group", OriginModelName: "gpt-5", ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 11, ChannelId: 13}}
+	service.BindCodexResponse(info, "resp_bound")
+	attempt := func(parent string, ws bool) error {
+		fields := map[string]json.RawMessage{"previous_response_id": []byte(parent), "input": []byte(`[{"role":"assistant","content":"prior"}]`)}
+		return PrepareCodexAccountFields(fields, info, ws, false)
+	}
+	for _, ws := range []bool{false, true} {
+		require.NoError(t, attempt(`"resp_bound"`, ws))
+		require.NoError(t, attempt(`null`, ws))
+		require.Error(t, attempt(`"resp_unknown"`, ws))
+		require.Error(t, attempt(`{"id":"resp_bound"}`, ws))
+		info.UserId++
+		require.Error(t, attempt(`"resp_bound"`, ws))
+		info.UserId--
+		info.TokenId++
+		require.Error(t, attempt(`"resp_bound"`, ws))
+		info.TokenId--
+		info.OpenAIAccountID++
+		require.Error(t, attempt(`"resp_bound"`, ws))
+		info.OpenAIAccountID--
+		info.UsingGroup = "other"
+		require.Error(t, attempt(`"resp_bound"`, ws))
+		info.UsingGroup = "group"
+	}
+	info.RelayMode = relayconstant.RelayModeResponsesCompact
+	require.Error(t, attempt(`"resp_unknown"`, false))
+	require.NoError(t, attempt(`"resp_bound"`, false))
 }

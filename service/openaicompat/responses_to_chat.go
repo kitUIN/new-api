@@ -20,7 +20,7 @@ func ResponsesResponseToChatCompletionsResponse(resp *dto.OpenAIResponsesRespons
 	created := resp.CreatedAt
 
 	var toolCalls []dto.ToolCallResponse
-	if text == "" && len(resp.Output) > 0 {
+	if len(resp.Output) > 0 {
 		for _, out := range resp.Output {
 			if out.Type != "function_call" {
 				continue
@@ -44,18 +44,17 @@ func ResponsesResponseToChatCompletionsResponse(resp *dto.OpenAIResponsesRespons
 		}
 	}
 
-	finishReason := "stop"
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
+	finishReason := resp.ChatFinishReason(false, len(toolCalls) > 0)
 
 	msg := dto.Message{
 		Role:    "assistant",
 		Content: text,
 	}
+	if refusal := ExtractResponsesRefusal(resp); refusal != "" {
+		msg.Refusal = &refusal
+	}
 	if len(toolCalls) > 0 {
 		msg.SetToolCalls(toolCalls)
-		msg.Content = ""
 	}
 
 	out := &dto.OpenAITextResponse{
@@ -108,4 +107,19 @@ func ExtractOutputTextFromResponses(resp *dto.OpenAIResponsesResponse) string {
 		}
 	}
 	return sb.String()
+}
+
+func ExtractResponsesRefusal(resp *dto.OpenAIResponsesResponse) string {
+	var refusal strings.Builder
+	for _, item := range resp.Output {
+		if item.Type != "message" || (item.Role != "" && item.Role != "assistant") {
+			continue
+		}
+		for _, part := range item.Content {
+			if part.Type == "refusal" {
+				refusal.WriteString(part.Refusal)
+			}
+		}
+	}
+	return refusal.String()
 }

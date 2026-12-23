@@ -598,3 +598,25 @@ func TestSubscriptionModelRatioAdjustsGroupNotModelCost(t *testing.T) {
 	require.NotContains(t, other, "subscription_model_ratio")
 	require.NotContains(t, other, "original_group_ratio")
 }
+
+func TestManagedCodexImageProducts(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 12}, PriceData: types.PriceData{ModelRatio: 1, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}}}
+	var response dto.OpenAIResponsesResponse
+	require.NoError(t, common.UnmarshalJsonStr(`{"output":[
+ {"type":"image_generation_call","id":"1","status":"completed","result":"abc","quality":"high","size":"1024x1024"},
+ {"type":"image_generation_call","id":"2","result":"def","quality":"low","size":"1024x1536"},
+ {"type":"image_generation_call","id":"3","status":"failed"},
+ {"type":"image_generation_call","id":"4","status":"completed"}
+ ]}`, &response))
+	c.Set("image_generation_call", true)
+	info.ObserveResponsesOutput(&dto.OpenAIResponsesResponse{Output: response.Output[2:]})
+	require.Zero(t, calculateTextQuotaSummary(c, info, &dto.Usage{}).Quota)
+	info.ObserveResponsesTool(&response.Output[0], common.GetPointer(0))
+	info.ObserveResponsesOutput(&response)
+	require.Len(t, info.CodexImages, 2)
+	summary := calculateTextQuotaSummary(c, info, &dto.Usage{})
+	price := operation_setting.GetGPTImage1PriceOnceCall("high", "1024x1024") + operation_setting.GetGPTImage1PriceOnceCall("low", "1024x1536")
+	require.InDelta(t, price, summary.ImageGenerationCallPrice, 0.000001)
+	require.InDelta(t, price*common.QuotaPerUnit, summary.Quota, 0.5)
+}
