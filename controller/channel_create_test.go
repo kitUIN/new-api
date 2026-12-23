@@ -77,6 +77,9 @@ func TestAddChannelLeavesGroupsUnassigned(t *testing.T) {
 				}
 				require.Len(t, stored, count)
 				for _, created := range stored {
+					require.False(t, created.IsJuiceTestEnabled())
+					require.False(t, created.GetSetting().ResponsesImageURLs)
+					require.Zero(t, created.Fingerprint.IntervalMinutes)
 					require.Empty(t, created.Group)
 					require.Equal(t, provider.Id, created.ProviderID)
 					require.Equal(t, channel["models"], created.Models)

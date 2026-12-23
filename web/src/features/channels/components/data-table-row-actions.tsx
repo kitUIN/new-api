@@ -24,6 +24,7 @@ import {
   Boxes,
   Pencil,
   TestTube,
+  Fingerprint,
   Gauge,
   Download,
   Copy,
@@ -314,6 +315,18 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             {t('Test Connection')}
             <DropdownMenuShortcut>
               <TestTube size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+
+          <DropdownMenuItem
+            onClick={() => {
+              setCurrentRow(channel)
+              setOpen('fingerprint')
+            }}
+          >
+            {t('channels.fingerprint.title')}
+            <DropdownMenuShortcut>
+              <Fingerprint size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
 

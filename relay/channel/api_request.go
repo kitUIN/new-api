@@ -606,6 +606,9 @@ func DoRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	if info.IsChannelTest && c.Request.Context().Done() != nil {
+		req = req.WithContext(c.Request.Context())
+	}
 	var client *http.Client
 	var err error
 	if info.ChannelSetting.Proxy != "" {

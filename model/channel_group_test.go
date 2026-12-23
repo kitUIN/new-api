@@ -149,7 +149,8 @@ func TestUpdateJuiceTestEnabledPersistsChannelSetting(t *testing.T) {
 		OtherSettings: `{}`,
 	}
 	require.NoError(t, DB.Create(channel).Error)
-	require.True(t, channel.IsJuiceTestEnabled())
+	require.False(t, channel.IsJuiceTestEnabled())
+	require.True(t, (&Channel{OtherSettings: "{}"}).IsJuiceTestEnabled(), "legacy channels keep their schedule")
 
 	require.NoError(t, channel.UpdateJuiceTestEnabled(false))
 	stored, err := GetChannelById(channel.Id, true)

@@ -402,7 +402,28 @@ test('invalid client access rules are rejected by the form', () => {
   }
 })
 
-test('new channels omit group membership in every creation mode', () => {
+test('channel edits preserve explicit Juice and temporary URL settings', () => {
+  const existing = channelSchema.parse({
+    id: 1,
+    name: 'Existing channel',
+    type: 1,
+    key: '',
+    status: 1,
+    models: 'gpt-5',
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+    setting: '{"responses_image_urls":true}',
+    settings: '{"juice_test_enabled":true}',
+  })
+  const form = transformChannelToFormDefaults(existing)
+  const payload = transformFormDataToUpdatePayload(form, existing.id)
+  assert.equal(JSON.parse(payload.setting!).responses_image_urls, true)
+  assert.equal(JSON.parse(payload.settings!).juice_test_enabled, true)
+})
+
+test('new channels start unassigned with Juice and temporary URLs off', () => {
   const sourceChannel = channelSchema.parse({
     id: 1,
     name: 'Existing channel',
@@ -454,6 +475,11 @@ test('new channels omit group membership in every creation mode', () => {
     const payload = transformFormDataToCreatePayload(form)
     const request = JSON.parse(JSON.stringify(payload))
     assert.equal(request.mode, mode)
+    assert.equal(
+      JSON.parse(request.channel.setting).responses_image_urls,
+      false
+    )
+    assert.equal(JSON.parse(request.channel.settings).juice_test_enabled, false)
     assert.equal(Object.hasOwn(request.channel, 'group'), false)
     assert.equal(request.channel.provider_id, 58)
     assert.equal(request.channel.models, sourceChannel.models)

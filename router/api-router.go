@@ -320,6 +320,8 @@ func SetApiRouter(router *gin.Engine) {
 			channelRoute.GET("/test/:id", controller.TestChannel)
 			channelRoute.POST("/:id/juice/test", controller.TestChannelJuice)
 			channelRoute.PUT("/:id/juice/test", controller.UpdateChannelJuiceTestStatus)
+			channelRoute.POST("/:id/fingerprint/test", controller.TestChannelFingerprint)
+			channelRoute.PUT("/:id/fingerprint/schedule", controller.UpdateChannelFingerprintSchedule)
 			channelRoute.GET("/update_balance", controller.UpdateAllChannelsBalance)
 			channelRoute.GET("/update_balance/:id", controller.UpdateChannelBalance)
 			channelRoute.GET("/balance_query_instances", controller.GetChannelBalanceQueryInstances)

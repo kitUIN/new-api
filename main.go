@@ -121,6 +121,7 @@ func main() {
 
 	go controller.AutomaticallyTestChannels()
 	controller.StartChannelJuiceTestTask()
+	controller.StartChannelFingerprintTask()
 	service.StartUpstreamUsageTask()
 	controller.StartChannelBalanceQueryTask()
 	controller.StartChannelGroupQueryTask()

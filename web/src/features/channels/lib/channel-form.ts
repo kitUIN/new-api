@@ -542,7 +542,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   setting: '',
   param_override: '',
   header_override: '',
-  settings: '{}',
+  settings: '{"juice_test_enabled":false}',
   other: '',
   multi_key_mode: 'single',
   multi_key_type: 'random',
@@ -550,7 +550,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   key_mode: 'append',
   // Channel extra settings
   request_body_compression: 'zstd',
-  responses_image_urls: true,
+  responses_image_urls: false,
   force_format: false,
   thinking_to_content: false,
   proxy: '',

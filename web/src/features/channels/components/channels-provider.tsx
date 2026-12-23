@@ -31,6 +31,7 @@ type DialogType =
   | 'create-channel'
   | 'update-channel'
   | 'test-channel'
+  | 'fingerprint'
   | 'balance-query'
   | 'fetch-models'
   | 'ollama-models'

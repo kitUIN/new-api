@@ -61,6 +61,8 @@ For upstream Responses WebSocket transport, keep `use_responses_websocket` indep
 
 For relay concurrency, admit against the routed group and user before billing, rebind on group changes, and release on every terminal path even when logging is disabled. Redis Streams workers persist logs only, never billing. See `docs/live-usage-logs.md`.
 
+New channels default to Juice detection and temporary URL replacement off. Preserve legacy Juice settings on edits. Model fingerprint checks use the channel test adapters and local Dubias scoring. Keep manual and scheduled results separate and exclude detector state from ordinary channel writes and copies. See `docs/channel-fingerprint.md`.
+
 ### Rule 1: JSON Package — Use `common/json.go`
 
 All JSON marshal/unmarshal operations MUST use the wrapper functions in `common/json.go`:

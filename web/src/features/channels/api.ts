@@ -188,6 +188,26 @@ export async function testChannel(
   return res.data
 }
 
+export async function testChannelFingerprint(id: number, model: string) {
+  const res = await api.post<{ success: boolean }>(
+    `/api/channel/${id}/fingerprint/test`,
+    { model }
+  )
+  return res.data
+}
+
+export async function updateChannelFingerprintSchedule(
+  id: number,
+  model: string,
+  intervalMinutes: number
+) {
+  const res = await api.put<{ success: boolean }>(
+    `/api/channel/${id}/fingerprint/schedule`,
+    { model, interval_minutes: intervalMinutes }
+  )
+  return res.data
+}
+
 export type ChannelJuiceTestResponse = {
   success: boolean
   message?: string

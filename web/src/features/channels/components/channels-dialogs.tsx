@@ -18,13 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useChannels } from './channels-provider'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
+import { ChannelFingerprintDialog } from './dialogs/channel-fingerprint-dialog'
 import { ChannelTestDialog } from './dialogs/channel-test-dialog'
 import { CopyChannelDialog } from './dialogs/copy-channel-dialog'
+import { EditProviderDialog } from './dialogs/edit-provider-dialog'
 import { EditTagDialog } from './dialogs/edit-tag-dialog'
 import { FetchModelsDialog } from './dialogs/fetch-models-dialog'
 import { MultiKeyManageDialog } from './dialogs/multi-key-manage-dialog'
 import { OllamaModelsDialog } from './dialogs/ollama-models-dialog'
-import { EditProviderDialog } from './dialogs/edit-provider-dialog'
 import { ProviderQuerySettingsDialog } from './dialogs/provider-query-settings-dialog'
 import { TagBatchEditDialog } from './dialogs/tag-batch-edit-dialog'
 import { UpstreamUpdateDialog } from './dialogs/upstream-update-dialog'
@@ -47,6 +48,14 @@ export function ChannelsDialogs() {
         open={open === 'test-channel'}
         onOpenChange={(v) => !v && setOpen(null)}
       />
+
+      {open === 'fingerprint' && currentRow && (
+        <ChannelFingerprintDialog
+          key={currentRow.id}
+          channel={currentRow}
+          onClose={() => setOpen(null)}
+        />
+      )}
 
       {/* Balance Query Dialog */}
       <BalanceQueryDialog

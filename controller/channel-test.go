@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ type testResult struct {
 }
 
 type channelTestOptions struct {
+	ctx              context.Context
 	request          dto.Request
 	skipPricing      bool
 	recordPerfMetric bool
@@ -302,6 +304,9 @@ func testChannelWithOptions(channel *model.Channel, testModel string, endpointTy
 		Header: make(http.Header),
 	}
 
+	if options.ctx != nil {
+		c.Request = c.Request.WithContext(options.ctx)
+	}
 	cache, err := model.GetUserCache(1)
 	if err != nil {
 		return testResult{

@@ -61,7 +61,8 @@ type Channel struct {
 	// add after v0.8.5
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
-	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
+	OtherSettings string             `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
+	Fingerprint   ChannelFingerprint `json:"fingerprint" gorm:"embedded;embeddedPrefix:fingerprint_"`
 
 	GroupOverrides GroupChannelOverrides `json:"-" gorm:"type:text"`
 
@@ -466,6 +467,30 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 		return nil, errors.New("channel not found")
 	}
 	return channel, nil
+}
+
+// Write the new default only at creation. Existing channels without this key
+// keep their previous Juice schedule, including after unrelated edits.
+func (channel *Channel) BeforeCreate(_ *gorm.DB) error {
+	var settings map[string]json.RawMessage
+	if strings.TrimSpace(channel.OtherSettings) != "" {
+		if err := common.UnmarshalJsonStr(channel.OtherSettings, &settings); err != nil {
+			return err
+		}
+	}
+	if settings == nil {
+		settings = make(map[string]json.RawMessage)
+	}
+	if value := settings["juice_test_enabled"]; value != nil && string(value) != "null" {
+		return nil
+	}
+	settings["juice_test_enabled"] = json.RawMessage("false")
+	data, err := common.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	channel.OtherSettings = string(data)
+	return nil
 }
 
 func BatchInsertChannels(channels []Channel) error {
