@@ -25,7 +25,7 @@ func setupUpstreamUsageDB(t *testing.T) {
 	oldDB := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = oldDB; _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}))
+	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}, &model.OpenAIAccount{}))
 }
 
 func TestUpstreamUsageMissingRequestsStayAbsent(t *testing.T) {

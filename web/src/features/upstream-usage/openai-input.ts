@@ -107,6 +107,16 @@ export const channelInput = z.object({
 })
 export type AccountChannelInput = z.infer<typeof channelInput>
 
+const threshold = z
+  .number()
+  .refine((value) => value === 0 || (value >= 0.1 && value <= 100))
+export const resetInput = z.object({
+  five_hour: threshold,
+  seven_day: threshold,
+  scheduled: z.string().refine((s) => !s || Date.parse(s) > Date.now()),
+})
+export type ResetInput = z.infer<typeof resetInput>
+
 export function splitModels(value: string) {
   return [
     ...new Set(

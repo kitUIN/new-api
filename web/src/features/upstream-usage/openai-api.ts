@@ -25,6 +25,31 @@ import {
 
 const path = '/api/upstream-accounts/openai'
 export const openAIAccountsKey = ['upstream-accounts', 'openai'] as const
+export type ResetConfig = {
+  version: number
+  five_hour: number
+  seven_day: number
+  scheduled_at: number
+}
+export type ResetResult = {
+  result:
+    | 'success'
+    | 'refresh_failed'
+    | 'no_credit'
+    | 'query_failed'
+    | 'incomplete'
+    | 'unknown'
+    | 'missed'
+  windows: number
+}
+type AccountUsage = Record<string, unknown> & {
+  rate_limit_reset_credits?: {
+    available_count: number
+    expires_at: number[]
+    targeted: boolean
+  } | null
+  balance?: string | null
+}
 export type LocalAccount = {
   id: number
   name: string
@@ -41,6 +66,16 @@ export type LocalAccount = {
   privacy_mode: string
   retry_after: number
   reauth_required: boolean
+  groups: string[]
+  reset: ResetConfig & {
+    result: ResetResult['result'] | ''
+    windows: number
+    last_at: number
+    busy_until: number
+    auto_hold: boolean
+    source: 'manual' | 'auto' | 'scheduled' | ''
+    snapshot?: { expires_at: number[]; balance?: string; fetched_at: number }
+  }
   channels: { id: number; name: string }[] | null
 }
 type Inventory = { accounts: LocalAccount[]; codex_models: string[] }
@@ -86,11 +121,28 @@ export async function renewAccount(id: number) {
   unwrap((await api.post<Result<null>>(`${path}/${id}/refresh`)).data)
 }
 export async function accountUsage(id: number) {
-  const response = await api.get<Result<Record<string, unknown>>>(
-    `${path}/${id}/usage`
-  )
+  const response = await api.get<Result<AccountUsage>>(`${path}/${id}/usage`, {
+    timeout: 75000,
+  })
   unwrap(response.data)
   return response.data
+}
+
+export async function redeemResetCredit(id: number, version: number) {
+  const response = await api.post<Result<ResetResult>>(
+    `${path}/${id}/reset`,
+    { version, confirm: true },
+    { timeout: 150000 }
+  )
+  return unwrap(response.data)
+}
+
+export async function saveResetConfig(id: number, config: ResetConfig) {
+  unwrap((await api.put<Result<null>>(`${path}/${id}/reset`, config)).data)
+}
+
+export async function setOpenAIUsageGroups(id: number, groups: string[]) {
+  unwrap((await api.put<Result<null>>(`${path}/${id}/groups`, { groups })).data)
 }
 
 const proxyPath = '/api/upstream-accounts/proxies'

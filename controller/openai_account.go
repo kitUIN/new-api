@@ -133,6 +133,9 @@ func openAIUsage(c *gin.Context, id int) {
 		return
 	}
 	usage := gin.H{}
+	quota := service.OpenAIAccountQuota(c.Request.Context(), id, body)
+	usage["rate_limit_reset_credits"] = quota.Cards
+	usage["balance"] = quota.Balance
 	for _, field := range []string{"account_id", "email", "user_id", "plan_type", "rate_limit", "additional_rate_limits"} {
 		if value, ok := data[field]; ok {
 			usage[field] = value
@@ -190,4 +193,71 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 	}
 	model.InitChannelCache()
 	common.ApiSuccess(c, gin.H{"id": channels[0].Id})
+}
+
+func ConfigureOpenAIReset(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var input struct {
+		Version     *int64   `json:"version"`
+		FiveHour    *float64 `json:"five_hour"`
+		SevenDay    *float64 `json:"seven_day"`
+		ScheduledAt *int64   `json:"scheduled_at"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if c.ShouldBindJSON(&input) != nil || input.Version == nil || input.FiveHour == nil || input.SevenDay == nil || input.ScheduledAt == nil {
+		common.ApiErrorMsg(c, "请提交完整的重置卡设置")
+		return
+	}
+	if err := service.ConfigureOpenAIReset(id, model.OpenAIReset{
+		Version: *input.Version, FiveHour: *input.FiveHour, SevenDay: *input.SevenDay, ScheduledAt: *input.ScheduledAt,
+	}); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func UseOpenAIResetCard(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var input struct {
+		Version *int64 `json:"version"`
+		Confirm bool   `json:"confirm"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if c.ShouldBindJSON(&input) != nil || input.Version == nil || !input.Confirm {
+		common.ApiErrorMsg(c, "请确认使用一张重置卡")
+		return
+	}
+	result, err := service.UseOpenAIResetCard(c.Request.Context(), id, *input.Version)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
+func SetOpenAIUsageGroups(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var input struct {
+		Groups []string `json:"groups"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	if c.ShouldBindJSON(&input) != nil || input.Groups == nil {
+		common.ApiErrorMsg(c, "无效的分组")
+		return
+	}
+	if err := service.SetUpstreamAccountGroups(0, id, input.Groups); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
 }

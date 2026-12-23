@@ -33,11 +33,17 @@ import { Label } from '@/components/ui/label'
 import { MultiSelect } from '@/components/multi-select'
 import { getGroups } from '@/features/users/api'
 import { setUpstreamAccountGroups } from './api'
-import type { UsageAccount } from './types'
+import { openAIAccountsKey, setOpenAIUsageGroups } from './openai-api'
 
 export function AccountGroupsDialog(props: {
-  providerId: number
-  account: UsageAccount
+  providerId?: number
+  account: {
+    id: number
+    account_id: number | string
+    groups: string[]
+    name?: string
+    email?: string | null
+  }
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -50,8 +56,16 @@ export function AccountGroupsDialog(props: {
   })
   const save = useMutation({
     mutationFn: () =>
-      setUpstreamAccountGroups(props.providerId, props.account.id, selected),
+      props.providerId === undefined
+        ? setOpenAIUsageGroups(props.account.id, selected)
+        : setUpstreamAccountGroups(
+            props.providerId,
+            props.account.id,
+            selected
+          ),
     onSuccess: () => {
+      if (props.providerId === undefined)
+        void client.invalidateQueries({ queryKey: openAIAccountsKey })
       void client.invalidateQueries({ queryKey: ['upstream-usage'] })
       void client.invalidateQueries({ queryKey: ['group-upstream-usage'] })
       props.onClose()
@@ -75,6 +89,11 @@ export function AccountGroupsDialog(props: {
               t('upstreamUsage.accountLabel', { id: props.account.account_id })}
           </DialogDescription>
         </DialogHeader>
+        {props.providerId === undefined && (
+          <p className='text-muted-foreground text-sm'>
+            {t('openaiReset.groupHint')}
+          </p>
+        )}
         <Label htmlFor={id}>{t('Groups')}</Label>
         <MultiSelect
           id={id}

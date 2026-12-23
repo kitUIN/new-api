@@ -21,7 +21,8 @@ func LimitOpenAIAccount(id int, until int64) error {
 func UpdateOpenAIUsage(id int, observe func(*OpenAIAccount) (*UpstreamWindowSnapshot, error)) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var a OpenAIAccount
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "usage_json", "window_id", "window_end", "fetched_at", "limited_until").First(&a, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "usage_json", "window_id", "window_end", "window_pending_until", "fetched_at", "limited_until", "policy_until",
+			"reset_five_hour", "reset_seven_day", "reset_auto_hold", "reset_last_at", "reset_version", "reset_busy_until").First(&a, "id = ?", id).Error; err != nil {
 			return err
 		}
 		snapshot, err := observe(&a)
@@ -33,7 +34,8 @@ func UpdateOpenAIUsage(id int, observe func(*OpenAIAccount) (*UpstreamWindowSnap
 				return err
 			}
 		}
-		return tx.Model(&a).UpdateColumns(map[string]any{"usage_json": a.UsageJSON, "window_id": a.WindowID, "window_end": a.WindowEnd, "fetched_at": a.FetchedAt, "limited_until": a.LimitedUntil}).Error
+		return tx.Model(&a).UpdateColumns(map[string]any{"usage_json": a.UsageJSON, "window_id": a.WindowID, "window_end": a.WindowEnd,
+			"window_pending_until": a.WindowPendingUntil, "fetched_at": a.FetchedAt, "limited_until": a.LimitedUntil, "policy_until": a.PolicyUntil}).Error
 	})
 }
 
@@ -57,13 +59,57 @@ func LocalOpenAIWindowID(id int) string {
 	if DB == nil {
 		return ""
 	}
-	err := DB.Select("window_id", "window_end").First(&a, "id = ?", id).Error
+	err := DB.Select("window_id", "window_end", "window_pending_until").First(&a, "id = ?", id).Error
 	if err != nil {
 		common.SysError("读取 OpenAI 账号额度窗口失败")
 		return ""
 	}
-	if a.WindowEnd <= time.Now().Unix() {
+	if max(a.WindowEnd, a.WindowPendingUntil) <= time.Now().Unix() {
 		return ""
 	}
 	return a.WindowID
+}
+
+// Group visibility is explicitly opted into, independent of routing. Local IDs
+// are negative in this combined view to keep remote account row keys unique.
+func BoundOpenAIUsage(role int) (UpstreamUsageProvider, error) {
+	p := UpstreamUsageProvider{IntervalMinutes: 5}
+	columns := []string{"id", "groups_json", "usage_json", "fetched_at"}
+	if role >= common.RoleCommonUser {
+		columns = append(columns, "name", "plan_type")
+	}
+	if role >= common.RoleAdminUser {
+		columns = append(columns, "email", "subscription_expires_at", "limited_until", "retry_after", "reauth_required")
+	}
+	var rows []OpenAIAccount
+	err := DB.Select(columns).Where("groups_json <> '' AND groups_json <> ?", "[]").Order("id").Find(&rows).Error
+	for _, a := range rows {
+		status := ""
+		if role >= common.RoleAdminUser {
+			status = "active"
+			if a.ReauthRequired {
+				status = "error"
+			} else if max(a.LimitedUntil, a.RetryAfter) > time.Now().Unix() {
+				status = "rate_limited"
+			}
+		}
+		p.Accounts = append(p.Accounts, UpstreamUsageAccount{
+			ID: -a.ID, AccountID: int64(a.ID), Name: a.Name, Email: a.Email, Status: status,
+			SubscriptionTier: a.PlanType, SubscriptionExpiresAt: a.SubscriptionExpiresAt,
+			GroupsJSON: a.GroupsJSON, UsageJSON: a.UsageJSON, FetchedAt: a.FetchedAt,
+		})
+	}
+	return p, err
+}
+
+func SetOpenAIUsageGroups(id int, groups []string) error {
+	raw, err := common.Marshal(groups)
+	if err != nil {
+		return err
+	}
+	var a OpenAIAccount
+	if err := DB.Select("id").First(&a, "id = ?", id).Error; err != nil {
+		return err
+	}
+	return DB.Model(&a).UpdateColumn("groups_json", string(raw)).Error
 }

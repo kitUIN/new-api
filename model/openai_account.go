@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -23,6 +24,11 @@ type OpenAIAccount struct {
 	HasProxy              bool                   `json:"has_proxy"`
 	ProxyID               int                    `json:"proxy_id" gorm:"index;default:0"`
 	LimitedUntil          int64                  `json:"limited_until" gorm:"not null;default:0"`
+	PolicyUntil           int64                  `json:"-" gorm:"not null;default:0"`
+	Reset                 OpenAIReset            `json:"reset" gorm:"embedded;embeddedPrefix:reset_"`
+	WindowPendingUntil    int64                  `json:"-" gorm:"not null;default:0"`
+	GroupsJSON            string                 `json:"-" gorm:"type:text"`
+	Groups                []string               `json:"groups" gorm:"-"`
 	WindowID              string                 `json:"-" gorm:"size:64"`
 	WindowEnd             int64                  `json:"-" gorm:"not null;default:0"`
 	UsageJSON             string                 `json:"-" gorm:"type:text"`
@@ -85,6 +91,16 @@ func ListOpenAIAccounts() ([]OpenAIAccount, error) {
 	}
 	for i := range accounts {
 		accounts[i].Channels = links[accounts[i].ID]
+		if raw := accounts[i].Reset.SnapshotJSON; raw != "" {
+			var snapshot OpenAICardSnapshot
+			if common.UnmarshalJsonStr(raw, &snapshot) == nil && snapshot.Expires != nil {
+				accounts[i].Reset.Snapshot = &snapshot
+			}
+		}
+		accounts[i].Groups = []string{}
+		if accounts[i].GroupsJSON != "" {
+			_ = common.UnmarshalJsonStr(accounts[i].GroupsJSON, &accounts[i].Groups)
+		}
 	}
 	return accounts, nil
 }
@@ -131,7 +147,10 @@ func SaveOpenAIAccount(a *OpenAIAccount) error {
 		// Scheduling and window data may have changed during code exchange.
 		a.LimitedUntil, a.UsageJSON, a.FetchedAt = old.LimitedUntil, old.UsageJSON, old.FetchedAt
 		a.WindowID, a.WindowEnd = old.WindowID, old.WindowEnd
-		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", old.ID, old.Revision).Select("*").Omit("id", "identity", "limited_until", "usage_json", "fetched_at", "window_id", "window_end").Updates(a)
+		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", old.ID, old.Revision).
+			Select("name", "account_id", "user_id", "email", "plan_type", "subscription_expires_at", "expires_at",
+				"has_proxy", "proxy_id", "refresh_failed", "retry_after", "reauth_required", "disable_training",
+				"privacy_mode", "updated_at", "credential", "revision", "refresh_until").Updates(a)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -188,7 +207,7 @@ func DeleteOpenAIAccount(id int) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&a, "id = ?", id).Error; err != nil {
 			return err
 		}
-		if a.RefreshUntil > time.Now().Unix() {
+		if a.RefreshUntil > time.Now().Unix() || a.Reset.BusyUntil > time.Now().Unix() {
 			return ErrAccountBusy
 		}
 		var count int64

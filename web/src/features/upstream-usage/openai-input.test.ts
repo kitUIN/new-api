@@ -24,7 +24,26 @@ import {
   splitModels,
   proxyFormSchema,
   proxyLines,
+  resetInput,
 } from './openai-input'
+
+test('Reset card thresholds and one-time schedule require an explicit valid choice', () => {
+  const disabled = { five_hour: 0, seven_day: 0, scheduled: '' }
+  assert.ok(resetInput.safeParse(disabled).success)
+  assert.ok(
+    resetInput.safeParse({
+      five_hour: 0.1,
+      seven_day: 100,
+      scheduled: '2099-01-01T01:02:03',
+    }).success
+  )
+  for (const five_hour of [-1, 0.05, 101, Number.NaN]) {
+    assert.ok(!resetInput.safeParse({ ...disabled, five_hour }).success)
+  }
+  for (const scheduled of ['2001-01-01T00:00', 'invalid']) {
+    assert.ok(!resetInput.safeParse({ ...disabled, scheduled }).success)
+  }
+})
 
 test('OpenAI OAuth requires callback input and validates optional proxies', () => {
   const input = {

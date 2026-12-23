@@ -1,0 +1,113 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/bytedance/gopkg/util/gopool"
+)
+
+var openAIQuotaOnce sync.Once
+var quotaChecks = make(chan int, 128)
+var quotaActive sync.Map
+
+// New usage observations can wake an automatic check. The minute scan covers
+// busy workers, relay-only nodes and thresholds reached outside this gateway.
+func notifyOpenAIQuota(id int) {
+	if !common.IsMasterNode {
+		return
+	}
+	if _, busy := quotaActive.Load(id); busy {
+		return
+	}
+	select {
+	case quotaChecks <- id:
+	default:
+	}
+}
+
+func StartOpenAIQuotaTask() {
+	if !common.IsMasterNode {
+		return
+	}
+	openAIQuotaOnce.Do(func() {
+		for range 4 {
+			gopool.Go(func() {
+				for id := range quotaChecks {
+					checkOpenAIQuota(id, false)
+				}
+			})
+		}
+		gopool.Go(func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				ids, err := model.DueOpenAIQuotaAccounts(false, 0)
+				if err != nil {
+					common.SysError("查询 OpenAI 用量任务失败")
+				}
+				for _, id := range ids {
+					quotaChecks <- id
+				}
+				<-ticker.C
+			}
+		})
+		// Reserve separate workers for one-time appointments.
+		gopool.Go(func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			slots := make(chan struct{}, 4)
+			for range ticker.C {
+				if len(slots) == cap(slots) {
+					continue
+				}
+				ids, err := model.DueOpenAIQuotaAccounts(true, cap(slots))
+				if err != nil {
+					common.SysError("查询 OpenAI 预约失败")
+					continue
+				}
+				for _, id := range ids {
+					if len(slots) == cap(slots) {
+						break
+					}
+					slots <- struct{}{}
+					gopool.Go(func() {
+						defer func() { <-slots }()
+						checkOpenAIQuota(id, true)
+					})
+				}
+			}
+		})
+	})
+}
+
+func checkOpenAIQuota(id int, scheduled bool) {
+	if _, busy := quotaActive.LoadOrStore(id, true); busy {
+		return
+	}
+	defer quotaActive.Delete(id)
+	a, err := model.GetOpenAIAccount(id)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	switch {
+	case scheduled:
+		_, err = runOpenAIReset(ctx, a, resetScheduled)
+	case a.Reset.ScheduledAt > 0 && a.Reset.ScheduledAt <= time.Now().Unix():
+		return
+	case a.Reset.FiveHour > 0 || a.Reset.SevenDay > 0:
+		_, err = runOpenAIReset(ctx, a, resetAuto)
+	case a.GroupsJSON != "" && a.GroupsJSON != "[]":
+		_, _, err = OpenAIAccountUsage(ctx, id)
+	}
+	if err != nil && !errors.Is(err, model.ErrOpenAIResetChanged) {
+		common.SysError(fmt.Sprintf("检查 OpenAI 账号 #%d 用量失败", id))
+	}
+}

@@ -34,7 +34,7 @@ func (f oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) { r
 func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}, &model.UpstreamWindowSnapshot{}))
 	oldSecret, oldCache := common.CryptoSecret, common.MemoryCacheEnabled
 	common.CryptoSecret, common.MemoryCacheEnabled = "account-test", false
 	t.Cleanup(func() { common.CryptoSecret, common.MemoryCacheEnabled = oldSecret, oldCache })
@@ -76,6 +76,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		}
 		require.NotContains(t, rec.Body.String(), "private-refresh")
 		require.NotContains(t, rec.Body.String(), "private-access")
+		require.NotContains(t, rec.Body.String(), "private-card")
 		require.NotContains(t, rec.Body.String(), "proxy-password")
 		return gjson.Parse(rec.Body.String())
 	}
@@ -85,6 +86,8 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
 	require.False(t, call("POST", path+"/oauth/start", "").Get("success").Bool())
 	require.False(t, call("POST", path+"/1/channels", "{}").Get("success").Bool())
+	require.False(t, call("POST", path+"/1/reset", `{"version":0,"confirm":true}`).Get("success").Bool())
+	require.False(t, call("PUT", path+"/1/reset", `{}`).Get("success").Bool())
 	role = common.RoleAdminUser
 	auth := func() url.Values {
 		t.Helper()
@@ -106,6 +109,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	}
 	account := "workspace"
 	version, usageCalls, relayCalls := 0, 0, 0
+	consumed := 0
 	var current string
 	client.Transport = oauthTransport(func(r *http.Request) (*http.Response, error) {
 		status := 200
@@ -136,7 +140,16 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			if usageCalls == 1 {
 				status = 401
 			}
-			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true}}`
+			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true,"primary_window":{"limit_window_seconds":604800,"used_percent":0,"reset_after_seconds":30000}}}`
+		case "chatgpt.com/backend-api/wham/rate-limit-reset-credits":
+			body = `{"credits":[{"id":"private-card","expires_at":"2099-01-01T00:00:00Z"}]}`
+			if consumed > 0 {
+				body = "[]"
+			}
+		case "chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume":
+			require.Equal(t, "POST", r.Method)
+			consumed++
+			body = `{"code":"ok","credit":{"id":"private-card"},"windows_reset":2}`
 		case "chatgpt.com/backend-api/subscriptions":
 			require.Equal(t, "workspace", r.URL.Query().Get("account_id"))
 			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
@@ -220,11 +233,26 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.Len(t, abilities, 2)
 	result = call("GET", path+"/1/usage", "")
 	require.True(t, result.Get("data.rate_limit.allowed").Bool(), result.Raw)
+	require.EqualValues(t, 1, result.Get("data.rate_limit_reset_credits.available_count").Int())
+	require.NotContains(t, result.Raw, "private-card")
+	require.False(t, call("POST", path+"/1/reset", `{"version":0}`).Get("success").Bool())
+	require.False(t, call("PUT", path+"/1/reset", `{"version":0,"five_hour":101,"seven_day":0,"scheduled_at":0}`).Get("success").Bool())
+	require.True(t, call("PUT", path+"/1/reset", `{"version":0,"five_hour":0,"seven_day":99.5,"scheduled_at":0}`).Get("success").Bool())
+	require.True(t, call("PUT", path+"/1/groups", `{"groups":["default","default"]}`).Get("success").Bool())
 	require.Equal(t, 2, usageCalls)
 	require.True(t, call("POST", path+"/1/refresh", "").Get("success").Bool())
 	require.Equal(t, 3, version)
 	flow = auth()
 	require.True(t, exchange(flow.Get("state"), 1).Get("success").Bool())
+	inventory := call("GET", path, "").Get("data.accounts.0")
+	require.Equal(t, 99.5, inventory.Get("reset.seven_day").Float())
+	require.Equal(t, `["default"]`, inventory.Get("groups").Raw)
+	require.EqualValues(t, 1, inventory.Get("reset.snapshot.expires_at.#").Int())
+	versionBody := fmt.Sprintf(`{"version":%d,"confirm":true}`, inventory.Get("reset.version").Int())
+	require.Equal(t, "success", call("POST", path+"/1/reset", versionBody).Get("data.result").Str)
+	require.False(t, call("POST", path+"/1/reset", versionBody).Get("success").Bool())
+	require.Equal(t, 1, consumed)
+	require.Equal(t, "[]", call("GET", path, "").Get("data.accounts.0.reset.snapshot.expires_at").Raw)
 	for i := 1; i <= 2; i++ {
 		ch, err := model.GetChannelById(i, true)
 		require.NoError(t, err)

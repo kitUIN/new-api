@@ -59,7 +59,18 @@ func ListUpstreamUsage() ([]UpstreamUsageProviderView, error) {
 }
 
 func ListBoundUpstreamUsage(viewRole int) ([]UpstreamUsageProviderView, error) {
-	return upstreamUsageViews(model.ListBoundUpstreamUsageProviders(viewRole))
+	providers, err := model.ListBoundUpstreamUsageProviders(viewRole)
+	if err != nil {
+		return nil, err
+	}
+	local, err := model.BoundOpenAIUsage(viewRole)
+	if err != nil {
+		return nil, err
+	}
+	if len(local.Accounts) > 0 {
+		providers = append(providers, local)
+	}
+	return upstreamUsageViews(providers, nil)
 }
 
 func upstreamUsageViews(providers []model.UpstreamUsageProvider, err error) ([]UpstreamUsageProviderView, error) {
@@ -82,6 +93,13 @@ func upstreamUsageViews(providers []model.UpstreamUsageProvider, err error) ([]U
 				_ = common.UnmarshalJsonStr(a.UsageJSON, &account.Usage)
 			}
 			account.Available = p.LastSyncError == "" && account.Usage != nil && a.LastError == "" && a.FetchedAt > 0 && time.Now().Unix()-a.FetchedAt <= int64(p.IntervalMinutes*120+60)
+			if a.ID < 0 && account.Usage != nil {
+				for _, w := range []*UpstreamUsageWindow{account.Usage.FiveHour, account.Usage.SevenDay} {
+					if w != nil && windowTimestamp(w.ResetsAt) <= time.Now().Unix() {
+						w.Utilization, w.UtilizationUnknown = nil, true
+					}
+				}
+			}
 			view.Accounts = append(view.Accounts, account)
 		}
 		result = append(result, view)

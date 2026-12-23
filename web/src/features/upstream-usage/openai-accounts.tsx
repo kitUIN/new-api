@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CodexUsageDialog } from '@/features/channels/components/dialogs/codex-usage-dialog'
+import { AccountGroupsDialog } from './account-groups-dialog'
 import { parseSubscriptionTier } from './lib'
 import {
   accountUsage,
@@ -39,6 +40,7 @@ import {
 } from './openai-api'
 import { OpenAIChannelDialog } from './openai-channel-dialog'
 import { AccountProxyDialog } from './openai-proxy-choice'
+import { OpenAIResetDialog, ResetStatus } from './openai-reset-dialog'
 import { useUsageClock } from './use-usage-clock'
 
 export function OpenAIAccounts(props: {
@@ -52,6 +54,8 @@ export function OpenAIAccounts(props: {
   const now = useUsageClock()
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState<LocalAccount>()
+  const [binding, setBinding] = useState<LocalAccount>()
+  const [resetting, setResetting] = useState<LocalAccount>()
   const [deleting, setDeleting] = useState<LocalAccount>()
   const [changingProxy, setChangingProxy] = useState<LocalAccount>()
   const proxies = useQuery({ queryKey: proxiesKey, queryFn: listProxies })
@@ -132,6 +136,7 @@ export function OpenAIAccounts(props: {
           const tier = parseSubscriptionTier(account.plan_type)
           const linked = Boolean(account.channels?.length)
           const busy =
+            account.reset.busy_until > now / 1000 ||
             (refresh.isPending && refresh.variables === account.id) ||
             (usage.isFetching && viewing?.id === account.id)
           return (
@@ -192,6 +197,30 @@ export function OpenAIAccounts(props: {
                     })}
                   </p>
                 )}
+                <ResetStatus reset={account.reset} now={now} />
+                <div className='flex flex-wrap items-center gap-1.5'>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={busy}
+                    onClick={() => setResetting(account)}
+                  >
+                    {t('openaiReset.title')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={busy}
+                    onClick={() => setBinding(account)}
+                  >
+                    {t('upstreamUsage.bindGroups')}
+                  </Button>
+                  {account.groups.map((group) => (
+                    <Badge key={group} variant='secondary'>
+                      {group}
+                    </Badge>
+                  ))}
+                </div>
                 {account.refresh_failed && (
                   <p className='text-destructive' role='alert'>
                     {t('openaiAccount.refreshFailed')}
@@ -286,6 +315,25 @@ export function OpenAIAccounts(props: {
           )
         })}
       </div>
+      {binding && (
+        <AccountGroupsDialog
+          account={binding}
+          onClose={() => setBinding(undefined)}
+        />
+      )}
+      {resetting && (
+        <OpenAIResetDialog
+          account={resetting}
+          now={now}
+          onClose={() => {
+            setResetting(undefined)
+            void client.invalidateQueries({
+              queryKey: openAIAccountsKey,
+              exact: true,
+            })
+          }}
+        />
+      )}
       {changingProxy && (
         <AccountProxyDialog
           account={changingProxy}
@@ -317,7 +365,13 @@ export function OpenAIAccounts(props: {
         <CodexUsageDialog
           open
           onOpenChange={(open) => {
-            if (!open) setViewing(undefined)
+            if (!open) {
+              setViewing(undefined)
+              void client.invalidateQueries({
+                queryKey: openAIAccountsKey,
+                exact: true,
+              })
+            }
           }}
           accountName={viewing.name}
           response={

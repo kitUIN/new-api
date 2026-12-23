@@ -200,6 +200,10 @@ func OpenAIChannelKey(ctx context.Context, ch *model.Channel) (string, string, e
 }
 
 func OpenAIAccountUsage(ctx context.Context, id int) (int, []byte, error) {
+	return openAIAccountUsage(ctx, id, false)
+}
+
+func openAIAccountUsage(ctx context.Context, id int, afterReset bool) (int, []byte, error) {
 	for attempt := 0; ; attempt++ {
 		a, key, err := currentOpenAIAccount(ctx, id)
 		if err != nil {
@@ -214,7 +218,8 @@ func OpenAIAccountUsage(ctx context.Context, id int) (int, []byte, error) {
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
 		}
 		if status == http.StatusOK {
-			captureCodexUsage(id, body, false)
+			source := codexObservation{version: &a.Reset.Version, afterReset: afterReset}
+			saveCodexWindows(id, time.Now().Unix(), source, parseCodexWindows(body, false)...)
 		}
 		if status == http.StatusUnauthorized {
 			var detail struct {

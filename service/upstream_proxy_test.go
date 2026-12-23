@@ -41,6 +41,9 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 		case "/backend-api/wham/usage":
 			requests = append(requests, "usage")
 			body = `{"plan_type":"plus"}`
+		case "/backend-api/wham/rate-limit-reset-credits":
+			requests = append(requests, "cards")
+			body = `{"available_count":0}`
 		default:
 			t.Fatalf("unexpected path %s", req.URL.Path)
 		}
@@ -55,9 +58,10 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	a, err = RefreshOpenAIAccount(t.Context(), a.ID)
 	require.NoError(t, err)
-	_, _, err = OpenAIAccountUsage(t.Context(), a.ID)
+	_, raw, err := OpenAIAccountUsage(t.Context(), a.ID)
 	require.NoError(t, err)
-	require.Equal(t, []string{"authorization_code", "authorization_code", "refresh_token", "usage"}, requests)
+	require.NotNil(t, OpenAIAccountQuota(t.Context(), a.ID, raw).Cards)
+	require.Equal(t, []string{"authorization_code", "authorization_code", "refresh_token", "usage", "cards"}, requests)
 	stored, err := decryptOpenAICredential(a)
 	require.NoError(t, err)
 	require.Empty(t, stored.Proxy, "managed addresses must not be copied into the account")

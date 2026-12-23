@@ -93,5 +93,8 @@ func SetUpstreamAccountGroups(providerID, id int, groups []string) error {
 			seen[group] = true
 		}
 	}
+	if providerID == 0 {
+		return model.SetOpenAIUsageGroups(id, bindings)
+	}
 	return model.SetUpstreamAccountGroups(providerID, id, bindings)
 }

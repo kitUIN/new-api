@@ -26,7 +26,7 @@ func TestRelayReturnsUpstreamUsageExhaustedMessage(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.Channel{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.OpenAIAccount{}, &model.Channel{}, &model.Ability{}))
 	oldDB, oldRetry, oldCache := model.DB, common.RetryTimes, common.MemoryCacheEnabled
 	oldCount, oldLogs := constant.CountToken, constant.ErrorLogEnabled
 	oldRatios := ratio_setting.ModelRatio2JSONString()
@@ -59,6 +59,10 @@ func TestRelayReturnsUpstreamUsageExhaustedMessage(t *testing.T) {
 	usage, err := common.Marshal(service.UpstreamUsageData{SevenDay: &service.UpstreamUsageWindow{Utilization: common.GetPointer(float64(100)), ResetsAt: reset.Format(time.RFC3339)}})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&model.UpstreamUsageAccount{ProviderID: provider.ID, AccountID: 1, GroupsJSON: `["exhausted"]`, UsageJSON: string(usage), FetchedAt: time.Now().Unix()}).Error)
+	// The local and remote accounts share a numeric ID but recover independently.
+	later, err := common.Marshal(service.UpstreamUsageData{SevenDay: &service.UpstreamUsageWindow{Utilization: common.GetPointer(float64(100)), ResetsAt: reset.Add(time.Hour).Format(time.RFC3339)}})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.OpenAIAccount{Identity: "local", GroupsJSON: `["exhausted"]`, UsageJSON: string(later), FetchedAt: time.Now().Unix()}).Error)
 
 	for _, tt := range []struct {
 		name, path, body string
