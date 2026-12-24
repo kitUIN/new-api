@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "Activer l'outil de recherche web Responses",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Désactivez cette option pour supprimer les outils web_search avant de transmettre les requêtes Responses en amont",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Désactivez cette option pour supprimer les outils web_search avant de transmettre les requêtes Responses en amont et refuser les requêtes /v1/alpha/search autonomes",
     "billing.trafficFree": "Trafic gratuit par requête (Mio)",
     "billing.trafficFreeHint": "Seule la partie du corps décompressé de la requête qui dépasse ce seuil est facturée. L’excédent en Mio est arrondi à deux décimales avant application du tarif.",
     "billing.trafficRate": "Tarif du trafic (USD/Mio)",

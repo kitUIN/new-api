@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "Bật công cụ tìm kiếm web của Responses",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Tắt để xóa công cụ web_search trước khi chuyển tiếp yêu cầu Responses đến thượng nguồn",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Tắt để xóa công cụ web_search trước khi chuyển tiếp yêu cầu Responses đến thượng nguồn và từ chối các yêu cầu /v1/alpha/search độc lập",
     "billing.trafficFree": "Lưu lượng miễn phí mỗi yêu cầu (MiB)",
     "billing.trafficFreeHint": "Chỉ tính phí phần nội dung yêu cầu vượt ngưỡng sau khi giải nén. Phần vượt ngưỡng tính bằng MiB được làm tròn đến hai chữ số thập phân trước khi nhân với đơn giá.",
     "billing.trafficRate": "Đơn giá lưu lượng (USD/MiB)",

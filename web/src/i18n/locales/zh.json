@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "启用 Responses 网络搜索工具",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "关闭后，转发 Responses 请求到上游前会移除 web_search 工具",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "关闭后，转发 Responses 请求到上游前会移除 web_search 工具，并拒绝独立的 /v1/alpha/search 搜索请求",
     "billing.trafficFree": "每次请求免费流量（MiB）",
     "billing.trafficFreeHint": "按解压后的客户端请求体大小计算。扣除免费流量后，将超出部分（MiB）四舍五入保留两位小数，再乘以单价。",
     "billing.trafficRate": "流量单价（美元/MiB）",

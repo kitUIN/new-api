@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "Responses のウェブ検索ツールを有効化",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "オフにすると、Responses リクエストをアップストリームへ転送する前に web_search ツールを削除します",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "オフにすると、Responses リクエストをアップストリームへ転送する前に web_search ツールを削除し、単独の /v1/alpha/search リクエストを拒否します",
     "billing.trafficFree": "リクエストごとの無料通信量（MiB）",
     "billing.trafficFreeHint": "解凍後のリクエスト本文のうち、無料枠を超えた分のみが課金対象です。超過分（MiB）の小数第 3 位を四捨五入してから単価を掛けます。",
     "billing.trafficRate": "通信単価（米ドル/MiB）",

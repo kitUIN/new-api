@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "Включить инструмент веб-поиска Responses",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Отключите, чтобы удалять инструменты web_search перед отправкой запросов Responses вышестоящему провайдеру",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Отключите, чтобы удалять инструменты web_search перед отправкой запросов Responses вышестоящему провайдеру и отклонять отдельные запросы /v1/alpha/search",
     "billing.trafficFree": "Бесплатный трафик на запрос (МиБ)",
     "billing.trafficFreeHint": "Оплачивается только часть распакованного тела запроса сверх лимита. Объём превышения в МиБ округляется до двух знаков после запятой и умножается на тариф.",
     "billing.trafficRate": "Цена трафика (USD/МиБ)",

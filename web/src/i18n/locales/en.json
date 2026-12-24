@@ -4187,7 +4187,7 @@
     "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
     "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
     "Enable Responses web search tool": "Enable Responses web search tool",
-    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Turn off to remove web_search tools before forwarding Responses requests upstream",
+    "Turn off to remove web_search tools before forwarding Responses requests upstream": "Turn off to remove web_search tools before forwarding Responses requests upstream and reject standalone /v1/alpha/search requests",
     "billing.trafficFree": "Free traffic per request (MiB)",
     "billing.trafficFreeHint": "Only the portion of the decoded client request body above this limit is billed. The excess is rounded to two decimal places in MiB before the rate is applied.",
     "billing.trafficRate": "Traffic rate (USD/MiB)",
