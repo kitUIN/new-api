@@ -106,13 +106,29 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
 
   const temporary =
     props.user?.temporary_quota ?? props.user?.dividend_quota ?? 0
+  const ordinaryBalance = (props.user?.quota ?? 0) - temporary
+  const negativeBalanceDescription = props.user?.allow_negative_balance ? (
+    <>
+      {t('dividend.ordinary', {
+        amount: formatQuota(ordinaryBalance),
+      })}
+      <span className='text-amber-600 dark:text-amber-400'>
+        {t('Negative balance limit')}{' '}
+        {props.user.negative_balance_limit
+          ? formatQuota(-props.user.negative_balance_limit)
+          : t('Unlimited')}
+      </span>
+    </>
+  ) : (
+    t('dividend.ordinary', {
+      amount: formatQuota(ordinaryBalance),
+    })
+  )
   const stats = [
     {
       label: t('Current Balance'),
       value: formatQuota(props.user?.quota ?? 0),
-      description: t('dividend.ordinary', {
-        amount: formatQuota((props.user?.quota ?? 0) - temporary),
-      }),
+      description: negativeBalanceDescription,
       icon: WalletCards,
     },
     {

@@ -177,3 +177,81 @@ func TestManagedCodexClientParity(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedCodexSparkInstructionsAndTools(t *testing.T) {
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	payload := make(chan string, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		payload <- string(data)
+		w.WriteHeader(400)
+		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"local test"}}`)
+	}))
+	defer up.Close()
+	const raw = `{"model":"gpt-5.3-codex-spark","input":"Hi","instructions":"Use concise language.","tools":[{"type":"image_generation"}]}`
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", strings.NewReader(raw))
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 3)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, up.URL)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5.3-codex-spark")
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{DisableResponsesImageGenerationFilter: true})
+	var r dto.OpenAIResponsesRequest
+	if err := common.UnmarshalJsonStr(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	e := ResponsesHelper(c, relaycommon.GenRelayInfoResponses(c, &r))
+	if len(payload) == 0 {
+		t.Fatalf("no request: %v", e)
+	}
+	data := <-payload
+	require.False(t, gjson.Get(data, "tools").Exists())
+	require.False(t, gjson.Get(data, "instructions").Exists())
+	require.Equal(t, "developer", gjson.Get(data, "input.0.role").Str)
+	require.Equal(t, "Use concise language.", gjson.Get(data, "input.0.content.0.text").Str)
+}
+
+func TestManagedCodexMessagesBridge(t *testing.T) {
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	sent := make(chan string, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		sent <- string(data)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"stop before billing"}}`)
+	}))
+	defer upstream.Close()
+	for _, path := range []string{"/v1/messages/count_tokens", "/v1/messages"} {
+		const raw = `{"model":"gpt-5","messages":[{"role":"user","content":"How are you?"}],"max_tokens":128}`
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(raw))
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+		common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 1)
+		common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5")
+		var req dto.ClaudeRequest
+		require.NoError(t, common.UnmarshalJsonStr(raw, &req))
+		info := relaycommon.GenRelayInfoClaude(c, &req)
+		err := ClaudeHelper(c, info)
+		if info.IsCountTokens {
+			require.Nil(t, err)
+			require.Positive(t, gjson.Get(rec.Body.String(), "input_tokens").Int())
+			require.Empty(t, sent)
+			continue
+		}
+		require.NotNil(t, err)
+		require.Equal(t, http.StatusBadRequest, err.UpstreamStatusCode)
+		require.Len(t, sent, 1)
+		body := <-sent
+		require.Contains(t, body, "How are you?")
+		require.Equal(t, "user", gjson.Get(body, "input.0.role").Str)
+		require.True(t, gjson.Get(body, "stream").Bool())
+	}
+}

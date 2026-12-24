@@ -449,37 +449,39 @@ func GetSelf(c *gin.Context) {
 
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"qq_id":             user.QQId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota + user.DividendQuota,
-		"dividend_quota":    user.DividendQuota,
-		"temporary_quota":   user.DividendQuota,
-		"temporary_lots":    user.TemporaryLots,
-		"wallet_timestamp":  common.GetTimestamp(),
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"concurrency_limit": user.EffectiveConcurrencyLimit(),
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,                // 新增权限字段
+		"id":                     user.Id,
+		"username":               user.Username,
+		"display_name":           user.DisplayName,
+		"role":                   user.Role,
+		"status":                 user.Status,
+		"email":                  user.Email,
+		"github_id":              user.GitHubId,
+		"discord_id":             user.DiscordId,
+		"oidc_id":                user.OidcId,
+		"wechat_id":              user.WeChatId,
+		"qq_id":                  user.QQId,
+		"telegram_id":            user.TelegramId,
+		"group":                  user.Group,
+		"quota":                  user.Quota + user.DividendQuota,
+		"dividend_quota":         user.DividendQuota,
+		"temporary_quota":        user.DividendQuota,
+		"allow_negative_balance": user.AllowNegativeBalance,
+		"negative_balance_limit": user.NegativeBalanceLimit,
+		"temporary_lots":         user.TemporaryLots,
+		"wallet_timestamp":       common.GetTimestamp(),
+		"used_quota":             user.UsedQuota,
+		"request_count":          user.RequestCount,
+		"concurrency_limit":      user.EffectiveConcurrencyLimit(),
+		"aff_code":               user.AffCode,
+		"aff_count":              user.AffCount,
+		"aff_quota":              user.AffQuota,
+		"aff_history_quota":      user.AffHistoryQuota,
+		"inviter_id":             user.InviterId,
+		"linux_do_id":            user.LinuxDOId,
+		"setting":                user.Setting,
+		"stripe_customer":        user.StripeCustomer,
+		"sidebar_modules":        userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":            permissions,                // 新增权限字段
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -672,13 +674,19 @@ func UpdateUser(c *gin.Context) {
 	}
 	updatePassword := updatedUser.Password != ""
 	_, updateNegativeBalance := requestData["allow_negative_balance"]
-	if err := updatedUser.Edit(updatePassword, updateNegativeBalance); err != nil {
+	_, updateNegativeBalanceLimit := requestData["negative_balance_limit"]
+	if err := updatedUser.Edit(updatePassword, updateNegativeBalance, updateNegativeBalanceLimit); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if updateNegativeBalance && updatedUser.AllowNegativeBalance != originUser.AllowNegativeBalance {
 		model.RecordLogWithAdminInfo(updatedUser.Id, model.LogTypeManage,
 			fmt.Sprintf("管理员将允许负余额设为 %t", updatedUser.AllowNegativeBalance),
+			map[string]interface{}{"admin_id": c.GetInt("id"), "admin_username": c.GetString("username")})
+	}
+	if updateNegativeBalanceLimit && updatedUser.NegativeBalanceLimit != originUser.NegativeBalanceLimit {
+		model.RecordLogWithAdminInfo(updatedUser.Id, model.LogTypeManage,
+			fmt.Sprintf("管理员将负余额下限设为 %s", logger.LogQuota(-updatedUser.NegativeBalanceLimit)),
 			map[string]interface{}{"admin_id": c.GetInt("id"), "admin_username": c.GetString("username")})
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -1085,6 +1093,10 @@ func ManageUser(c *gin.Context) {
 		}
 		if errors.Is(err, model.ErrNegativeBalanceDisabled) {
 			common.ApiErrorI18n(c, i18n.MsgUserNegativeBalanceDisabled)
+			return
+		}
+		if errors.Is(err, model.ErrNegativeBalanceLimitExceeded) {
+			common.ApiErrorI18n(c, i18n.MsgUserNegativeBalanceLimit)
 			return
 		}
 		if err != nil {

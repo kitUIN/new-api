@@ -17,8 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, type ReactNode } from 'react'
-import { ClaudeCode, CodeBuddy, DeepSeek, OpenAI, OpenCode } from '@lobehub/icons'
-import { Monitor, Pi, Terminal } from 'lucide-react'
+import {
+  ClaudeCode,
+  CodeBuddy,
+  DeepSeek,
+  OpenAI,
+  OpenCode,
+} from '@lobehub/icons'
+import { Monitor, Pi, Terminal, MessageCircle } from 'lucide-react'
 import { VscVscode } from 'react-icons/vsc'
 import {
   Tooltip,
@@ -76,6 +82,7 @@ const brandIcons = new Map([
   ['opencode', <OpenCode size={16} aria-hidden='true' />],
   ['codebuddy', <CodeBuddy.Color size={16} aria-hidden='true' />],
   ['deepseek-harness', <DeepSeek size={16} aria-hidden='true' />],
+  ['t3', <MessageCircle size={16} aria-hidden='true' />],
 ])
 
 export function RequestClientIcon(props: { client?: RequestClientDisplay }) {

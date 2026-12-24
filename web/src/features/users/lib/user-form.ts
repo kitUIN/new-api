@@ -36,6 +36,7 @@ export const userFormSchema = z.object({
   role: z.number().optional(),
   quota_dollars: z.number().optional(),
   allow_negative_balance: z.boolean(),
+  negative_balance_limit_dollars: z.number().min(0),
   concurrency_limit: concurrencyLimitSchema.nullable(),
   group: z.string().optional(),
   remark: z.string().optional(),
@@ -55,6 +56,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   role: 1, // Default to common user
   quota_dollars: 0,
   allow_negative_balance: false,
+  negative_balance_limit_dollars: 0,
   concurrency_limit: null,
   group: DEFAULT_GROUP,
   remark: '',
@@ -103,6 +105,9 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     role: user.role,
     quota_dollars: quotaUnitsToDollars(user.quota),
     allow_negative_balance: user.allow_negative_balance ?? false,
+    negative_balance_limit_dollars: quotaUnitsToDollars(
+      user.negative_balance_limit ?? 0
+    ),
     concurrency_limit: concurrencyFormValue(user.concurrency_limit),
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',

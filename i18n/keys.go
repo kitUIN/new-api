@@ -142,6 +142,7 @@ const (
 	MsgUserLinuxDOIdEmpty            = "user.linux_do_id_empty"
 	MsgUserQuotaChangeZero           = "user.quota_change_zero"
 	MsgUserNegativeBalanceDisabled   = "user.negative_balance_disabled"
+	MsgUserNegativeBalanceLimit      = "user.negative_balance_limit"
 	MsgUserQQAlreadyTaken            = "user.qq_already_taken"
 )
 

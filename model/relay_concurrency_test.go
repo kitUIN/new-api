@@ -624,7 +624,9 @@ func TestRelaySharedQueuePositions(t *testing.T) {
 			c, _ := relayRequest(1, "g")
 			check := func(p *pendingUsageLog, want int) {
 				t.Helper()
-				result, err := p.tryAdmission(context.Background(), p.limits(c, nil), nil, false)
+				limits, limitErr := p.limits(c, nil)
+				require.Nil(t, limitErr)
+				result, err := p.tryAdmission(context.Background(), limits, nil, false)
 				require.Nil(t, err)
 				require.Equal(t, want, result)
 			}
@@ -674,6 +676,40 @@ func TestRelayZeroQueueLimit(t *testing.T) {
 			require.Equal(t, 429, err.StatusCode)
 			require.Equal(t, -1, slot.QueueDepth)
 			require.False(t, slot.Accepted)
+		})
+	}
+}
+
+func TestOpenAIAccountConcurrencyAcrossChannels(t *testing.T) {
+	for _, distributed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(distributed), func(t *testing.T) {
+			setupRelayRedis(t, `{"user_default":0,"channel_default":3,"queue_limit":0}`)
+			common.RedisEnabled = distributed
+			common.LogConsumeEnabled = false
+			require.NoError(t, DB.AutoMigrate(&OpenAIAccount{}))
+			a := OpenAIAccount{Identity: "test-" + t.Name(), ConcurrencyLimit: common.GetPointer(1)}
+			require.NoError(t, DB.Create(&a).Error)
+			t.Cleanup(func() { DB.Delete(&a) })
+			c, info := relayRequest(1, "g")
+			c.Set("channel_id", 1)
+			common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, a.ID)
+			require.Nil(t, BeginRequestLog(c, info, nil))
+			defer FinishRequestLog(c, info, nil)
+			second, next := relayRequest(2, "other")
+			slot, err := ReserveRelayRoute(second, next, "other", 2, nil, true, a.ID)
+			require.False(t, slot.Accepted)
+			require.NotNil(t, err)
+			require.Equal(t, 429, err.StatusCode)
+			require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 3}))
+			slot, err = ReserveRelayRoute(second, next, "other", 2, nil, true, a.ID)
+			require.Nil(t, err)
+			require.True(t, slot.Accepted)
+			FinishRequestLog(second, next, nil)
+			third, last := relayRequest(3, "other")
+			slot, err = ReserveRelayRoute(third, last, "other", 2, nil, true, a.ID)
+			require.Nil(t, err)
+			require.True(t, slot.Accepted)
+			FinishRequestLog(third, last, nil)
 		})
 	}
 }

@@ -31,6 +31,7 @@ type ModelRequest struct {
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
+		var selectionGroup string
 		channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
 		if err != nil {
@@ -179,6 +180,7 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
+				selectionGroup = usingGroup
 				if channel == nil && ratio_setting.IsLegacyGroupCombination(usingGroup) {
 					var enabled bool
 					channel, selectGroup, enabled, err = service.ResolveGroupCombinationChannel(usingGroup, modelRequest.Model)
@@ -266,7 +268,21 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
 			return
 		}
-		if setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model); setupErr != nil {
+		setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		// A credential can expire between selection and admission. Fail over before
+		// claiming a session or charging, preserving explicit and locked routes.
+		retry := &service.RetryParam{Ctx: c, TokenGroup: selectionGroup, ModelName: modelRequest.Model}
+		for setupErr != nil && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey && channel != nil && channel.OpenAIAccountID > 0 && selectionGroup != "" && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" && !service.ShouldSkipRetryAfterChannelAffinityFailure(c) && c.Request.Context().Err() == nil {
+			service.ExcludeOpenAIAccount(c, channel.OpenAIAccountID)
+			retry.ExcludeChannel(channel.Id)
+			next, _, selectErr := service.CacheGetRandomSatisfiedChannel(retry)
+			if selectErr != nil || next == nil || service.OpenAIAccountExcluded(c, next.OpenAIAccountID) {
+				break
+			}
+			channel = next
+			setupErr = SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		}
+		if setupErr != nil {
 			if channel != nil && channel.OpenAIAccountID > 0 && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
 				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, setupErr.Error(), setupErr.GetErrorCode())
 				return

@@ -54,7 +54,7 @@ func validClientURL(value string) bool {
 
 func validClientIcon(icon string) bool {
 	switch icon {
-	case "codex", "codex-desktop", "codex-tui", "codex-vscode", "codex-tui-vscode", "claude-code", "pi", "opencode", "codebuddy", "deepseek-harness":
+	case "codex", "codex-desktop", "codex-tui", "codex-vscode", "codex-tui-vscode", "claude-code", "pi", "opencode", "codebuddy", "deepseek-harness", "t3":
 		return true
 	}
 	if strings.HasPrefix(icon, "/") && !strings.HasPrefix(icon, "//") && !strings.ContainsAny(icon, "\\\r\n\t") {

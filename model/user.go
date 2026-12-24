@@ -59,6 +59,9 @@ type User struct {
 	StripeCustomer   string              `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
 
 	AllowNegativeBalance bool `json:"allow_negative_balance" gorm:"not null;default:false"`
+	// NegativeBalanceLimit is the maximum allowed deficit in quota units. Zero
+	// preserves the historical unlimited-negative-balance behavior.
+	NegativeBalanceLimit int  `json:"negative_balance_limit" gorm:"type:bigint;not null;default:0" validate:"min=0"`
 	ConcurrencyLimit     *int `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
 }
 
@@ -339,7 +342,7 @@ func inviteUser(inviterId int) (err error) {
 	user.AffCount++
 	user.AffQuota += common.QuotaForInviter
 	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
+	return DB.Omit("AllowNegativeBalance", "NegativeBalanceLimit", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -371,7 +374,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	user.Quota += quota
 
 	// 保存用户状态
-	if err := tx.Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error; err != nil {
+	if err := tx.Omit("AllowNegativeBalance", "NegativeBalanceLimit", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error; err != nil {
 		return err
 	}
 
@@ -466,7 +469,7 @@ func (user *User) Update(updatePassword bool) error {
 	}
 	newUser := *user
 	DB.First(&user, user.Id)
-	if err = DB.Model(user).Omit("AllowNegativeBalance", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Updates(newUser).Error; err != nil {
+	if err = DB.Model(user).Omit("AllowNegativeBalance", "NegativeBalanceLimit", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Updates(newUser).Error; err != nil {
 		return err
 	}
 
@@ -481,7 +484,7 @@ func UpdateUserAccessedTime(id int, accessedTime int64) error {
 	return DB.Model(&User{}).Where("id = ?", id).Update("accessed_time", accessedTime).Error
 }
 
-func (user *User) Edit(updatePassword bool, updateNegativeBalance bool) error {
+func (user *User) Edit(updatePassword bool, updateNegativeBalance bool, updateNegativeBalanceLimit bool) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.Password2Hash(user.Password)
@@ -500,6 +503,9 @@ func (user *User) Edit(updatePassword bool, updateNegativeBalance bool) error {
 	}
 	if updateNegativeBalance {
 		updates["allow_negative_balance"] = newUser.AllowNegativeBalance
+	}
+	if updateNegativeBalanceLimit {
+		updates["negative_balance_limit"] = newUser.NegativeBalanceLimit
 	}
 	if newUser.ConcurrencyLimit != nil {
 		updates["concurrency_limit"] = *newUser.ConcurrencyLimit
@@ -835,8 +841,19 @@ func CheckWalletQuota(id, required int) (balance int, allowed bool, err error) {
 		return balance, true, nil
 	}
 	var user User
-	err = DB.Select("allow_negative_balance").First(&user, id).Error
-	return balance, user.AllowNegativeBalance, err
+	err = DB.Select("allow_negative_balance", "negative_balance_limit").First(&user, id).Error
+	if err != nil {
+		return balance, false, err
+	}
+	if !user.AllowNegativeBalance {
+		return balance, false, nil
+	}
+	// A zero limit means unlimited, retaining compatibility with users that
+	// already had negative balances enabled before the limit was introduced.
+	if user.NegativeBalanceLimit > 0 && balance <= -user.NegativeBalanceLimit {
+		return balance, false, nil
+	}
+	return balance, true, nil
 }
 
 func GetUserUsedQuota(id int) (quota int, err error) {
@@ -949,6 +966,7 @@ func DecreaseUserQuota(id int, quota int, db bool) error {
 }
 
 var ErrNegativeBalanceDisabled = errors.New("negative wallet balance is disabled")
+var ErrNegativeBalanceLimitExceeded = errors.New("negative wallet balance limit exceeded")
 
 // AdjustQuotaByAdmin checks the saved permission and updates the wallet under
 // the same row lock. The previous balance is returned for the management log.
@@ -967,13 +985,16 @@ func adjustOrdinaryQuota(id, value int, override, refund bool) (previous int, er
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "quota", "allow_negative_balance").First(&user, id).Error; err != nil {
+			Select("id", "quota", "allow_negative_balance", "negative_balance_limit").First(&user, id).Error; err != nil {
 			return err
 		}
 		previous = user.Quota
 		if override {
 			if value < 0 && !user.AllowNegativeBalance {
 				return ErrNegativeBalanceDisabled
+			}
+			if value < 0 && user.NegativeBalanceLimit > 0 && value < -user.NegativeBalanceLimit {
+				return ErrNegativeBalanceLimitExceeded
 			}
 			return tx.Model(&user).Update("quota", value).Error
 		}
@@ -982,6 +1003,9 @@ func adjustOrdinaryQuota(id, value int, override, refund bool) (previous int, er
 		}
 		if value < 0 && user.Quota < -value && !user.AllowNegativeBalance {
 			return ErrNegativeBalanceDisabled
+		}
+		if value < 0 && user.AllowNegativeBalance && user.NegativeBalanceLimit > 0 && user.Quota+value < -user.NegativeBalanceLimit {
+			return ErrNegativeBalanceLimitExceeded
 		}
 		return tx.Model(&user).Update("quota", gorm.Expr("quota + ?", value)).Error
 	})

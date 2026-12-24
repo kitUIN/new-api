@@ -10,8 +10,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Refunds are admin-only. Require an explicit target even for old clients.
+func walletRefundTarget(c *gin.Context) (model.WalletRefundTarget, bool) {
+	actor := c.GetInt("id")
+	userID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || userID <= 0 || actor <= 0 || c.GetInt("role") < common.RoleAdminUser {
+		common.ApiErrorMsg(c, "无效的退款用户或权限不足")
+		return model.WalletRefundTarget{}, false
+	}
+	return model.WalletRefundTarget{UserID: userID, AdminID: actor}, true
+}
+
 func GetWalletRefundQuote(c *gin.Context) {
-	quote, err := model.GetWalletRefundQuote(c.GetInt("id"))
+	target, ok := walletRefundTarget(c)
+	if !ok {
+		return
+	}
+	quote, err := target.Quote()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -29,6 +44,10 @@ func GetPendingWalletRefundCount(c *gin.Context) {
 }
 
 func RequestWalletRefund(c *gin.Context) {
+	target, ok := walletRefundTarget(c)
+	if !ok {
+		return
+	}
 	var req struct {
 		AmountCents int64  `json:"amount_cents"`
 		RequestKey  string `json:"request_key"`
@@ -37,7 +56,7 @@ func RequestWalletRefund(c *gin.Context) {
 		common.ApiErrorMsg(c, "参数错误")
 		return
 	}
-	parts, err := model.CreateWalletRefund(c.GetInt("id"), req.AmountCents, req.RequestKey)
+	parts, err := target.Request(req.AmountCents, req.RequestKey)
 	if err != nil {
 		common.ApiError(c, err)
 		return

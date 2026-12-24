@@ -158,6 +158,8 @@ export type AuthSettings = {
   'qq_group_change_notify_setting.binding_change_target': string
   'qq_group_change_notify_setting.user_usable_group_change_enabled': boolean
   'qq_group_change_notify_setting.user_usable_group_change_target': string
+  'qq_group_change_notify_setting.fingerprint_mismatch_enabled': boolean
+  'qq_group_change_notify_setting.fingerprint_mismatch_target': string
   TurnstileCheckEnabled: boolean
   TurnstileSiteKey: string
   TurnstileSecretKey: string

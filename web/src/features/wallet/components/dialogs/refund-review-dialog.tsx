@@ -41,6 +41,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
 import { reviewWalletRefund } from '../../api'
+import { getPaymentMethodName } from '../../lib/billing'
 import { refundMoney } from '../../lib/refund'
 import { refreshRefundPendingCount } from '../../lib/refund-queries'
 import type { RefundReviewAction, TopupRecord } from '../../types'
@@ -187,6 +188,17 @@ export function RefundReviewActions(props: RefundReviewActionsProps) {
                 </span>
               </div>
             )}
+            <div className='flex items-center justify-between gap-2'>
+              <span className='text-muted-foreground'>
+                {t('Payment Method')}
+              </span>
+              <span>
+                {getPaymentMethodName(
+                  props.record.provider_pay_type || props.record.payment_method,
+                  t
+                )}
+              </span>
+            </div>
             <div className='flex items-center justify-between gap-2'>
               <span className='text-muted-foreground'>
                 {t('walletRefund.heldQuota')}

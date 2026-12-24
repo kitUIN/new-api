@@ -185,6 +185,7 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	record := common.LogConsumeEnabled && LOG_DB != nil
 	channelLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyChannelConcurrency)
 	log := requestLog(c, info, group, other)
+	accountID := common.GetContextKeyInt(c, constant.ContextKeyChannelOpenAIAccountID)
 	// The first WebSocket round adopts the placeholder created before dialing
 	// the upstream. Later rounds create their own rows after the previous one ends.
 	if pending := pendingLog(c); pending != nil && !pending.finished {
@@ -198,17 +199,17 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 		pending.log = log
 		if pending.lease.group != group || pending.lease.channelID != log.ChannelId {
 			old := pending.lease
-			return pending.admit(c, channelLimit, &old)
+			return pending.admit(c, channelLimit, &old, accountID)
 		}
 		if reserved || pending.lease.distributed {
-			return pending.admit(c, channelLimit, nil)
+			return pending.admit(c, channelLimit, nil, accountID)
 		}
 		pending.saveLocalSnapshot("in_progress")
 		return nil
 	}
 	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
 	c.Set(pendingLogContextKey, p)
-	return p.admit(c, channelLimit, nil)
+	return p.admit(c, channelLimit, nil, accountID)
 }
 
 func (p *pendingUsageLog) saveLocalSnapshot(status string) {

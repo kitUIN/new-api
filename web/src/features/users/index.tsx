@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
+import { RefundDialog } from '@/features/wallet/components/dialogs/refund-dialog'
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
 import { UsersPrimaryButtons } from './components/users-primary-buttons'
@@ -26,7 +27,7 @@ import { UsersTable } from './components/users-table'
 
 function UsersContent() {
   const { t } = useTranslation()
-  const { open, setOpen, currentRow } = useUsers()
+  const { open, setOpen, currentRow, triggerRefresh } = useUsers()
 
   return (
     <>
@@ -46,6 +47,17 @@ function UsersContent() {
         currentRow={open === 'update' ? currentRow || undefined : undefined}
       />
       <UsersDeleteDialog />
+      {open === 'refund' && currentRow && (
+        <RefundDialog
+          key={currentRow.id}
+          targetUser={currentRow}
+          onClose={() => setOpen(null)}
+          onSubmitted={() => {
+            setOpen(null)
+            triggerRefresh()
+          }}
+        />
+      )}
     </>
   )
 }

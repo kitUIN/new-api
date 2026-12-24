@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/tidwall/gjson"
@@ -18,6 +19,23 @@ import (
 func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.RelayInfo, ws, lite bool) error {
 	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
 	meta := fields["client_metadata"]
+	modelName := gjson.ParseBytes(fields["model"]).Str
+	if strings.EqualFold(modelName, "gpt-5.3-codex-spark") {
+		tools, removed, err := dto.FilterOpenAIResponsesImageGenerationTools(fields["tools"])
+		if err != nil {
+			return err
+		}
+		if removed {
+			if len(tools) == 0 {
+				delete(fields, "tools")
+			} else {
+				fields["tools"] = tools
+			}
+			if gjson.GetBytes(fields["tool_choice"], "type").Str == "image_generation" {
+				delete(fields, "tool_choice")
+			}
+		}
+	}
 	if key := gjson.ParseBytes(fields["prompt_cache_key"]).Str; key != "" {
 		info.CodexSessionID = codexScopedID(info, "session", key)
 		fields["prompt_cache_key"], _ = common.Marshal(info.CodexSessionID)
@@ -59,8 +77,13 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 			}
 		}
 	}
-	previous := !compact && !ws && gjson.ParseBytes(fields["previous_response_id"]).Str != ""
-	if !previous && !bytes.Contains(fields["input"], []byte("system")) && !bytes.Contains(fields["input"], []byte("internal_chat_message_metadata_passthrough")) && !bytes.Contains(fields["input"], []byte(`\u`)) {
+	hasParent := gjson.ParseBytes(fields["previous_response_id"]).Str != ""
+	previous := !compact && !ws && hasParent
+	instructions := gjson.ParseBytes(fields["instructions"])
+	moveInstructions := !compact && instructions.Type == gjson.String && strings.TrimSpace(instructions.Str) != "" &&
+		!(ws && hasParent) && !gjson.ParseBytes(fields["conversation"]).Exists() &&
+		!common.UsesTurnScopedResponsesInstructions(modelName)
+	if !previous && !moveInstructions && !bytes.Contains(fields["input"], []byte("system")) && !bytes.Contains(fields["input"], []byte("internal_chat_message_metadata_passthrough")) && !bytes.Contains(fields["input"], []byte(`\u`)) {
 		return nil
 	}
 	var input []json.RawMessage
@@ -98,6 +121,27 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 			return errors.New("Codex HTTP requires full history for previous_response_id; send the full input or use Responses WebSocket")
 		}
 		delete(fields, "previous_response_id")
+	}
+	if moveInstructions {
+		// Keep leading configuration/tool metadata ahead of developer guidance.
+		at := 0
+		for at < len(input) {
+			t := gjson.GetBytes(input[at], "type").Str
+			if t != "additional_tools" && t != "configuration_update" {
+				break
+			}
+			at++
+		}
+		msg, err := common.Marshal(map[string]any{"role": "developer", "type": "message", "content": []map[string]string{{"type": "input_text", "text": instructions.Str}}})
+		if err != nil {
+			return err
+		}
+		input = slices.Insert(input, at, json.RawMessage(msg))
+		if info.ChannelMeta != nil && len(info.ResponsesInstructionsEcho) == 0 {
+			info.ResponsesInstructionsEcho = fields["instructions"]
+		}
+		delete(fields, "instructions")
+		changed = true
 	}
 	if changed {
 		data, err := common.Marshal(input)

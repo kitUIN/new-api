@@ -1,5 +1,22 @@
 [
   {
+    "id": "t3",
+    "name": "T3 Chat / Code",
+    "icon": "t3",
+    "url": "https://t3.chat/",
+    "enabled": true,
+    "rules": [
+      {
+        "header": "User-Agent",
+        "pattern": "(?i)(^|[\\s/_-])t3(?:[.-]?(?:chat|code))?(?:[/ _-]|$)"
+      },
+      {
+        "header": "X-Client-Context",
+        "pattern": "(?i)(^|[\\s/_-])t3(?:[.-]?(?:chat|code))?(?:[/ _-]|$)"
+      }
+    ]
+  },
+  {
     "id": "openidea",
     "name": "OpenIDEA",
     "icon": "/images/clients/openidea.svg",

@@ -45,11 +45,11 @@ var relayAdmission struct {
 var errRelayShutdown = errors.New("relay server is shutting down")
 
 type relayLease struct {
-	id, uid, group string
-	channelID      int
-	distributed    bool
-	tracked        bool
-	uncertainOld   *relayLease // Only set if Redis didn't acknowledge a rebind.
+	id, uid, group       string
+	channelID, accountID int
+	distributed          bool
+	tracked              bool
+	uncertainOld         *relayLease // Only set if Redis didn't acknowledge a rebind.
 }
 
 func redisRelays() bool { return common.RedisEnabled && common.RDB != nil }
@@ -67,22 +67,33 @@ func relayGroupScope(group string) string { return relayPrefix + "group:" + grou
 
 func relayChannelScope(id int) string { return relayPrefix + "channel:" + strconv.Itoa(id) }
 
-func (l relayLease) scopes() [3]string {
-	return [3]string{relayGroupScope(l.group), relayPrefix + "user:" + l.uid, relayChannelScope(l.channelID)}
+func (l relayLease) accountScope() string {
+	if l.accountID <= 0 {
+		return ""
+	}
+	return relayPrefix + "openai:" + strconv.Itoa(l.accountID)
+}
+
+func (l relayLease) scopes() []string {
+	keys := []string{relayGroupScope(l.group), relayPrefix + "user:" + l.uid, relayChannelScope(l.channelID)}
+	if l.accountID > 0 {
+		keys = append(keys, l.accountScope())
+	}
+	return keys
 }
 
 func (l relayLease) args(action, body string) []interface{} {
 	scopes := l.scopes()
-	args := []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body}
+	args := []interface{}{action, l.id, l.uid, scopes[0], scopes[1], scopes[2], body, l.accountScope()}
 	if l.uncertainOld != nil && (action == "finish" || action == "interrupt") {
 		old := l.uncertainOld.scopes()
-		args = append(args, old[0], old[2])
+		args = append(args, old[0], old[2], l.uncertainOld.accountScope())
 	}
 	return args
 }
 
 type relayLimits struct {
-	caps  [3]int // group, user, channel
+	caps  [4]int // group, user, channel, local OAuth account
 	queue int
 }
 
@@ -139,9 +150,9 @@ func (l relayLease) tryLocal(limits relayLimits, previous *relayLease, skipQueue
 		} else if used >= limit+limits.queue {
 			return -1 - i
 		}
-		if i == 2 && skipQueue && used >= limit {
+		if i >= 2 && skipQueue && used >= limit {
 			// No partial reservation. Encode queue depth to break second-pass ties.
-			return -4 - (used - limit)
+			return -5 - (used - limit)
 		}
 		if ahead >= limit {
 			waiting = true
@@ -224,13 +235,48 @@ func resolveChannelLimit(id, inherited int, channelLimit *int) int {
 	return resolveConcurrencyLimit(inherited, channelLimit)
 }
 
-func (p *pendingUsageLog) limits(c *gin.Context, channelLimit *int) relayLimits {
+// Separate from the negative overflow depth codes.
+const accountQueueFull = -4
+
+// All routes for an account use the same ceiling, including group overrides.
+// Inherit the smallest positive channel limit unless an account override exists.
+func openAIAccountLimit(id int) (int, error) {
+	if id <= 0 {
+		return 0, nil
+	}
+	var a OpenAIAccount
+	if err := DB.Select("concurrency_limit").First(&a, "id = ?", id).Error; err != nil {
+		return 0, err
+	}
+	if a.ConcurrencyLimit != nil && *a.ConcurrencyLimit >= 0 {
+		return *a.ConcurrencyLimit, nil
+	}
+	var channels []Channel
+	if err := DB.Select("id", "concurrency_limit").Where("openai_account_id = ? AND status = ?", id, common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+		return 0, err
+	}
+	limit := 0
+	for _, ch := range channels {
+		_, _, inherited := setting.RelayConcurrencyLimits("", 0, ch.Id)
+		n := resolveChannelLimit(ch.Id, inherited, ch.ConcurrencyLimit)
+		if n > 0 && (limit == 0 || n < limit) {
+			limit = n
+		}
+	}
+	return limit, nil
+}
+
+func (p *pendingUsageLog) limits(c *gin.Context, channelLimit *int) (relayLimits, *types.NewAPIError) {
 	l := p.lease
 	gl, ul, cl, queue := setting.RelayAdmissionLimits(l.group, p.log.UserId, l.channelID)
 	userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency)
 	ul = resolveConcurrencyLimit(ul, userLimit)
 	cl = resolveChannelLimit(l.channelID, cl, channelLimit)
-	return relayLimits{caps: [3]int{gl, ul, cl}, queue: queue}
+	al, err := openAIAccountLimit(l.accountID)
+	if err != nil {
+		return relayLimits{}, types.NewErrorWithStatusCode(errors.New("OpenAI 账号并发配置不可用"), types.ErrorCodeRelayConcurrency, 503, types.ErrOptionWithSkipRetry())
+	}
+	return relayLimits{caps: [4]int{gl, ul, cl, al}, queue: queue}, nil
 }
 
 func concurrencyError(result int, group string, limits relayLimits) *types.NewAPIError {
@@ -238,6 +284,8 @@ func concurrencyError(result int, group string, limits relayLimits) *types.NewAP
 	msg := fmt.Sprintf("用户并发限制达到上限%d/%d", ul, ul)
 	if result == -1 {
 		msg = fmt.Sprintf("“%s”分组并发达到限制上限%d/%d", group, gl, gl)
+	} else if result == accountQueueFull {
+		msg = fmt.Sprintf("OpenAI 账号并发达到上限%d/%d", limits.caps[3], limits.caps[3])
 	} else if result == -3 {
 		msg = fmt.Sprintf("渠道并发限制达到上限%d/%d", cl, cl)
 	}
@@ -259,7 +307,7 @@ func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, 
 	}
 	var result int
 	if l.distributed {
-		body, oldGroup, oldChannel := "", "", ""
+		body, oldGroup, oldChannel, oldAccount := "", "", "", ""
 		if p.record {
 			snapshot := p.log
 			p.addQueueTiming(&snapshot)
@@ -268,10 +316,10 @@ func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, 
 		}
 		if previous != nil {
 			old := previous.scopes()
-			oldGroup, oldChannel = old[0], old[2]
+			oldGroup, oldChannel, oldAccount = old[0], old[2], previous.accountScope()
 		}
 		args := append(l.args("admit", body), limits.caps[0], limits.caps[1], limits.caps[2],
-			oldGroup, oldChannel, time.Now().UnixMilli(), p.log.CreatedAt, skipQueue, limits.queue)
+			oldGroup, oldChannel, time.Now().UnixMilli(), p.log.CreatedAt, skipQueue, limits.queue, limits.caps[3], oldAccount)
 		cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		code, err := admissionScript.Run(cmdCtx, common.RDB, l.keys(), args...).Int()
 		cancel()
@@ -306,7 +354,7 @@ type RelayReservation struct {
 	QueueDepth int // -1 when even the queue is full
 }
 
-func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string, channelID int, limit *int, skipQueue bool) (RelayReservation, *types.NewAPIError) {
+func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string, channelID int, limit *int, skipQueue bool, accountID ...int) (RelayReservation, *types.NewAPIError) {
 	p := pendingLog(c)
 	if p == nil || p.finished {
 		p = &pendingUsageLog{lease: newRelayLease(info.UserId), reserved: true, log: Log{UserId: info.UserId, RequestId: info.RequestId}}
@@ -316,17 +364,25 @@ func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string
 	}
 	// Register before the command: a lost Redis response must still be cleaned up.
 	p.lease.group, p.lease.channelID, p.lease.tracked = group, channelID, true
-	limits := p.limits(c, limit)
+	p.lease.accountID = 0
+	if len(accountID) > 0 {
+		p.lease.accountID = accountID[0]
+	}
+	limits, apiErr := p.limits(c, limit)
+	if apiErr != nil {
+		p.lease.tracked = false
+		return RelayReservation{}, apiErr
+	}
 	result, err := p.tryAdmission(c.Request.Context(), limits, nil, skipQueue)
 	if err != nil {
 		return RelayReservation{}, err
 	}
 	if result < 0 {
 		p.lease.tracked = false
-		if result <= -4 {
-			return RelayReservation{QueueDepth: -4 - result}, nil
+		if result <= -5 {
+			return RelayReservation{QueueDepth: -5 - result}, nil
 		}
-		if result == -3 {
+		if result == -3 || result == accountQueueFull {
 			return RelayReservation{QueueDepth: -1}, concurrencyError(result, group, limits)
 		}
 		return RelayReservation{}, concurrencyError(result, group, limits)
@@ -334,13 +390,19 @@ func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string
 	return RelayReservation{Accepted: true}, nil
 }
 
-func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease) (apiErr *types.NewAPIError) {
+func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease, accountID int) (apiErr *types.NewAPIError) {
 	ctx := c.Request.Context()
 	l := p.lease
-	l.group, l.channelID = p.log.Group, p.log.ChannelId
+	l.group, l.channelID, l.accountID = p.log.Group, p.log.ChannelId, accountID
 	p.lease = l
-	limits := p.limits(c, channelLimit)
-	if l.distributed && !p.record && !l.tracked && limits.caps == [3]int{} && l.channelID <= 0 {
+	limits, apiErr := p.limits(c, channelLimit)
+	if apiErr != nil {
+		if previous != nil {
+			p.lease = *previous
+		}
+		return apiErr
+	}
+	if l.distributed && !p.record && !l.tracked && limits.caps == [4]int{} && l.channelID <= 0 {
 		return nil
 	}
 	l.tracked = true
@@ -367,7 +429,7 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 		switch result {
 		case 1:
 			return nil
-		case -1, -2, -3:
+		case -1, -2, -3, accountQueueFull:
 			return concurrencyError(result, l.group, limits)
 		}
 		if p.queuedAt.IsZero() {
@@ -399,7 +461,7 @@ func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Chan
 	if p.record {
 		p.log.refreshRouteTrace(c)
 	}
-	return p.admit(c, channel.ConcurrencyLimit, &old)
+	return p.admit(c, channel.ConcurrencyLimit, &old, channel.OpenAIAccountID)
 }
 
 func (p *pendingUsageLog) release(log *Log) error {

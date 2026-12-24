@@ -255,6 +255,13 @@ function OrderRecordCard({
                 </span>
               )}
 
+              {isAdmin && !!record.requested_by_admin_id && (
+                <span>
+                  {t('walletRefund.requestedByAdmin', {
+                    id: record.requested_by_admin_id,
+                  })}
+                </span>
+              )}
               {isAdmin && record.user_id != null && (
                 <span className='bg-muted/70 border-border/60 inline-flex max-w-full items-center gap-1 rounded-full border py-0.5 pr-1 pl-2 text-[11px]'>
                   <button

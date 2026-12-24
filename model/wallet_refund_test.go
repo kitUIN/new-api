@@ -143,6 +143,38 @@ func TestWalletRefundSplitsOrdersAtOriginalRate(t *testing.T) {
 	require.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 901))
 }
 
+func TestWalletRefundNewestEligiblePaymentFirst(t *testing.T) {
+	setupWalletRefundTest(t, 1500)
+	require.NoError(t, DB.Model(&TopUp{}).Where("user_id = ?", 901).
+		Updates(map[string]any{"complete_time": 10, "provider_pay_type": "wxpay"}).Error)
+	add := func(trade string, paidAt int64, frozen bool, reservation int) TopUp {
+		order := TopUp{UserId: 901, Money: 10, CreditedQuota: 500, TradeNo: trade,
+			PaymentMethod: PaymentMethodXznPay, ProviderPayType: "alipay", Status: common.TopUpStatusSuccess,
+			CompleteTime: paidAt, ProviderFrozen: frozen, WalletRefundID: reservation}
+		require.NoError(t, DB.Create(&order).Error)
+		return order
+	}
+	earlier := add("earlier-in-same-second", 30, false, 0)
+	latest := add("latest", 30, false, 0)
+	add("higher-id-paid-earlier", 20, false, 0)
+	add("frozen", 40, true, 0)
+	add("reserved", 50, false, 99)
+
+	quote, err := GetWalletRefundQuote(901)
+	require.NoError(t, err)
+	require.EqualValues(t, 3000, quote.MaxAmountCents)
+	parts, err := CreateWalletRefund(901, 1500, "newest-first-request")
+	require.NoError(t, err)
+	require.Len(t, parts, 2)
+	require.Equal(t, latest.Id, parts[0].TopUpID)
+	require.Equal(t, latest.TradeNo, parts[0].OriginalTradeNo)
+	require.Equal(t, "alipay", parts[0].ProviderPayType)
+	require.EqualValues(t, 1000, parts[0].AmountCents)
+	require.Equal(t, earlier.Id, parts[1].TopUpID)
+	require.EqualValues(t, 500, parts[1].AmountCents)
+	require.Equal(t, 750, getUserQuotaForPaymentGuardTest(t, 901))
+}
+
 func TestWalletRefundConcurrentApplications(t *testing.T) {
 	setupWalletRefundTest(t, 500)
 	var wg sync.WaitGroup

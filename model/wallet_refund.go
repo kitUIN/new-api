@@ -29,23 +29,24 @@ type WalletRefundApplication struct {
 }
 
 type WalletRefund struct {
-	ID              int    `json:"id"`
-	ApplicationID   int    `json:"application_id" gorm:"index"`
-	UserID          int    `json:"user_id" gorm:"index"`
-	TopUpID         int    `json:"top_up_id" gorm:"index"`
-	TradeNo         string `json:"trade_no" gorm:"type:varchar(255);uniqueIndex"`
-	OriginalTradeNo string `json:"original_trade_no" gorm:"type:varchar(255)"`
-	PaymentMethod   string `json:"payment_method" gorm:"type:varchar(50)"`
-	ProviderPayType string `json:"provider_pay_type" gorm:"type:varchar(50)"`
-	AmountCents     int64  `json:"amount_cents"`
-	Quota           int64  `json:"quota"`
-	Status          string `json:"status" gorm:"type:varchar(32);index"`
-	CreateTime      int64  `json:"create_time" gorm:"index"`
-	CompleteTime    int64  `json:"complete_time"`
-	ReviewerID      int    `json:"reviewer_id"`
-	ReviewTime      int64  `json:"review_time"`
-	ReviewReason    string `json:"review_reason" gorm:"type:text"`
-	LastError       string `json:"last_error" gorm:"type:text"`
+	ID                 int    `json:"id"`
+	ApplicationID      int    `json:"application_id" gorm:"index"`
+	UserID             int    `json:"user_id" gorm:"index"`
+	RequestedByAdminID int    `json:"requested_by_admin_id,omitempty" gorm:"not null;default:0"`
+	TopUpID            int    `json:"top_up_id" gorm:"index"`
+	TradeNo            string `json:"trade_no" gorm:"type:varchar(255);uniqueIndex"`
+	OriginalTradeNo    string `json:"original_trade_no" gorm:"type:varchar(255)"`
+	PaymentMethod      string `json:"payment_method" gorm:"type:varchar(50)"`
+	ProviderPayType    string `json:"provider_pay_type" gorm:"type:varchar(50)"`
+	AmountCents        int64  `json:"amount_cents"`
+	Quota              int64  `json:"quota"`
+	Status             string `json:"status" gorm:"type:varchar(32);index"`
+	CreateTime         int64  `json:"create_time" gorm:"index"`
+	CompleteTime       int64  `json:"complete_time"`
+	ReviewerID         int    `json:"reviewer_id"`
+	ReviewTime         int64  `json:"review_time"`
+	ReviewReason       string `json:"review_reason" gorm:"type:text"`
+	LastError          string `json:"last_error" gorm:"type:text"`
 }
 
 type WalletRefundQuote struct {
@@ -61,7 +62,8 @@ func GetPendingWalletRefundCount() (int64, error) {
 }
 
 func refundableTopUps(tx *gorm.DB, userID int) *gorm.DB {
-	return tx.Where("user_id = ? AND payment_method = ? AND credited_quota > 0 AND provider_frozen = ? AND wallet_refund_id = 0 AND status IN ?", userID, PaymentMethodXznPay, false, []string{common.TopUpStatusSuccess, common.TopUpStatusPartialRefund}).Order("id ASC")
+	return tx.Where("user_id = ? AND payment_method = ? AND credited_quota > 0 AND provider_frozen = ? AND wallet_refund_id = 0 AND status IN ?", userID, PaymentMethodXznPay, false, []string{common.TopUpStatusSuccess, common.TopUpStatusPartialRefund}).
+		Order("COALESCE(complete_time, 0) DESC, id DESC")
 }
 
 // Use the original payment/credit ratio, including discounts. Never refund more
@@ -100,22 +102,59 @@ func allocateWalletRefund(topUps []TopUp, quota, requested int64) ([]WalletRefun
 	return parts, total
 }
 
-func GetWalletRefundQuote(userID int) (*WalletRefundQuote, error) {
+// AdminID is set only by the authenticated admin route. A zero value is a
+// self-service request. Recheck both accounts when reserving the balance.
+type WalletRefundTarget struct {
+	UserID  int
+	AdminID int
+}
+
+func (target WalletRefundTarget) loadUser(tx *gorm.DB) (*User, error) {
+	if target.UserID <= 0 {
+		return nil, errors.New("无效的退款用户")
+	}
 	var user User
-	if err := DB.Select("id, quota").First(&user, userID).Error; err != nil {
+	if err := tx.Select("id, quota, role").First(&user, target.UserID).Error; err != nil {
+		return nil, err
+	}
+	if target.AdminID != 0 {
+		var admin User
+		if err := tx.Select("id, role, status").First(&admin, target.AdminID).Error; err != nil {
+			return nil, err
+		}
+		if admin.Status != common.UserStatusEnabled || admin.Id == user.Id ||
+			(admin.Role != common.RoleRootUser && (admin.Role != common.RoleAdminUser || admin.Role <= user.Role)) {
+			return nil, errors.New("无权代该用户申请退款")
+		}
+	}
+	return &user, nil
+}
+
+func GetWalletRefundQuote(userID int) (*WalletRefundQuote, error) {
+	return WalletRefundTarget{UserID: userID}.Quote()
+}
+
+func (target WalletRefundTarget) Quote() (*WalletRefundQuote, error) {
+	user, err := target.loadUser(DB)
+	if err != nil {
 		return nil, err
 	}
 	var orders []TopUp
-	if err := refundableTopUps(DB, userID).Find(&orders).Error; err != nil {
+	if err := refundableTopUps(DB, user.Id).Find(&orders).Error; err != nil {
 		return nil, err
 	}
 	_, maximum := allocateWalletRefund(orders, int64(user.Quota), math.MaxInt64)
 	quote := &WalletRefundQuote{MaxAmountCents: maximum}
-	err := DB.Model(&WalletRefund{}).Where("user_id = ? AND status IN ?", userID, []string{RefundPending, RefundProcessing, RefundUnknown, RefundFailed}).Select("COALESCE(SUM(amount_cents), 0)").Scan(&quote.FrozenAmountCents).Error
+	err = DB.Model(&WalletRefund{}).Where("user_id = ? AND status IN ?", user.Id, []string{RefundPending, RefundProcessing, RefundUnknown, RefundFailed}).Select("COALESCE(SUM(amount_cents), 0)").Scan(&quote.FrozenAmountCents).Error
 	return quote, err
 }
 
 func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRefund, error) {
+	return WalletRefundTarget{UserID: userID}.Request(cents, requestKey)
+}
+
+func (target WalletRefundTarget) Request(cents int64, requestKey string) ([]WalletRefund, error) {
+	userID := target.UserID
 	if cents <= 0 || len(requestKey) < 16 || len(requestKey) > 64 {
 		return nil, errors.New("退款金额或请求标识无效")
 	}
@@ -129,8 +168,8 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 		if err := refundableTopUps(tx, userID).Clauses(clause.Locking{Strength: "UPDATE"}).Find(&orders).Error; err != nil {
 			return err
 		}
-		var user User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id, quota").First(&user, userID).Error; err != nil {
+		user, err := target.loadUser(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Session(&gorm.Session{}))
+		if err != nil {
 			return err
 		}
 		var total int64
@@ -142,6 +181,7 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 		for index := range parts {
 			part := &parts[index]
 			part.ApplicationID = application.ID
+			part.RequestedByAdminID = target.AdminID
 			part.TradeNo = fmt.Sprintf("REF-%d-%d", application.ID, part.TopUpID)
 			part.CreateTime = common.GetTimestamp()
 			if err := tx.Create(part).Error; err != nil {
@@ -168,10 +208,16 @@ func CreateWalletRefund(userID int, cents int64, requestKey string) ([]WalletRef
 	if err != nil {
 		var existing WalletRefundApplication
 		if lookup := DB.Where("user_id = ? AND request_key = ?", userID, requestKey).First(&existing).Error; lookup == nil {
+			if _, accessErr := target.loadUser(DB); accessErr != nil {
+				return nil, accessErr
+			}
 			if existing.AmountCents != cents {
 				return nil, errors.New("请勿使用同一请求标识提交不同金额")
 			}
-			err = DB.Where("application_id = ?", existing.ID).Order("id ASC").Find(&parts).Error
+			err = DB.Where("application_id = ? AND requested_by_admin_id = ?", existing.ID, target.AdminID).Order("id ASC").Find(&parts).Error
+			if err == nil && len(parts) == 0 {
+				return nil, errors.New("请勿重复使用其他申请人的请求标识")
+			}
 		}
 	}
 	if err == nil {

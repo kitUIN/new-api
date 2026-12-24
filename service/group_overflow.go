@@ -123,7 +123,7 @@ func (r *groupCombinationRuntime) reserve(c *gin.Context, info *relaycommon.Rela
 				}
 			}
 			excluded = append(excluded, ch.Id)
-			slot, err := model.ReserveRelayRoute(c, info, group, ch.Id, ch.ConcurrencyLimit, atCapacity)
+			slot, err := model.ReserveRelayRoute(c, info, group, ch.Id, ch.ConcurrencyLimit, atCapacity, ch.OpenAIAccountID)
 			route := combinationRoute{index: i, channel: ch, depth: slot.QueueDepth}
 			if slot.Accepted {
 				return route, nil
@@ -141,7 +141,7 @@ func (r *groupCombinationRuntime) reserve(c *gin.Context, info *relaycommon.Rela
 	slices.SortStableFunc(queues, func(a, b combinationRoute) int { return a.depth - b.depth })
 	for _, route := range queues {
 		ch := route.channel
-		slot, err := model.ReserveRelayRoute(c, info, r.Members[route.index].Group, ch.Id, ch.ConcurrencyLimit, false)
+		slot, err := model.ReserveRelayRoute(c, info, r.Members[route.index].Group, ch.Id, ch.ConcurrencyLimit, false, ch.OpenAIAccountID)
 		if slot.Accepted {
 			return route, nil
 		}

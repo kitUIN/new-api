@@ -49,7 +49,11 @@ func TestOpenAIAccountPersistence(t *testing.T) {
 	a := save("u1")
 	other := save("u2")
 	require.NotEqual(t, a.ID, other.ID)
-	require.Equal(t, a.ID, save("u1").ID)
+	existingID := a.ID
+	stale := a
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	require.Equal(t, existingID, a.ID)
+	require.ErrorIs(t, model.SaveOpenAIAccount(&stale), model.ErrAccountBusy)
 	require.Equal(t, "user@example.org", a.Name)
 	require.NotContains(t, a.Credential, "sensitive")
 	require.NotContains(t, a.Credential, "proxy-secret")
@@ -95,8 +99,8 @@ func TestOpenAIAccountRotatingRefresh(t *testing.T) {
 		} else {
 			assert.Equal(t, "next", r.Form.Get("refresh_token"))
 			if n == 2 {
-				status = http.StatusBadRequest
-				body = `{"error":"invalid_grant"}`
+				status = http.StatusServiceUnavailable
+				body = `{"error":"temporarily_unavailable"}`
 			}
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
@@ -151,6 +155,10 @@ func TestOpenAIAccountAuthFailureIsolation(t *testing.T) {
 	// A fresh authorization wins over an old request returning a delayed 401.
 	fresh := mockOAuthTokens("user", "two", time.Hour)
 	fresh.AccessToken = "new" + fresh.AccessToken
+	prior, err := model.GetOpenAIAccount(a.ID)
+	require.NoError(t, err)
+	a = *prior
+	a.RetryAfter = 0
 	require.NoError(t, applyOpenAIAccountTokens(&a, fresh, ""))
 	require.NoError(t, model.SaveOpenAIAccount(&a))
 	RejectOpenAIAccountToken(a.ID, key, "token_revoked")
@@ -238,4 +246,46 @@ func TestOpenAIAccountPrivacyOptIn(t *testing.T) {
 		require.Equal(t, want, stored.PrivacyMode)
 		require.True(t, stored.Available())
 	}
+}
+
+func TestOpenAIAccountInvalidGrant(t *testing.T) {
+	setupLocalOpenAI(t)
+	a := model.OpenAIAccount{}
+	require.NoError(t, applyOpenAIAccountTokens(&a, mockOAuthTokens("user", "one", -time.Minute), ""))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com")}
+	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`)), Header: http.Header{}}, nil
+	})}
+	_, _, err := OpenAIChannelKey(t.Context(), ch)
+	stored, dbErr := model.GetOpenAIAccount(a.ID)
+	require.NoError(t, dbErr)
+	require.Error(t, err)
+	require.True(t, stored.RefreshFailed)
+	require.True(t, stored.ReauthRequired)
+	require.True(t, IsChannelBlockedForRequest(nil, ch))
+	_, _, err = OpenAIChannelKey(t.Context(), ch)
+	require.Error(t, err)
+}
+
+func TestOpenAIAccountDuplicateAuthorization(t *testing.T) {
+	setupLocalOpenAI(t)
+	a := model.OpenAIAccount{DisableTraining: true, PrivacyMode: "training_off"}
+	tok := mockOAuthTokens("user", "initial", time.Hour)
+	require.NoError(t, applyOpenAIAccountTokens(&a, tok, "http://localhost:3128"))
+	require.NoError(t, model.SaveOpenAIAccount(&a))
+	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		body := "{}"
+		if r.URL.Path == "/oauth/token" {
+			body = `{"access_token":"` + tok.AccessToken + `","refresh_token":"next","expires_in":3600}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	})}
+	_, err := AuthorizeOpenAIAccount(t.Context(), 0, "", OpenAIProxyChoice{ProxyID: common.GetPointer(0)}, "code", "verifier", common.GetPointer(false))
+	require.ErrorContains(t, err, "已添加")
+	b, err := model.GetOpenAIAccount(a.ID)
+	require.NoError(t, err)
+	require.True(t, b.HasProxy)
+	require.True(t, b.DisableTraining)
+	require.Equal(t, a.Credential, b.Credential)
 }

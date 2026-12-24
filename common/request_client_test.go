@@ -38,6 +38,8 @@ func TestDetectRequestClientDefaults(t *testing.T) {
 		{"ohmyapi", "ohmyapi"},
 		{"OhMyAPI/1.0", "ohmyapi"},
 		{"ohmyapi-helper/1.0", ""},
+		{"T3 Chat/1.0", "t3"},
+		{"t3-code/0.1.0", "t3"},
 		{"CLAUDE-CLI/2.0.30", "claude-code"},
 		{"Go-http-client/1.1", ""}, {"undici", ""}, {"Bun/1.4.0", ""},
 		{"OpenAI/JS 6.40.0", ""}, {"ai-sdk/openai/4.0.15", ""},
@@ -54,6 +56,7 @@ func TestDetectRequestClientDefaults(t *testing.T) {
 	require.Equal(t, "codex-desktop", DetectRequestClient(http.Header{"Originator": {"CODEX_DESKTOP"}}))
 	require.Equal(t, "codex-vscode", DetectRequestClient(http.Header{"Originator": {"codex_vscode"}}))
 	require.Equal(t, "codex-tui", DetectRequestClient(http.Header{"Originator": {"codex_cli_rs"}}))
+	require.Equal(t, "t3", DetectRequestClient(http.Header{"X-Client-Context": {"t3.chat"}}))
 	require.Empty(t, DetectRequestClient(nil))
 }
 

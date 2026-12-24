@@ -54,6 +54,26 @@ func OpenAIWindowAccounts(ids []int64) ([]UpstreamUsageAccount, error) {
 	return result, nil
 }
 
+func SetOpenAIConcurrency(id int, limit int) error {
+	if id <= 0 || limit < -1 || limit > 100000000 {
+		return gorm.ErrInvalidData
+	}
+	r := DB.Model(&OpenAIAccount{}).Where("id = ?", id).UpdateColumn("concurrency_limit", limit)
+	if r.Error != nil {
+		return r.Error
+	}
+	if r.RowsAffected == 0 {
+		var n int64
+		if err := DB.Model(&OpenAIAccount{}).Where("id = ?", id).Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return gorm.ErrRecordNotFound
+		}
+	}
+	return nil
+}
+
 func LocalOpenAIWindowID(id int) string {
 	var a OpenAIAccount
 	if DB == nil {

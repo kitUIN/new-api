@@ -195,6 +195,26 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"id": channels[0].Id})
 }
 
+func SetOpenAIAccountConcurrency(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var input struct {
+		Limit *int `json:"concurrency_limit"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if c.ShouldBindJSON(&input) != nil || input.Limit == nil || *input.Limit < -1 || *input.Limit > 100000000 {
+		common.ApiErrorMsg(c, "无效的账号并发上限")
+		return
+	}
+	if err := model.SetOpenAIConcurrency(id, *input.Limit); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func ConfigureOpenAIReset(c *gin.Context) {
 	id := localAccountID(c)
 	if id == 0 {

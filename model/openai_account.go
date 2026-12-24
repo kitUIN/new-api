@@ -23,6 +23,7 @@ type OpenAIAccount struct {
 	ExpiresAt             int64                  `json:"expires_at" gorm:"index"`
 	HasProxy              bool                   `json:"has_proxy"`
 	ProxyID               int                    `json:"proxy_id" gorm:"index;default:0"`
+	ConcurrencyLimit      *int                   `json:"concurrency_limit"`
 	LimitedUntil          int64                  `json:"limited_until" gorm:"not null;default:0"`
 	PolicyUntil           int64                  `json:"-" gorm:"not null;default:0"`
 	Reset                 OpenAIReset            `json:"reset" gorm:"embedded;embeddedPrefix:reset_"`
@@ -66,9 +67,9 @@ func RejectOpenAICredential(a *OpenAIAccount, revoked bool) error {
 
 func OpenAIAccountBlocked(id int) bool {
 	var a OpenAIAccount
-	err := DB.Select("retry_after", "reauth_required", "limited_until").First(&a, "id = ?", id).Error
+	err := DB.Select("retry_after", "reauth_required", "limited_until", "refresh_failed", "expires_at", "updated_at").First(&a, "id = ?", id).Error
 	now := time.Now().Unix()
-	return err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now
+	return err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now || (a.RefreshFailed && (a.ExpiresAt <= now || a.RetryAfter > 0) && now-a.UpdatedAt < 60)
 }
 
 func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
@@ -137,6 +138,12 @@ func SaveOpenAIAccount(a *OpenAIAccount) error {
 		if err != nil {
 			return err
 		}
+		if a.ID == 0 {
+			return errors.New("该账号已添加，请从原账号卡片重新授权")
+		}
+		if old.ID != a.ID || old.Revision != a.Revision {
+			return ErrAccountBusy
+		}
 		if old.RefreshUntil > time.Now().Unix() {
 			return ErrAccountBusy
 		}
@@ -146,7 +153,7 @@ func SaveOpenAIAccount(a *OpenAIAccount) error {
 		a.ID, a.Revision = old.ID, old.Revision+1
 		// Scheduling and window data may have changed during code exchange.
 		a.LimitedUntil, a.UsageJSON, a.FetchedAt = old.LimitedUntil, old.UsageJSON, old.FetchedAt
-		a.WindowID, a.WindowEnd = old.WindowID, old.WindowEnd
+		a.ConcurrencyLimit, a.WindowID, a.WindowEnd = old.ConcurrencyLimit, old.WindowID, old.WindowEnd
 		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", old.ID, old.Revision).
 			Select("name", "account_id", "user_id", "email", "plan_type", "subscription_expires_at", "expires_at",
 				"has_proxy", "proxy_id", "refresh_failed", "retry_after", "reauth_required", "disable_training",
@@ -179,6 +186,9 @@ func ClaimOpenAIRefresh(a *OpenAIAccount) error {
 
 func FinishOpenAIRefresh(a *OpenAIAccount, success bool) error {
 	updates := map[string]any{"refresh_until": 0, "refresh_failed": !success, "revision": a.Revision + 1}
+	if !success && a.ReauthRequired {
+		updates["reauth_required"] = true
+	}
 	if success {
 		updates["retry_after"], updates["reauth_required"] = 0, false
 		updates["credential"], updates["expires_at"] = a.Credential, a.ExpiresAt

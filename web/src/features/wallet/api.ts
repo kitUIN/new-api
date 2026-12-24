@@ -256,8 +256,12 @@ export async function completeOrder(
   return res.data
 }
 
-export async function getRefundQuote(): Promise<RefundQuote> {
-  const res = await api.get<ApiResponse<RefundQuote>>('/api/user/refund/quote')
+export async function getRefundQuote(
+  targetUserId: number
+): Promise<RefundQuote> {
+  const res = await api.get<ApiResponse<RefundQuote>>(
+    `/api/user/${targetUserId}/refund/quote`
+  )
   if (!res.data.success || !res.data.data) throw new Error(res.data.message)
   return res.data.data
 }
@@ -278,9 +282,10 @@ export async function getPendingRefundCount(
 
 export async function requestWalletRefund(
   amountCents: number,
-  requestKey: string
+  requestKey: string,
+  targetUserId: number
 ): Promise<void> {
-  const res = await api.post<ApiResponse>('/api/user/refund', {
+  const res = await api.post<ApiResponse>(`/api/user/${targetUserId}/refund`, {
     amount_cents: amountCents,
     request_key: requestKey,
   })

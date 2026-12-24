@@ -135,3 +135,50 @@ func testDistributeChannelAccess(t *testing.T, settingsJSON, blockedUA, allowedU
 	require.Equal(t, http.StatusForbidden, setupErr.StatusCode)
 	require.True(t, types.IsSkipRetryError(setupErr))
 }
+
+func TestOpenAIAccountSetupFailover(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	oldDB, oldCache, oldSQLite := model.DB, common.MemoryCacheEnabled, common.UsingSQLite
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	model.DB, common.MemoryCacheEnabled, common.UsingSQLite = db, false, true
+	t.Cleanup(func() {
+		model.DB, common.MemoryCacheEnabled, common.UsingSQLite = oldDB, oldCache, oldSQLite
+		_ = sqlDB.Close()
+	})
+	require.NoError(t, db.AutoMigrate(&model.OpenAIAccount{}, &model.Channel{}, &model.Ability{}))
+	a := model.OpenAIAccount{Identity: "unreadable", Credential: "broken"}
+	require.NoError(t, db.Create(&a).Error)
+	for id := 1; id <= 3; id++ {
+		ch := &model.Channel{Id: id, Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com"), Group: "pool", Models: "test", Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(10 - id))}
+		if id == 3 {
+			ch.OpenAIAccountID = 0
+			ch.Type = constant.ChannelTypeOpenAI
+			ch.Key = "healthy"
+		}
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+	}
+	for _, fixed := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"test","input":"hi"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "pool")
+		if fixed {
+			common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, "1")
+		}
+		Distribute()(c)
+		if fixed {
+			require.Equal(t, 503, rec.Code)
+			continue
+		}
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.True(t, service.OpenAIAccountExcluded(c, a.ID))
+		require.Equal(t, 3, c.GetInt("channel_id"))
+		require.Equal(t, "healthy", c.GetString("channel_key"))
+		require.Zero(t, common.GetContextKeyInt(c, constant.ContextKeyChannelOpenAIAccountID))
+	}
+}

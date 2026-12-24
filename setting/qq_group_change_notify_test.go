@@ -31,14 +31,17 @@ func TestSendQQGroupChangeNotificationDefaultsToGroup(t *testing.T) {
 		BindingChangeTarget:          QQGroupChangeNotifyTargetGroup,
 		UserUsableGroupChangeEnabled: true,
 		UserUsableGroupChangeTarget:  QQGroupChangeNotifyTargetGroup,
+		FingerprintMismatchEnabled:   true,
+		FingerprintMismatchTarget:    QQGroupChangeNotifyTargetGroup,
 	}
 
 	SendQQGroupChangeNotification(QQGroupChangeNotifyEventGroupRatio, "message", "test notify")
 	SendQQGroupChangeNotification(QQGroupChangeNotifyEventBinding, "message", "test notify")
 	SendQQGroupChangeNotification(QQGroupChangeNotifyEventUserUsableGroup, "message", "test notify")
+	SendQQGroupChangeNotification(QQGroupChangeNotifyEventFingerprintMismatch, "message", "test notify")
 
 	require.Equal(t, 0, adminCalls)
-	require.Equal(t, 3, groupCalls)
+	require.Equal(t, 4, groupCalls)
 }
 
 func TestSendQQGroupChangeNotificationSkipsDisabledEvent(t *testing.T) {

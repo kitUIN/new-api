@@ -58,6 +58,7 @@ import {
 import { refreshRefundPendingCount } from '../../lib/refund-queries'
 
 interface RefundDialogProps {
+  targetUser: { id: number; username: string }
   onClose: () => void
   onSubmitted: () => void
 }
@@ -66,14 +67,19 @@ export function RefundDialog(props: RefundDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const userId = useAuthStore((state) => state.auth.user?.id)
+  const targetId = props.targetUser.id
+  const targetTitle = t('walletRefund.forUser', {
+    username: props.targetUser.username,
+    id: targetId,
+  })
   const [requestKey] = useState(() => nanoid())
   const [confirmedAmount, setConfirmedAmount] = useState<number | null>(null)
   const quote = useQuery({
-    queryKey: ['wallet-refund-quote', userId],
-    queryFn: getRefundQuote,
+    queryKey: ['wallet-refund-quote', userId, targetId],
+    queryFn: () => getRefundQuote(targetId),
     staleTime: 0,
   })
-  const maximum = quote.data?.max_amount_cents ?? 0
+  const maximum = quote.isSuccess ? quote.data.max_amount_cents : 0
   const form = useForm<{ amount: string }>({
     resolver: zodResolver(
       refundAmountSchema(maximum, t('walletRefund.invalidAmount'))
@@ -81,7 +87,8 @@ export function RefundDialog(props: RefundDialogProps) {
     defaultValues: { amount: '' },
   })
   const submit = useMutation({
-    mutationFn: (cents: number) => requestWalletRefund(cents, requestKey),
+    mutationFn: (cents: number) =>
+      requestWalletRefund(cents, requestKey, targetId),
     retry: false,
     onSuccess: async () => {
       await Promise.all([
@@ -105,7 +112,7 @@ export function RefundDialog(props: RefundDialogProps) {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t('walletRefund.title')}</DialogTitle>
+          <DialogTitle className='wrap-anywhere'>{targetTitle}</DialogTitle>
           <DialogDescription>{t('walletRefund.rules')}</DialogDescription>
         </DialogHeader>
         <Alert>
@@ -155,7 +162,7 @@ export function RefundDialog(props: RefundDialogProps) {
             <Button
               type='button'
               variant='outline'
-              disabled={maximum <= 0 || submit.isPending}
+              disabled={quote.isFetching || maximum <= 0 || submit.isPending}
               onClick={() =>
                 form.setValue('amount', (maximum / 100).toFixed(2), {
                   shouldValidate: true,
@@ -180,8 +187,8 @@ export function RefundDialog(props: RefundDialogProps) {
         >
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>
-                {t('walletRefund.confirmTitle')}
+              <AlertDialogTitle className='wrap-anywhere'>
+                {targetTitle}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {t('walletRefund.confirmBody', {
@@ -198,7 +205,12 @@ export function RefundDialog(props: RefundDialogProps) {
                 {t('Cancel')}
               </Button>
               <Button
-                disabled={submit.isPending || confirmedAmount === null}
+                disabled={
+                  submit.isPending ||
+                  quote.isFetching ||
+                  confirmedAmount === null ||
+                  confirmedAmount > maximum
+                }
                 onClick={() => {
                   if (confirmedAmount !== null) submit.mutate(confirmedAmount)
                 }}

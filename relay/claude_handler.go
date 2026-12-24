@@ -49,6 +49,18 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	adaptor.Init(info)
 
 	if info.IsCountTokens {
+		if info.OpenAIAccountID > 0 {
+			// Managed Codex has no Anthropic count endpoint. Reuse the preflight
+			// estimate if available, without generating a completion or billing.
+			tokens := info.GetEstimatePromptTokens()
+			if tokens <= 0 {
+				meta := request.GetTokenCountMeta()
+				tokens = service.EstimateTokenByModel(request.Model, meta.CombineText) + 520*len(meta.Files)
+			}
+			c.Header("X-Token-Count-Source", "local-estimate")
+			c.JSON(http.StatusOK, gin.H{"input_tokens": max(1, tokens)})
+			return nil
+		}
 		return claudeCountTokensPassthrough(c, info, adaptor, request)
 	}
 
@@ -133,9 +145,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		}
 	}
 
-	if !model_setting.GetGlobalSettings().PassThroughRequestEnabled &&
+	if info.OpenAIAccountID > 0 || (!model_setting.GetGlobalSettings().PassThroughRequestEnabled &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
-		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
+		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)) {
 		openAIRequest, convErr := service.ClaudeToOpenAIRequest(*request, info)
 		if convErr != nil {
 			return types.NewError(convErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

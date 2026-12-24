@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -154,6 +155,10 @@ func runChannelFingerprint(ch *model.Channel, name string, scheduled bool) {
 		result.Model = name
 		if err := ch.FinishFingerprint(scheduled, result); err != nil {
 			common.SysError(fmt.Sprintf("saving fingerprint for channel %d failed: %v", ch.Id, err))
+		}
+		if scheduled && result.Decision == "not_model" {
+			message := fmt.Sprintf("渠道指纹不符：渠道 #%d %s，模型 %s 的定时检测结果为不符合模型回复特征。", ch.Id, ch.Name, result.Model)
+			setting.SendQQGroupChangeNotification(setting.QQGroupChangeNotifyEventFingerprintMismatch, message, "fingerprint mismatch notify")
 		}
 	}()
 	if !supportsFingerprintModel(ch, name) {

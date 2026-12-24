@@ -86,6 +86,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
 	require.False(t, call("POST", path+"/oauth/start", "").Get("success").Bool())
 	require.False(t, call("POST", path+"/1/channels", "{}").Get("success").Bool())
+	require.False(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":2}`).Get("success").Bool())
 	require.False(t, call("POST", path+"/1/reset", `{"version":0,"confirm":true}`).Get("success").Bool())
 	require.False(t, call("PUT", path+"/1/reset", `{}`).Get("success").Bool())
 	role = common.RoleAdminUser
@@ -173,6 +174,9 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, stored.Credential, "private-")
 	require.Equal(t, "plus", stored.PlanType)
+	require.False(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":-2}`).Get("success").Bool())
+	require.True(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":2}`).Get("success").Bool())
+	require.EqualValues(t, 2, call("GET", path, "").Get("data.accounts.0.concurrency_limit").Int())
 	require.Equal(t, "admin@example.org", stored.Email)
 	require.Greater(t, stored.ExpiresAt, time.Now().Unix())
 	result = call("POST", proxies, `{"items":[{"url":"https://localhost:7890"},{"url":"socks5://proxy-password@bad:0"}]}`)

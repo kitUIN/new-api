@@ -30,15 +30,18 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  RotateCcw,
   Coins,
   Users,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
@@ -67,6 +70,15 @@ interface DataTableRowActionsProps {
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
+  const canRequestRefund = useAuthStore((state) => {
+    const actor = state.auth.user
+    return (
+      actor != null &&
+      actor.id !== user.id &&
+      (actor.role === USER_ROLE.ROOT ||
+        (actor.role === USER_ROLE.ADMIN && actor.role > user.role))
+    )
+  })
   const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
   const [resetPasskeyOpen, setResetPasskeyOpen] = useState(false)
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
@@ -246,17 +258,32 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuItem>
           )}
 
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setQuotaDialogOpen(true)
-            }}
-          >
-            {t('Adjust Quota')}
-            <DropdownMenuShortcut>
-              <Coins size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setQuotaDialogOpen(true)
+              }}
+            >
+              {t('Adjust Quota')}
+              <DropdownMenuShortcut>
+                <Coins size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+            {canRequestRefund && (
+              <DropdownMenuItem
+                onClick={() => {
+                  setCurrentRow(user)
+                  setOpen('refund')
+                }}
+              >
+                {t('walletRefund.adminRequest')}
+                <DropdownMenuShortcut>
+                  <RotateCcw />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuGroup>
 
           <DropdownMenuItem
             onSelect={(event) => {

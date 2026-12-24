@@ -36,6 +36,7 @@ import {
   listProxies,
   removeAccount,
   renewAccount,
+  setAccountConcurrency,
   type LocalAccount,
 } from './openai-api'
 import { OpenAIChannelDialog } from './openai-channel-dialog'
@@ -197,6 +198,19 @@ export function OpenAIAccounts(props: {
                     })}
                   </p>
                 )}
+                {account.limited_until > now / 1000 && (
+                  <p role='status'>
+                    {t('openaiAccount.limitedUntil', {
+                      time: dayjs
+                        .unix(account.limited_until)
+                        .format('YYYY-MM-DD HH:mm:ss'),
+                    })}
+                  </p>
+                )}
+                <AccountConcurrency
+                  key={account.concurrency_limit ?? -1}
+                  account={account}
+                />
                 <ResetStatus reset={account.reset} now={now} />
                 <div className='flex flex-wrap items-center gap-1.5'>
                   <Button
@@ -382,5 +396,53 @@ export function OpenAIAccounts(props: {
         />
       )}
     </>
+  )
+}
+
+function AccountConcurrency(props: { account: LocalAccount }) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const initial = props.account.concurrency_limit ?? -1
+  const [value, setValue] = useState(String(initial))
+  const save = useMutation({
+    mutationFn: (limit: number) =>
+      setAccountConcurrency(props.account.id, limit),
+    onSuccess: () => client.invalidateQueries({ queryKey: openAIAccountsKey }),
+  })
+  return (
+    <form
+      className='space-y-1 pt-1'
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!save.isPending && value !== '' && Number.isInteger(Number(value)))
+          save.mutate(Number(value))
+      }}
+    >
+      <label className='flex flex-wrap items-center gap-2'>
+        <span>{t('openaiAccount.sharedLimit')}</span>
+        <Input
+          type='number'
+          min={-1}
+          max={100000000}
+          step={1}
+          required
+          value={value}
+          disabled={save.isPending}
+          onChange={(e) => setValue(e.target.value)}
+          className='h-8 w-24'
+        />
+      </label>
+      <p>{t('openaiAccount.sharedHint')}</p>
+      {value !== String(initial) && (
+        <Button
+          size='sm'
+          variant='outline'
+          type='submit'
+          disabled={save.isPending}
+        >
+          {t('Save')}
+        </Button>
+      )}
+    </form>
   )
 }

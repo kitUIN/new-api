@@ -59,7 +59,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     { value: 'subtract', label: t('Subtract') },
     { value: 'override', label: t('Override') },
     { value: 'recharge', label: t('Recharge') },
-    { value: 'refund', label: t('Refund') },
+    { value: 'refund', label: t('walletRefund.manualDebit') },
   ]
 
   const { meta: currencyMeta } = getCurrencyDisplay()

@@ -167,3 +167,24 @@ func TestUserNegativeBalancePermission(t *testing.T) {
 	require.NoError(t, db.First(&user, user.Id).Error)
 	require.Equal(t, -15, user.Quota)
 }
+
+func TestUserNegativeBalanceLimit(t *testing.T) {
+	db := setupUserQuotaTest(t)
+	user := model.User{Id: 101, Username: "limited-wallet-user", Role: common.RoleCommonUser, AllowNegativeBalance: true, NegativeBalanceLimit: 100}
+	require.NoError(t, db.Create(&user).Error)
+
+	body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: "subtract", Value: 101})
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(response)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/manage", bytes.NewReader(body))
+	ctx.Set("id", 1)
+	ctx.Set("role", common.RoleAdminUser)
+	ManageUser(ctx)
+	var result struct{ Success bool }
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.False(t, result.Success)
+	var stored model.User
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	require.Zero(t, stored.Quota)
+}

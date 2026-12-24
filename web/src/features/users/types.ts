@@ -44,6 +44,7 @@ export const userSchema = z.object({
   quota: z.number(),
   dividend_quota: z.number().optional(),
   allow_negative_balance: z.boolean().optional(),
+  negative_balance_limit: z.number().optional(),
   concurrency_limit: z.number().nullish(),
   inherited_concurrency_limit: z.number().optional(),
   used_quota: z.number(),
@@ -109,6 +110,7 @@ export interface UserFormData {
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
   allow_negative_balance?: boolean
+  negative_balance_limit?: number
   concurrency_limit?: number
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
@@ -144,4 +146,4 @@ export interface ManageUserQuotaPayload {
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType = 'create' | 'update' | 'delete' | 'refund'

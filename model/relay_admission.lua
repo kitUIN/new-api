@@ -2,11 +2,12 @@
 -- a waiter never reserves a running slot in another scope.
 redis.replicate_commands()
 local stream, live, leases, all, own, queued, sequence = unpack(KEYS)
-local action, id, uid, group, user, channel, body = unpack(ARGV)
+local action, id, uid, group, user, channel, body, account = unpack(ARGV)
 local now = tonumber(redis.call('TIME')[1])
 local expires = now + 120
 
 local function drop(scope)
+    if not scope or scope == '' then return end
     redis.call('ZREM', scope..':run', id)
     redis.call('ZREM', scope..':wait', id)
     redis.call('ZREM', scope..':order', id)
@@ -47,14 +48,15 @@ if action == 'finish' or action == 'interrupt' then
     drop(group)
     drop(user)
     drop(channel)
-    if ARGV[8] then drop(ARGV[8]); drop(ARGV[9]) end
+    drop(account)
+    if ARGV[9] then drop(ARGV[9]); drop(ARGV[10]); drop(ARGV[11]) end
     hide()
     return 1
 end
 
 if action == 'renew' then
-    for _,scope in ipairs({group,user,channel}) do
-        if redis.call('ZSCORE', scope..':run', id) then
+    for _,scope in ipairs({group,user,channel,account}) do
+        if scope ~= '' and redis.call('ZSCORE', scope..':run', id) then
             redis.call('ZADD', scope..':run', expires, id)
             redis.call('EXPIRE', scope..':run', 150)
         end
@@ -63,12 +65,13 @@ if action == 'renew' then
     return 1
 end
 
-local gl, ul, cl = tonumber(ARGV[8]), tonumber(ARGV[9]), tonumber(ARGV[10])
-local oldGroup, oldChannel, queuedAt, createdAt = unpack(ARGV, 11)
-local queueLimit = tonumber(ARGV[16])
+local gl, ul, cl = tonumber(ARGV[9]), tonumber(ARGV[10]), tonumber(ARGV[11])
+local oldGroup, oldChannel, queuedAt, createdAt = unpack(ARGV, 12)
+local queueLimit, al = tonumber(ARGV[17]), tonumber(ARGV[18])
 if oldGroup ~= '' then
     drop(oldGroup)
     drop(oldChannel)
+    drop(ARGV[19])
     drop(user)
 end
 
@@ -102,11 +105,17 @@ if u < 0 then return -2 end
 local ch = check(channel, cl)
 if ch < 0 then return -3 end
 -- A first-pass miss must not leave any user/group/channel tickets behind.
-if ARGV[15] == '1' and cl > 0 then
-    local depth = redis.call('ZCARD', channel..':run') + redis.call('ZCARD', channel..':wait') - cl
-    if depth >= 0 then return -4 - depth end
+local ac = check(account, al)
+if ac < 0 then return -4 end
+if ARGV[16] == '1' and al > 0 then
+    local depth = redis.call('ZCARD', account..':run') + redis.call('ZCARD', account..':wait') - al
+    if depth >= 0 then return -5 - depth end
 end
-local waiting = g == 0 or u == 0 or ch == 0
+if ARGV[16] == '1' and cl > 0 then
+    local depth = redis.call('ZCARD', channel..':run') + redis.call('ZCARD', channel..':wait') - cl
+    if depth >= 0 then return -5 - depth end
+end
+local waiting = g == 0 or u == 0 or ch == 0 or ac == 0
 local ticket
 local function reserve(scope, limit)
     -- Uncapped channels still contribute to the shared health snapshot.
@@ -131,6 +140,7 @@ end
 reserve(group, gl)
 reserve(user, ul)
 reserve(channel, cl)
+reserve(account, al)
 
 if body ~= '' then
     local first = redis.call('HEXISTS', live, id) == 0

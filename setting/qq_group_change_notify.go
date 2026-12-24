@@ -16,9 +16,10 @@ const (
 type QQGroupChangeNotifyEvent string
 
 const (
-	QQGroupChangeNotifyEventGroupRatio      QQGroupChangeNotifyEvent = "group_ratio"
-	QQGroupChangeNotifyEventBinding         QQGroupChangeNotifyEvent = "binding"
-	QQGroupChangeNotifyEventUserUsableGroup QQGroupChangeNotifyEvent = "user_usable_group"
+	QQGroupChangeNotifyEventGroupRatio          QQGroupChangeNotifyEvent = "group_ratio"
+	QQGroupChangeNotifyEventBinding             QQGroupChangeNotifyEvent = "binding"
+	QQGroupChangeNotifyEventUserUsableGroup     QQGroupChangeNotifyEvent = "user_usable_group"
+	QQGroupChangeNotifyEventFingerprintMismatch QQGroupChangeNotifyEvent = "fingerprint_mismatch"
 )
 
 type QQGroupChangeNotifySetting struct {
@@ -28,6 +29,8 @@ type QQGroupChangeNotifySetting struct {
 	BindingChangeTarget          string `json:"binding_change_target"`
 	UserUsableGroupChangeEnabled bool   `json:"user_usable_group_change_enabled"`
 	UserUsableGroupChangeTarget  string `json:"user_usable_group_change_target"`
+	FingerprintMismatchEnabled   bool   `json:"fingerprint_mismatch_enabled"`
+	FingerprintMismatchTarget    string `json:"fingerprint_mismatch_target"`
 }
 
 var qqGroupChangeNotifySetting = QQGroupChangeNotifySetting{
@@ -37,6 +40,8 @@ var qqGroupChangeNotifySetting = QQGroupChangeNotifySetting{
 	BindingChangeTarget:          QQGroupChangeNotifyTargetGroup,
 	UserUsableGroupChangeEnabled: true,
 	UserUsableGroupChangeTarget:  QQGroupChangeNotifyTargetGroup,
+	FingerprintMismatchEnabled:   false,
+	FingerprintMismatchTarget:    QQGroupChangeNotifyTargetGroup,
 }
 
 var (
@@ -71,6 +76,8 @@ func getQQGroupChangeNotifyEventConfig(event QQGroupChangeNotifyEvent) (bool, st
 		return qqGroupChangeNotifySetting.BindingChangeEnabled, qqGroupChangeNotifySetting.BindingChangeTarget
 	case QQGroupChangeNotifyEventUserUsableGroup:
 		return qqGroupChangeNotifySetting.UserUsableGroupChangeEnabled, qqGroupChangeNotifySetting.UserUsableGroupChangeTarget
+	case QQGroupChangeNotifyEventFingerprintMismatch:
+		return qqGroupChangeNotifySetting.FingerprintMismatchEnabled, qqGroupChangeNotifySetting.FingerprintMismatchTarget
 	default:
 		return false, QQGroupChangeNotifyTargetGroup
 	}

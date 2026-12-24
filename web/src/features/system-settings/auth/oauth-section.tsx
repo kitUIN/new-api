@@ -90,6 +90,8 @@ const oauthSchema = z.object({
     binding_change_target: z.string(),
     user_usable_group_change_enabled: z.boolean(),
     user_usable_group_change_target: z.string(),
+    fingerprint_mismatch_enabled: z.boolean(),
+    fingerprint_mismatch_target: z.string(),
   }),
 })
 
@@ -146,6 +148,8 @@ type OAuthDefaultValues = {
   'qq_group_change_notify_setting.binding_change_target': string
   'qq_group_change_notify_setting.user_usable_group_change_enabled': boolean
   'qq_group_change_notify_setting.user_usable_group_change_target': string
+  'qq_group_change_notify_setting.fingerprint_mismatch_enabled': boolean
+  'qq_group_change_notify_setting.fingerprint_mismatch_target': string
 }
 
 type OAuthSectionProps = {
@@ -252,6 +256,11 @@ function toOAuthFormValues(values: OAuthDefaultValues): OAuthFormValues {
       user_usable_group_change_target: normalizeQQNotifyTarget(
         values['qq_group_change_notify_setting.user_usable_group_change_target']
       ),
+      fingerprint_mismatch_enabled:
+        values['qq_group_change_notify_setting.fingerprint_mismatch_enabled'],
+      fingerprint_mismatch_target: normalizeQQNotifyTarget(
+        values['qq_group_change_notify_setting.fingerprint_mismatch_target']
+      ),
     },
   }
 }
@@ -306,6 +315,12 @@ function toFlatOAuthOptions(values: OAuthFormValues): OAuthDefaultValues {
     'qq_group_change_notify_setting.user_usable_group_change_target':
       normalizeQQNotifyTarget(
         values.qq_group_change_notify_setting.user_usable_group_change_target
+      ),
+    'qq_group_change_notify_setting.fingerprint_mismatch_enabled':
+      values.qq_group_change_notify_setting.fingerprint_mismatch_enabled,
+    'qq_group_change_notify_setting.fingerprint_mismatch_target':
+      normalizeQQNotifyTarget(
+        values.qq_group_change_notify_setting.fingerprint_mismatch_target
       ),
   }
 }
@@ -1151,6 +1166,44 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
                           <FormField
                             control={form.control}
                             name='qq_group_change_notify_setting.user_usable_group_change_target'
+                            render={({ field: targetField }) => (
+                              <QQNotifyTargetField
+                                value={targetField.value}
+                                onChange={targetField.onChange}
+                                disabled={!field.value}
+                              />
+                            )}
+                          />
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </div>
+                      </SettingsSwitchItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='qq_group_change_notify_setting.fingerprint_mismatch_enabled'
+                    render={({ field }) => (
+                      <SettingsSwitchItem>
+                        <SettingsSwitchContent>
+                          <FormLabel>
+                            {t('Fingerprint mismatch push')}
+                          </FormLabel>
+                          <FormDescription>
+                            {t(
+                              'Push when a scheduled channel fingerprint check does not match a language model'
+                            )}
+                          </FormDescription>
+                        </SettingsSwitchContent>
+                        <div className='flex flex-wrap items-center justify-end gap-3'>
+                          <FormField
+                            control={form.control}
+                            name='qq_group_change_notify_setting.fingerprint_mismatch_target'
                             render={({ field: targetField }) => (
                               <QQNotifyTargetField
                                 value={targetField.value}

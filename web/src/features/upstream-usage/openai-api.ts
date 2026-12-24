@@ -65,6 +65,8 @@ export type LocalAccount = {
   disable_training: boolean
   privacy_mode: string
   retry_after: number
+  limited_until: number
+  concurrency_limit: number | null
   reauth_required: boolean
   groups: string[]
   reset: ResetConfig & {
@@ -182,6 +184,16 @@ export async function setAccountProxy(
       await api.put<Result<null>>(path + '/' + id + '/proxy', {
         proxy_id: Math.max(0, proxyId),
         proxy,
+      })
+    ).data
+  )
+}
+
+export async function setAccountConcurrency(id: number, limit: number) {
+  unwrap(
+    (
+      await api.put<Result<null>>(`${path}/${id}/concurrency`, {
+        concurrency_limit: limit,
       })
     ).data
   )

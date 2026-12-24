@@ -89,7 +89,9 @@ func refreshOpenAIAccount(ctx context.Context, a *model.OpenAIAccount, key *open
 		return err
 	}
 	result, err := RefreshCodexOAuthTokenWithProxy(ctx, key.RefreshToken, key.Proxy)
-	if err != nil {
+	if errors.Is(err, errOpenAIReauth) {
+		a.ReauthRequired = true
+	} else if err != nil {
 		err = errors.New("OpenAI 续期失败，请检查网络或重新授权")
 	} else {
 		err = applyOpenAIAccountTokens(a, result, key.Proxy)

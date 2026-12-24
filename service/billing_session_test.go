@@ -38,6 +38,28 @@ func TestWalletSettlesActualUsageBeforeCheckingNextRequest(t *testing.T) {
 	require.Equal(t, -7, getUserQuota(t, 1))
 }
 
+func TestWalletNegativeBalanceLimitUsesActualSettlement(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, 5)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
+		"allow_negative_balance": true,
+		"negative_balance_limit": 5,
+	}).Error)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		UserId: 1, IsPlayground: true, ForcePreConsume: true,
+		UserSetting: dto.UserSetting{BillingPreference: "wallet_only"},
+	}
+	session, apiErr := NewBillingSession(ctx, info, 5)
+	require.Nil(t, apiErr)
+	require.NoError(t, session.Settle(10))
+	require.Equal(t, -5, getUserQuota(t, 1))
+
+	_, apiErr = NewBillingSession(ctx, info, 1)
+	require.NotNil(t, apiErr)
+	require.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+}
+
 func TestDividendWalletSettleAndRefund(t *testing.T) {
 	truncate(t)
 	seedUser(t, 1, 10)

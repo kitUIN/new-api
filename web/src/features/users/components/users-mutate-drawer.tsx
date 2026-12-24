@@ -156,6 +156,14 @@ export function UsersMutateDrawer({
       if (currentRow && form.getFieldState('allow_negative_balance').isDirty) {
         payload.allow_negative_balance = data.allow_negative_balance
       }
+      if (
+        currentRow &&
+        form.getFieldState('negative_balance_limit_dollars').isDirty
+      ) {
+        payload.negative_balance_limit = parseQuotaFromDollars(
+          data.negative_balance_limit_dollars
+        )
+      }
       const result = currentRow
         ? await updateUser({ ...payload, id: currentRow.id })
         : await createUser(payload)
@@ -429,6 +437,32 @@ export function UsersMutateDrawer({
                             '开启后，即使钱包余额不足，该用户仍可继续使用并按实际用量扣费。'
                           )}
                         </FormDescription>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='negative_balance_limit_dollars'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('最大负余额')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={0}
+                            step='any'
+                            disabled={!form.watch('allow_negative_balance')}
+                            value={field.value ?? 0}
+                            onChange={(event) =>
+                              field.onChange(Number(event.target.value))
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('输入正数金额，0 表示不限制负余额。')}
+                        </FormDescription>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />

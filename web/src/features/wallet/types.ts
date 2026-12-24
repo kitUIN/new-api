@@ -248,6 +248,8 @@ export interface UserWalletData {
   username: string
   /** Current quota balance */
   quota: number
+  allow_negative_balance?: boolean
+  negative_balance_limit?: number
   /** Total used quota */
   dividend_quota?: number
   temporary_quota?: number
@@ -293,6 +295,7 @@ export interface TopupRecord {
   can_reconcile?: boolean
   record_type?: 'topup' | 'refund'
   original_trade_no?: string
+  requested_by_admin_id?: number
   username?: string
   display_name?: string
   review_reason?: string

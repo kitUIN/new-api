@@ -84,6 +84,8 @@ func CreateCodexOAuthAuthorizationFlow() (*CodexOAuthAuthorizationFlow, error) {
 	}, nil
 }
 
+var errOpenAIReauth = errors.New("OpenAI 授权已失效，请重新授权")
+
 func refreshCodexOAuthToken(
 	ctx context.Context,
 	client *http.Client,
@@ -115,6 +117,7 @@ func refreshCodexOAuthToken(
 	defer resp.Body.Close()
 
 	var payload struct {
+		Error        any    `json:"error"`
 		IDToken      string `json:"id_token"`
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
@@ -125,6 +128,13 @@ func refreshCodexOAuthToken(
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		code, _ := payload.Error.(string)
+		if obj, ok := payload.Error.(map[string]any); ok {
+			code, _ = obj["code"].(string)
+		}
+		if (resp.StatusCode == 400 || resp.StatusCode == 401) && (code == "invalid_grant" || code == "refresh_token_reused" || code == "refresh_token_invalidated" || isRevokedOpenAIToken(code)) {
+			return nil, errOpenAIReauth
+		}
 		return nil, fmt.Errorf("codex oauth refresh failed: status=%d", resp.StatusCode)
 	}
 

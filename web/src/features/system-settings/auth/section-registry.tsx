@@ -100,6 +100,14 @@ const AUTH_SECTIONS = [
             settings[
               'qq_group_change_notify_setting.user_usable_group_change_target'
             ],
+          'qq_group_change_notify_setting.fingerprint_mismatch_enabled':
+            settings[
+              'qq_group_change_notify_setting.fingerprint_mismatch_enabled'
+            ],
+          'qq_group_change_notify_setting.fingerprint_mismatch_target':
+            settings[
+              'qq_group_change_notify_setting.fingerprint_mismatch_target'
+            ],
         }}
       />
     ),
