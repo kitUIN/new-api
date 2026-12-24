@@ -3,7 +3,7 @@
 管理员进入「渠道」，在具体渠道的「更多」菜单中打开「模型指纹检测」。选择渠道的文本模型或模型映射目标。
 
 - 点击「立即检测」启动一轮后台任务。可以关闭弹窗，稍后重新打开查看结果。手动检测不会修改定时计划。
-- 每个渠道可为一个模型开启定时检测。输入 1 到 10080 分钟的整数间隔并点击「保存计划」。首次运行在一个间隔后，关闭开关并保存可停止后续检测。
+- 检测默认采用流式响应，也可以在检测窗口中关闭流式开关。每个渠道可为一个模型开启定时检测。输入 1 到 10080 分钟的整数间隔并点击「保存计划」。首次运行在一个间隔后再随机偏移 1 到 2 分钟，后续每轮也会加入相同范围的偏移。关闭开关并保存可停止后续检测。
 - 主节点每分钟扫描到期渠道，最多同时检测三个渠道。禁用的渠道会暂停检测，模型移除后会记录配置失效。手动和定时任务共用渠道级数据库锁，互不覆盖最近一次结果。失败的定时尝试也按设置的间隔调度。
 - 新渠道默认关闭指纹定时检测、Juice 检测和临时 URL 替换。存量渠道没有显式设置 Juice 开关时继续沿用旧行为。复制渠道不会复制指纹计划、运行状态或结果。
 
@@ -26,6 +26,6 @@
 
 | 方法与路径 | 请求或响应 |
 | --- | --- |
-| `POST /api/channel/:id/fingerprint/test` | 传入 `{"model":"gpt-5.4"}`。成功表示任务已接受。 |
-| `PUT /api/channel/:id/fingerprint/schedule` | 传入 `{"model":"gpt-5.4","interval_minutes":60}`。传入 `{"interval_minutes":0}` 关闭。 |
+| `POST /api/channel/:id/fingerprint/test` | 传入 `{"model":"gpt-5.4","stream":true}`。`stream` 默认是 `true`。成功表示任务已接受。 |
+| `PUT /api/channel/:id/fingerprint/schedule` | 传入 `{"model":"gpt-5.4","interval_minutes":60,"stream":true}`。传入 `{"interval_minutes":0}` 关闭。 |
 | `GET /api/channel/:id` | `data.fingerprint` 包含定时模型与间隔、下次运行时间 `next_run_at`、运行锁到期时间 `running_until`、最近手动结果 `manual` 和定时结果 `scheduled`。时间均为 Unix 秒。 |

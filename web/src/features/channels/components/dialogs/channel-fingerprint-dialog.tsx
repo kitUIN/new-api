@@ -63,6 +63,7 @@ const schema = z.object({
   model: z.string(),
   enabled: z.boolean(),
   minutes: z.number().int().min(1).max(10080),
+  stream: z.boolean(),
 })
 
 function running(channel?: Channel) {
@@ -106,6 +107,7 @@ export function ChannelFingerprintDialog(props: Props) {
             key={JSON.stringify([
               channel.fingerprint?.model,
               channel.fingerprint?.interval_minutes,
+              channel.fingerprint?.stream,
             ])}
             channel={channel}
           />
@@ -139,6 +141,7 @@ function FingerprintForm({ channel }: { channel: Channel }) {
         '',
       enabled: !!state?.interval_minutes,
       minutes: state?.interval_minutes || 60,
+      stream: state?.stream !== false,
     },
   })
   const [name, enabled] = useWatch({
@@ -148,7 +151,8 @@ function FingerprintForm({ channel }: { channel: Channel }) {
   const refresh = () =>
     client.invalidateQueries({ queryKey: channelsQueryKeys.detail(channel.id) })
   const test = useMutation({
-    mutationFn: () => testChannelFingerprint(channel.id, name),
+    mutationFn: () =>
+      testChannelFingerprint(channel.id, name, form.getValues('stream')),
     onSettled: refresh,
   })
   const save = useMutation({
@@ -156,7 +160,8 @@ function FingerprintForm({ channel }: { channel: Channel }) {
       updateChannelFingerprintSchedule(
         channel.id,
         data.model,
-        data.enabled ? data.minutes : 0
+        data.enabled ? data.minutes : 0,
+        data.stream
       ),
     onSuccess: (res) => {
       if (res.success) toast.success(t('Saved successfully'))
@@ -219,6 +224,27 @@ function FingerprintForm({ channel }: { channel: Channel }) {
         className='grid min-w-0 gap-3 rounded-lg border p-3'
         onSubmit={form.handleSubmit((data) => save.mutate(data))}
       >
+        <div className='flex items-center justify-between gap-3 rounded-lg border p-3'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='fingerprint-stream'>
+              {t('channels.fingerprint.stream')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {t('channels.fingerprint.streamHint')}
+            </p>
+          </div>
+          <Controller
+            control={form.control}
+            name='stream'
+            render={({ field }) => (
+              <Switch
+                id='fingerprint-stream'
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            )}
+          />
+        </div>
         <div className='flex items-center justify-between'>
           <Label htmlFor='fingerprint-enabled'>
             {t('channels.fingerprint.schedule')}

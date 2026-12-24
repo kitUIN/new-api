@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql/driver"
 	"errors"
+	"math/rand"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,6 +16,7 @@ type ChannelFingerprint struct {
 	IntervalMinutes int                `json:"interval_minutes" gorm:"->;default:0"`
 	NextRunAt       int64              `json:"next_run_at" gorm:"->;default:0;index"`
 	RunningUntil    int64              `json:"running_until" gorm:"->;default:0"`
+	Stream          *bool              `json:"stream,omitempty" gorm:"->"`
 	Manual          *FingerprintResult `json:"manual" gorm:"->;type:text"`
 	Scheduled       *FingerprintResult `json:"scheduled" gorm:"->;type:text"`
 }
@@ -48,20 +50,42 @@ func (r *FingerprintResult) Scan(value any) error {
 
 const MaxFingerprintIntervalMinutes = 7 * 24 * 60
 
-func (ch *Channel) SetFingerprintSchedule(name string, minutes int, now int64) error {
+const (
+	fingerprintScheduleJitterMinSeconds = 60
+	fingerprintScheduleJitterMaxSeconds = 120
+)
+
+func (f ChannelFingerprint) IsStream() bool {
+	return f.Stream == nil || *f.Stream
+}
+
+func fingerprintScheduleJitterSeconds() int64 {
+	return int64(rand.Intn(fingerprintScheduleJitterMaxSeconds-fingerprintScheduleJitterMinSeconds+1) + fingerprintScheduleJitterMinSeconds)
+}
+
+func nextFingerprintRunAt(now int64, minutes int) int64 {
+	return now + int64(minutes)*60 + fingerprintScheduleJitterSeconds()
+}
+
+func (ch *Channel) SetFingerprintSchedule(name string, minutes int, now int64, stream ...bool) error {
 	var next int64
+	useStream := ch.Fingerprint.IsStream()
+	if len(stream) > 0 {
+		useStream = stream[0]
+	}
 	if minutes == 0 {
 		name = ""
 	} else {
 		if name == "" || minutes < 1 || minutes > MaxFingerprintIntervalMinutes {
 			return errors.New("invalid fingerprint schedule")
 		}
-		next = now + int64(minutes)*60
+		next = nextFingerprintRunAt(now, minutes)
 	}
 	return DB.Table("channels").Where("id = ?", ch.Id).Updates(map[string]any{
 		"fingerprint_model":            name,
 		"fingerprint_interval_minutes": minutes,
 		"fingerprint_next_run_at":      next,
+		"fingerprint_stream":           useStream,
 	}).Error
 }
 
@@ -88,7 +112,7 @@ func (ch *Channel) ClaimFingerprint(scheduled bool, now int64) (bool, error) {
 			return false, nil
 		}
 		query = query.Where("fingerprint_model = ? AND fingerprint_interval_minutes = ? AND fingerprint_next_run_at = ?", f.Model, f.IntervalMinutes, f.NextRunAt)
-		updates["fingerprint_next_run_at"] = now + int64(f.IntervalMinutes)*60
+		updates["fingerprint_next_run_at"] = nextFingerprintRunAt(now, f.IntervalMinutes)
 	}
 	result := query.Updates(updates)
 	if result.RowsAffected == 1 && result.Error == nil {

@@ -5486,6 +5486,8 @@
     "channels.fingerprint.hint": "Each round sends 3 requests and may incur upstream charges. Dubias finds the closest model in its reference bank. The result cannot prove identity.",
     "channels.fingerprint.run": "Run now",
     "channels.fingerprint.schedule": "Scheduled checks",
+    "channels.fingerprint.stream": "Use streaming requests",
+    "channels.fingerprint.streamHint": "Use streaming responses for fingerprint checks by default. Turn this off to use ordinary responses.",
     "channels.fingerprint.interval": "Interval (minutes)",
     "channels.fingerprint.save": "Save schedule",
     "channels.fingerprint.next": "{{model}} · Next check {{time}}",

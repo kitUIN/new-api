@@ -5486,6 +5486,8 @@
     "channels.fingerprint.hint": "每轮向所选模型发送 3 次请求，可能产生上游费用。Dubias 仅给出参考库中最相近的模型，结果不能证明模型身份。",
     "channels.fingerprint.run": "立即检测",
     "channels.fingerprint.schedule": "定时检测",
+    "channels.fingerprint.stream": "使用流式请求",
+    "channels.fingerprint.streamHint": "默认使用流式响应进行指纹检测，可关闭以使用普通响应。",
     "channels.fingerprint.interval": "检测间隔（分钟）",
     "channels.fingerprint.save": "保存计划",
     "channels.fingerprint.next": "{{model}} · 下次检测 {{time}}",

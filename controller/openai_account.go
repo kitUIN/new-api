@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -121,6 +122,25 @@ func GetOpenAIAccountUsage(c *gin.Context) {
 	}
 }
 
+func GetOpenAIAccountModels(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	models, err := service.FetchCodexChannelModels(&model.Channel{
+		Type:            constant.ChannelTypeCodex,
+		OpenAIAccountID: id,
+	})
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": fmt.Sprintf("获取 Codex 模型失败: %s", err.Error()),
+		})
+		return
+	}
+	common.ApiSuccess(c, models)
+}
+
 func openAIUsage(c *gin.Context, id int) {
 	status, body, err := service.OpenAIAccountUsage(c.Request.Context(), id)
 	if err != nil {
@@ -154,7 +174,7 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 		Models                     []string `json:"models"`
 		ConcurrencyLimit           *int     `json:"concurrency_limit"`
 		SupportsResponsesWebSocket *bool    `json:"supports_responses_websocket"`
-		UseResponsesWebSocket      bool     `json:"use_responses_websocket"`
+		UseResponsesWebSocket      *bool    `json:"use_responses_websocket"`
 		ReuseResponsesWebSocket    *bool    `json:"reuse_responses_websocket"`
 	}
 	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 128 || len(req.Models) == 0 || len(req.Models) > 500 {
@@ -178,10 +198,22 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 		Name: strings.TrimSpace(req.Name), Type: constant.ChannelTypeCodex, OpenAIAccountID: id,
 		Models: strings.Join(models, ","), CreatedTime: common.GetTimestamp(), ConcurrencyLimit: req.ConcurrencyLimit,
 	}}
+	supportsResponsesWebSocket := true
+	if req.SupportsResponsesWebSocket != nil {
+		supportsResponsesWebSocket = *req.SupportsResponsesWebSocket
+	}
+	useResponsesWebSocket := true
+	if req.UseResponsesWebSocket != nil {
+		useResponsesWebSocket = *req.UseResponsesWebSocket
+	}
+	reuseResponsesWebSocket := true
+	if req.ReuseResponsesWebSocket != nil {
+		reuseResponsesWebSocket = *req.ReuseResponsesWebSocket
+	}
 	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
-		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,
-		UseResponsesWebSocket:      req.UseResponsesWebSocket,
-		ReuseResponsesWebSocket:    req.ReuseResponsesWebSocket,
+		SupportsResponsesWebSocket: common.GetPointer(supportsResponsesWebSocket),
+		UseResponsesWebSocket:      useResponsesWebSocket,
+		ReuseResponsesWebSocket:    common.GetPointer(reuseResponsesWebSocket),
 	})
 	if err := validateChannel(&channels[0], false); err != nil {
 		common.ApiError(c, err)

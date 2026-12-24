@@ -56,7 +56,7 @@ func TestChannelFingerprintSample(t *testing.T) {
 				_, _ = w.Write([]byte(tc.response))
 			}))
 			ch := &model.Channel{Id: 1, Type: tc.channelType, Key: "test-key", BaseURL: &server.URL, Models: "alias", ModelMapping: common.GetPointer(`{"alias":"target"}`)}
-			text, err := fingerprintSample(context.Background(), ch, "target", "sample prompt")
+			text, err := fingerprintSample(context.Background(), ch, "target", "sample prompt", false)
 			server.Close()
 			require.NoError(t, err)
 			require.Equal(t, "123 321", text)
@@ -68,6 +68,16 @@ func TestChannelFingerprintSample(t *testing.T) {
 			require.NotContains(t, body, "max_tokens")
 		})
 	}
+}
+
+func TestExtractFingerprintStreamText(t *testing.T) {
+	chat, err := extractFingerprintStreamText(string(constant.EndpointTypeOpenAI), []byte("data: {\"choices\":[{\"delta\":{\"content\":\"123 \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"321\"}}]}\n\ndata: [DONE]\n"))
+	require.NoError(t, err)
+	require.Equal(t, "123 321", chat)
+
+	responses, err := extractFingerprintStreamText(string(constant.EndpointTypeOpenAIResponse), []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"123 \"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"321\"}\n\ndata: {\"type\":\"response.completed\"}\n"))
+	require.NoError(t, err)
+	require.Equal(t, "123 321", responses)
 }
 
 func TestChannelFingerprintAPI(t *testing.T) {

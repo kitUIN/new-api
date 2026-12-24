@@ -188,10 +188,14 @@ export async function testChannel(
   return res.data
 }
 
-export async function testChannelFingerprint(id: number, model: string) {
+export async function testChannelFingerprint(
+  id: number,
+  model: string,
+  stream = true
+) {
   const res = await api.post<{ success: boolean }>(
     `/api/channel/${id}/fingerprint/test`,
-    { model }
+    { model, stream }
   )
   return res.data
 }
@@ -199,11 +203,12 @@ export async function testChannelFingerprint(id: number, model: string) {
 export async function updateChannelFingerprintSchedule(
   id: number,
   model: string,
-  intervalMinutes: number
+  intervalMinutes: number,
+  stream = true
 ) {
   const res = await api.put<{ success: boolean }>(
     `/api/channel/${id}/fingerprint/schedule`,
-    { model, interval_minutes: intervalMinutes }
+    { model, interval_minutes: intervalMinutes, stream }
   )
   return res.data
 }

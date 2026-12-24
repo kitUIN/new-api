@@ -41,6 +41,7 @@ func SetApiRouter(router *gin.Engine) {
 		openAIAccounts.PUT("/:id/proxy", controller.SetOpenAIAccountProxy)
 		openAIAccounts.PUT("/:id/concurrency", controller.SetOpenAIAccountConcurrency)
 		openAIAccounts.GET("/:id/usage", controller.GetOpenAIAccountUsage)
+		openAIAccounts.GET("/:id/models", controller.GetOpenAIAccountModels)
 		openAIAccounts.PUT("/:id/groups", controller.SetOpenAIUsageGroups)
 		openAIAccounts.PUT("/:id/reset", controller.ConfigureOpenAIReset)
 		openAIAccounts.POST("/:id/reset", controller.UseOpenAIResetCard)

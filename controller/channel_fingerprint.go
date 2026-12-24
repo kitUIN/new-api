@@ -49,7 +49,8 @@ func supportsFingerprintModel(channel *model.Channel, name string) bool {
 
 func TestChannelFingerprint(c *gin.Context) {
 	var request struct {
-		Model string `json:"model"`
+		Model  string `json:"model"`
+		Stream *bool  `json:"stream"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		common.ApiError(c, err)
@@ -75,7 +76,11 @@ func TestChannelFingerprint(c *gin.Context) {
 	}
 	// The reference download and three upstream requests can outlive the
 	// admin's HTTP connection. The channel detail endpoint reports progress.
-	go runChannelFingerprint(channel, name, false)
+	stream := channel.Fingerprint.IsStream()
+	if request.Stream != nil {
+		stream = *request.Stream
+	}
+	go runChannelFingerprint(channel, name, false, stream)
 	common.ApiSuccess(c, nil)
 }
 
@@ -83,6 +88,7 @@ func UpdateChannelFingerprintSchedule(c *gin.Context) {
 	var request struct {
 		Model           string `json:"model"`
 		IntervalMinutes *int   `json:"interval_minutes"`
+		Stream          *bool  `json:"stream"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.IntervalMinutes == nil {
 		common.ApiErrorMsg(c, "请指定指纹检测间隔")
@@ -98,14 +104,22 @@ func UpdateChannelFingerprintSchedule(c *gin.Context) {
 		common.ApiErrorMsg(c, "请选择渠道已配置的文本模型")
 		return
 	}
-	if err := channel.SetFingerprintSchedule(name, minutes, common.GetTimestamp()); err != nil {
+	stream := channel.Fingerprint.IsStream()
+	if request.Stream != nil {
+		stream = *request.Stream
+	}
+	if err := channel.SetFingerprintSchedule(name, minutes, common.GetTimestamp(), stream); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	common.ApiSuccess(c, nil)
 }
 
-func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt string) (string, error) {
+func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt string, stream ...bool) (string, error) {
+	useStream := true
+	if len(stream) > 0 {
+		useStream = stream[0]
+	}
 	endpoint := normalizeChannelTestEndpoint(ch, name, "")
 	var request dto.Request
 	if endpoint == string(constant.EndpointTypeOpenAIResponse) {
@@ -113,26 +127,32 @@ func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt stri
 		if err != nil {
 			return "", err
 		}
-		request = &dto.OpenAIResponsesRequest{Input: input, Store: []byte("false"), Stream: lo.ToPtr(false)}
+		request = &dto.OpenAIResponsesRequest{Input: input, Store: []byte("false"), Stream: lo.ToPtr(useStream)}
 	} else {
 		endpoint = string(constant.EndpointTypeOpenAI)
 		request = &dto.GeneralOpenAIRequest{
 			Messages: []dto.Message{{Role: "user", Content: prompt}},
-			Stream:   lo.ToPtr(false),
+			Stream:   lo.ToPtr(useStream),
+		}
+		if useStream {
+			request.(*dto.GeneralOpenAIRequest).StreamOptions = &dto.StreamOptions{IncludeUsage: true}
 		}
 	}
-	result := testChannelWithOptions(ch, name, endpoint, false, "", channelTestOptions{
+	result := testChannelWithOptions(ch, name, endpoint, useStream, "", channelTestOptions{
 		ctx: ctx, request: request, skipPricing: true, usageLogLabel: "指纹检测", usageLogModel: name,
 	})
 	if result.localErr != nil {
 		return "", result.localErr
 	}
-	if endpoint == string(constant.EndpointTypeOpenAIResponse) {
+	if !useStream && endpoint == string(constant.EndpointTypeOpenAIResponse) {
 		var response dto.OpenAIResponsesResponse
 		if err := common.Unmarshal(result.responseBody, &response); err != nil {
 			return "", err
 		}
 		return service.ExtractOutputTextFromResponses(&response), nil
+	}
+	if useStream {
+		return extractFingerprintStreamText(endpoint, result.responseBody)
 	}
 	var response dto.OpenAITextResponse
 	if err := common.Unmarshal(result.responseBody, &response); err != nil {
@@ -144,8 +164,52 @@ func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt stri
 	return response.Choices[0].Message.StringContent(), nil
 }
 
-func runChannelFingerprint(ch *model.Channel, name string, scheduled bool) {
+func extractFingerprintStreamText(endpoint string, body []byte) (string, error) {
+	var text strings.Builder
+	found := false
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		if endpoint == string(constant.EndpointTypeOpenAIResponse) {
+			var event dto.ResponsesStreamResponse
+			if err := common.UnmarshalJsonStr(payload, &event); err != nil {
+				return "", err
+			}
+			if event.Type == "response.output_text.delta" {
+				text.WriteString(event.Delta)
+				found = true
+			}
+			continue
+		}
+		var event dto.ChatCompletionsStreamResponse
+		if err := common.UnmarshalJsonStr(payload, &event); err != nil {
+			return "", err
+		}
+		for _, choice := range event.Choices {
+			if content := choice.Delta.GetContentString(); content != "" {
+				text.WriteString(content)
+				found = true
+			}
+		}
+	}
+	if !found {
+		return "", errors.New("empty fingerprint stream response")
+	}
+	return text.String(), nil
+}
+
+func runChannelFingerprint(ch *model.Channel, name string, scheduled bool, stream ...bool) {
 	result := model.FingerprintResult{Decision: "request_error"}
+	useStream := ch.Fingerprint.IsStream()
+	if len(stream) > 0 {
+		useStream = stream[0]
+	}
 	defer func() {
 		if recover() != nil {
 			common.SysError(fmt.Sprintf("fingerprint test panicked on channel %d", ch.Id))
@@ -178,7 +242,7 @@ func runChannelFingerprint(ch *model.Channel, name string, scheduled bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), model.FingerprintTimeout)
 	defer cancel()
 	result = service.DetectChannelFingerprint(ctx, func(ctx context.Context, prompt string) (string, error) {
-		return fingerprintSample(ctx, &selected, name, prompt)
+		return fingerprintSample(ctx, &selected, name, prompt, useStream)
 	})
 }
 
@@ -199,7 +263,7 @@ func testDueFingerprints() {
 				var claimed bool
 				claimed, err = ch.ClaimFingerprint(true, common.GetTimestamp())
 				if claimed {
-					runChannelFingerprint(ch, ch.Fingerprint.Model, true)
+					runChannelFingerprint(ch, ch.Fingerprint.Model, true, ch.Fingerprint.IsStream())
 				}
 			}
 			if err != nil {

@@ -16,10 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -34,12 +35,18 @@ import {
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { FetchModelsDialog } from '../channels/components/dialogs/fetch-models-dialog'
 import {
   createChannel,
+  fetchAccountModels,
   openAIAccountsKey,
   type LocalAccount,
 } from './openai-api'
-import { channelInput, type AccountChannelInput } from './openai-input'
+import {
+  channelInput,
+  splitModels,
+  type AccountChannelInput,
+} from './openai-input'
 
 export function OpenAIChannelDialog(props: {
   account: LocalAccount
@@ -56,7 +63,7 @@ export function OpenAIChannelDialog(props: {
       models: props.models.join(', '),
       concurrency_limit: -1,
       supports_responses_websocket: true,
-      use_responses_websocket: false,
+      use_responses_websocket: true,
       reuse_responses_websocket: true,
     },
   })
@@ -64,6 +71,7 @@ export function OpenAIChannelDialog(props: {
     control: form.control,
     name: 'use_responses_websocket',
   })
+  const [fetchModelsOpen, setFetchModelsOpen] = useState(false)
   const switches = [
     {
       name: 'supports_responses_websocket',
@@ -131,6 +139,15 @@ export function OpenAIChannelDialog(props: {
                 className='max-h-52 font-mono text-xs'
                 {...form.register('models')}
               />
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => setFetchModelsOpen(true)}
+              >
+                <Download className='mr-2 size-4' />
+                {t('Fetch Models')}
+              </Button>
               <p className='text-muted-foreground text-xs'>
                 {t('openaiAccount.modelsHint')}
               </p>
@@ -206,6 +223,16 @@ export function OpenAIChannelDialog(props: {
           </DialogFooter>
         </form>
       </DialogContent>
+      <FetchModelsDialog
+        open={fetchModelsOpen}
+        onOpenChange={setFetchModelsOpen}
+        customFetcher={() => fetchAccountModels(props.account.id)}
+        existingModelsOverride={splitModels(form.watch('models'))}
+        onModelsSelected={(models) => {
+          form.setValue('models', models.join(', '), { shouldValidate: true })
+        }}
+        channelName={props.account.name}
+      />
     </Dialog>
   )
 }

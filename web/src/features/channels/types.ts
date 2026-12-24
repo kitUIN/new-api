@@ -83,6 +83,7 @@ export const channelSchema = z.object({
       interval_minutes: z.number(),
       next_run_at: z.number(),
       running_until: z.number(),
+      stream: z.boolean().nullish(),
       manual: fingerprintResultSchema.nullable(),
       scheduled: fingerprintResultSchema.nullable(),
     })
