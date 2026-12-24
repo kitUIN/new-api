@@ -438,9 +438,6 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	if envelope.Type == dto.OpenAIResponsesWebSocketEventTypeSteer {
-		if s.sse != nil {
-			return types.NewErrorWithStatusCode(errors.New("response.steer requires an upstream WebSocket"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-		}
 		return s.handleSteer(data)
 	}
 	if s.state != responsesWebSocketStateIdle || (len(s.steering.pending) > 0 && !s.steering.waitingForInput) {
@@ -504,7 +501,7 @@ func (s *responsesWebSocketSession) writeCreate(payload []byte) *types.NewAPIErr
 }
 
 func setResponsesWebSocketBodyInfo(c *gin.Context, data []byte, clientCreate bool) {
-	// Automatic steering continuations do not transmit a new create payload.
+	// Automatic steering continuations have no new client create payload.
 	if clientCreate {
 		images, audio := common.CountRequestMedia(data)
 		size := int64(len(data))
@@ -518,6 +515,11 @@ func setResponsesWebSocketBodyInfo(c *gin.Context, data []byte, clientCreate boo
 }
 
 func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSocketEvent, data []byte, clientCreate bool) ([]byte, *types.NewAPIError) {
+	if s.sse != nil && len(s.steering.pending) > 0 {
+		if err := s.mergeSSESteering(event); err != nil {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	}
 	setResponsesWebSocketBodyInfo(s.c, data, clientCreate)
 	round, payload, apiErr := prepareResponsesWebSocketRound(s.c, s.connectionInfo, event, data, s.roundNumber+1)
 	if apiErr != nil {
@@ -528,13 +530,12 @@ func (s *responsesWebSocketSession) startRound(event *dto.OpenAIResponsesWebSock
 
 func (s *responsesWebSocketSession) admitRound(round *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, clientCreate bool) *types.NewAPIError {
 	if !clientCreate {
-		// Automatic successors inherit the effective effort, but their billing
-		// input contains only the steer, not the parent's configuration_update.
+		// Incremental successors may omit the parent's configuration_update.
 		round.ReasoningEffort = s.steering.reasoningEffort
 		round.ReasoningEffortAuto = s.steering.autoEffort
-	} else if len(s.steering.pending) > 0 {
-		// The server prepends queued steering to an explicit tool-result create.
-		// Include it in billing estimates without sending it upstream twice.
+	} else if s.sse == nil && len(s.steering.pending) > 0 {
+		// Native WS servers prepend queued steering themselves. On SSE the
+		// bridge already merged it before conversion and billing.
 		request, err := common.DeepCopy(&event.OpenAIResponsesRequest)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
@@ -567,6 +568,9 @@ func (s *responsesWebSocketSession) admitRound(round *relaycommon.RelayInfo, eve
 		s.state = responsesWebSocketStateWarming
 	}
 	s.connectionInfo.ResponsesWebSocketState = s.state
+	if s.sse != nil {
+		s.sse.submitted = s.steering.pending
+	}
 	s.steering = responsesWebSocketSteering{
 		request:         event,
 		reasoningEffort: round.ReasoningEffort,

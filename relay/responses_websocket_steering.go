@@ -46,14 +46,29 @@ func (s *responsesWebSocketSession) handleSteer(data []byte) *types.NewAPIError 
 	if apiErr := checkResponsesWebSocketSensitive(s.c, request.GetTokenCountMeta()); apiErr != nil {
 		return apiErr
 	}
+	steer := dto.OpenAIResponsesWebSocketSteer{
+		PreviousResponseID: event.PreviousResponseID,
+		Input:              event.Input,
+	}
+	if s.sse != nil {
+		steer.ID = "steer_" + common.GetUUID()
+		if err := s.writeSSESteer("response.steer.accepted", steer, nil); err != nil {
+			return types.NewError(err, types.ErrorCodeBadResponse)
+		}
+		s.steering.pending = append(s.steering.pending, steer)
+		// A steer can race the terminal frame, or arrive during client tool work.
+		if s.round == nil {
+			if err := s.advanceSSESteering([]dto.OpenAIResponsesWebSocketSteer{steer}); err != nil {
+				return types.NewError(err, types.ErrorCodeBadResponse)
+			}
+		}
+		return nil
+	}
 	_ = s.upstream.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	if err := s.upstream.WriteMessage(websocket.TextMessage, data); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelResponsesWebSocketDialFailed, http.StatusBadGateway)
 	}
-	s.steering.pending = append(s.steering.pending, dto.OpenAIResponsesWebSocketSteer{
-		PreviousResponseID: event.PreviousResponseID,
-		Input:              event.Input,
-	})
+	s.steering.pending = append(s.steering.pending, steer)
 	return nil
 }
 
@@ -95,8 +110,18 @@ func (s *responsesWebSocketSession) observeSteeringEvent(event dto.OpenAIRespons
 	}
 }
 
-func (s *responsesWebSocketSteering) continuationInput(extra json.RawMessage) (json.RawMessage, error) {
+func (s *responsesWebSocketSteering) continuationInput(extra json.RawMessage, history ...json.RawMessage) (json.RawMessage, error) {
 	var input []json.RawMessage
+	for _, raw := range history {
+		if len(raw) == 0 || common.GetJsonType(raw) == "null" {
+			continue
+		}
+		items, err := dto.ResponsesInputItems(raw)
+		if err != nil {
+			return nil, err
+		}
+		input = append(input, items...)
+	}
 	for _, pending := range s.pending {
 		items, err := dto.ResponsesWebSocketInputItems(pending.Input)
 		if err != nil {
@@ -164,10 +189,19 @@ func responsesWebSocketNeedsClientInput(response *dto.OpenAIResponsesResponse) b
 		return false
 	}
 	for _, item := range response.Output {
-		switch item.Type {
-		case "function_call", "custom_tool_call", "computer_call", "local_shell_call", "shell_call", "apply_patch_call", "mcp_approval_request":
+		if responsesRequiredInputType(item.Type) != "" {
 			return true
 		}
 	}
 	return false
+}
+
+func responsesRequiredInputType(kind string) string {
+	switch kind {
+	case "function_call", "custom_tool_call", "computer_call", "local_shell_call", "shell_call", "apply_patch_call":
+		return kind + "_output"
+	case "mcp_approval_request":
+		return "mcp_approval_response"
+	}
+	return ""
 }

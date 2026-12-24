@@ -96,8 +96,8 @@ func ParseOpenAIResponsesWebSocketSteerEvent(data []byte) (*OpenAIResponsesWebSo
 	return &event, nil
 }
 
-// ResponsesWebSocketInputItems normalizes input for billing only. Accepted
-// steering must never be replayed in the upstream response.create payload.
+// ResponsesWebSocketInputItems normalizes steering for billing and SSE
+// continuation. Native WS providers already hold the accepted input.
 func ResponsesWebSocketInputItems(input json.RawMessage) ([]json.RawMessage, error) {
 	return ResponsesInputItems(input)
 }

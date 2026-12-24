@@ -257,7 +257,7 @@
       "get": {
         "summary": "建立 Responses WebSocket 连接",
         "deprecated": false,
-        "description": "将连接升级为 Responses WebSocket。首条消息必须是包含模型的 response.create；后续支持 response.create 及执行中插话 response.steer。同一连接同一时刻只允许一个生成回合，插话的自动续接响应独立计费。渠道默认尝试上游 WebSocket；上游不支持时自动桥接 HTTP/SSE，SSE 桥接不支持 response.steer。",
+        "description": "将连接升级为 Responses WebSocket。首条消息必须是包含模型的 response.create，后续支持 response.create 及执行中插话 response.steer。同一连接同一时刻只允许一个生成回合，插话的自动续接响应独立计费。渠道默认尝试上游 WebSocket。上游不支持时自动桥接 HTTP/SSE，网关确认并排队插话，当前回合结束后自动续接，遇到工具调用或审批时等待客户端返回结果。",
         "operationId": "createResponsesWebSocket",
         "tags": [
           "OpenAI格式(Responses)"

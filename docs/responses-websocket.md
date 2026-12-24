@@ -46,8 +46,8 @@ curl "$BASE_URL/v1/alpha/search" \
 
 ### WebSocket 客户端连接 SSE 上游
 
-- 同一条客户端连接可依次发送多轮 `response.create`。每轮单独发起流式 POST。网关把每个 Responses 事件作为一条 WS 文本消息返回，过滤 SSE 注释和 `[DONE]`。并发提交返回 409，`response.steer` 返回 400，当前回合继续执行。
-- `generate: false` 由网关本地返回 `response.created` 和 `response.completed`，不请求上游或扣费。下一轮通过预热 ID 续接时，网关合并预热输入与新增输入。正式生成的 `previous_response_id` 仍依赖上游 HTTP 续接能力。无状态上游需要客户端发送完整历史。
+- 同一条客户端连接可依次发送多轮 `response.create`。每轮单独发起流式 POST。网关把每个 Responses 事件作为一条 WS 文本消息返回，过滤 SSE 注释和 `[DONE]`。并发提交 `response.create` 返回 409。生成期间可发送 `response.steer`，网关立即确认排队，在本轮结束后续接，详见[执行中插话](#执行中插话mid-turn-steering)。
+- `generate: false` 由网关本地返回 `response.created` 和 `response.completed`，不请求上游或扣费。下一轮通过预热 ID 续接时，网关合并预热输入与新增输入。没有排队插话时，客户端通过 `response.create` 续接正式生成的响应仍依赖上游 HTTP 续接能力。无状态上游需要客户端发送完整历史。
 - 生成回合沿用 WS 的并发、预扣、结算和退款流程。客户端断开会取消正在进行的 POST。
 
 ### 原生 WS 握手与并行会话
@@ -226,7 +226,7 @@ PY
 - `background` 不受支持；只要传入该字段就会返回参数错误。
 - `generate: false` 用于预热，原生 WS 保留显式 `false`。
 - `stream_id` 等 WS 专用字段仅用于原生 WS 转发。
-- 单连接同一时刻只允许一个活动回合；使用原生 WS 上游时允许 `response.steer` 插话，独立并行请求需建立多个连接。
+- 单连接同一时刻只允许一个活动回合。原生 WS 和 SSE 桥接都允许 `response.steer` 插话，独立并行请求需建立多个连接。
 - 单连接最长保持 60 分钟。连接满 55 分钟后，网关会在当前回合结束、没有待处理插话且不等待工具结果时，以 WebSocket 关闭码 `1012` 通知客户端重新连接；已开始的回合仍可运行至 60 分钟硬上限。
 - 上游返回 `websocket_connection_limit_reached`（或同义的 60 分钟到期消息）时，网关会关闭两端连接，向客户端发送 `1012` 重连信号，不再将该错误作为普通 `400` 转发并保留失效连接。未结算回合沿用原有退款流程；原始上游错误保留在请求日志中。
 - 上游直接发送关闭帧 `1012`（服务重启）或 `1013`（稍后重试，包括会话被抢占）时，网关向客户端发送同码关闭帧，不先插入 `502` 错误事件，不自动重放，未结算回合仍退款。收到 `1013` 时应退避，若是会话抢占，先检查并行连接是否误用了相同执行标识。其他异常断连仍走原有错误处理。
@@ -254,7 +254,7 @@ PY
 - 只有 `total_tokens` 且缺少可核对的输入输出拆分时，结算按输入 token 计，日志标明 `codex_total_only`，保留客户端的原始用量格式。图片工具按实际返回的结果去重，按每张图的质量和尺寸分别计费。失败或没有产物的图片项不加收图片费。
 - 流内错误从 `error.code` 或 `error.type` 及对应的 `response.error` 字段识别限流。确认限流时按上游恢复时间冷却账号，已经写出 SSE 的请求仍通过流内错误结束。
 
-使用日志详情中的上游时间按回合记录：发送 `response.create` 前记录开始时间，收到该回合首个上游事件时记录“上游返回首字”，收到终止事件时记录结束时间，不复用连接握手时间。“返回给用户首字”仍以首个非空内容增量计时，生命周期事件不计入该首字耗时。插话自动续接没有新的 `response.create`，其上游计时从网关接纳续接的 `response.created` 开始。旧日志缺失的时间无法回填，更新后生成的新日志才包含这些时间点。
+使用日志详情中的上游时间按回合记录：发送 `response.create` 前记录开始时间，收到该回合首个上游事件时记录“上游返回首字”，收到终止事件时记录结束时间，不复用连接握手时间。“返回给用户首字”仍以首个非空内容增量计时，生命周期事件不计入该首字耗时。原生 WS 插话自动续接没有新的 `response.create`，其上游计时从网关接纳续接的 `response.created` 开始。SSE 桥接的自动续接按新 POST 计时。旧日志缺失的时间无法回填，更新后生成的新日志才包含这些时间点。
 
 非零 usage 的预热回合仍按实际用量结算，消费日志附加 `ws_warmup: true`，使用日志及导出中的“WS”显示为“预热”。该标记按每条请求的 `generate: false` 设置，不影响同一连接后续的正式生成回合；历史记录没有该标记时继续显示“WS”。
 
@@ -271,8 +271,20 @@ PY
 ```
 
 - 首条消息仍必须是包含模型的 `response.create`。`response.steer` 只接受 `type`、`previous_response_id` 和 `input`，不会添加模型、`stream_id` 或渠道参数覆盖。
-- `input` 可以是字符串或非空的 user 消息数组，内容支持 `input_text`、`input_image`、`input_file`；沿用敏感词检查。网关最多保留 128 条未处理插话，合计 input 不超过 16 MiB。
-- `response.steer.accepted` 只表示上游接受并排队。继续读取原响应及后续响应，不要重复提交已接受的指令。
+- `input` 可以是字符串或非空的 user 消息数组，内容支持 `input_text`、`input_image`、`input_file`。沿用敏感词检查。网关最多保留 128 条未处理插话，合计 input 不超过当前 WS 单条消息上限。
+- `response.steer.accepted` 表示插话已排队。继续读取原响应及后续响应，不要重复提交已接受的指令。收到下一条 `response.created` 后，新的插话应使用新响应 ID。
+
+### SSE 桥接
+
+手动关闭上游 WS 和握手不支持升级时，网关都在当前连接上处理插话。正在流式返回的 HTTP 请求无法追加输入，网关会继续转发本轮输出，等上游返回终止事件并按用量结算。客户端可以在生成中或本轮结束后向最近的响应插话。
+
+- 收到 `response.completed`、`response.done` 或 `response.incomplete` 后，网关按接收顺序合并排队的插话，沿用原请求参数自动发起一次新的流式 POST。续接独立检查并发、额度和计费。客户端无需再发 `response.create`。
+- 若本轮需要客户端工具结果或审批，网关发送 `response.steer.pending` 和 `required_input`。客户端用相同的 `previous_response_id` 发送带工具结果的 `response.create`。网关把排队的插话放在工具结果前，本次使用客户端新指定的请求参数。
+- 默认通过 `previous_response_id` 续接，指定了 `conversation` 时沿用该会话。对于 `store: false`、Codex 和 Gemini，网关在当前连接上用本轮输入、输出及插话组成续接上下文。合并后的输入受 WS 单条消息上限约束。普通客户端主动发起的下一轮仍遵循上文的 HTTP 续接规则。
+- 原回合失败、取消，或续接在开始前被拒绝时，网关通过 `response.steer.failed` 返回对应的 `steer.id` 和原输入。断开连接会清空队列。网关不会跨连接重放插话。
+
+### 原生 WS
+
 - 原响应可能以 `response.incomplete`（reason 为 `steered`）或 `response.completed` 结束。上游自动发出的续接 `response.created` 会使用原请求设置建立独立计费回合；网关不会再向上游发送一次 create。
 - 自动续接在收到 `response.created` 时进行价格和额度检查，通过后才向客户端转发。检查失败会返回相应错误并关闭连接，停止上游生成；已经完成的原回合仍按实际 usage 结算。
 - 如果需要客户端工具结果或审批，上游通过 `response.steer.pending` 通知。按正常流程发送带相同 `previous_response_id` 的 `response.create`，由上游加入已排队的插话；该显式请求使用自己的参数。工具结果可以在 pending 通知到达之前提交。

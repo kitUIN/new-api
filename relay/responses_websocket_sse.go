@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
@@ -72,6 +73,8 @@ func prepareResponsesSSEPayload(round *relaycommon.RelayInfo, converted, raw []b
 // The WebSocket session owns admission, billing, pings and all client writes.
 // A single cancellable HTTP worker feeds it events for each admitted round.
 type responsesSSEBridge struct {
+	responsesSSESteering
+	submitted    []dto.OpenAIResponsesWebSocketSteer // until the successor starts
 	cancel       context.CancelFunc
 	done         chan struct{}
 	frames       chan<- responsesWebSocketFrame
@@ -95,11 +98,13 @@ type responsesSSEResult struct {
 	usage    *dto.Usage
 	apiErr   *types.NewAPIError
 	terminal dto.ResponsesStreamResponse
+	output   gjson.Result
 	data     []byte
 }
 
 func (s *responsesWebSocketSession) startSSE(payload []byte) *types.NewAPIError {
 	b, round := s.sse, s.round
+	b.responsesSSESteering = newResponsesSSESteering(round, payload)
 	if round.ResponsesWebSocketWarmup {
 		return s.finishSSEWarmup()
 	}
@@ -129,6 +134,7 @@ func (s *responsesWebSocketSession) startSSE(payload []byte) *types.NewAPIError 
 	c.Set(common.RequestIdKey, round.RequestId)
 	common.SetContextKey(c, constant.ContextKeyIsStream, true)
 	parent := s.c
+	replay := b.replay
 	common.RelayCtxGo(ctx, func() {
 		defer close(b.done)
 		result := &responsesSSEResult{}
@@ -142,6 +148,7 @@ func (s *responsesWebSocketSession) startSSE(payload []byte) *types.NewAPIError 
 			case <-ctx.Done():
 			}
 		}()
+		var output channel.CodexOutput
 		helper.SetResponsesEventHandler(c, func(event dto.ResponsesStreamResponse, data string) {
 			if result.terminal.Type != "" || result.apiErr != nil {
 				return
@@ -157,7 +164,15 @@ func (s *responsesWebSocketSession) startSSE(payload []byte) *types.NewAPIError 
 				// Do not expose the terminal until the adapter has returned its
 				// usage, and the round has released its concurrency lease.
 				result.terminal, result.data = event, raw
+				// Some providers omit completed items from the terminal. Use
+				// them for continuation only, leaving the client event intact.
+				restored := output.Restore(raw, int(constant.ResponsesWebSocketMessageLimit()))
+				result.output = gjson.GetBytes(restored, "response.output")
 			default:
+				// Managed Codex already restores output in the HTTP adapter.
+				if round.OpenAIAccountID == 0 && (replay || (event.Item != nil && responsesRequiredInputType(event.Item.Type) != "")) {
+					output.Observe(raw, event, int(constant.ResponsesWebSocketMessageLimit()))
+				}
 				select {
 				case b.frames <- responsesWebSocketFrame{data: raw}:
 				case <-ctx.Done():
@@ -218,28 +233,67 @@ func relayResponsesSSE(c *gin.Context, round *relaycommon.RelayInfo, payload []b
 }
 
 func (s *responsesWebSocketSession) handleSSEFrame(frame responsesWebSocketFrame) error {
-	if result := frame.sseResult; result != nil {
-		s.sse.stop()
-		s.round.MarkUpstreamRequestEnd()
-		switch result.terminal.Type {
-		case "response.cancelled", "response.canceled", "response.failed", "response.error", "error":
-			s.handleUpstreamEvent(result.terminal)
-		default:
-			if apiErr := result.apiErr; apiErr != nil {
-				model.FinishRequestLog(s.c, s.round, apiErr)
-				s.refundRound()
-				return WriteResponsesWebSocketError(s.c, s.client, apiErr.StatusCode, string(apiErr.GetErrorCode()), apiErr)
+	result := frame.sseResult
+	if result == nil {
+		// Converted streams (e.g. Gemini) may only populate the event type
+		// in the adapter DTO. Track the ID that the client actually sees.
+		if gjson.GetBytes(frame.data, "type").Str == "response.created" {
+			id := gjson.GetBytes(frame.data, "response.id").Str
+			if s.steering.responseID != "" && s.steering.responseID != id {
+				// A POST must not redirect already accepted input to another ID.
+				pending := s.steering.pending
+				s.steering.pending = nil
+				if err := s.failSSESteering(pending, nil); err != nil {
+					return err
+				}
 			}
-			if !s.sse.connected {
-				service.RecordGroupCombinationSuccess(s.c)
-				service.RecordChannelAffinity(s.c, s.round.ChannelId)
-				s.sse.connected = true
-			}
-			s.settleRound(result.usage)
+			s.steering.responseID = id
+			s.sse.submitted = nil
 		}
+		return s.writeSSEFrame(frame.data)
 	}
-	_ = s.client.SetWriteDeadline(time.Now().Add(30 * time.Second))
-	return s.client.WriteMessage(websocket.TextMessage, frame.data)
+	s.sse.stop()
+	s.round.MarkUpstreamRequestEnd()
+	pending, submitted := s.steering.pending, s.sse.submitted
+	s.sse.submitted = nil
+	switch result.terminal.Type {
+	case "response.cancelled", "response.canceled", "response.failed", "response.error", "error":
+		// A single POST owns this terminal even if the provider returned a
+		// different error ID. Never let its queued input leak to a later POST.
+		s.steering = responsesWebSocketSteering{}
+		s.handleUpstreamEvent(result.terminal)
+		if err := s.writeSSEFrame(frame.data); err != nil {
+			return err
+		}
+		return s.failSSESteering(append(submitted, pending...), result.apiErr)
+	}
+	if apiErr := result.apiErr; apiErr != nil {
+		model.FinishRequestLog(s.c, s.round, apiErr)
+		s.refundRound()
+		if len(submitted) > 0 {
+			return s.failSSESteering(submitted, apiErr)
+		}
+		if err := WriteResponsesWebSocketError(s.c, s.client, apiErr.StatusCode, string(apiErr.GetErrorCode()), apiErr); err != nil {
+			return err
+		}
+		return s.failSSESteering(pending, apiErr)
+	}
+	if !s.sse.connected {
+		service.RecordGroupCombinationSuccess(s.c)
+		service.RecordChannelAffinity(s.c, s.round.ChannelId)
+		s.sse.connected = true
+	}
+	s.sse.rememberOutput(result.output)
+	s.steering.waitingForInput = len(s.sse.required) > 0
+	s.settleRound(result.usage)
+	if err := s.writeSSEFrame(frame.data); err != nil {
+		return err
+	}
+	if id := gjson.GetBytes(frame.data, "response.id").Str; id != "" && id != s.steering.responseID {
+		s.steering = responsesWebSocketSteering{}
+		return s.failSSESteering(pending, nil)
+	}
+	return s.advanceSSESteering(pending)
 }
 
 // HTTP Responses has no generate:false. Acknowledge the warmup locally and
@@ -248,6 +302,8 @@ func (s *responsesWebSocketSession) finishSSEWarmup() *types.NewAPIError {
 	b := s.sse
 	b.warmupID = "resp_" + common.GetUUID()
 	b.warmupInput, b.warmupParent = s.steering.request.Input, s.steering.request.PreviousResponseID
+	s.steering.responseID = b.warmupID
+	b.nextSequence = 2
 	response := gin.H{"id": b.warmupID, "object": "response", "created_at": common.GetTimestamp(), "model": s.connectionModel, "output": []any{}}
 	for index, status := range []string{"in_progress", "completed"} {
 		kind := "response.created"

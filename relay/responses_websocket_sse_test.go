@@ -229,6 +229,7 @@ func TestResponsesWebSocketGeminiSSE(t *testing.T) {
 		service.InitHttpClient()
 	}
 	s, client, _, db := newSteeringTestSession(t)
+	var posts atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "POST", r.Method)
 		assert.Contains(t, r.URL.RequestURI(), ":streamGenerateContent?alt=sse")
@@ -236,6 +237,12 @@ func TestResponsesWebSocketGeminiSSE(t *testing.T) {
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		assert.Equal(t, "hello", gjson.GetBytes(body, "contents.0.parts.0.text").Str)
+		if posts.Add(1) == 2 {
+			assert.Equal(t, "model", gjson.GetBytes(body, "contents.1.role").Str)
+			assert.Equal(t, "answer", gjson.GetBytes(body, "contents.1.parts.0.text").Str)
+			assert.Equal(t, "More", gjson.GetBytes(body, "contents.2.parts.0.text").Str)
+		}
+		assert.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
 		assert.False(t, gjson.GetBytes(body, "type").Exists())
 		assert.False(t, gjson.GetBytes(body, "stream").Exists())
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -262,16 +269,31 @@ func TestResponsesWebSocketGeminiSSE(t *testing.T) {
 			t.Error("session did not finish")
 		}
 	}()
-	var delta string
+	var delta, parentID string
+	var accepted bool
 	for {
 		frame := gjson.Parse(readSteeringFrame(t, client))
 		switch frame.Get("type").Str {
+		case "response.steer.accepted":
+			require.Equal(t, parentID, frame.Get("steer.previous_response_id").Str)
+			accepted = true
 		case "response.output_text.delta":
 			delta += frame.Get("delta").Str
-		case "error", "response.failed":
+		case "error", "response.failed", "response.steer.failed":
 			t.Fatal(frame.Raw)
 		case "response.completed":
 			require.Equal(t, "answer", delta)
+			if parentID == "" {
+				parentID = frame.Get("response.id").Str
+				require.NotEmpty(t, parentID)
+				steer := fmt.Sprintf(`{"type":"response.steer","previous_response_id":%q,"input":"More"}`, parentID)
+				require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(steer)))
+				delta = ""
+				continue
+			}
+			require.True(t, accepted)
+			require.NotEqual(t, parentID, frame.Get("response.id").Str)
+			require.EqualValues(t, 2, posts.Load())
 			var log model.Log
 			require.NoError(t, db.First(&log).Error)
 			require.Equal(t, 7, log.PromptTokens)
