@@ -9,7 +9,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/bytedance/gopkg/util/gopool"
 )
 
 var openAIQuotaOnce sync.Once
@@ -31,19 +30,24 @@ func notifyOpenAIQuota(id int) {
 	}
 }
 
-func StartOpenAIQuotaTask() {
+func StartOpenAIQuotaTask(jobs *common.Scheduler) {
 	if !common.IsMasterNode {
 		return
 	}
 	openAIQuotaOnce.Do(func() {
 		for range 4 {
-			gopool.Go(func() {
-				for id := range quotaChecks {
-					checkOpenAIQuota(id, false)
+			jobs.Go(func() {
+				for {
+					select {
+					case <-jobs.Context.Done():
+						return
+					case id := <-quotaChecks:
+						checkOpenAIQuota(id, false)
+					}
 				}
 			})
 		}
-		gopool.Go(func() {
+		jobs.Go(func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
 			for {
@@ -52,17 +56,30 @@ func StartOpenAIQuotaTask() {
 					common.SysError("查询 OpenAI 用量任务失败")
 				}
 				for _, id := range ids {
-					quotaChecks <- id
+					select {
+					case <-jobs.Context.Done():
+						return
+					case quotaChecks <- id:
+					}
 				}
-				<-ticker.C
+				select {
+				case <-jobs.Context.Done():
+					return
+				case <-ticker.C:
+				}
 			}
 		})
 		// Reserve separate workers for one-time appointments.
-		gopool.Go(func() {
+		jobs.Go(func() {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			slots := make(chan struct{}, 4)
-			for range ticker.C {
+			for {
+				select {
+				case <-jobs.Context.Done():
+					return
+				case <-ticker.C:
+				}
 				if len(slots) == cap(slots) {
 					continue
 				}
@@ -76,7 +93,7 @@ func StartOpenAIQuotaTask() {
 						break
 					}
 					slots <- struct{}{}
-					gopool.Go(func() {
+					jobs.Go(func() {
 						defer func() { <-slots }()
 						checkOpenAIQuota(id, true)
 					})

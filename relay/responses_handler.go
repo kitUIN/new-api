@@ -67,7 +67,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	}
 
 	stageStart := time.Now()
-	request, err := common.DeepCopy(responsesReq)
+	request, err := copyResponsesRequest(responsesReq, info.ApiType)
 	info.RecordPreparationDuration("responses_copy", time.Since(stageStart))
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to GeneralOpenAIRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
@@ -104,18 +104,23 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
 		}
-		rawBody, err := storage.Bytes()
-		if err != nil {
-			return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
-		}
-		jsonData := rawBody
-		if len(filteredResponsesToolTypes) > 0 {
-			jsonData, err = removeResponsesToolsFromBody(rawBody, filteredResponsesToolTypes...)
+		if len(filteredResponsesToolTypes) == 0 && storage.IsDisk() && !channel.UseResponsesWebSocket(info) {
+			// The request owns storage across retries. Do not transfer Close to HTTP.
+			requestBody = common.ReaderOnly(storage)
+		} else {
+			rawBody, err := storage.Bytes()
 			if err != nil {
-				return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+				return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
 			}
+			jsonData := rawBody
+			if len(filteredResponsesToolTypes) > 0 {
+				jsonData, err = removeResponsesToolsFromBody(rawBody, filteredResponsesToolTypes...)
+				if err != nil {
+					return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+				}
+			}
+			requestBody = bytes.NewBuffer(jsonData)
 		}
-		requestBody = bytes.NewBuffer(jsonData)
 	} else {
 		stageStart = time.Now()
 		convertedRequest, err := adaptor.ConvertOpenAIResponsesRequest(c, info, *request)
@@ -149,7 +154,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			}
 		}
 
-		if len(filteredResponsesToolTypes) > 0 {
+		// Native conversions keep the already-filtered Tools. Overrides and
+		// third party adapters may introduce tools and must be checked again.
+		if len(filteredResponsesToolTypes) > 0 && (len(info.ParamOverride) > 0 || (info.ApiType != appconstant.APITypeOpenAI && info.ApiType != appconstant.APITypeCodex)) {
 			stageStart = time.Now()
 			jsonData, err = removeResponsesToolsFromBody(jsonData, filteredResponsesToolTypes...)
 			info.RecordPreparationDuration("responses_filter", time.Since(stageStart))
@@ -222,6 +229,22 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		service.PostTextConsumeQuota(c, info, usageDto, nil)
 	}
 	return nil
+}
+
+// Native adapters treat Input as immutable raw JSON and replace the whole
+// field on conversion. Keep all mutable options private to each attempt.
+func copyResponsesRequest(src *dto.OpenAIResponsesRequest, apiType int) (*dto.OpenAIResponsesRequest, error) {
+	if apiType != appconstant.APITypeOpenAI && apiType != appconstant.APITypeCodex {
+		return common.DeepCopy(src)
+	}
+	copy := *src
+	copy.Input = nil
+	dst, err := common.DeepCopy(&copy)
+	if err != nil {
+		return nil, err
+	}
+	dst.Input = src.Input
+	return dst, nil
 }
 
 func getFilteredResponsesToolTypes(settings dto.ChannelOtherSettings) []string {

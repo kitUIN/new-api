@@ -1198,20 +1198,15 @@ func GetChannelGroupQuerySources(c *gin.Context) {
 	})
 }
 
-func StartChannelGroupQueryTask() {
+func StartChannelGroupQueryTask(jobs *common.Scheduler) {
 	channelGroupQueryTaskOnce.Do(func() {
 		if !common.IsMasterNode {
 			return
 		}
-		go func() {
-			common.SysLog("channel group query task started")
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for range ticker.C {
-				if err := updateConfiguredChannelsGroupsDue(); err != nil {
-					common.SysLog("channel group query task failed: " + err.Error())
-				}
+		jobs.Every(30*time.Second, false, func() {
+			if err := updateConfiguredChannelsGroupsDue(); err != nil {
+				common.SysError("updateConfiguredChannelsGroupsDue: " + err.Error())
 			}
-		}()
+		})
 	})
 }

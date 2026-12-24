@@ -57,6 +57,9 @@ func TestMain(m *testing.M) {
 		panic("failed to migrate: " + err.Error())
 	}
 
+	if err := migrateUsageJournal(db); err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 
@@ -78,6 +81,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM top_ups")
 		DB.Exec("DELETE FROM payment_events")
 		DB.Exec("DELETE FROM quota_data")
+		DB.Exec("DELETE FROM usage_journals")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")

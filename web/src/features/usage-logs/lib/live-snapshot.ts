@@ -23,6 +23,18 @@ export type LogPage = NonNullable<GetLogsResponse['data']> & {
   updates?: UsageLog[]
 }
 
+// A full page can still contain the pending version of a row settled by
+// an earlier incremental refresh. Give the newest pinned version precedence.
+export function refreshLogPage(
+  page: LogPage,
+  displayed: UsageLog[],
+  updates: UsageLog[]
+): LogPage {
+  const latest = new Map(displayed.map((row) => [row.id, row]))
+  for (const row of updates) latest.set(row.id, row)
+  return { ...page, updates: [...latest.values()] }
+}
+
 // Match by ID rather than array position: inserting a row must not recreate
 // every existing row in the query cache.
 export function shareLogPage(

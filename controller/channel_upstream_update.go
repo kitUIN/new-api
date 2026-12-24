@@ -624,7 +624,7 @@ func runChannelUpstreamModelUpdateTaskOnce() {
 	}
 }
 
-func StartChannelUpstreamModelUpdateTask() {
+func StartChannelUpstreamModelUpdateTask(jobs *common.Scheduler) {
 	channelUpstreamModelUpdateTaskOnce.Do(func() {
 		if !common.IsMasterNode {
 			return
@@ -643,15 +643,7 @@ func StartChannelUpstreamModelUpdateTask() {
 		}
 		interval := time.Duration(intervalMinutes) * time.Minute
 
-		go func() {
-			common.SysLog(fmt.Sprintf("upstream model update task started: interval=%s", interval))
-			runChannelUpstreamModelUpdateTaskOnce()
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for range ticker.C {
-				runChannelUpstreamModelUpdateTaskOnce()
-			}
-		}()
+		jobs.Every(interval, true, runChannelUpstreamModelUpdateTaskOnce)
 	})
 }
 

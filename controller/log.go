@@ -11,7 +11,8 @@ import (
 )
 
 func usageLogFilter(c *gin.Context) model.UsageLogFilter {
-	return model.UsageLogFilter{
+	before, _ := strconv.Atoi(c.Query("before_id"))
+	return model.UsageLogFilter{BeforeID: before, SkipTotal: c.Query("skip_total") == "true",
 		CompactionOnly:     c.Query("compaction") == "true",
 		RequestClient:      c.Query("request_client"),
 		ChannelAffinityKey: c.Query("channel_affinity_key"),

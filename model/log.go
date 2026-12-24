@@ -15,7 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 )
 
@@ -26,8 +25,8 @@ type Log struct {
 	LiveID              string  `json:"live_id,omitempty" gorm:"-"`
 	LifecycleID         *string `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
 	Id                  int     `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
-	UserId              int     `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt           int64   `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_created_at_type;index:idx_logs_window_activity,priority:2;index:idx_logs_window_totals,priority:3"`
+	UserId              int     `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_logs_user_created,priority:1"`
+	CreatedAt           int64   `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_logs_user_created,priority:2;index:idx_created_at_type;index:idx_logs_window_activity,priority:2;index:idx_logs_window_totals,priority:3"`
 	Type                int     `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_pending,priority:1;index:idx_logs_window_activity,priority:1;index:idx_logs_window_totals,priority:2"`
 	Content             string  `json:"content"`
 	Username            string  `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
@@ -287,6 +286,19 @@ func billingLogOther(other map[string]any, temporaryQuotaUsed int) string {
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	username := c.GetString("username")
+	requestId := c.GetString(common.RequestIdKey)
+	temporaryQuotaUsed := min(params.DividendQuota, max(0, params.Quota))
+	createdAt := common.GetTimestamp()
+	if p := pendingLog(c); p != nil && p.log.UserId == userId && p.log.RequestId == requestId {
+		if p.accounted {
+			return
+		}
+		p.accounted = true
+		if p.log.CreatedAt > 0 {
+			createdAt = p.log.CreatedAt
+		}
+	}
 	if params.RelayInfo != nil {
 		RecordRelayPerfMetric(c, params.RelayInfo, PerfMetricSample{
 			ModelName:        params.ModelName,
@@ -296,18 +308,30 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		})
 	}
 
+	// Audit and dividends must survive both dashboard and log settings.
+	sample := QuotaData{UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group, Quota: params.Quota, DividendQuota: temporaryQuotaUsed, CreatedAt: createdAt}
+	if common.DataExportEnabled {
+		sample.TokenUsed = params.TokenUsed
+		if sample.TokenUsed <= 0 {
+			sample.TokenUsed = params.PromptTokens + params.CompletionTokens + params.CacheCreationTokens
+		}
+		sample.PromptTokens, sample.CompletionTokens = params.PromptTokens, params.CompletionTokens
+		sample.CacheReadTokens, sample.CacheWriteTokens = params.CacheTokens, params.CacheCreationTokens
+	}
+	if userId > 0 && (params.RelayInfo == nil || !params.RelayInfo.IsChannelTest) {
+		recordQuotaData(sample)
+	}
 	if !common.LogConsumeEnabled {
 		return
 	}
-	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
-	username := c.GetString("username")
-	requestId := c.GetString(common.RequestIdKey)
-	temporaryQuotaUsed := min(params.DividendQuota, max(0, params.Quota))
+	if common.DebugEnabled {
+		logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, quota=%d", userId, params.Quota))
+	}
 	otherStr := billingLogOther(appendRequestLogInfo(c, params.Other), temporaryQuotaUsed)
 	log := &Log{
 		UserId:              userId,
 		Username:            username,
-		CreatedAt:           common.GetTimestamp(),
+		CreatedAt:           createdAt,
 		Type:                LogTypeConsume,
 		Content:             params.Content,
 		PromptTokens:        params.PromptTokens,
@@ -336,20 +360,6 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		logger.LogError(c, "failed to record log: "+err.Error())
 	} else if !handled || !redisRelays() {
 		NotifyUsageLogChanged(userId)
-	}
-	if common.DataExportEnabled {
-		gopool.Go(func() {
-			tokenUsed := params.TokenUsed
-			if tokenUsed <= 0 {
-				tokenUsed = params.PromptTokens + params.CompletionTokens + params.CacheCreationTokens
-			}
-			recordQuotaData(QuotaData{
-				UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group,
-				Quota: params.Quota, DividendQuota: temporaryQuotaUsed, CreatedAt: log.CreatedAt,
-				TokenUsed: tokenUsed, PromptTokens: params.PromptTokens, CompletionTokens: params.CompletionTokens,
-				CacheReadTokens: params.CacheTokens, CacheWriteTokens: params.CacheCreationTokens,
-			})
-		})
 	}
 }
 
@@ -457,6 +467,8 @@ func channelAffinityLogLikePattern(input string) (string, error) {
 }
 
 type UsageLogFilter struct {
+	BeforeID           int
+	SkipTotal          bool
 	UserID             int
 	Username           string
 	CompactionOnly     bool
@@ -578,18 +590,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	if err != nil {
 		return nil, 0, err
 	}
-	err = tx.Model(&Log{}).Count(&total).Error
-	if err != nil {
-		return nil, 0, err
-	}
-	live, n := (liveLogQuery{UsageLogFilter: filter, channel: channel, start: startTimestamp, end: endTimestamp, model: modelName, token: tokenName, group: group, request: requestId}).page(logType, startIdx, num)
-	total += int64(n)
-	if len(live) < num {
-		err = tx.Order("logs.id desc").Limit(num - len(live)).Offset(max(0, startIdx-n)).Find(&logs).Error
-	}
-	if len(live) > 0 {
-		logs = append(live, logs...)
-	}
+	logs, total, err = (liveLogQuery{UsageLogFilter: filter, channel: channel, start: startTimestamp, end: endTimestamp, model: modelName, token: tokenName, group: group, request: requestId}).list(tx, logType, startIdx, num)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -654,7 +655,43 @@ func fillLogChannelNames(logs []*Log) error {
 	return nil
 }
 
-const logSearchCountLimit = 10000
+// Cursor requests continue after the last physical SQL row of a previous
+// page. Live rows are already above that boundary. Offset jumps retain the
+// original merged pagination and callers opt in to skipping the exact count.
+func (q liveLogQuery) list(tx *gorm.DB, kind, offset, size int) ([]*Log, int64, error) {
+	var total int64 = -1
+	if !q.SkipTotal {
+		if err := tx.Session(&gorm.Session{}).Model(&Log{}).Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+	var live []*Log
+	if q.BeforeID > 0 {
+		tx = tx.Where("logs.id < ?", q.BeforeID)
+		offset = 0
+		if !q.SkipTotal {
+			_, n := q.page(kind, 0, 1)
+			total += int64(n)
+		}
+	} else {
+		var n int
+		live, n = q.page(kind, offset, size)
+		if !q.SkipTotal {
+			total += int64(n)
+		}
+		offset = max(0, offset-n)
+	}
+	var rows []*Log
+	if len(live) < size {
+		if err := tx.Order("logs.id desc").Limit(size - len(live)).Offset(offset).Find(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+	if len(live) == 0 {
+		return rows, total, nil
+	}
+	return append(live, rows...), total, nil
+}
 
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, filter UsageLogFilter) (logs []*Log, total int64, err error) {
 	if userId <= 0 {
@@ -688,19 +725,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	if err != nil {
 		return nil, 0, err
 	}
-	err = tx.Model(&Log{}).Limit(logSearchCountLimit).Count(&total).Error
-	if err != nil {
-		common.SysError("failed to count user logs: " + err.Error())
-		return nil, 0, errors.New("查询日志失败")
-	}
-	live, n := (liveLogQuery{UsageLogFilter: filter, owner: userId, start: startTimestamp, end: endTimestamp, model: modelName, token: tokenName, group: group, request: requestId}).page(logType, startIdx, num)
-	total += int64(n)
-	if len(live) < num {
-		err = tx.Order("logs.id desc").Limit(num - len(live)).Offset(max(0, startIdx-n)).Find(&logs).Error
-	}
-	if len(live) > 0 {
-		logs = append(live, logs...)
-	}
+	logs, total, err = (liveLogQuery{UsageLogFilter: filter, owner: userId, start: startTimestamp, end: endTimestamp, model: modelName, token: tokenName, group: group, request: requestId}).list(tx, logType, startIdx, num)
 	if err != nil {
 		common.SysError("failed to search user logs: " + err.Error())
 		return nil, 0, errors.New("查询日志失败")

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -948,6 +949,27 @@ func FailTaskInfo(reason string) *TaskInfo {
 	}
 }
 
+func possibleDisabledField(data []byte, disabled map[string]bool, checkOptions bool) bool {
+	if bytes.IndexByte(data, '\\') >= 0 {
+		return true
+	}
+	for {
+		start := bytes.IndexByte(data, '"')
+		if start < 0 {
+			return false
+		}
+		data = data[start+1:]
+		end := bytes.IndexByte(data, '"')
+		if end < 0 {
+			return true
+		}
+		if disabled[string(data[:end])] || (checkOptions && string(data[:end]) == "stream_options") {
+			return true
+		}
+		data = data[end+1:]
+	}
+}
+
 // RemoveDisabledFields 从请求 JSON 数据中移除渠道设置中禁用的字段
 // service_tier: 服务层级字段，可能导致额外计费（OpenAI、Claude、Responses API 支持）
 // inference_geo: Claude 数据驻留推理区域字段（仅 Claude 支持，默认过滤）
@@ -968,6 +990,11 @@ func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOther
 		"speed":             !channelOtherSettings.AllowSpeed,
 		"store":             channelOtherSettings.DisableStore,
 		"safety_identifier": !channelOtherSettings.AllowSafetyIdentifier,
+	}
+	// A quote scan skips long base64 strings in one pass. If any string
+	// contains escapes, fall back to JSON decoding to resolve escaped keys.
+	if !possibleDisabledField(jsonData, disabled, !channelOtherSettings.AllowIncludeObfuscation) {
+		return jsonData, nil
 	}
 	needsFiltering := false
 	root := gjson.ParseBytes(jsonData)

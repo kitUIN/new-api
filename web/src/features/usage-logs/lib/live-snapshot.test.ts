@@ -23,6 +23,7 @@ import {
   advanceLogSnapshot,
   createLogSnapshot,
   shareLogPage,
+  refreshLogPage,
   type LogPage,
   type SnapshotInput,
 } from './live-snapshot'
@@ -171,4 +172,24 @@ test('deletion or filter membership changes show an update notice without a nega
   )
   assert.equal(after.pendingCount, 0)
   assert.equal(after.hasUpdates, true)
+})
+
+test('incremental refresh never reverts a settled pinned row to pending', () => {
+  const pinned = row(-1, { type: 7, live_id: 'live' })
+  const full = page([pinned])
+  const initial = createLogSnapshot(input(full))
+  const settled = row(-1, { type: 2, quota: 80 })
+  const first = advanceLogSnapshot(
+    initial,
+    input(refreshLogPage(full, [pinned], [settled]), {
+      updatedAt: 2,
+      hold: true,
+    })
+  )
+  assert.deepEqual(first.display?.items, [settled])
+  const second = advanceLogSnapshot(
+    first,
+    input(refreshLogPage(full, [settled], []), { updatedAt: 3, hold: true })
+  )
+  assert.deepEqual(second.display?.items, [settled])
 })

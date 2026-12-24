@@ -88,11 +88,10 @@ func sweepTimedOutTasks(ctx context.Context) {
 }
 
 // TaskPollingLoop 主轮询循环，每 15 秒检查一次未完成的任务
-func TaskPollingLoop() {
-	for {
-		time.Sleep(time.Duration(15) * time.Second)
+func TaskPollingLoop(jobs *common.Scheduler) {
+	for jobs.Wait(15 * time.Second) {
 		common.SysLog("任务进度轮询开始")
-		ctx := context.TODO()
+		ctx := jobs.Context
 		sweepTimedOutTasks(ctx)
 		allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
 		platformTask := make(map[constant.TaskPlatform][]*model.Task)

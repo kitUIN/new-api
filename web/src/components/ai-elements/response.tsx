@@ -18,9 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import { type ComponentProps, memo } from 'react'
-import { Streamdown } from 'streamdown'
+import { type ComponentProps, lazy, memo, Suspense } from 'react'
 import { cn } from '@/lib/utils'
+
+const Streamdown = lazy(() =>
+  import('streamdown').then((module) => ({ default: module.Streamdown }))
+)
 
 type ResponseProps = ComponentProps<typeof Streamdown>
 
@@ -43,15 +46,19 @@ export const Response = memo(
     const safeChildren = stripCustomTags(children) as string
 
     return (
-      <Streamdown
-        className={cn(
-          'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-          className
-        )}
-        {...props}
+      <Suspense
+        fallback={<span className='whitespace-pre-wrap'>{safeChildren}</span>}
       >
-        {safeChildren}
-      </Streamdown>
+        <Streamdown
+          className={cn(
+            'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+            className
+          )}
+          {...props}
+        >
+          {safeChildren}
+        </Streamdown>
+      </Suspense>
     )
   },
   (prevProps, nextProps) => prevProps.children === nextProps.children

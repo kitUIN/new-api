@@ -1934,41 +1934,36 @@ func UpdateAllChannelsBalance(c *gin.Context) {
 	return
 }
 
-func AutomaticallyUpdateChannels(frequency int) {
-	for {
-		time.Sleep(time.Duration(frequency) * time.Minute)
+func AutomaticallyUpdateChannels(jobs *common.Scheduler, frequency int) {
+	for jobs.Wait(time.Duration(max(1, frequency)) * time.Minute) {
 		common.SysLog("updating all channels")
 		_ = updateAllChannelsBalance()
 		common.SysLog("channels update done")
 	}
 }
 
-func StartChannelBalanceQueryTask() {
+func StartChannelBalanceQueryTask(jobs *common.Scheduler) {
 	channelBalanceQueryTaskOnce.Do(func() {
 		if !common.IsMasterNode {
 			return
 		}
-		go func() {
-			common.SysLog("channel balance query task started")
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for range ticker.C {
-				if err := updateConfiguredChannelsBalanceDue(); err != nil {
-					common.SysLog("channel balance query task failed: " + err.Error())
-				}
+		jobs.Every(30*time.Second, false, func() {
+			if err := updateConfiguredChannelsBalanceDue(); err != nil {
+				common.SysError("updateConfiguredChannelsBalanceDue: " + err.Error())
 			}
-		}()
-		go func() {
+		})
+		jobs.Go(func() {
 			common.SysLog("daily provider balance query task started")
 			for {
-				timer := time.NewTimer(durationUntilNextMidnight(time.Now()))
-				<-timer.C
+				if !jobs.Wait(durationUntilNextMidnight(time.Now())) {
+					return
+				}
 				common.SysLog("daily provider balance query started")
 				if err := updateConfiguredProviderBalancesDaily(); err != nil {
 					common.SysLog("daily provider balance query failed: " + err.Error())
 				}
 				common.SysLog("daily provider balance query done")
 			}
-		}()
+		})
 	})
 }

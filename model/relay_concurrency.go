@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"sync"
@@ -33,6 +34,37 @@ const (
 //go:embed relay_admission.lua
 var admissionLua string
 var admissionScript = redis.NewScript(admissionLua)
+
+const relayWakeTopic = relayPrefix + "wake"
+
+var relayWaiters sync.Map // lease ID -> buffered notification; Lua still decides admission
+
+func wakeRelay(id string) {
+	if ch, ok := relayWaiters.Load(id); ok {
+		select {
+		case ch.(chan struct{}) <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func listenRelayWakes(ctx context.Context) {
+	sub := common.RDB.Subscribe(ctx, relayWakeTopic)
+	defer sub.Close()
+	messages := sub.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-messages:
+			if !ok {
+				return
+			}
+			wakeRelay(msg.Payload)
+		}
+	}
+}
+
 var runningRelays sync.Map // internal id -> this process's running or queued Redis lease
 
 // Stop new admissions before taking the shutdown snapshot. Only hold a read
@@ -115,6 +147,16 @@ func (l relayLease) releaseLocalLocked() {
 		if s := localRelays.scopes[key]; s != nil {
 			delete(s.running, l.id)
 			delete(s.waiting, l.id)
+			if len(s.waiting) > 0 {
+				var head string
+				var first uint64
+				for id, ticket := range s.waiting {
+					if head == "" || ticket < first {
+						head, first = id, ticket
+					}
+				}
+				wakeRelay(head)
+			}
 			if len(s.running)+len(s.waiting) == 0 {
 				delete(localRelays.scopes, key)
 			}
@@ -420,6 +462,8 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 			p.saveLocalSnapshot("in_progress")
 		}
 	}()
+	var wake chan struct{}
+	delay := 80 * time.Millisecond
 	for {
 		result, err := p.tryAdmission(ctx, limits, previous, false)
 		if err != nil {
@@ -436,10 +480,22 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 			p.queuedAt = time.Now()
 			p.saveLocalSnapshot("queued")
 		}
+		if wake == nil {
+			wake = make(chan struct{}, 1)
+			relayWaiters.Store(l.id, wake)
+			defer relayWaiters.Delete(l.id)
+		}
+		// Notifications are hints only. Jittered checks also renew wait
+		// leases and recover from dropped notifications or crashed peers.
+		timer := time.NewTimer(delay + rand.N(delay/4))
 		select {
 		case <-ctx.Done():
-		case <-time.After(100 * time.Millisecond):
+		case <-wake:
+			delay = 80 * time.Millisecond
+		case <-timer.C:
+			delay = min(800*time.Millisecond, 2*delay)
 		}
+		timer.Stop()
 	}
 }
 

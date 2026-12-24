@@ -13,7 +13,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -268,8 +267,7 @@ func (s *responsesWebSocketSession) handleSSEFrame(frame responsesWebSocketFrame
 		return s.failSSESteering(append(submitted, pending...), result.apiErr)
 	}
 	if apiErr := result.apiErr; apiErr != nil {
-		model.FinishRequestLog(s.c, s.round, apiErr)
-		s.refundRound()
+		s.abortRound(apiErr)
 		if len(submitted) > 0 {
 			return s.failSSESteering(submitted, apiErr)
 		}

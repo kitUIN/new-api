@@ -78,6 +78,21 @@ func (q liveLogQuery) page(kind, offset, size int) ([]*Log, int) {
 	key := relayAll
 	if owner > 0 {
 		key = relayPrefix + "own:" + strconv.Itoa(owner)
+	} else if q.channel > 0 || q.group != "" {
+		// Older nodes do not write secondary indexes. Fall back to the full
+		// active set while rolling upgrades have unindexed rows.
+		var routes, live *redis.IntCmd
+		_, err := common.RDB.Pipelined(ctx, func(p redis.Pipeliner) error {
+			routes = p.HLen(ctx, relayLive+":routes")
+			live = p.HLen(ctx, relayLive)
+			return nil
+		})
+		if err == nil && routes.Val() == live.Val() {
+			key = relayGroupScope(q.group) + ":live"
+			if q.channel > 0 {
+				key = relayChannelScope(q.channel) + ":live"
+			}
+		}
 	}
 	minScore, maxScore := "-inf", "+inf"
 	if q.start != 0 {

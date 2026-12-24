@@ -11,7 +11,7 @@ const imageTaskQueueKey = "image_task_queue"
 
 var ProcessImageTaskFunc func(taskId string)
 
-func StartImageTaskWorker() {
+func StartImageTaskWorker(jobs *common.Scheduler) {
 	if !common.RedisEnabled {
 		common.SysLog("Redis not enabled, image task worker will not start")
 		return
@@ -21,13 +21,12 @@ func StartImageTaskWorker() {
 		return
 	}
 	common.SysLog("Image task worker started")
-	go imageTaskWorkerLoop()
+	jobs.Go(func() { imageTaskWorkerLoop(jobs.Context) })
 }
 
-func imageTaskWorkerLoop() {
-	ctx := context.Background()
-	for {
-		result, err := common.RDB.BRPop(ctx, 30*time.Second, imageTaskQueueKey).Result()
+func imageTaskWorkerLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		result, err := common.RDB.BRPop(ctx, 2*time.Second, imageTaskQueueKey).Result()
 		if err != nil {
 			if err.Error() != "redis: nil" {
 				time.Sleep(1 * time.Second)

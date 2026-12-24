@@ -14,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
-	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
@@ -107,7 +106,7 @@ func RelayResponsesWebSocket(c *gin.Context) {
 	}
 	var finalErr *types.NewAPIError
 	if event.Generate == nil || *event.Generate {
-		defer func() { model.FinishRequestLog(c, info, finalErr) }()
+		defer func() { service.FinishRelay(c, info, finalErr, false) }()
 		if finalErr = beginRoutedRelayLog(c, info); finalErr != nil {
 			_ = relay.WriteResponsesWebSocketError(c, client, finalErr.StatusCode, string(finalErr.GetErrorCode()), finalErr)
 			return

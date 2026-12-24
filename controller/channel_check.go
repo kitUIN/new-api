@@ -283,20 +283,13 @@ func (d channelDetector[R]) testDue() {
 
 var channelCheckTasksOnce sync.Once
 
-func StartChannelCheckTasks() {
+func StartChannelCheckTasks(jobs *common.Scheduler) {
 	if !common.IsMasterNode {
 		return
 	}
 	channelCheckTasksOnce.Do(func() {
 		for _, checkDue := range []func(){fingerprintDetector.testDue, degradationDetector.testDue} {
-			go func() {
-				ticker := time.NewTicker(time.Minute)
-				defer ticker.Stop()
-				for {
-					checkDue()
-					<-ticker.C
-				}
-			}()
+			jobs.Every(time.Minute, true, checkDue)
 		}
 	})
 }

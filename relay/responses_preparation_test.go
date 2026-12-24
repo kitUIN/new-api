@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
@@ -44,6 +45,13 @@ func BenchmarkResponsesPreparation(b *testing.B) {
 					require.NoError(b, err)
 				}
 			})
+			b.Run("native_copy", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := copyResponsesRequest(request, constant.APITypeOpenAI)
+					require.NoError(b, err)
+				}
+			})
 			b.Run("disabled_fields", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
@@ -64,34 +72,60 @@ func BenchmarkResponsesPreparation(b *testing.B) {
 					_ = request.GetTokenCountMeta()
 				}
 			})
-			b.Run("pipeline", func(b *testing.B) {
-				cache, err := service.NewRelayImageCache(b.TempDir(), 16<<20, time.Minute)
-				require.NoError(b, err)
-				defer cache.Close()
-				b.ReportAllocs()
-				b.SetBytes(int64(len(body)))
-				for b.Loop() {
-					_ = request.GetTokenCountMeta()
-					cloned, err := common.DeepCopy(request)
+			for _, variant := range []string{"pipeline", "native_pipeline"} {
+				b.Run(variant, func(b *testing.B) {
+					cache, err := service.NewRelayImageCache(b.TempDir(), 16<<20, time.Minute)
 					require.NoError(b, err)
-					require.NoError(b, cloned.RemoveImageGenerationTools())
-					data, err := common.Marshal(cloned)
-					require.NoError(b, err)
-					data, err = relaycommon.RemoveDisabledFields(data, dto.ChannelOtherSettings{}, false)
-					require.NoError(b, err)
-					data, err = removeResponsesImageGenerationToolsFromBody(data)
-					require.NoError(b, err)
-					data, release, count := service.RewriteRelayAssetURLs(data, cache, service.RelayAssetRewriteOptions{Protocol: "responses", UserID: 1, BaseURL: "https://example.test"})
-					require.Equal(b, 18, count)
-					var compressed bytes.Buffer
-					writer, err := zstd.NewWriter(&compressed, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
-					require.NoError(b, err)
-					_, err = writer.Write(data)
-					require.NoError(b, err)
-					require.NoError(b, writer.Close())
-					release()
-				}
-			})
+					defer cache.Close()
+					b.ReportAllocs()
+					b.SetBytes(int64(len(body)))
+					for b.Loop() {
+						_ = request.GetTokenCountMeta()
+						var cloned *dto.OpenAIResponsesRequest
+						if variant == "native_pipeline" {
+							cloned, err = copyResponsesRequest(request, constant.APITypeOpenAI)
+						} else {
+							cloned, err = common.DeepCopy(request)
+						}
+						require.NoError(b, err)
+						require.NoError(b, cloned.RemoveImageGenerationTools())
+						data, err := common.Marshal(cloned)
+						require.NoError(b, err)
+						data, err = relaycommon.RemoveDisabledFields(data, dto.ChannelOtherSettings{}, false)
+						require.NoError(b, err)
+						if variant == "pipeline" {
+							data, err = removeResponsesImageGenerationToolsFromBody(data)
+							require.NoError(b, err)
+						}
+						data, release, count := service.RewriteRelayAssetURLs(data, cache, service.RelayAssetRewriteOptions{Protocol: "responses", UserID: 1, BaseURL: "https://example.test"})
+						require.Equal(b, 18, count)
+						var compressed bytes.Buffer
+						writer, err := zstd.NewWriter(&compressed, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
+						require.NoError(b, err)
+						_, err = writer.Write(data)
+						require.NoError(b, err)
+						require.NoError(b, writer.Close())
+						release()
+					}
+				})
+			}
 		})
+	}
+}
+
+func TestNativeResponsesCopyOwnsMutableOptions(t *testing.T) {
+	zero := uint(0)
+	src := &dto.OpenAIResponsesRequest{Model: "m", MaxOutputTokens: &zero, Input: []byte(`"payload"`), Tools: []byte(`[{"type":"image_generation"}]`), Reasoning: &dto.Reasoning{Effort: "high"}}
+	for _, api := range []int{constant.APITypeOpenAI, constant.APITypeCodex} {
+		dst, err := copyResponsesRequest(src, api)
+		require.NoError(t, err)
+		require.NotNil(t, dst.MaxOutputTokens)
+		require.Zero(t, *dst.MaxOutputTokens)
+		require.NoError(t, dst.RemoveImageGenerationTools())
+		dst.Reasoning.Effort = "low"
+		dst.Input = []byte(`"updated"`)
+		require.Equal(t, "high", src.Reasoning.Effort)
+		require.NotEmpty(t, src.Tools)
+		require.Equal(t, `"payload"`, string(src.Input))
 	}
 }

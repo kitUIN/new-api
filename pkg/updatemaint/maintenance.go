@@ -70,14 +70,21 @@ func Serve(ctx context.Context, addr string, app http.Handler) error {
 	// its own copy open until the replacement service takes over.
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
-	err = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n := activeNotice.Load(); n != nil {
 			n.ServeHTTP(w, r)
 			return
 		}
 		app.ServeHTTP(w, r)
-	}))
+	})}
+	err = server.Serve(listener)
 	if ctx.Err() != nil && errors.Is(err, net.ErrClosed) {
+		drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if closeErr := server.Shutdown(drain); closeErr != nil {
+			_ = server.Close()
+		}
+
 		return nil
 	}
 	return err

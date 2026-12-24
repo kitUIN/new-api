@@ -15,8 +15,8 @@ import (
 )
 
 // UpdateTaskBulk 薄入口，实际轮询逻辑在 service 层
-func UpdateTaskBulk() {
-	service.TaskPollingLoop()
+func UpdateTaskBulk(jobs *common.Scheduler) {
+	service.TaskPollingLoop(jobs)
 }
 
 func GetAllTask(c *gin.Context) {

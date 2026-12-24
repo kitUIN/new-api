@@ -154,7 +154,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
-	defer func() { model.FinishRequestLog(c, relayInfo, newAPIError) }()
+	attempted := false
+	defer func() { newAPIError = service.FinishHTTPRelay(c, relayInfo, newAPIError, attempted) }()
 	if newAPIError = beginRoutedRelayLog(c, relayInfo); newAPIError != nil {
 		return
 	}
@@ -213,19 +214,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}
 
-	defer func() {
-		// Only return quota if downstream failed and quota was actually pre-consumed
-		if newAPIError != nil {
-			newAPIError = service.NormalizeViolationFeeError(newAPIError)
-			if relayInfo.ChannelMeta != nil && relayInfo.CodexInterruptedUsage != nil {
-				service.PostTextConsumeQuota(c, relayInfo, relayInfo.CodexInterruptedUsage, []string{"OpenAI 中断回合，按上游用量结算"})
-			} else if relayInfo.Billing != nil {
-				relayInfo.Billing.Refund(c)
-			}
-			service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
-		}
-	}()
-
+	attempted = true
 	retryParam := &service.RetryParam{
 		Ctx:        c,
 		TokenGroup: relayInfo.TokenGroup,
@@ -249,7 +238,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if channelErr.GetErrorCode() == types.ErrorCodeGetChannelFailed && relayInfo.LastError != nil {
 				statsErr = relayInfo.LastError
 			}
-			if !model.SkipRelayHealthStats(c, relayInfo, statsErr) &&
+			if c.Request.Context().Err() == nil && !model.SkipRelayHealthStats(c, relayInfo, statsErr) &&
 				service.RecordRuleAutoGroupResult(c, false, shouldRecordRuleAutoGroupFailure(channelErr, relayInfo), 0, false) {
 				retryParam.SetRetry(0)
 				retryParam.ResetRetryNextTry()
@@ -311,7 +300,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
-		if !shouldRetryNow && !ruleAutoGroupSwitched && !groupCombinationSwitched {
+		if c.Request.Context().Err() != nil || (!shouldRetryNow && !ruleAutoGroupSwitched && !groupCombinationSwitched) {
 			break
 		}
 		if groupCombinationSwitched {
@@ -377,21 +366,7 @@ func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {
 }
 
 func beginRoutedRelayLog(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
-	channel, err := service.ReserveGroupRoute(c, info)
-	if err != nil {
-		return err
-	}
-	if channel != nil {
-		if err := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName); err != nil {
-			return err
-		}
-	}
-	if !info.IsCountTokens {
-		if err := service.ClaimRelaySessionRoute(c); err != nil {
-			return types.NewErrorWithStatusCode(err, types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
-		}
-	}
-	return service.BeginRelayLog(c, info)
+	return service.BeginRoutedRelay(c, info, middleware.SetupContextForSelectedChannel)
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
@@ -441,7 +416,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
-	if openaiErr == nil {
+	if openaiErr == nil || (c != nil && c.Request != nil && c.Request.Context().Err() != nil) {
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
@@ -619,7 +594,7 @@ func RelayMidjourney(c *gin.Context) {
 		} else if mjCompleted {
 			model.DiscardRequestLog(c, relayInfo)
 		}
-		model.FinishRequestLog(c, relayInfo, apiErr)
+		service.FinishRelay(c, relayInfo, apiErr, false)
 	}()
 	switch relayInfo.RelayMode {
 	case relayconstant.RelayModeMidjourneyNotify:
@@ -721,12 +696,7 @@ func RelayTask(c *gin.Context) {
 				apiErr = relayInfo.LastError
 			}
 		}
-		model.FinishRequestLog(c, relayInfo, apiErr)
-	}()
-	defer func() {
-		if taskErr != nil && relayInfo.Billing != nil {
-			relayInfo.Billing.Refund(c)
-		}
+		service.FinishRelay(c, relayInfo, apiErr, taskErr != nil)
 	}()
 
 	if apiErr := beginRoutedRelayLog(c, relayInfo); apiErr != nil {
@@ -766,7 +736,7 @@ func RelayTask(c *gin.Context) {
 				if channelErr.GetErrorCode() == types.ErrorCodeGetChannelFailed && relayInfo.LastError != nil {
 					statsErr = relayInfo.LastError
 				}
-				if !model.SkipRelayHealthStats(c, relayInfo, statsErr) && service.RecordRuleAutoGroupResult(c, false, true, 0, false) {
+				if c.Request.Context().Err() == nil && !model.SkipRelayHealthStats(c, relayInfo, statsErr) && service.RecordRuleAutoGroupResult(c, false, true, 0, false) {
 					retryParam.SetRetry(0)
 					retryParam.ResetRetryNextTry()
 					continue
@@ -806,7 +776,7 @@ func RelayTask(c *gin.Context) {
 				relayInfo.LastError, relayInfo)
 		}
 
-		if !shouldRetryNow && !ruleAutoGroupSwitched {
+		if c.Request.Context().Err() != nil || (!shouldRetryNow && !ruleAutoGroupSwitched) {
 			break
 		}
 		if ruleAutoGroupSwitched {
@@ -873,7 +843,7 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 }
 
 func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {
-	if taskErr == nil {
+	if taskErr == nil || (c != nil && c.Request != nil && c.Request.Context().Err() != nil) {
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {

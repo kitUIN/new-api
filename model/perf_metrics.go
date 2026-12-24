@@ -230,7 +230,12 @@ func groupModelPerfKeyFromValues(groupName string, modelName string) groupModelP
 }
 
 type perfRecentMetricSample struct {
-	Timestamp          int64
+	Timestamp int64
+	perfRecentKey
+	Count int64
+}
+
+type perfRecentKey struct {
 	Group              string
 	Success            bool
 	IsTestRequest      bool
@@ -253,7 +258,7 @@ var (
 	perfMetricsMu                 sync.Mutex
 	pendingPerfMetrics            = make(map[perfMetricKey]perfAccumulator)
 	pendingGroupHealthPerfMetrics = make(map[perfGroupHealthMetricKey]perfAccumulator)
-	recentPerfMetrics             []perfRecentMetricSample
+	recentPerfMetrics             recentWindow
 )
 
 const perfRecentMetricRetentionSeconds = 30 * 60
@@ -326,8 +331,7 @@ func RecordPerfMetricSample(sample PerfMetricSample) {
 	existing := pendingPerfMetrics[key]
 	existing.add(acc)
 	pendingPerfMetrics[key] = existing
-	recentPerfMetrics = append(recentPerfMetrics, perfRecentMetricSample{
-		Timestamp:     sample.Timestamp,
+	recentPerfMetrics.add(sample.Timestamp, perfRecentKey{
 		Group:         group,
 		Success:       sample.Success,
 		IsTestRequest: sample.IsTestRequest,
@@ -341,19 +345,18 @@ func RecordPerfMetricSample(sample PerfMetricSample) {
 		healthAcc := pendingGroupHealthPerfMetrics[healthKey]
 		healthAcc.add(acc)
 		pendingGroupHealthPerfMetrics[healthKey] = healthAcc
-		recentPerfMetrics = append(recentPerfMetrics, perfRecentMetricSample{
-			Timestamp:          sample.Timestamp,
+		recentPerfMetrics.add(sample.Timestamp, perfRecentKey{
 			Group:              entryGroup,
 			Success:            sample.Success,
 			IsTestRequest:      sample.IsTestRequest,
 			IsCombinationEntry: true,
 		})
 	}
-	pruneRecentPerfMetricsLocked(sample.Timestamp - perfRecentMetricRetentionSeconds)
 	perfMetricsMu.Unlock()
 }
 
-func FlushPerfMetrics() error {
+func FlushPerfMetrics() error { return flushPerfMetrics(context.Background()) }
+func flushPerfMetrics(ctx context.Context) error {
 	snapshot, groupHealthSnapshot := takePendingPerfMetrics()
 	if len(snapshot) == 0 && len(groupHealthSnapshot) == 0 {
 		return nil
@@ -364,7 +367,7 @@ func FlushPerfMetrics() error {
 	}
 
 	now := time.Now().Unix()
-	err := LOG_DB.Transaction(func(tx *gorm.DB) error {
+	err := LOG_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for key, acc := range snapshot {
 			if acc.requestCount <= 0 {
 				continue
@@ -389,14 +392,14 @@ func FlushPerfMetrics() error {
 	}
 
 	config := common.GetPerfMetricsConfig()
-	if config.RetentionDays > 0 {
-		return CleanupPerfMetrics(config.RetentionDays)
+	if config.RetentionDays > 0 && ctx.Err() == nil {
+		return cleanupPerfMetrics(ctx, config.RetentionDays)
 	}
 	return nil
 }
 
-func StartPerfMetricsFlushLoop() {
-	startPerfMetricsFlushLoop(context.Background(), sleepPerfMetricsFlushInterval)
+func StartPerfMetricsFlushLoop(ctx context.Context) {
+	startPerfMetricsFlushLoop(ctx, sleepPerfMetricsFlushInterval)
 }
 
 func startPerfMetricsFlushLoop(ctx context.Context, sleep func(context.Context, time.Duration) bool) {
@@ -404,7 +407,7 @@ func startPerfMetricsFlushLoop(ctx context.Context, sleep func(context.Context, 
 		if !sleep(ctx, perfMetricsFlushInterval()) {
 			return
 		}
-		if err := FlushPerfMetrics(); err != nil {
+		if err := flushPerfMetrics(ctx); err != nil {
 			common.SysError("failed to flush performance metrics: " + err.Error())
 		}
 	}
@@ -431,11 +434,14 @@ func sleepPerfMetricsFlushInterval(ctx context.Context, duration time.Duration) 
 }
 
 func CleanupPerfMetrics(retentionDays int) error {
+	return cleanupPerfMetrics(context.Background(), retentionDays)
+}
+func cleanupPerfMetrics(ctx context.Context, retentionDays int) error {
 	if LOG_DB == nil || retentionDays <= 0 {
 		return nil
 	}
 	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
-	return LOG_DB.Transaction(func(tx *gorm.DB) error {
+	return LOG_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("bucket_start < ?", cutoff).Delete(&PerfMetricBucket{}).Error; err != nil {
 			return err
 		}
@@ -447,7 +453,7 @@ func ResetPerfMetricsForTest() {
 	perfMetricsMu.Lock()
 	pendingPerfMetrics = make(map[perfMetricKey]perfAccumulator)
 	pendingGroupHealthPerfMetrics = make(map[perfGroupHealthMetricKey]perfAccumulator)
-	recentPerfMetrics = nil
+	recentPerfMetrics = recentWindow{}
 	perfMetricsMu.Unlock()
 }
 
@@ -508,28 +514,45 @@ func snapshotPendingGroupHealthPerfMetrics() map[perfGroupHealthMetricKey]perfAc
 	return snapshot
 }
 
+// A second is the smallest boundary used by the 10/20 minute windows.
+// Keep distinct counters for tests and combination entries so the bucket
+// fallback can include tests without counting them in live success rates.
+type recentWindow struct {
+	latest int64
+	slots  [perfRecentMetricRetentionSeconds + 1]struct {
+		timestamp int64
+		counts    map[perfRecentKey]int64
+	}
+}
+
+func (w *recentWindow) add(at int64, key perfRecentKey) {
+	if at < 0 || at < w.latest-perfRecentMetricRetentionSeconds {
+		return
+	}
+	w.latest = max(at, w.latest)
+	slot := &w.slots[at%int64(len(w.slots))]
+	if slot.timestamp != at || slot.counts == nil {
+		slot.timestamp = at
+		slot.counts = make(map[perfRecentKey]int64)
+	}
+	slot.counts[key]++
+}
+
 func snapshotRecentPerfMetrics() []perfRecentMetricSample {
 	perfMetricsMu.Lock()
 	defer perfMetricsMu.Unlock()
-	if len(recentPerfMetrics) == 0 {
-		return nil
-	}
-	snapshot := make([]perfRecentMetricSample, len(recentPerfMetrics))
-	copy(snapshot, recentPerfMetrics)
-	return snapshot
-}
-
-func pruneRecentPerfMetricsLocked(cutoff int64) {
-	if cutoff <= 0 || len(recentPerfMetrics) == 0 {
-		return
-	}
-	kept := recentPerfMetrics[:0]
-	for _, sample := range recentPerfMetrics {
-		if sample.Timestamp >= cutoff {
-			kept = append(kept, sample)
+	var snapshot []perfRecentMetricSample
+	cutoff := max(time.Now().Unix(), recentPerfMetrics.latest) - perfRecentMetricRetentionSeconds
+	for i := range recentPerfMetrics.slots {
+		slot := &recentPerfMetrics.slots[i]
+		if slot.timestamp < cutoff {
+			continue
+		}
+		for key, count := range slot.counts {
+			snapshot = append(snapshot, perfRecentMetricSample{slot.timestamp, key, count})
 		}
 	}
-	recentPerfMetrics = kept
+	return snapshot
 }
 
 type perfRecentWindowAccumulator struct {
@@ -563,14 +586,14 @@ func buildRecentGroupWindowStats(
 			continue
 		}
 		stat := stats[group]
-		stat.TwentyMinutes.requestCount++
+		stat.TwentyMinutes.requestCount += sample.Count
 		if sample.Success {
-			stat.TwentyMinutes.successCount++
+			stat.TwentyMinutes.successCount += sample.Count
 		}
 		if sample.Timestamp >= tenMinuteCutoff {
-			stat.TenMinutes.requestCount++
+			stat.TenMinutes.requestCount += sample.Count
 			if sample.Success {
-				stat.TenMinutes.successCount++
+				stat.TenMinutes.successCount += sample.Count
 			}
 		}
 		stats[group] = stat
@@ -1422,12 +1445,12 @@ func currentGroupHealthBucketFallbacks(samples []perfRecentMetricSample, bucketS
 			continue
 		}
 		acc := fallbacks[groupName]
-		acc.requestCount++
+		acc.requestCount += sample.Count
 		if sample.Success {
-			acc.successCount++
+			acc.successCount += sample.Count
 		}
 		if sample.IsTestRequest {
-			acc.testRequestCount++
+			acc.testRequestCount += sample.Count
 		}
 		fallbacks[groupName] = acc
 	}

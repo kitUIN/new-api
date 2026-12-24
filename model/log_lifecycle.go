@@ -140,6 +140,7 @@ type pendingUsageLog struct {
 	queuedAt       time.Time
 	queueIntervals []relayQueueInterval
 	log            Log
+	accounted      bool
 	finished       bool
 	attempts       []map[string]interface{}
 	lastError      *Log
@@ -459,11 +460,12 @@ func ShutdownRelayRequests(ctx context.Context) error {
 	return nil
 }
 
-func StartUsageLogMaintenance(ctx context.Context) {
+func StartUsageLogMaintenance(jobs *common.Scheduler) {
+	ctx := jobs.Context
 	if redisRelays() {
-		startRelayWorkers(ctx)
+		startRelayWorkers(jobs)
 	}
-	go func() {
+	jobs.Go(func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -476,6 +478,6 @@ func StartUsageLogMaintenance(ctx context.Context) {
 				}
 			}
 		}
-	}()
-	startUsageLogNotifications(ctx)
+	})
+	startUsageLogNotifications(jobs)
 }

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 	"os"
@@ -175,6 +176,45 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 	})
 }
 
+func configurePool(db *gorm.DB, logs bool) error {
+	pool, err := db.DB()
+	if err != nil {
+		return err
+	}
+	open, idle, lifetime, idleTime := 64, 16, 1800, 300
+	if logs {
+		open, idle = 32, 8
+	}
+	if db.Dialector.Name() == "sqlite" {
+		open, idle, lifetime, idleTime = 4, 2, 0, 0
+	}
+	value := func(name string, fallback int) int {
+		n := common.GetEnvOrDefault("SQL_"+name, fallback)
+		if logs {
+			n = common.GetEnvOrDefault("LOG_SQL_"+name, n)
+		}
+		return max(0, n)
+	}
+	pool.SetMaxOpenConns(value("MAX_OPEN_CONNS", open))
+	pool.SetMaxIdleConns(value("MAX_IDLE_CONNS", idle))
+	pool.SetConnMaxLifetime(time.Second * time.Duration(value("MAX_LIFETIME", lifetime)))
+	pool.SetConnMaxIdleTime(time.Second * time.Duration(value("MAX_IDLE_TIME", idleTime)))
+	return nil
+}
+
+func DatabasePoolStats() map[string]sql.DBStats {
+	result := make(map[string]sql.DBStats)
+	for name, db := range map[string]*gorm.DB{"primary": DB, "logs": LOG_DB} {
+		if db == nil || (name == "logs" && db == DB) {
+			continue
+		}
+		if pool, err := db.DB(); err == nil {
+			result[name] = pool.Stats()
+		}
+	}
+	return result
+}
+
 func InitDB() (err error) {
 	db, err := chooseDB("SQL_DSN", false)
 	if err == nil {
@@ -188,13 +228,9 @@ func InitDB() (err error) {
 				panic(err)
 			}
 		}
-		sqlDB, err := DB.DB()
-		if err != nil {
+		if err := configurePool(DB, false); err != nil {
 			return err
 		}
-		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
-		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
 			return nil
@@ -228,13 +264,9 @@ func InitLogDB() (err error) {
 				panic(err)
 			}
 		}
-		sqlDB, err := LOG_DB.DB()
-		if err != nil {
+		if err := configurePool(LOG_DB, true); err != nil {
 			return err
 		}
-		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
-		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
 			return nil
@@ -331,6 +363,9 @@ func migrateDB() error {
 		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
 			return err
 		}
+	}
+	if err := migrateUsageJournal(DB); err != nil {
+		return err
 	}
 	if err := MigrateChannelProviders(); err != nil {
 		return err
@@ -444,6 +479,9 @@ func migrateDBFast() error {
 			return err
 		}
 	}
+	if err := migrateUsageJournal(DB); err != nil {
+		return err
+	}
 	if err := MigrateChannelProviders(); err != nil {
 		return err
 	}
@@ -485,7 +523,7 @@ func migrateLogTable(db *gorm.DB) error {
 	for name := range stmt.Schema.ParseIndexes() {
 		// Optional covering indexes scan all historical logs. Provision them
 		// outside startup on existing deployments (docs/upstream-usage.md).
-		if name == "idx_logs_window_activity" || name == "idx_logs_window_totals" || m.HasIndex(logs, name) {
+		if name == "idx_logs_user_created" || name == "idx_logs_window_activity" || name == "idx_logs_window_totals" || m.HasIndex(logs, name) {
 			continue
 		}
 		if err := m.CreateIndex(logs, name); err != nil {

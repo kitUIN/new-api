@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 		&model.Task{},
 		&model.User{},
 		&model.Token{},
-		&model.Log{},
+		&model.UsageJournal{}, &model.Log{},
 		&model.Channel{},
 		&model.TopUp{},
 		&model.UserSubscription{},

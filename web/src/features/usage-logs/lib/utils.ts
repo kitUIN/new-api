@@ -374,6 +374,8 @@ export async function fetchLogsByCategory(
       columnFilters,
       isAdmin,
     })
+    if (config.beforeID) params.before_id = config.beforeID
+    if (config.skipTotal) params.skip_total = true
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
   }
 

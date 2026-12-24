@@ -1,10 +1,12 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,33 +14,84 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/go-redis/redis/v8"
 )
 
 var group2model2channels map[string]map[string][]int // enabled channel
 var channelsIDM map[int]*Channel                     // all channels include disabled
 var channelSyncLock sync.RWMutex
 
+type ChannelCacheStats struct {
+	Version     uint64 `json:"version"`
+	Failures    uint64 `json:"failures"`
+	LastSuccess int64  `json:"last_success"`
+	Channels    int    `json:"channels"`
+}
+
+var channelReload sync.Mutex
+var channelStats ChannelCacheStats
+
+const channelTopic = "new-api:channel-refresh"
+
+func GetChannelCacheStats() ChannelCacheStats {
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+	return channelStats
+}
+
 func InitChannelCache() {
 	if !common.MemoryCacheEnabled {
 		return
 	}
+	_ = ReloadChannelCache(context.Background(), 0)
+	publishChannelChange(0)
+}
+
+func publishChannelChange(id int) {
+	if !redisRelays() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = common.RDB.Publish(ctx, channelTopic, usageLogNodeID+":"+strconv.Itoa(id)).Err()
+}
+
+func ReloadChannelCache(ctx context.Context, id int) (err error) {
+	channelReload.Lock()
+	defer channelReload.Unlock()
+	defer func() {
+		if err != nil {
+			channelSyncLock.Lock()
+			channelStats.Failures++
+			channelSyncLock.Unlock()
+			common.SysError("channel refresh failed, keeping last snapshot: " + err.Error())
+		}
+	}()
 	newChannelId2channel := make(map[int]*Channel)
 	var channels []*Channel
-	DB.Find(&channels)
+	query := DB.WithContext(ctx)
+	if id > 0 {
+		query = query.Where("id = ?", id)
+	}
+	if err = query.Find(&channels).Error; err != nil {
+		return err
+	}
+	if id > 0 {
+		channelSyncLock.RLock()
+		for existingID, ch := range channelsIDM {
+			if existingID != id {
+				newChannelId2channel[existingID] = ch
+			}
+		}
+		channelSyncLock.RUnlock()
+	}
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
 	}
-	var abilities []*Ability
-	DB.Find(&abilities)
-	groups := make(map[string]bool)
-	for _, ability := range abilities {
-		groups[ability.Group] = true
-	}
+	// Membership derives solely from enabled channels. Empty ability groups
+	// already have identical lookup semantics to missing map entries.
 	newGroup2model2channels := make(map[string]map[string][]int)
-	for group := range groups {
-		newGroup2model2channels[group] = make(map[string][]int)
-	}
-	for _, channel := range channels {
+	for _, channel := range newChannelId2channel {
 		if channel.Status != common.ChannelStatusEnabled {
 			continue // skip disabled channels
 		}
@@ -51,7 +104,6 @@ func InitChannelCache() {
 			}
 			model2channels, ok := newGroup2model2channels[group]
 			if !ok {
-				// abilities 表中缺失该分组时按渠道配置补建，避免写入 nil map 导致 panic
 				model2channels = make(map[string][]int)
 				newGroup2model2channels[group] = model2channels
 			}
@@ -65,38 +117,73 @@ func InitChannelCache() {
 	for group, model2channels := range newGroup2model2channels {
 		for model, channels := range model2channels {
 			sort.Slice(channels, func(i, j int) bool {
-				return newChannelId2channel[channels[i]].groupPriority(group) > newChannelId2channel[channels[j]].groupPriority(group)
+				a, b := newChannelId2channel[channels[i]].groupPriority(group), newChannelId2channel[channels[j]].groupPriority(group)
+				if a == b {
+					return channels[i] < channels[j]
+				}
+				return a > b
 			})
 			newGroup2model2channels[group][model] = channels
 		}
 	}
 
+	// Match the lock order in GetNextEnabledKey. Never wait for a channel
+	// polling lock while holding the global snapshot write lock.
+	for _, channel := range channels {
+		if !channel.ChannelInfo.IsMultiKey {
+			continue
+		}
+		channel.Keys = channel.GetKeys()
+		if channel.ChannelInfo.MultiKeyMode != constant.MultiKeyModePolling {
+			continue
+		}
+		lock := GetChannelPollingLock(channel.Id)
+		lock.Lock()
+		channelSyncLock.RLock()
+		old := channelsIDM[channel.Id]
+		if old != nil && old.ChannelInfo.IsMultiKey && old.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
+			channel.ChannelInfo.MultiKeyPollingIndex = old.ChannelInfo.MultiKeyPollingIndex
+		}
+		channelSyncLock.RUnlock()
+		lock.Unlock()
+	}
 	channelSyncLock.Lock()
 	group2model2channels = newGroup2model2channels
-	//channelsIDM = newChannelId2channel
-	for i, channel := range newChannelId2channel {
-		if channel.ChannelInfo.IsMultiKey {
-			channel.Keys = channel.GetKeys()
-			if channel.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
-				if oldChannel, ok := channelsIDM[i]; ok {
-					// 存在旧的渠道，如果是多key且轮询，保留轮询索引信息
-					if oldChannel.ChannelInfo.IsMultiKey && oldChannel.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
-						channel.ChannelInfo.MultiKeyPollingIndex = oldChannel.ChannelInfo.MultiKeyPollingIndex
-					}
-				}
-			}
-		}
-	}
 	channelsIDM = newChannelId2channel
+	channelStats.Version++
+	channelStats.LastSuccess = time.Now().Unix()
+	channelStats.Channels = len(channelsIDM)
 	channelSyncLock.Unlock()
-	common.SysLog("channels synced from database")
+	return nil
 }
 
-func SyncChannelCache(frequency int) {
+func SyncChannelCache(ctx context.Context, frequency int) {
+	ticker := time.NewTicker(time.Duration(max(1, frequency)) * time.Second)
+	defer ticker.Stop()
+	var changes <-chan *redis.Message
+	if redisRelays() {
+		sub := common.RDB.Subscribe(ctx, channelTopic)
+		defer sub.Close()
+		changes = sub.Channel()
+	}
 	for {
-		time.Sleep(time.Duration(frequency) * time.Second)
-		common.SysLog("syncing channels from database")
-		InitChannelCache()
+		id := 0
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-changes:
+			if !ok {
+				changes = nil
+				continue
+			}
+			node, raw, valid := strings.Cut(msg.Payload, ":")
+			if !valid || node == usageLogNodeID {
+				continue
+			}
+			id, _ = strconv.Atoi(raw)
+		case <-ticker.C:
+		}
+		_ = ReloadChannelCache(ctx, id)
 	}
 }
 

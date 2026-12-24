@@ -29,11 +29,7 @@ import {
 } from 'react'
 import type { Element } from 'hast'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import {
-  type BundledLanguage,
-  codeToHtml,
-  type ShikiTransformer,
-} from 'shiki/bundle/web'
+import { type BundledLanguage, type ShikiTransformer } from 'shiki/bundle/web'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 
@@ -81,6 +77,7 @@ export async function highlightCode(
     ? [lineNumberTransformer]
     : []
 
+  const { codeToHtml } = await import('shiki/bundle/web')
   return codeToHtml(code, {
     lang: language,
     themes: {
@@ -99,15 +96,29 @@ export const CodeBlock = ({
   children,
   ...props
 }: CodeBlockProps) => {
-  const [html, setHtml] = useState<string>('')
+  const [result, setResult] = useState<{
+    code: string
+    language: string
+    showLineNumbers: boolean
+    html: string
+  }>()
+  const html =
+    result?.code === code &&
+    result.language === language &&
+    result.showLineNumbers === showLineNumbers
+      ? result.html
+      : undefined
 
   useEffect(() => {
     let cancelled = false
-    highlightCode(code, language, showLineNumbers).then((next) => {
-      if (!cancelled) {
-        setHtml(next)
-      }
-    })
+    void highlightCode(code, language, showLineNumbers)
+      .then((next) => {
+        if (!cancelled)
+          setResult({ code, language, showLineNumbers, html: next })
+      })
+      .catch(() => {
+        // Keep the escaped plain text when the optional highlighter is unavailable.
+      })
     return () => {
       cancelled = true
     }
@@ -123,11 +134,17 @@ export const CodeBlock = ({
         {...props}
       >
         <div className='relative'>
-          <div
-            className='[&>pre]:bg-background! [&>pre]:text-foreground! overflow-hidden [&_code]:font-mono [&_code]:text-sm [&>pre]:m-0 [&>pre]:p-4 [&>pre]:text-sm'
-            // biome-ignore lint/security/noDangerouslySetInnerHtml: "this is needed."
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          {html ? (
+            <div
+              className='[&>pre]:bg-background! [&>pre]:text-foreground! overflow-hidden [&_code]:font-mono [&_code]:text-sm [&>pre]:m-0 [&>pre]:p-4 [&>pre]:text-sm'
+              // biome-ignore lint/security/noDangerouslySetInnerHtml: "this is needed."
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+          ) : (
+            <pre className='overflow-auto p-4 text-sm'>
+              <code>{code}</code>
+            </pre>
+          )}
           {children && (
             <div className='absolute top-2 right-2 flex items-center gap-2'>
               {children}

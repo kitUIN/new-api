@@ -553,11 +553,11 @@ func (s *responsesWebSocketSession) admitRound(round *relaycommon.RelayInfo, eve
 	}
 	generate := event.Generate == nil || *event.Generate
 	if apiErr := service.BeginRelayLog(s.c, round); apiErr != nil {
-		model.FinishRequestLog(s.c, round, apiErr)
+		service.FinishRelay(s.c, round, apiErr, false)
 		return apiErr
 	}
 	if apiErr := preConsumeResponsesWebSocketRound(s.c, round, generate); apiErr != nil {
-		model.FinishRequestLog(s.c, round, apiErr)
+		service.FinishRelay(s.c, round, apiErr, false)
 		return apiErr
 	}
 	s.roundNumber++
@@ -718,8 +718,7 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 		if s.round != nil && !model.SkipRelayHealthStats(s.c, s.round, apiErr) {
 			responsesWebSocketStats.rounds.Add(1)
 		}
-		model.FinishRequestLog(s.c, s.round, apiErr)
-		s.refundRound()
+		s.abortRound(apiErr)
 	}
 }
 
@@ -760,7 +759,7 @@ func (s *responsesWebSocketSession) settleRound(usage *dto.Usage) {
 		responsesWebSocketStats.successfulRounds.Add(1)
 		service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
 	}
-	model.FinishRequestLog(s.c, s.round, nil)
+	service.FinishRelay(s.c, s.round, nil, false)
 	s.output = channel.CodexOutput{}
 	s.round = nil
 	s.state = responsesWebSocketStateIdle
@@ -795,13 +794,14 @@ func (s *responsesWebSocketSession) markRoundDisconnect(reason relaycommon.Strea
 }
 
 func (s *responsesWebSocketSession) refundRound() {
-	model.FinishRequestLog(s.c, s.round, nil)
+	s.abortRound(nil)
+}
+
+func (s *responsesWebSocketSession) abortRound(apiErr *types.NewAPIError) {
 	if s.round != nil {
 		s.round.MarkUpstreamRequestEnd()
 	}
-	if s.round != nil && s.round.Billing != nil {
-		s.round.Billing.Refund(s.c)
-	}
+	service.FinishRelay(s.c, s.round, apiErr, true)
 	s.output = channel.CodexOutput{}
 	s.round = nil
 	s.steering = responsesWebSocketSteering{}

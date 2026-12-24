@@ -229,16 +229,12 @@ func expireTemporaryQuotas() error {
 }
 
 func RunTemporaryQuotaMaintenance() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for ; ; <-ticker.C {
-		if err := expireTemporaryQuotas(); err != nil {
-			common.SysLog("temporary quota expiry: " + err.Error())
-		}
-		if LOG_DB != DB {
-			if err := deliverTemporaryQuotaLogs(); err != nil {
-				common.SysLog("temporary quota logs: " + err.Error())
-			}
+	if err := expireTemporaryQuotas(); err != nil {
+		common.SysLog("temporary quota expiry: " + err.Error())
+	}
+	if LOG_DB != DB {
+		if err := deliverTemporaryQuotaLogs(); err != nil {
+			common.SysLog("temporary quota logs: " + err.Error())
 		}
 	}
 }

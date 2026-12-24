@@ -61,11 +61,12 @@ func NotifyUsageLogChanged(userID int) {
 	}
 }
 
-func startUsageLogNotifications(ctx context.Context) {
+func startUsageLogNotifications(jobs *common.Scheduler) {
+	ctx := jobs.Context
 	if !common.RedisEnabled || common.RDB == nil {
 		return
 	}
-	go func() {
+	jobs.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
@@ -80,8 +81,8 @@ func startUsageLogNotifications(ctx context.Context) {
 				cancel()
 			}
 		}
-	}()
-	go func() {
+	})
+	jobs.Go(func() {
 		subscription := common.RDB.Subscribe(ctx, usageLogTopic)
 		defer subscription.Close()
 		messages := subscription.Channel()
@@ -99,5 +100,5 @@ func startUsageLogNotifications(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }

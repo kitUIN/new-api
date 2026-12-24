@@ -229,9 +229,11 @@ func runRelayWriter(ctx context.Context) {
 	}
 }
 
-func startRelayWorkers(ctx context.Context) {
-	go runRelayWriter(ctx)
-	go func() {
+func startRelayWorkers(jobs *common.Scheduler) {
+	ctx := jobs.Context
+	jobs.Go(func() { runRelayWriter(ctx) })
+	jobs.Go(func() { listenRelayWakes(ctx) })
+	jobs.Go(func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -244,5 +246,5 @@ func startRelayWorkers(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }

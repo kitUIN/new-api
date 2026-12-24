@@ -50,7 +50,7 @@ func upstreamAssetProtocol(req *http.Request) string {
 
 // prepareUpstreamJSONBody runs after provider conversion and header overrides.
 // Cleanup belongs to the response lifetime, not the incoming request context.
-func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) (func(), error) {
+func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo, source ...io.Reader) (func(), error) {
 	noop := func() {}
 	media, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if req.Body == nil || info == nil || info.ChannelMeta == nil || (media != "application/json" && !strings.HasSuffix(media, "+json")) {
@@ -74,7 +74,16 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 		return noop, fmt.Errorf("automatic upstream JSON encoding conflicts with Content-Encoding override")
 	}
 	stageStart := time.Now()
-	original, err := io.ReadAll(req.Body)
+	var original []byte
+	var err error
+	if len(source) > 0 {
+		if buf, ok := source[0].(*bytes.Buffer); ok {
+			original = buf.Bytes()
+		}
+	}
+	if original == nil {
+		original, err = io.ReadAll(req.Body)
+	}
 	_ = req.Body.Close()
 	info.RecordPreparationDuration("request_encode_read", time.Since(stageStart))
 	if err != nil {
@@ -91,28 +100,13 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 	encoding := "identity"
 	if compress && len(body) >= 1024 {
 		stageStart = time.Now()
-		var buf bytes.Buffer
-		var writer io.WriteCloser
-		if compression == "zstd" {
-			writer, err = zstd.NewWriter(&buf, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
-			if err != nil {
-				release()
-				return noop, err
-			}
-		} else {
-			writer = gzip.NewWriter(&buf)
-		}
-		if _, err = writer.Write(body); err != nil {
-			_ = writer.Close()
+		compressed, err := compressRelayBody(body, compression)
+		if err != nil {
 			release()
 			return noop, err
 		}
-		if err = writer.Close(); err != nil {
-			release()
-			return noop, err
-		}
-		if buf.Len() < len(body) {
-			body = buf.Bytes()
+		if len(compressed) < len(body) {
+			body = compressed
 			encoding = compression
 			req.Header.Set("Content-Encoding", encoding)
 		}
@@ -125,14 +119,12 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 		release()
 		return noop, err
 	}
-	// Each replay owns an independent storage/reader. The source storage survives
+	// Each replay owns an independent reader. The source storage survives
 	// transport closing req.Body and is reclaimed when the upstream body closes.
 	req.Body = io.NopCloser(storage)
 	req.GetBody = func() (io.ReadCloser, error) {
-		// Capture the final bytes independently so replay remains valid after
-		// the first request body is closed by doRequest.
-		data := append([]byte(nil), body...)
-		return common.CreateBodyStorage(data)
+		// A read-only view needs its own offset, not a second full buffer.
+		return io.NopCloser(bytes.NewReader(body)), nil
 	}
 	req.ContentLength = int64(len(body))
 	req.Header.Del("Content-Length")
@@ -141,4 +133,39 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 	cleanup := func() { once.Do(func() { storage.Close(); release() }) }
 	logger.LogInfo(c, fmt.Sprintf("upstream request encoding original_bytes=%d sent_bytes=%d encoding=%s asset_urls=%d", len(original), len(body), encoding, count))
 	return cleanup, nil
+}
+
+var zstdEncoders sync.Pool
+var gzipWriters sync.Pool
+
+func compressRelayBody(body []byte, encoding string) ([]byte, error) {
+	if encoding == "zstd" {
+		enc, _ := zstdEncoders.Get().(*zstd.Encoder)
+		if enc == nil {
+			var err error
+			enc, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
+			if err != nil {
+				return nil, err
+			}
+		}
+		data := enc.EncodeAll(body, nil)
+		zstdEncoders.Put(enc)
+		return data, nil
+	}
+	var buf bytes.Buffer
+	writer, _ := gzipWriters.Get().(*gzip.Writer)
+	if writer == nil {
+		writer = gzip.NewWriter(&buf)
+	} else {
+		writer.Reset(&buf)
+	}
+	if _, err := writer.Write(body); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	writer.Reset(io.Discard)
+	gzipWriters.Put(writer)
+	return buf.Bytes(), nil
 }

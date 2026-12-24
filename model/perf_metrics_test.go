@@ -824,10 +824,9 @@ func TestGetPerfGroupHealthSummaryUsesRecentSamplesForCurrentEmptyBucket(t *test
 		requestCount: 1,
 		successCount: 1,
 	}
-	recentPerfMetrics = append(recentPerfMetrics, perfRecentMetricSample{
-		Timestamp: now,
-		Group:     "default",
-		Success:   true,
+	recentPerfMetrics.add(now, perfRecentKey{
+		Group:   "default",
+		Success: true,
 	})
 	perfMetricsMu.Unlock()
 

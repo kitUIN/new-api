@@ -292,11 +292,11 @@ func PollUpstreamUsage(ctx context.Context, id int, dueOnly bool) error {
 	return nil
 }
 
-func StartUpstreamUsageTask() {
+func StartUpstreamUsageTask(jobs *common.Scheduler) {
 	if !common.IsMasterNode {
 		return
 	}
-	go func() {
+	jobs.Go(func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		workers := make(chan struct{}, 4)
@@ -311,20 +311,22 @@ func StartUpstreamUsageTask() {
 					}
 					select {
 					case workers <- struct{}{}:
-						go func(id int) {
+						jobs.Go(func() {
 							defer func() { <-workers }()
-							if err := PollUpstreamUsage(context.Background(), id, true); err != nil {
+							if err := PollUpstreamUsage(jobs.Context, provider.ID, true); err != nil {
 								common.SysError("upstream usage: collection failed")
 							}
-						}(provider.ID)
+						})
 					default:
 					}
 				}
 			}
 			select {
 			case <-ticker.C:
+			case <-jobs.Context.Done():
+				return
 			case <-upstreamUsageWake:
 			}
 		}
-	}()
+	})
 }

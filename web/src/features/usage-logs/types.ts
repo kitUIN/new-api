@@ -419,6 +419,8 @@ export interface TaskLog {
 // ============================================================================
 
 export interface GetLogsParams {
+  before_id?: number
+  skip_total?: boolean
   p?: number
   page_size?: number
   type?: number
@@ -525,6 +527,8 @@ export interface GetTaskLogsParams {
  * Configuration for fetching logs by category
  */
 export interface FetchLogsConfig {
+  beforeID?: number
+  skipTotal?: boolean
   logCategory: LogCategory
   isAdmin: boolean
   page: number

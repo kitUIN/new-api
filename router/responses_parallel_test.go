@@ -47,7 +47,7 @@ func testParallelResponses(t *testing.T, wsClients int) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.UsageJournal{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
 	oldRatios := ratio_setting.ModelRatio2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios)) })
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))

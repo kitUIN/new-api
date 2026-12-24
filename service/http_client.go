@@ -33,29 +33,34 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func InitHttpClient() {
+func relayDialer() *net.Dialer {
+	return &net.Dialer{Timeout: time.Duration(common.GetEnvOrDefault("RELAY_DIAL_TIMEOUT", 15)) * time.Second, KeepAlive: 30 * time.Second}
+}
+
+func newRelayTransport() *http.Transport {
 	transport := &http.Transport{
-		MaxIdleConns:        common.RelayMaxIdleConns,
-		MaxIdleConnsPerHost: common.RelayMaxIdleConnsPerHost,
-		ForceAttemptHTTP2:   true,
-		Proxy:               http.ProxyFromEnvironment, // Support HTTP_PROXY, HTTPS_PROXY, NO_PROXY env vars
+		MaxIdleConns:          common.RelayMaxIdleConns,
+		MaxIdleConnsPerHost:   common.RelayMaxIdleConnsPerHost,
+		ForceAttemptHTTP2:     true,
+		DialContext:           relayDialer().DialContext,
+		TLSHandshakeTimeout:   time.Duration(common.GetEnvOrDefault("RELAY_TLS_TIMEOUT", 15)) * time.Second,
+		ResponseHeaderTimeout: time.Duration(common.GetEnvOrDefault("RELAY_HEADER_TIMEOUT", 300)) * time.Second,
+		IdleConnTimeout:       time.Duration(common.GetEnvOrDefault("RELAY_IDLE_TIMEOUT", 90)) * time.Second,
 	}
 	if common.TLSInsecureSkipVerify {
 		transport.TLSClientConfig = common.InsecureTLSConfig
 	}
+	return transport
+}
 
-	if common.RelayTimeout == 0 {
-		httpClient = &http.Client{
-			Transport:     transport,
-			CheckRedirect: checkRedirect,
-		}
-	} else {
-		httpClient = &http.Client{
-			Transport:     transport,
-			Timeout:       time.Duration(common.RelayTimeout) * time.Second,
-			CheckRedirect: checkRedirect,
-		}
-	}
+func newRelayClient(transport *http.Transport) *http.Client {
+	return &http.Client{Transport: transport, CheckRedirect: checkRedirect, Timeout: time.Duration(common.RelayTimeout) * time.Second}
+}
+
+func InitHttpClient() {
+	transport := newRelayTransport()
+	transport.Proxy = http.ProxyFromEnvironment
+	httpClient = newRelayClient(transport)
 }
 
 func GetHttpClient() *http.Client {
@@ -92,38 +97,20 @@ func NewProxyHttpClient(proxyURL string) (*http.Client, error) {
 	}
 
 	proxyClientLock.Lock()
+	defer proxyClientLock.Unlock()
 	if client, ok := proxyClients[proxyURL]; ok {
-		proxyClientLock.Unlock()
 		return client, nil
 	}
-	proxyClientLock.Unlock()
 
 	parsedURL, err := url.Parse(proxyURL)
 	if err != nil {
 		return nil, err
 	}
 
+	transport := newRelayTransport()
 	switch parsedURL.Scheme {
 	case "http", "https":
-		transport := &http.Transport{
-			MaxIdleConns:        common.RelayMaxIdleConns,
-			MaxIdleConnsPerHost: common.RelayMaxIdleConnsPerHost,
-			ForceAttemptHTTP2:   true,
-			Proxy:               http.ProxyURL(parsedURL),
-		}
-		if common.TLSInsecureSkipVerify {
-			transport.TLSClientConfig = common.InsecureTLSConfig
-		}
-		client := &http.Client{
-			Transport:     transport,
-			CheckRedirect: checkRedirect,
-		}
-		client.Timeout = time.Duration(common.RelayTimeout) * time.Second
-		proxyClientLock.Lock()
-		proxyClients[proxyURL] = client
-		proxyClientLock.Unlock()
-		return client, nil
-
+		transport.Proxy = http.ProxyURL(parsedURL)
 	case "socks5", "socks5h":
 		// 获取认证信息
 		var auth *proxy.Auth
@@ -139,34 +126,21 @@ func NewProxyHttpClient(proxyURL string) (*http.Client, error) {
 
 		// 创建 SOCKS5 代理拨号器
 		// proxy.SOCKS5 使用 tcp 参数，所有 TCP 连接包括 DNS 查询都将通过代理进行。行为与 socks5h 相同
-		dialer, err := proxy.SOCKS5("tcp", parsedURL.Host, auth, &net.Dialer{})
+		dialer, err := proxy.SOCKS5("tcp", parsedURL.Host, auth, relayDialer())
 		if err != nil {
 			return nil, err
 		}
 
-		transport := &http.Transport{
-			MaxIdleConns:        common.RelayMaxIdleConns,
-			MaxIdleConnsPerHost: common.RelayMaxIdleConnsPerHost,
-			ForceAttemptHTTP2:   true,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if d, ok := dialer.(proxy.ContextDialer); ok {
-					return d.DialContext(ctx, network, addr)
-				}
-				return dialer.Dial(network, addr)
-			},
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if d, ok := dialer.(proxy.ContextDialer); ok {
+				return d.DialContext(ctx, network, addr)
+			}
+			return dialer.Dial(network, addr)
 		}
-		if common.TLSInsecureSkipVerify {
-			transport.TLSClientConfig = common.InsecureTLSConfig
-		}
-
-		client := &http.Client{Transport: transport, CheckRedirect: checkRedirect}
-		client.Timeout = time.Duration(common.RelayTimeout) * time.Second
-		proxyClientLock.Lock()
-		proxyClients[proxyURL] = client
-		proxyClientLock.Unlock()
-		return client, nil
-
 	default:
 		return nil, fmt.Errorf("unsupported proxy scheme: %s, must be http, https, socks5 or socks5h", parsedURL.Scheme)
 	}
+	client := newRelayClient(transport)
+	proxyClients[proxyURL] = client
+	return client, nil
 }

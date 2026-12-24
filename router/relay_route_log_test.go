@@ -19,7 +19,7 @@ import (
 
 func TestDistributedRouteLog(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.UsageJournal{}, &model.Log{}))
 	memory, logging := common.MemoryCacheEnabled, common.LogConsumeEnabled
 	oldGroups, oldRatios := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
 	oldCombinations, oldAuto := ratio_setting.GroupCombinations2JSONString(), setting.AutoGroups2JsonString()

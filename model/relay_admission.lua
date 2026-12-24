@@ -8,12 +8,29 @@ local expires = now + 120
 
 local function drop(scope)
     if not scope or scope == '' then return end
-    redis.call('ZREM', scope..':run', id)
+    local running = redis.call('ZREM', scope..':run', id)
     redis.call('ZREM', scope..':wait', id)
-    redis.call('ZREM', scope..':order', id)
+    local waiting = redis.call('ZREM', scope..':order', id)
+    if running + waiting > 0 then
+        local head = redis.call('ZRANGE', scope..':order', 0, 0)[1]
+        if head then redis.pcall('PUBLISH', 'new-api:{relay}:wake', head) end
+    end
+end
+
+-- Secondary indexes refer only to active rows. The reverse mapping lets a
+-- lease expiry clean up without knowing its former channel or group.
+local routes = live..':routes'
+local function unindex()
+    local route = redis.call('HGET', routes, id)
+    if not route then return end
+    local sep = string.find(route, '|', 1, true)
+    redis.call('ZREM', string.sub(route, 1, sep-1)..':live', id)
+    redis.call('ZREM', string.sub(route, sep+1)..':live', id)
+    redis.call('HDEL', routes, id)
 end
 
 local function hide()
+    unindex()
     redis.call('HDEL', live, id)
     redis.call('HDEL', queued, id)
     redis.call('ZREM', leases, id)
@@ -150,6 +167,15 @@ if body ~= '' then
         local seq = tonumber(createdAt) * 1000000 + redis.call('INCR', sequence) % 1000000
         redis.call('ZADD', all, seq, id)
         redis.call('ZADD', own, seq, id)
+    end
+    if first or oldGroup ~= '' then
+        if not first then unindex() end
+        local score = redis.call('ZSCORE', all, id)
+        if score then
+            redis.call('HSET', routes, id, channel..'|'..group)
+            redis.call('ZADD', channel..':live', score, id)
+            redis.call('ZADD', group..':live', score, id)
+        end
     end
     redis.call('ZADD', leases, expires, id)
     if waiting then

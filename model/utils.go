@@ -1,100 +1,57 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"sync"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
-	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
 )
 
-const (
-	BatchUpdateTypeUserQuota = iota
-	BatchUpdateTypeTokenQuota
-	BatchUpdateTypeUsedQuota
-	BatchUpdateTypeChannelUsedQuota
-	BatchUpdateTypeRequestCount
-	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
-)
-
-var batchUpdateStores []map[int]int
-var batchUpdateLocks []sync.Mutex
-
-func init() {
-	for i := 0; i < BatchUpdateTypeCount; i++ {
-		batchUpdateStores = append(batchUpdateStores, make(map[int]int))
-		batchUpdateLocks = append(batchUpdateLocks, sync.Mutex{})
-	}
+// Only derived counters are buffered. Wallet and token balances must be
+// committed before their callers see a successful settlement or refund.
+type usageCounter struct{ quota, requests int }
+type counterKey struct {
+	channel bool
+	id      int
 }
 
-func InitBatchUpdater() {
-	gopool.Go(func() {
-		for {
-			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			batchUpdate()
+var counterMu sync.Mutex
+var counters = make(map[counterKey]usageCounter)
+
+func addCounter(key counterKey, delta usageCounter) {
+	counterMu.Lock()
+	old := counters[key]
+	counters[key] = usageCounter{old.quota + delta.quota, old.requests + delta.requests}
+	counterMu.Unlock()
+}
+
+func FlushCounters(ctx context.Context) error {
+	counterMu.Lock()
+	pending := counters
+	counters = make(map[counterKey]usageCounter)
+	counterMu.Unlock()
+	var first error
+	for key, delta := range pending {
+		db := DB.WithContext(ctx)
+		var err error
+		if key.channel {
+			err = db.Model(&Channel{}).Where("id = ?", key.id).Update("used_quota", gorm.Expr("used_quota + ?", delta.quota)).Error
+		} else {
+			err = db.Model(&User{}).Where("id = ?", key.id).Updates(map[string]any{
+				"used_quota": gorm.Expr("used_quota + ?", delta.quota), "request_count": gorm.Expr("request_count + ?", delta.requests),
+			}).Error
 		}
-	})
-}
-
-func addNewRecord(type_ int, id int, value int) {
-	batchUpdateLocks[type_].Lock()
-	defer batchUpdateLocks[type_].Unlock()
-	if _, ok := batchUpdateStores[type_][id]; !ok {
-		batchUpdateStores[type_][id] = value
-	} else {
-		batchUpdateStores[type_][id] += value
-	}
-}
-
-func batchUpdate() {
-	// check if there's any data to update
-	hasData := false
-	for i := 0; i < BatchUpdateTypeCount; i++ {
-		batchUpdateLocks[i].Lock()
-		if len(batchUpdateStores[i]) > 0 {
-			hasData = true
-			batchUpdateLocks[i].Unlock()
-			break
-		}
-		batchUpdateLocks[i].Unlock()
-	}
-
-	if !hasData {
-		return
-	}
-
-	common.SysLog("batch update started")
-	for i := 0; i < BatchUpdateTypeCount; i++ {
-		batchUpdateLocks[i].Lock()
-		store := batchUpdateStores[i]
-		batchUpdateStores[i] = make(map[int]int)
-		batchUpdateLocks[i].Unlock()
-		// TODO: maybe we can combine updates with same key?
-		for key, value := range store {
-			switch i {
-			case BatchUpdateTypeUserQuota:
-				err := increaseUserQuota(key, value)
-				if err != nil {
-					common.SysLog("failed to batch update user quota: " + err.Error())
-				}
-			case BatchUpdateTypeTokenQuota:
-				err := increaseTokenQuota(key, value)
-				if err != nil {
-					common.SysLog("failed to batch update token quota: " + err.Error())
-				}
-			case BatchUpdateTypeUsedQuota:
-				updateUserUsedQuota(key, value)
-			case BatchUpdateTypeRequestCount:
-				updateUserRequestCount(key, value)
-			case BatchUpdateTypeChannelUsedQuota:
-				updateChannelUsedQuota(key, value)
+		if err != nil {
+			addCounter(key, delta)
+			if first == nil {
+				first = err
 			}
 		}
 	}
-	common.SysLog("batch update finished")
+	return first
 }
 
 func RecordExist(err error) (bool, error) {

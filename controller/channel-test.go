@@ -1244,24 +1244,16 @@ func testDueJuiceChannels() error {
 
 var juiceTestTaskOnce sync.Once
 
-func StartChannelJuiceTestTask() {
+func StartChannelJuiceTestTask(jobs *common.Scheduler) {
 	juiceTestTaskOnce.Do(func() {
 		if !common.IsMasterNode {
 			return
 		}
-		go func() {
-			common.SysLog("channel juice test task started")
+		jobs.Every(time.Minute, true, func() {
 			if err := testDueJuiceChannels(); err != nil {
 				common.SysError("channel juice test task failed: " + err.Error())
 			}
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			for range ticker.C {
-				if err := testDueJuiceChannels(); err != nil {
-					common.SysError("channel juice test task failed: " + err.Error())
-				}
-			}
-		}()
+		})
 	})
 }
 
@@ -1438,7 +1430,7 @@ func nextAlignedChannelTestTime(now time.Time) time.Time {
 	return next
 }
 
-func AutomaticallyTestChannels() {
+func AutomaticallyTestChannels(jobs *common.Scheduler) {
 	// 只在Master节点定时测试渠道
 	if !common.IsMasterNode {
 		return
@@ -1446,14 +1438,18 @@ func AutomaticallyTestChannels() {
 	autoTestChannelsOnce.Do(func() {
 		for {
 			if !operation_setting.GetMonitorSetting().AutoTestChannelEnabled {
-				time.Sleep(1 * time.Minute)
+				if !jobs.Wait(time.Minute) {
+					return
+				}
 				continue
 			}
 			for {
 				frequency := operation_setting.GetMonitorSetting().AutoTestChannelMinutes
 				interval := time.Duration(int(math.Round(frequency))) * time.Minute
 				nextRun := nextAlignedChannelTestTime(time.Now())
-				time.Sleep(time.Until(nextRun))
+				if !jobs.Wait(time.Until(nextRun)) {
+					return
+				}
 				common.SysLog(fmt.Sprintf("automatically test channels at aligned %s with idle interval %f minutes", nextRun.Format("15:04:05"), frequency))
 				common.SysLog("automatically testing idle enabled groups")
 				if err := testIdleEnabledGroups(interval); err != nil {

@@ -12,8 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-
-	"github.com/bytedance/gopkg/util/gopool"
 )
 
 const (
@@ -28,23 +26,13 @@ var (
 	codexCredentialRefreshRunning atomic.Bool
 )
 
-func StartCodexCredentialAutoRefreshTask() {
+func StartCodexCredentialAutoRefreshTask(jobs *common.Scheduler) {
 	codexCredentialRefreshOnce.Do(func() {
 		if !common.IsMasterNode {
 			return
 		}
 
-		gopool.Go(func() {
-			logger.LogInfo(context.Background(), fmt.Sprintf("codex credential auto-refresh task started: tick=%s threshold=%s", codexCredentialRefreshTickInterval, codexCredentialRefreshThreshold))
-
-			ticker := time.NewTicker(codexCredentialRefreshTickInterval)
-			defer ticker.Stop()
-
-			runCodexCredentialAutoRefreshOnce()
-			for range ticker.C {
-				runCodexCredentialAutoRefreshOnce()
-			}
-		})
+		jobs.Every(codexCredentialRefreshTickInterval, true, runCodexCredentialAutoRefreshOnce)
 	})
 }
 

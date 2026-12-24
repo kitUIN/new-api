@@ -83,87 +83,13 @@ func main() {
 		common.SysLog("memory cache enabled")
 		common.SysLog(fmt.Sprintf("sync frequency: %d seconds", common.SyncFrequency))
 
-		// Add panic recovery and retry for InitChannelCache
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					common.SysLog(fmt.Sprintf("InitChannelCache panic: %v, retrying once", r))
-					// Retry once
-					_, _, fixErr := model.FixAbility()
-					if fixErr != nil {
-						common.FatalLog(fmt.Sprintf("InitChannelCache failed: %s", fixErr.Error()))
-					}
-				}
-			}()
-			model.InitChannelCache()
-		}()
-
-		go model.SyncChannelCache(common.SyncFrequency)
-	}
-
-	// 热更新配置
-	model.StartGroupTimedRatioNotifications()
-	go model.SyncOptions(common.SyncFrequency)
-
-	// 数据看板
-	go model.UpdateQuotaData()
-
-	// Relay model performance metrics aggregation
-	go model.StartPerfMetricsFlushLoop()
-
-	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
-		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
-		if err != nil {
-			common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
+		if err := model.ReloadChannelCache(context.Background(), 0); err != nil {
+			common.FatalLog("initial channel snapshot: " + err.Error())
+			return
 		}
-		go controller.AutomaticallyUpdateChannels(frequency)
 	}
-
-	go controller.AutomaticallyTestChannels()
-	controller.StartChannelJuiceTestTask()
-	controller.StartChannelCheckTasks()
-	service.StartUpstreamUsageTask()
-	controller.StartChannelBalanceQueryTask()
-	controller.StartChannelGroupQueryTask()
-
-	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
-	service.StartCodexCredentialAutoRefreshTask()
-	service.StartOpenAIQuotaTask()
-
-	// Subscription quota reset task (daily/weekly/monthly/custom)
-	service.StartSubscriptionQuotaResetTask()
-
-	// Wire task polling adaptor factory (breaks service -> relay import cycle)
-	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
-		a := relay.GetTaskAdaptor(platform)
-		if a == nil {
-			return nil
-		}
-		return a
-	}
-
-	// Channel upstream model update check task
-	controller.StartChannelUpstreamModelUpdateTask()
-
-	if common.IsMasterNode && constant.UpdateTask {
-		gopool.Go(func() {
-			controller.UpdateMidjourneyTaskBulk()
-		})
-		gopool.Go(func() {
-			controller.UpdateTaskBulk()
-		})
-	}
-
-	if common.IsMasterNode {
-		gopool.Go(model.RunTemporaryQuotaMaintenance)
-		service.ProcessImageTaskFunc = controller.ProcessImageTask
-		service.StartImageTaskWorker()
-	}
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
-		common.BatchUpdateEnabled = true
-		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
-		model.InitBatchUpdater()
-	}
+	jobs := common.NewScheduler(context.Background())
+	startGatewayJobs(jobs)
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
@@ -230,6 +156,16 @@ func main() {
 	if cleanupErr := model.ShutdownRelayRequests(cleanupCtx); cleanupErr != nil {
 		common.SysError("failed to release relay requests on shutdown: " + cleanupErr.Error())
 	}
+	waitCtx, stopWaiting := context.WithTimeout(context.Background(), 5*time.Second)
+	if stopErr := jobs.Stop(waitCtx); stopErr != nil {
+		common.SysError("background jobs: " + stopErr.Error())
+	}
+	stopWaiting()
+	flushCtx, stopFlush := context.WithTimeout(context.Background(), 10*time.Second)
+	if flushErr := model.FlushMaintenance(flushCtx); flushErr != nil {
+		common.SysError("shutdown flush: " + flushErr.Error())
+	}
+	stopFlush()
 	if err != nil {
 		common.FatalLog("HTTP server failed: " + err.Error())
 	}
@@ -335,7 +271,6 @@ func InitResources() error {
 	}
 
 	// 启动系统监控
-	model.StartUsageLogMaintenance(context.Background())
 	common.StartSystemMonitor()
 
 	// Initialize i18n
@@ -357,4 +292,57 @@ func InitResources() error {
 	}
 
 	return nil
+}
+
+func startGatewayJobs(jobs *common.Scheduler) {
+	common.BatchUpdateEnabled = os.Getenv("BATCH_UPDATE_ENABLED") == "true"
+	model.StartMaintenance(jobs)
+	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
+		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
+		if err != nil {
+			common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
+		}
+		jobs.Go(func() { controller.AutomaticallyUpdateChannels(jobs, frequency) })
+	}
+
+	jobs.Go(func() { controller.AutomaticallyTestChannels(jobs) })
+	controller.StartChannelJuiceTestTask(jobs)
+	controller.StartChannelCheckTasks(jobs)
+	service.StartUpstreamUsageTask(jobs)
+	controller.StartChannelBalanceQueryTask(jobs)
+	controller.StartChannelGroupQueryTask(jobs)
+
+	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
+	service.StartCodexCredentialAutoRefreshTask(jobs)
+	service.StartOpenAIQuotaTask(jobs)
+
+	// Subscription quota reset task (daily/weekly/monthly/custom)
+	service.StartSubscriptionQuotaResetTask(jobs)
+
+	// Wire task polling adaptor factory (breaks service -> relay import cycle)
+	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
+		a := relay.GetTaskAdaptor(platform)
+		if a == nil {
+			return nil
+		}
+		return a
+	}
+
+	// Channel upstream model update check task
+	controller.StartChannelUpstreamModelUpdateTask(jobs)
+
+	if common.IsMasterNode && constant.UpdateTask {
+		jobs.Go(func() {
+			controller.UpdateMidjourneyTaskBulk(jobs)
+		})
+		jobs.Go(func() {
+			controller.UpdateTaskBulk(jobs)
+		})
+	}
+
+	if common.IsMasterNode {
+		jobs.Every(30*time.Second, true, model.RunTemporaryQuotaMaintenance)
+		service.ProcessImageTaskFunc = controller.ProcessImageTask
+		service.StartImageTaskWorker(jobs)
+	}
 }

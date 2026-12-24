@@ -12,7 +12,7 @@ func TestGetQuotaDataGroupByUserIncludesProfiles(t *testing.T) {
 	require.NoError(t, DB.Create(&User{Id: 101, Username: "alice", DisplayName: "Alice Nickname", QQId: "12345", AffCode: "rank-alice"}).Error)
 	require.NoError(t, DB.Create(&[]QuotaData{
 		{UserID: 101, Username: "alice", CreatedAt: 100, Quota: 20, TokenUsed: 30},
-		{UserID: 101, Username: "alice", CreatedAt: 100, Quota: 40, TokenUsed: 50},
+		{UserID: 101, Username: "alice", Group: "other", CreatedAt: 100, Quota: 40, TokenUsed: 50},
 		{UserID: 101, Username: "alice", CreatedAt: 200, Quota: 10},
 		{UserID: 102, Username: "missing", CreatedAt: 100, Quota: 5},
 		{UserID: 101, Username: "alice", CreatedAt: 300, Quota: 999},
@@ -41,9 +41,6 @@ func TestGetQuotaDataGroupByUserIncludesProfiles(t *testing.T) {
 
 func TestLogQuotaDataPersistsTokenBreakdown(t *testing.T) {
 	truncateTables(t)
-	CacheQuotaDataLock.Lock()
-	CacheQuotaData = make(map[string]*QuotaData)
-	CacheQuotaDataLock.Unlock()
 
 	createdAt := int64(1710000123)
 	LogQuotaData(1, "alice", "gpt-test", "default", 200, createdAt, 170, 100, 40, 20, 10)
@@ -65,9 +62,6 @@ func TestLogQuotaDataPersistsTokenBreakdown(t *testing.T) {
 
 func TestSaveQuotaDataCacheIncrementsExistingTokenBreakdown(t *testing.T) {
 	truncateTables(t)
-	CacheQuotaDataLock.Lock()
-	CacheQuotaData = make(map[string]*QuotaData)
-	CacheQuotaDataLock.Unlock()
 
 	createdAt := int64(1710000000)
 	require.NoError(t, DB.Create(&QuotaData{
@@ -102,9 +96,6 @@ func TestSaveQuotaDataCacheIncrementsExistingTokenBreakdown(t *testing.T) {
 
 func TestLogQuotaDataSeparatesGroups(t *testing.T) {
 	truncateTables(t)
-	CacheQuotaDataLock.Lock()
-	CacheQuotaData = make(map[string]*QuotaData)
-	CacheQuotaDataLock.Unlock()
 
 	createdAt := int64(1710000123)
 	LogQuotaData(4, "dave", "gpt-test", "default", 100, createdAt, 70, 40, 20, 5, 5)

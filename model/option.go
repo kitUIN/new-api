@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -254,13 +253,7 @@ func loadOptionsFromDatabase() {
 	}
 }
 
-func SyncOptions(frequency int) {
-	for {
-		time.Sleep(time.Duration(frequency) * time.Second)
-		common.SysLog("syncing options from database")
-		loadOptionsFromDatabase()
-	}
-}
+func SyncOptions() { loadOptionsFromDatabase() }
 
 func UpdateOption(key string, value string) error {
 	if strings.EqualFold(strings.TrimSpace(key), "RequestClientRules") {

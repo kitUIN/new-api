@@ -1,14 +1,9 @@
 package model
 
 import (
-	"fmt"
 	"sort"
-	"sync"
-	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
-	"gorm.io/gorm"
 )
 
 // QuotaData 柱状图数据
@@ -129,86 +124,11 @@ func attachQuotaDataUserProfiles(rows []*QuotaDataUser) error {
 	return nil
 }
 
-func UpdateQuotaData() {
-	for {
-		if common.DataExportEnabled {
-			common.SysLog("正在更新数据看板数据...")
-			SaveQuotaDataCache()
-		}
-		time.Sleep(time.Duration(common.DataExportInterval) * time.Minute)
-	}
-}
-
-var CacheQuotaData = make(map[string]*QuotaData)
-var CacheQuotaDataLock = sync.Mutex{}
-
 func LogQuotaData(userId int, username string, modelName string, group string, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
 	recordQuotaData(QuotaData{
 		UserID: userId, Username: username, ModelName: modelName, Group: group, Quota: quota, CreatedAt: createdAt,
 		TokenUsed: tokenUsed, PromptTokens: promptTokens, CompletionTokens: completionTokens, CacheReadTokens: cacheReadTokens, CacheWriteTokens: cacheWriteTokens,
 	})
-}
-
-func recordQuotaData(sample QuotaData) {
-	sample.CreatedAt -= sample.CreatedAt % 3600
-	key := fmt.Sprintf("%d-%s-%s-%s-%d", sample.UserID, sample.Username, sample.ModelName, sample.Group, sample.CreatedAt)
-	CacheQuotaDataLock.Lock()
-	defer CacheQuotaDataLock.Unlock()
-	if row := CacheQuotaData[key]; row != nil {
-		row.Count++
-		row.Quota += sample.Quota
-		row.DividendQuota += sample.DividendQuota
-		row.TokenUsed += sample.TokenUsed
-		row.PromptTokens += sample.PromptTokens
-		row.CompletionTokens += sample.CompletionTokens
-		row.CacheReadTokens += sample.CacheReadTokens
-		row.CacheWriteTokens += sample.CacheWriteTokens
-		return
-	}
-	sample.Count = 1
-	CacheQuotaData[key] = &sample
-}
-
-func SaveQuotaDataCache() {
-	CacheQuotaDataLock.Lock()
-	defer CacheQuotaDataLock.Unlock()
-	size := len(CacheQuotaData)
-	// 如果缓存中有数据，就保存到数据库中
-	// 1. 先查询数据库中是否有数据
-	// 2. 如果有数据，就更新数据
-	// 3. 如果没有数据，就插入数据
-	for _, quotaData := range CacheQuotaData {
-		quotaDataDB := &QuotaData{}
-		DB.Table("quota_data").Where("user_id = ? and username = ? and model_name = ? and "+commonGroupCol+" = ? and created_at = ?",
-			quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.Group, quotaData.CreatedAt).First(quotaDataDB)
-		if quotaDataDB.Id > 0 {
-			//quotaDataDB.Count += quotaData.Count
-			//quotaDataDB.Quota += quotaData.Quota
-			//DB.Table("quota_data").Save(quotaDataDB)
-			increaseQuotaData(quotaData)
-		} else {
-			DB.Table("quota_data").Create(quotaData)
-		}
-	}
-	CacheQuotaData = make(map[string]*QuotaData)
-	common.SysLog(fmt.Sprintf("保存数据看板数据成功，共保存%d条数据", size))
-}
-
-func increaseQuotaData(row *QuotaData) {
-	err := DB.Table("quota_data").Where("user_id = ? and username = ? and model_name = ? and "+commonGroupCol+" = ? and created_at = ?",
-		row.UserID, row.Username, row.ModelName, row.Group, row.CreatedAt).Updates(map[string]interface{}{
-		"count":              gorm.Expr("count + ?", row.Count),
-		"quota":              gorm.Expr("quota + ?", row.Quota),
-		"dividend_quota":     gorm.Expr("dividend_quota + ?", row.DividendQuota),
-		"token_used":         gorm.Expr("token_used + ?", row.TokenUsed),
-		"prompt_tokens":      gorm.Expr("prompt_tokens + ?", row.PromptTokens),
-		"completion_tokens":  gorm.Expr("completion_tokens + ?", row.CompletionTokens),
-		"cache_read_tokens":  gorm.Expr("cache_read_tokens + ?", row.CacheReadTokens),
-		"cache_write_tokens": gorm.Expr("cache_write_tokens + ?", row.CacheWriteTokens),
-	}).Error
-	if err != nil {
-		common.SysLog(fmt.Sprintf("increaseQuotaData error: %s", err))
-	}
 }
 
 func GetQuotaDataByUsername(username string, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {

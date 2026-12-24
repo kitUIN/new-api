@@ -24,7 +24,7 @@ import (
 
 func TestRelaySessionAPIPermissions(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.RelaySession{}, &model.Log{}, &model.Channel{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.RelaySession{}, &model.UsageJournal{}, &model.Log{}, &model.Channel{}))
 	now := time.Now().Unix()
 	require.NoError(t, model.DB.Create([]model.RelaySession{
 		{ID: "owner-session", UserID: 1, SessionKey: "owner-key", LastSeenAt: now, OverrideGroup: "B"},

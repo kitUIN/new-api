@@ -48,3 +48,11 @@ func TestPreparationTimingAccumulatesAcrossRetriesAndReturnsSnapshot(t *testing.
 	snapshot["responses_copy"] = 100
 	require.Equal(t, 1.5, info.PreparationTimingMs()["responses_copy"])
 }
+
+func TestDisabledFieldProbeHandlesEscapes(t *testing.T) {
+	for _, raw := range []string{`{"spe\u0065d":1,"keep":false}`, `{"speed":1,"keep":false}`} {
+		out, err := RemoveDisabledFields([]byte(raw), dto.ChannelOtherSettings{}, false)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"keep":false}`, string(out))
+	}
+}

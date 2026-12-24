@@ -13,7 +13,7 @@ const groupTimedRatiosOptionKey = "group_ratio_setting.group_timed_ratios"
 // Protected by OptionMapRWMutex so edits and clock transitions are observed in order.
 var groupTimedRatioWatcher *ratio_setting.GroupTimedRatioWatcher
 
-func StartGroupTimedRatioNotifications() {
+func StartGroupTimedRatioNotifications(jobs *common.Scheduler) {
 	if !common.IsMasterNode {
 		return
 	}
@@ -24,15 +24,17 @@ func StartGroupTimedRatioNotifications() {
 	}
 	groupTimedRatioWatcher = &ratio_setting.GroupTimedRatioWatcher{}
 	notifyGroupTimedRatioChangesLocked()
-	go func() {
+	jobs.Go(func() {
 		for {
 			// All supported schedules have minute precision in UTC+8.
-			time.Sleep(time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)))
+			if !jobs.Wait(time.Until(time.Now().Truncate(time.Minute).Add(time.Minute))) {
+				return
+			}
 			common.OptionMapRWMutex.Lock()
 			notifyGroupTimedRatioChangesLocked()
 			common.OptionMapRWMutex.Unlock()
 		}
-	}()
+	})
 }
 
 func notifyGroupTimedRatioChangesLocked() {

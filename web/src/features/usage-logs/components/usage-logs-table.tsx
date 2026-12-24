@@ -45,7 +45,11 @@ import { useLogReading } from '../hooks/use-log-reading'
 import { useLogSnapshot } from '../hooks/use-log-snapshot'
 import { useColumnsByCategory } from '../lib/columns'
 import { exportUsageLogsToExcel } from '../lib/export'
-import { shareLogPage, type LogPage } from '../lib/live-snapshot'
+import {
+  refreshLogPage,
+  shareLogPage,
+  type LogPage,
+} from '../lib/live-snapshot'
 import { getUsageLogRowClassName } from '../lib/row-style'
 import { fetchLogsByCategory, getLogUserName } from '../lib/utils'
 import type { LogCategory, UsageLog } from '../types'
@@ -59,6 +63,17 @@ const route = getRouteApi('/_authenticated/usage-logs/$section')
 function deserializeLogTypeFilter(value: unknown): unknown[] {
   const values = Array.isArray(value) ? value : value ? [value] : []
   return values.filter((item) => String(item) !== LOG_TYPE_ALL_VALUE)
+}
+
+async function refreshPinnedRows(rows: UsageLog[], isAdmin: boolean) {
+  const updates: UsageLog[] = []
+  for (let offset = 0; offset < rows.length; offset += 100) {
+    const ids = rows
+      .slice(offset, offset + 100)
+      .map((row) => row.live_id ?? row.id)
+    updates.push(...(await refreshLogsByIDs(ids, isAdmin)))
+  }
+  return updates
 }
 
 interface UsageLogsTableProps {
@@ -126,6 +141,19 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
+  const lastPage = useRef<{
+    filters: string
+    countedAt: number
+    manual: number
+    page: LogPage
+  } | null>(null)
+  const filters = hashKey([
+    logCategory,
+    isAdmin,
+    pagination.pageSize,
+    columnFilters,
+    { ...searchParams, page: undefined },
+  ])
   const queryKey = [
     'logs',
     logCategory,
@@ -149,7 +177,32 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       shareLogPage(previous as LogPage | undefined, next as LogPage),
     queryFn: async ({ queryKey: requestKey }) => {
       const requestScope = hashKey(requestKey)
+      const displayed = displayedRows.current
+      const previous = lastPage.current
+      const sameFilters =
+        logCategory === 'common' &&
+        previous?.filters === filters &&
+        previous.manual === manualRefreshVersion
+      const reuseTotal = sameFilters && Date.now() - previous.countedAt < 15000
+      if (
+        reuseTotal &&
+        displayed.frozen &&
+        displayed.scope === requestScope &&
+        previous.page.page === pagination.pageIndex + 1
+      ) {
+        // While reading a pinned page, only unfinished rows can change.
+        // The next full refresh reconciles membership and the exact count.
+        const pending = displayed.items.filter((row) => row.type === 7)
+        const updates = await refreshPinnedRows(pending, isAdmin)
+        return refreshLogPage(previous.page, displayed.items, updates)
+      }
+      const tail =
+        sameFilters && previous.page.page === pagination.pageIndex
+          ? previous.page.items.at(-1)?.id
+          : undefined
       const result = await fetchLogsByCategory({
+        beforeID: tail && tail > 0 ? tail : undefined,
+        skipTotal: reuseTotal,
         logCategory,
         isAdmin,
         page: pagination.pageIndex + 1,
@@ -162,11 +215,24 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         throw new Error(result?.message || t('Failed to load logs'))
       }
 
-      const displayed = displayedRows.current
-      const page = result.data || {
+      const page: LogPage = result.data || {
         ...DEFAULT_LOGS_DATA,
         page: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
+      }
+      if (logCategory === 'common') {
+        if (reuseTotal && page.total < 0) {
+          page.total = Math.max(
+            previous.page.total,
+            pagination.pageIndex * pagination.pageSize + page.items.length
+          )
+        }
+        lastPage.current = {
+          filters,
+          countedAt: reuseTotal ? previous.countedAt : Date.now(),
+          manual: manualRefreshVersion,
+          page,
+        }
       }
       if (
         logCategory !== 'common' ||
@@ -175,19 +241,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       )
         return page
       const returnedIDs = new Set(page.items.map((item) => item.id))
-      const missingIDs = displayed.items
-        .filter((item) => !returnedIDs.has(item.id))
-        .map((item) => item.live_id ?? item.id)
-      // Refresh pinned rows that no longer occur in this offset page.
-      const updates: UsageLog[] = []
-      for (let offset = 0; offset < missingIDs.length; offset += 100) {
-        updates.push(
-          ...(await refreshLogsByIDs(
-            missingIDs.slice(offset, offset + 100),
-            isAdmin
-          ))
-        )
-      }
+      const missing = displayed.items.filter(
+        (item) => !returnedIDs.has(item.id)
+      )
+      const updates = await refreshPinnedRows(missing, isAdmin)
       return { ...page, updates }
     },
     placeholderData: (previousData, previousQuery) => {
