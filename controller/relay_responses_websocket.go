@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,16 @@ var responsesWebSocketUpgrader = websocket.Upgrader{
 }
 
 func RelayResponsesWebSocket(c *gin.Context) {
+	// Global limits can still reject the HTTP upgrade. Group limits need the
+	// session identity from the first frame, and run exactly once per socket.
+	if setting.ModelRequestRateLimitEnabled && setting.HasGroupRateLimits() {
+		relayResponsesWebSocket(c, true)
+		return
+	}
+	middleware.WithModelRequestRateLimit(c, func() { relayResponsesWebSocket(c, false) })
+}
+
+func relayResponsesWebSocket(c *gin.Context, limitAfterFrame bool) {
 	limit := constant.ResponsesWebSocketMessageLimit()
 	header := http.Header{}
 	header.Set(constant.ResponsesWebSocketLimitHeader, strconv.FormatInt(limit, 10))
@@ -84,6 +95,16 @@ func RelayResponsesWebSocket(c *gin.Context) {
 		_ = relay.WriteResponsesWebSocketError(c, client, statusCode, code, errors.New(message))
 	})
 	middleware.SkipDistributorPostAffinity(c)
+	if limitAfterFrame {
+		middleware.WithModelRequestRateLimit(c, func() {
+			routeResponsesWebSocket(c, client, event, firstFrame)
+		})
+		return
+	}
+	routeResponsesWebSocket(c, client, event, firstFrame)
+}
+
+func routeResponsesWebSocket(c *gin.Context, client *websocket.Conn, event *dto.OpenAIResponsesWebSocketEvent, firstFrame []byte) {
 	middleware.Distribute()(c)
 	if c.IsAborted() {
 		return

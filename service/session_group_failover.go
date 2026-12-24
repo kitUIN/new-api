@@ -385,6 +385,11 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 				matches = ok && member == s.LastGroup
 			}
 			if matches && isSessionFailoverGroupRuntimeAvailable(group, userGroup, modelName) {
+				if s.RequestedGroup == groups[0] && group != s.RequestedGroup {
+					if err := s.RememberFailoverGroup(group); err != nil {
+						common.SysError("relay session failover group update failed: " + err.Error())
+					}
+				}
 				common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
 				common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
 				model.TraceGroup(c, "resume", group)
@@ -457,6 +462,11 @@ func ApplySessionGroupFailover(c *gin.Context, modelName string) {
 		common.SysLog(fmt.Sprintf("api key group failover skipped unavailable group and selected P%d(%s) for model %s", level, groups[level], modelName))
 	}
 	selectedGroup := groups[level]
+	// The winning claim must remember the selector that actually routed the
+	// request. A fallback pool can grant access to a non-selectable member.
+	if session := currentRelaySession(c); session != nil {
+		session.RequestedGroup = selectedGroup
+	}
 	model.GroupRouteStep{Reason: "key_failover", Group: selectedGroup, Rank: level + 1}.Record(c)
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, selectedGroup)

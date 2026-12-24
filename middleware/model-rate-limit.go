@@ -76,144 +76,140 @@ func recordRedisRequest(ctx context.Context, rdb *redis.Client, key string, maxC
 }
 
 // Redis限流处理器
-func redisRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		userId := strconv.Itoa(c.GetInt("id"))
-		ctx := context.Background()
-		rdb := common.RDB
+func redisRateLimitHandler(c *gin.Context, duration int64, totalMaxCount, successMaxCount int, next func()) {
+	userId := strconv.Itoa(c.GetInt("id"))
+	ctx := context.Background()
+	rdb := common.RDB
 
-		// 1. 检查成功请求数限制
-		successKey := fmt.Sprintf("rateLimit:%s:%s", ModelRequestRateLimitSuccessCountMark, userId)
-		allowed, err := checkRedisRateLimit(ctx, rdb, successKey, successMaxCount, duration)
+	// 1. 检查成功请求数限制
+	successKey := fmt.Sprintf("rateLimit:%s:%s", ModelRequestRateLimitSuccessCountMark, userId)
+	allowed, err := checkRedisRateLimit(ctx, rdb, successKey, successMaxCount, duration)
+	if err != nil {
+		fmt.Println("检查成功请求数限制失败:", err.Error())
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
+		return
+	}
+	if !allowed {
+		abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到请求数限制：%d分钟内最多请求%d次", setting.ModelRequestRateLimitDurationMinutes, successMaxCount))
+		return
+	}
+
+	//2.检查总请求数限制并记录总请求（当totalMaxCount为0时会自动跳过，使用令牌桶限流器
+	if totalMaxCount > 0 {
+		totalKey := fmt.Sprintf("rateLimit:%s", userId)
+		// 初始化
+		tb := limiter.New(ctx, rdb)
+		allowed, err = tb.Allow(
+			ctx,
+			totalKey,
+			limiter.WithCapacity(int64(totalMaxCount)*duration),
+			limiter.WithRate(int64(totalMaxCount)),
+			limiter.WithRequested(duration),
+		)
+
 		if err != nil {
-			fmt.Println("检查成功请求数限制失败:", err.Error())
+			fmt.Println("检查总请求数限制失败:", err.Error())
 			abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
 			return
 		}
+
 		if !allowed {
-			abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到请求数限制：%d分钟内最多请求%d次", setting.ModelRequestRateLimitDurationMinutes, successMaxCount))
+			abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到总请求数限制：%d分钟内最多请求%d次，包括失败次数，请检查您的请求是否正确", setting.ModelRequestRateLimitDurationMinutes, totalMaxCount))
 			return
 		}
+	}
 
-		//2.检查总请求数限制并记录总请求（当totalMaxCount为0时会自动跳过，使用令牌桶限流器
-		if totalMaxCount > 0 {
-			totalKey := fmt.Sprintf("rateLimit:%s", userId)
-			// 初始化
-			tb := limiter.New(ctx, rdb)
-			allowed, err = tb.Allow(
-				ctx,
-				totalKey,
-				limiter.WithCapacity(int64(totalMaxCount)*duration),
-				limiter.WithRate(int64(totalMaxCount)),
-				limiter.WithRequested(duration),
-			)
+	// 4. 处理请求
+	next()
 
-			if err != nil {
-				fmt.Println("检查总请求数限制失败:", err.Error())
-				abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
-				return
-			}
-
-			if !allowed {
-				abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到总请求数限制：%d分钟内最多请求%d次，包括失败次数，请检查您的请求是否正确", setting.ModelRequestRateLimitDurationMinutes, totalMaxCount))
-			}
-		}
-
-		// 4. 处理请求
-		c.Next()
-
-		// 5. 如果请求成功，记录成功请求
-		if c.Writer.Status() < 400 {
-			recordRedisRequest(ctx, rdb, successKey, successMaxCount)
-		}
+	// 5. 如果请求成功，记录成功请求
+	if c.Writer.Status() < 400 {
+		recordRedisRequest(ctx, rdb, successKey, successMaxCount)
 	}
 }
 
 // 内存限流处理器
-func memoryRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) gin.HandlerFunc {
+func memoryRateLimitHandler(c *gin.Context, duration int64, totalMaxCount, successMaxCount int, next func()) {
 	inMemoryRateLimiter.Init(time.Duration(setting.ModelRequestRateLimitDurationMinutes) * time.Minute)
 
-	return func(c *gin.Context) {
-		userId := strconv.Itoa(c.GetInt("id"))
-		totalKey := ModelRequestRateLimitCountMark + userId
-		successKey := ModelRequestRateLimitSuccessCountMark + userId
+	userId := strconv.Itoa(c.GetInt("id"))
+	totalKey := ModelRequestRateLimitCountMark + userId
+	successKey := ModelRequestRateLimitSuccessCountMark + userId
 
-		// 1. 检查总请求数限制（当totalMaxCount为0时跳过）
-		if totalMaxCount > 0 && !inMemoryRateLimiter.Request(totalKey, totalMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
-			return
-		}
+	// 1. 检查总请求数限制（当totalMaxCount为0时跳过）
+	if totalMaxCount > 0 && !inMemoryRateLimiter.Request(totalKey, totalMaxCount, duration) {
+		abortModelRateLimit(c)
+		return
+	}
 
-		// 2. 检查成功请求数限制
-		// 使用一个临时key来检查限制，这样可以避免实际记录
-		checkKey := successKey + "_check"
-		if !inMemoryRateLimiter.Request(checkKey, successMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
-			return
-		}
+	// 2. 检查成功请求数限制
+	// 使用一个临时key来检查限制，这样可以避免实际记录
+	checkKey := successKey + "_check"
+	if !inMemoryRateLimiter.Request(checkKey, successMaxCount, duration) {
+		abortModelRateLimit(c)
+		return
+	}
 
-		// 3. 处理请求
-		c.Next()
+	// 3. 处理请求
+	next()
 
-		// 4. 如果请求成功，记录到实际的成功请求计数中
-		if c.Writer.Status() < 400 {
-			inMemoryRateLimiter.Request(successKey, successMaxCount, duration)
-		}
+	// 4. 如果请求成功，记录到实际的成功请求计数中
+	if c.Writer.Status() < 400 {
+		inMemoryRateLimiter.Request(successKey, successMaxCount, duration)
 	}
 }
 
-// ModelRequestRateLimit 模型请求限流中间件
-func ModelRequestRateLimit() func(c *gin.Context) {
+func abortModelRateLimit(c *gin.Context) {
+	if _, upgraded := c.Get(openAIAbortHandlerContextKey); upgraded {
+		abortWithOpenAiMessage(c, http.StatusTooManyRequests, "rate_limit_exceeded")
+		return
+	}
+	c.AbortWithStatus(http.StatusTooManyRequests)
+}
+
+func ModelRequestRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 在每个请求时检查是否启用限流
-		if !setting.ModelRequestRateLimitEnabled {
-			c.Next()
+		WithModelRequestRateLimit(c, c.Next)
+	}
+}
+
+// A Responses WebSocket has no session body until its first response.create.
+// Use the same check and success accounting around its connection handler.
+func WithModelRequestRateLimit(c *gin.Context, next func()) {
+	if !setting.ModelRequestRateLimitEnabled {
+		next()
+		return
+	}
+	duration := int64(setting.ModelRequestRateLimitDurationMinutes * 60)
+	totalMaxCount := setting.ModelRequestRateLimitCount
+	successMaxCount := setting.ModelRequestRateLimitSuccessCount
+	if setting.HasGroupRateLimits() {
+		prepared := prepareDistribution(c)
+		if prepared == nil {
 			return
 		}
-
-		// 计算限流参数
-		duration := int64(setting.ModelRequestRateLimitDurationMinutes * 60)
-		totalMaxCount := setting.ModelRequestRateLimitCount
-		successMaxCount := setting.ModelRequestRateLimitSuccessCount
-
-		// 获取分组
 		group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-		if common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
-			if modelRequest, shouldSelectChannel, err := getModelRequest(c); err == nil && shouldSelectChannel && modelRequest.Model != "" {
-				originalUsingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				originalTokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-				usingGroup := originalUsingGroup
-				if usingGroup == "" {
-					usingGroup = group
-				}
-				service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
-				if resolvedGroup, enabled, resolveErr := service.ResolveModelGroupCombination(c, modelRequest.Model); enabled && resolveErr == nil {
-					group = resolvedGroup
-				}
-				// Group resolution here only chooses the rate-limit policy. Routing
-				// must still start from the API key's configured root group.
-				common.SetContextKey(c, constant.ContextKeyUsingGroup, originalUsingGroup)
-				common.SetContextKey(c, constant.ContextKeyTokenGroup, originalTokenGroup)
-			}
-		}
 		if group == "" {
 			group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 		}
-
-		//获取分组的限流配置
-		groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(group)
-		if found {
-			totalMaxCount = groupTotalCount
-			successMaxCount = groupSuccessCount
+		if prepared.selectChannel && common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
+			// Resolve the rate policy without changing the selector used by routing.
+			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+			service.EnsureChannelAffinitySessionKey(c, prepared.request.Model, usingGroup)
+			if resolved, enabled, err := service.ResolveModelGroupCombination(c, prepared.request.Model); enabled && err == nil {
+				group = resolved
+			}
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, tokenGroup)
 		}
-
-		// 根据存储类型选择并执行限流处理器
-		if common.RedisEnabled {
-			redisRateLimitHandler(duration, totalMaxCount, successMaxCount)(c)
-		} else {
-			memoryRateLimitHandler(duration, totalMaxCount, successMaxCount)(c)
+		if total, success, found := setting.GetGroupRateLimit(group); found {
+			totalMaxCount, successMaxCount = total, success
 		}
+	}
+	if common.RedisEnabled {
+		redisRateLimitHandler(c, duration, totalMaxCount, successMaxCount, next)
+	} else {
+		memoryRateLimitHandler(c, duration, totalMaxCount, successMaxCount, next)
 	}
 }

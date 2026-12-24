@@ -28,44 +28,83 @@ type ModelRequest struct {
 	Group              string `json:"group,omitempty"`
 }
 
+type distributionRequest struct {
+	request              *ModelRequest
+	selectChannel        bool
+	sessionGroupSelected bool
+}
+
+const distributionRequestKey = "distribution_request"
+
+// Group-specific limits and channel selection need the same session snapshot.
+// Parse the body, check model access and touch the session once per request.
+func prepareDistribution(c *gin.Context) *distributionRequest {
+	if value, ok := c.Get(distributionRequestKey); ok {
+		return value.(*distributionRequest)
+	}
+	modelRequest, shouldSelectChannel, err := getModelRequest(c)
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+		return nil
+	}
+	if modelRequest.PreviousResponseID != "" && strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
+		c.Set("codex_previous_response", modelRequest.PreviousResponseID)
+	}
+	_, specified := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
+	if !specified && common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+		limits, ok := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+		if !ok {
+			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenNoModelAccess))
+			return nil
+		}
+		if _, allowed := limits[ratio_setting.FormatMatchingModelName(modelRequest.Model)]; !allowed {
+			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": modelRequest.Model}))
+			return nil
+		}
+	}
+	prepared := &distributionRequest{request: modelRequest, selectChannel: shouldSelectChannel}
+	if shouldSelectChannel {
+		if !specified && modelRequest.Model == "" {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
+			return nil
+		}
+		group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		switch {
+		case common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled):
+			// token.Group is only the first configured member, not a decision.
+			model.TraceGroup(c, "model_combination", "")
+		case strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") && modelRequest.Group != "":
+			model.TraceGroup(c, "playground", modelRequest.Group)
+		case common.GetContextKeyString(c, constant.ContextKeyTokenGroup) == "":
+			model.TraceGroup(c, "user", group)
+		default:
+			model.TraceGroup(c, "token", group)
+		}
+		prepared.sessionGroupSelected, err = service.PrepareRelaySession(c, modelRequest.Model)
+		if err != nil {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error())
+			return nil
+		}
+	}
+	c.Set(distributionRequestKey, prepared)
+	return prepared
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		var channel *model.Channel
-		var selectionGroup string
-		channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
-		modelRequest, shouldSelectChannel, err := getModelRequest(c)
-		if err != nil {
-			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+		prepared := prepareDistribution(c)
+		if prepared == nil {
 			return
-		}
-		if modelRequest.PreviousResponseID != "" && strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
-			c.Set("codex_previous_response", modelRequest.PreviousResponseID)
 		}
 		if err := service.CheckRequestGroupOpeningHours(c); err != nil {
 			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
 			return
 		}
-		if shouldSelectChannel {
-			group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-			switch {
-			case common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled):
-				// token.Group is only the first configured member, not a decision.
-				model.TraceGroup(c, "model_combination", "")
-			case strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") && modelRequest.Group != "":
-				model.TraceGroup(c, "playground", modelRequest.Group)
-			case common.GetContextKeyString(c, constant.ContextKeyTokenGroup) == "":
-				model.TraceGroup(c, "user", group)
-			default:
-				model.TraceGroup(c, "token", group)
-			}
-		}
-		if ok {
-			if shouldSelectChannel {
-				if _, err := service.PrepareRelaySession(c, modelRequest.Model); err != nil {
-					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error())
-					return
-				}
-			}
+		var channel *model.Channel
+		var selectionGroup string
+		var err error
+		modelRequest := prepared.request
+		if channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId); ok {
 			id, err := strconv.Atoi(channelId.(string))
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
@@ -101,42 +140,11 @@ func Distribute() func(c *gin.Context) {
 			}
 			model.ChannelRouteStep{Reason: "specified", Group: common.GetContextKeyString(c, constant.ContextKeyUsingGroup), Channel: id}.Record(c)
 		} else {
-			// Select a channel for the user
-			// check token model mapping
-			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
-			if modelLimitEnable {
-				s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
-				if !ok {
-					// token model limit is empty, all models are not allowed
-					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenNoModelAccess))
-					return
-				}
-				var tokenModelLimit map[string]bool
-				tokenModelLimit, ok = s.(map[string]bool)
-				if !ok {
-					tokenModelLimit = map[string]bool{}
-				}
-				matchName := ratio_setting.FormatMatchingModelName(modelRequest.Model) // match gpts & thinking-*
-				if _, ok := tokenModelLimit[matchName]; !ok {
-					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": modelRequest.Model}))
-					return
-				}
-			}
-
-			if shouldSelectChannel {
-				if modelRequest.Model == "" {
-					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
-					return
-				}
+			if prepared.selectChannel {
 				var selectGroup string
-				sessionGroupSelected, sessionErr := service.PrepareRelaySession(c, modelRequest.Model)
 				modelCombinationEnabled := false
-				if sessionErr != nil {
-					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, sessionErr.Error())
-					return
-				}
 				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				if sessionGroupSelected {
+				if prepared.sessionGroupSelected {
 					service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
 				} else {
 					// check path is /pg/chat/completions

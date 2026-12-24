@@ -91,7 +91,7 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if stored.GroupRevision > session.GroupRevision {
+	if stored.GroupRevision > session.GroupRevision || stored.SeenGroupRevision > session.GroupRevision {
 		return false, errors.New("令牌分组已变更，请重试")
 	}
 	c.Set(relaySessionContextKey, stored)

@@ -109,6 +109,28 @@ func TestRelaySessionLockIdleBoundaryAndReclaim(t *testing.T) {
 	}
 }
 
+func TestRelaySessionWinningSelectorSurvivesLateUpdates(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
+	now := time.Now().Unix()
+	s := RelaySession{ID: t.Name(), RequestedGroup: "primary", CreatedAt: now, LastSeenAt: now, GroupRevision: 3}
+	require.NoError(t, TouchRelaySession(&s))
+	t.Cleanup(func() { DB.Delete(&s) })
+	other := s
+	s.RequestedGroup = "pool"
+	require.NoError(t, s.ClaimRoute("member", 11))
+	require.NoError(t, other.ClaimRoute("primary", 12))
+	require.Equal(t, "pool", other.RequestedGroup)
+	require.Equal(t, 11, other.LastChannelID)
+
+	// A concurrent admin rebind wins over a delayed legacy repair.
+	require.NoError(t, DB.Model(&s).Update("last_channel_id", 13).Error)
+	require.NoError(t, other.RememberFailoverGroup("another-pool"))
+	stored, err := GetActiveRelaySession(s.ID)
+	require.NoError(t, err)
+	require.Equal(t, "pool", stored.RequestedGroup)
+	require.Equal(t, 13, stored.LastChannelID)
+}
+
 func TestRelaySessionGroupEditWhileReroutingDisabledKeepsLiveLock(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
 	previous := setting.SessionRerouteOnTokenGroupChangeEnabled.Swap(false)
@@ -136,6 +158,30 @@ func TestRelaySessionGroupEditWhileReroutingDisabledKeepsLiveLock(t *testing.T) 
 	require.Equal(t, "B", stored.LastGroup)
 	require.Equal(t, "B", stored.OverrideGroup)
 	require.Equal(t, 11, stored.LastChannelID)
+	require.Zero(t, stored.GroupRevision)
+	require.Equal(t, 1, stored.SeenGroupRevision)
+
+	// Re-enabling the option cannot replay an edit already evaluated while
+	// disabled. Late requests must not roll back the observed revision.
+	setting.SessionRerouteOnTokenGroupChangeEnabled.Store(true)
+	locked.LastSeenAt = now + 60
+	require.NoError(t, TouchRelaySession(&locked))
+	next.LastSeenAt = now + 2
+	require.NoError(t, TouchRelaySession(&next))
+	stored, err = GetActiveRelaySession(locked.ID)
+	require.NoError(t, err)
+	require.Equal(t, now+2, stored.LastSeenAt)
+	require.Equal(t, 11, stored.LastChannelID)
+	require.Equal(t, "B", stored.OverrideGroup)
+
+	next.GroupRevision++
+	require.NoError(t, TouchRelaySession(&next))
+	stored, err = GetActiveRelaySession(locked.ID)
+	require.NoError(t, err)
+	require.Zero(t, stored.LastChannelID)
+	require.Empty(t, stored.OverrideGroup)
+	require.Equal(t, 2, stored.GroupRevision)
+	require.Equal(t, 2, stored.SeenGroupRevision)
 }
 
 func TestRelaySessionGroupEditRejectsLateClaimsAndActivity(t *testing.T) {
