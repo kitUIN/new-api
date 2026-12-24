@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -101,6 +102,42 @@ func TestRelaySessionRejectsInvalidOrUnavailableGroup(t *testing.T) {
 	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", false).Error)
 	_, err = PrepareRelaySession(relaySessionTestContext(1, 11, "group-validation"), "gpt-test")
 	require.Error(t, err)
+}
+
+func TestRelaySessionGroupEditKeepsCombinationAndChecksAccess(t *testing.T) {
+	setupRelaySessionTest(t)
+	previous := ratio_setting.GroupCombinations2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(previous)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"group-a":1,"group-b":2,"pool":1}`))
+	require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(`{"pool":[{"group":"group-a","models":["gpt-test"]},{"group":"group-b","models":["gpt-test"]}]}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"pool":"Pool"}`))
+	require.NoError(t, model.DB.Create(&model.Channel{Id: 2, Group: "group-b", Models: "gpt-test", Key: "test", Status: common.ChannelStatusEnabled}).Error)
+	begin := func(group string, revision int) (*gin.Context, error) {
+		c := relaySessionTestContext(1, 11, t.Name())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
+		common.SetContextKey(c, constant.ContextKeyTokenGroupRevision, revision)
+		_, err := PrepareRelaySession(c, "gpt-test")
+		return c, err
+	}
+	first, err := begin("pool", 0)
+	require.NoError(t, err)
+	require.NoError(t, currentRelaySession(first).ClaimRoute("group-b", 2))
+	next, err := begin("group-a", 1)
+	require.NoError(t, err)
+	require.Equal(t, "pool", common.GetContextKeyString(next, constant.ContextKeyTokenGroup))
+	ch, group, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: next, TokenGroup: "pool", ModelName: "gpt-test"})
+	require.NoError(t, err)
+	require.Equal(t, 2, ch.Id)
+	require.Equal(t, "group-b", group)
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"group-a":"A"}`))
+	_, err = begin("group-a", 1)
+	require.ErrorIs(t, err, errSessionChannelUnavailable)
+	s, err := model.GetActiveRelaySession(currentRelaySession(first).ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, s.LastChannelID)
+	require.Equal(t, "pool", s.RequestedGroup)
 }
 
 func TestRelaySessionLongKeysStayDistinct(t *testing.T) {

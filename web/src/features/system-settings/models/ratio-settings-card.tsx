@@ -213,6 +213,7 @@ const groupSchema = z.object({
   DefaultUseAutoGroup: z.boolean(),
   RuleAutoGroupsEnabled: z.boolean(),
   GroupOverflowAtCapacityEnabled: z.boolean(),
+  SessionRerouteOnTokenGroupChangeEnabled: z.boolean(),
   GroupSpecialUsableGroup: z.string().superRefine((value, ctx) => {
     const result = validateJsonString(value)
     if (!result.valid) {
@@ -374,6 +375,8 @@ export function RatioSettingsCard({
     RuleAutoGroupsEnabled: groupDefaults.RuleAutoGroupsEnabled,
     GroupOverflowAtCapacityEnabled:
       groupDefaults.GroupOverflowAtCapacityEnabled,
+    SessionRerouteOnTokenGroupChangeEnabled:
+      groupDefaults.SessionRerouteOnTokenGroupChangeEnabled,
     GroupSpecialUsableGroup: normalizeJsonString(
       groupDefaults.GroupSpecialUsableGroup
     ),
@@ -487,6 +490,8 @@ export function RatioSettingsCard({
       RuleAutoGroupsEnabled: groupDefaults.RuleAutoGroupsEnabled,
       GroupOverflowAtCapacityEnabled:
         groupDefaults.GroupOverflowAtCapacityEnabled,
+      SessionRerouteOnTokenGroupChangeEnabled:
+        groupDefaults.SessionRerouteOnTokenGroupChangeEnabled,
       GroupSpecialUsableGroup: normalizeJsonString(
         groupDefaults.GroupSpecialUsableGroup
       ),
@@ -594,6 +599,8 @@ export function RatioSettingsCard({
         DefaultUseAutoGroup: values.DefaultUseAutoGroup,
         RuleAutoGroupsEnabled: values.RuleAutoGroupsEnabled,
         GroupOverflowAtCapacityEnabled: values.GroupOverflowAtCapacityEnabled,
+        SessionRerouteOnTokenGroupChangeEnabled:
+          values.SessionRerouteOnTokenGroupChangeEnabled,
         GroupSpecialUsableGroup: normalizeJsonString(
           values.GroupSpecialUsableGroup
         ),

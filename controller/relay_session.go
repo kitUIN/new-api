@@ -13,7 +13,11 @@ import (
 
 func getRelaySessions(c *gin.Context, userID int) {
 	page := common.GetPageQuery(c)
-	items, total, err := model.ListRelaySessions(userID, strings.TrimSpace(c.Query("search")), page.GetStartIdx(), page.GetPageSize(), c.Query("include_locked") == "true")
+	filter := model.RelaySessionFilter{
+		IncludeLocked: c.Query("include_locked") == "true",
+		LockedOnly:    c.Query("locked_only") == "true",
+	}
+	items, total, err := model.ListRelaySessions(userID, strings.TrimSpace(c.Query("search")), page.GetStartIdx(), page.GetPageSize(), filter)
 	if err != nil {
 		common.ApiError(c, err)
 		return

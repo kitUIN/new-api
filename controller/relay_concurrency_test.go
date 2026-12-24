@@ -338,17 +338,21 @@ func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
 	releaseWaiter()
 	releaseA()
 	request("sticky", 200, "key-B")
-	occupy(2)
-	occupy(2)
+	releaseB := occupy(2)
+	releaseBWaiter := occupy(2)
 	request("sticky", 429, "") // A and C are idle, but this session must stay on B.
 	request("fresh", 200, "key-A")
 
-	// A disabled ability alone is not a disabled channel and cannot move a lock.
+	releaseBWaiter()
+	releaseB()
+	// Neither a disabled ability nor a disabled channel can move a lock.
 	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", false).Error)
 	request("sticky", 503, "")
 	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusManuallyDisabled).Error)
-	request("sticky", 200, "key-A")
-	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusEnabled).Error)
+	request("sticky", 503, "")
 	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 2).Update("enabled", true).Error)
-	request("sticky", 200, "key-A")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusAutoDisabled).Error)
+	request("sticky", 503, "")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2).Update("status", common.ChannelStatusEnabled).Error)
+	request("sticky", 200, "key-B")
 }

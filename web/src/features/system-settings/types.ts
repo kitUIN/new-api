@@ -296,6 +296,7 @@ export type BillingSettings = {
   DefaultUseAutoGroup: boolean
   RuleAutoGroupsEnabled: boolean
   GroupOverflowAtCapacityEnabled: boolean
+  SessionRerouteOnTokenGroupChangeEnabled: boolean
   'group_ratio_setting.group_special_usable_group': string
   'group_ratio_setting.upstream_group_ratio_bindings': string
   PayAddress: string

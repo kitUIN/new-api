@@ -112,6 +112,12 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	require.Equal(t, "old", adminRows[0].(map[string]interface{})["channel_name"])
 	byChannel := request("GET", "/api/log/sessions?search=%231&include_locked=true", "", common.RoleAdminUser)
 	require.EqualValues(t, 2, byChannel["data"].(map[string]interface{})["total"])
+	batch := request("GET", "/api/log/sessions?locked_only=true&page_size=100", "", common.RoleAdminUser)
+	require.EqualValues(t, 1, batch["data"].(map[string]interface{})["total"])
+	batch = request("GET", "/api/log/sessions?locked_only=true&include_locked=true&search=%231&page_size=100", "", common.RoleAdminUser)
+	require.EqualValues(t, 2, batch["data"].(map[string]interface{})["total"])
+	ownBatch := request("GET", "/api/log/self/sessions?locked_only=true&include_locked=true", "", common.RoleCommonUser)
+	require.EqualValues(t, 2, ownBatch["data"].(map[string]interface{})["total"])
 	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleAdminUser)["success"])
 	require.NoError(t, model.DB.Create(&model.Ability{Group: "A", Model: "m2", ChannelId: 2, Enabled: true}).Error)
 	expired := strings.Replace(payload, `"s2"`, `"s3"`, 1)
@@ -125,6 +131,8 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	choices := options["data"].([]interface{})[0].(map[string]interface{})["channels"].([]interface{})
 	require.Len(t, choices, 1)
 	require.Equal(t, map[string]interface{}{"id": float64(2), "name": "new"}, choices[0])
+	// A disabled source channel stays locked until this explicit admin edit.
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	result := request("PUT", updatePath, payload, common.RoleAdminUser)
 	require.Equal(t, true, result["success"], result)
 	require.Equal(t, false, request("PUT", updatePath, payload, common.RoleAdminUser)["success"])
@@ -157,8 +165,10 @@ func setupRelaySessionRoutes(t *testing.T) {
 	}).Error)
 }
 
-func TestRelaySessionFollowsOwnerKeyGroupEdit(t *testing.T) {
+func TestRelaySessionKeyGroupEditRequiresOptIn(t *testing.T) {
 	setupRelaySessionRoutes(t)
+	previous := setting.SessionRerouteOnTokenGroupChangeEnabled.Swap(false)
+	t.Cleanup(func() { setting.SessionRerouteOnTokenGroupChangeEnabled.Store(previous) })
 	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "owner", Group: "A", Status: common.UserStatusEnabled}).Error)
 	require.NoError(t, model.DB.Create([]model.Token{
 		{Id: 1, UserId: 1, Key: "first", Group: "A", UnlimitedQuota: true},
@@ -170,10 +180,10 @@ func TestRelaySessionFollowsOwnerKeyGroupEdit(t *testing.T) {
 		require.NoError(t, service.ClaimRelaySessionRoute(c))
 		c.String(http.StatusOK, "%s/%s/%d", c.GetString("group"), c.GetString("token_group"), c.GetInt("channel_id"))
 	})
-	request := func(key, expected string) {
+	request := func(key, sessionKey, expected string) {
 		t.Helper()
 		recorder := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"gpt-test","prompt_cache_key":"shared"}`))
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"gpt-test","prompt_cache_key":"`+sessionKey+`"}`))
 		req.Header.Set("Authorization", "Bearer sk-"+key)
 		req.Header.Set("Content-Type", "application/json")
 		engine.ServeHTTP(recorder, req)
@@ -191,20 +201,35 @@ func TestRelaySessionFollowsOwnerKeyGroupEdit(t *testing.T) {
 		require.True(t, response.Success, recorder.Body.String())
 	}
 
-	request("first", "A/A/1")
-	request("second", "A/A/1")
+	request("first", "shared", "A/A/1")
+	request("second", "shared", "A/A/1")
 	var first model.RelaySession
 	require.NoError(t, model.DB.First(&first, "token_id = ?", 1).Error)
 	require.NoError(t, model.DB.Model(&first).Update("override_group", "A").Error)
-	edit("A")
-	request("first", "A/A/1")
+	request("first", "ordinary", "A/A/1")
+	request("first", "idle", "A/A/1")
+	edit("B")
+	request("first", "ordinary", "A/A/1")
+	request("first", "ordinary", "A/A/1")
+	request("first", "shared", "A/A/1")
+	request("first", "new", "B/B/2")
+	setting.SessionRerouteOnTokenGroupChangeEnabled.Store(true)
+	request("first", "idle", "A/A/1") // Enabling the option is not a key edit.
+	edit("B")
+	request("first", "shared", "A/A/1")
 	unchanged, err := model.GetActiveRelaySession(first.ID)
 	require.NoError(t, err)
 	require.Equal(t, "A", unchanged.OverrideGroup)
+	edit("A")
+	request("first", "new", "A/A/1")
+	request("first", "shared", "A/A/1")
+	reset, err := model.GetActiveRelaySession(first.ID)
+	require.NoError(t, err)
+	require.Empty(t, reset.OverrideGroup)
 	edit("B")
-	request("first", "B/B/2")
-	request("first", "B/B/2")
-	request("second", "A/A/1")
+	request("first", "shared", "B/B/2")
+	request("first", "shared", "B/B/2")
+	request("second", "shared", "A/A/1")
 	switched, err := model.GetActiveRelaySession(first.ID)
 	require.NoError(t, err)
 	require.Empty(t, switched.OverrideGroup)
@@ -214,7 +239,13 @@ func TestRelaySessionFollowsOwnerKeyGroupEdit(t *testing.T) {
 	// The QQ endpoint also supports clearing the key group to inherit the user's.
 	_, err = model.UpdateTokenGroupByIds(1, 1, "")
 	require.NoError(t, err)
-	request("first", "A//1")
+	request("first", "shared", "A//1")
+	setting.SessionRerouteOnTokenGroupChangeEnabled.Store(false)
+	_, err = model.UpdateTokenGroupByIds(1, 1, "B")
+	require.NoError(t, err)
+	request("first", "shared", "A/A/1")
+	require.NoError(t, model.DB.Model(&first).Update("last_seen_at", time.Now().Unix()-model.RelaySessionLockIdleSeconds).Error)
+	request("first", "shared", "B/B/2")
 }
 
 func TestRelaySessionOverrideControlsDistributedChannel(t *testing.T) {

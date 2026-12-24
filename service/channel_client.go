@@ -82,9 +82,6 @@ func IsChannelBlockedForRequest(c *gin.Context, channel *model.Channel) bool {
 	if channel.OpenAIAccountID > 0 && (OpenAIAccountExcluded(c, channel.OpenAIAccountID) || model.OpenAIAccountBlocked(channel.OpenAIAccountID)) {
 		return true
 	}
-	if session := currentRelaySession(c); session != nil && session.DisabledChannelID > 0 && session.DisabledChannelID == channel.Id {
-		return true
-	}
 	return ChannelAccessDenial(c, channel.GetOtherSettings()) != ""
 }
 

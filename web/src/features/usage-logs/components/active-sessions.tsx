@@ -27,6 +27,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { Badge } from '@/components/ui/badge'
@@ -49,7 +50,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getLogUserName } from '../lib/utils'
-import { getRelaySessions, type RelaySession } from '../session-api'
+import {
+  getRelaySessions,
+  SESSION_BATCH_LIMIT,
+  SESSION_PAGE_SIZE,
+  type RelaySession,
+} from '../session-api'
 import { SessionChannelDialog } from './dialogs/session-channel-dialog'
 import { SessionGroupDialog } from './dialogs/session-group-dialog'
 
@@ -66,12 +72,45 @@ export function ActiveSessions() {
   const [editing, setEditing] = useState<RelaySession[]>([])
   const query = useQuery({
     queryKey: ['relay-sessions', userID, isAdmin, page, search, includeLocked],
-    queryFn: () => getRelaySessions(isAdmin, page, search, includeLocked),
+    queryFn: () => getRelaySessions({ isAdmin, page, search, includeLocked }),
     refetchInterval: 15000,
+  })
+  const matchingLocks = useQuery({
+    queryKey: [
+      'relay-sessions',
+      userID,
+      isAdmin,
+      'locked',
+      search,
+      includeLocked,
+    ],
+    queryFn: () =>
+      getRelaySessions({
+        isAdmin,
+        page: 1,
+        search,
+        includeLocked,
+        lockedOnly: true,
+      }),
+    enabled: false,
+    retry: false,
   })
   const sessions = query.data?.items ?? []
   const total = query.data?.total ?? 0
-  const pages = Math.max(1, Math.ceil(total / 20))
+  const pages = Math.max(1, Math.ceil(total / SESSION_PAGE_SIZE))
+
+  async function selectMatchingLocks() {
+    const result = await matchingLocks.refetch()
+    if (result.isError || !result.data) {
+      toast.error(result.error?.message || t('usageLogs.sessions.loadFailed'))
+      return
+    }
+    const rows = result.data.items
+    setChecked(new Map(rows.map((row) => [row.id, row])))
+    if (!rows.length) {
+      toast.info(t('usageLogs.sessions.noLocks'))
+    }
+  }
 
   const locked = sessions.filter((s) => s.channel_id)
   const pageCount = locked.filter((s) => checked.has(s.id)).length
@@ -80,7 +119,7 @@ export function ActiveSessions() {
       const next = new Map(previous)
       for (const row of rows) {
         if (!enabled) next.delete(row.id)
-        else if (next.size < 100) next.set(row.id, row)
+        else if (next.size < SESSION_BATCH_LIMIT) next.set(row.id, row)
       }
       return next
     })
@@ -93,6 +132,7 @@ export function ActiveSessions() {
           className='flex min-w-0 flex-1 items-center gap-2'
           onSubmit={(event) => {
             event.preventDefault()
+            if (matchingLocks.isFetching) return
             setPage(1)
             setSearch(searchInput.trim())
             setChecked(new Map())
@@ -105,7 +145,11 @@ export function ActiveSessions() {
             onChange={(event) => setSearchInput(event.target.value)}
             className='min-w-0 sm:max-w-sm'
           />
-          <Button type='submit' variant='outline'>
+          <Button
+            type='submit'
+            variant='outline'
+            disabled={matchingLocks.isFetching}
+          >
             {t('Search')}
           </Button>
         </form>
@@ -137,6 +181,7 @@ export function ActiveSessions() {
           <label className='inline-flex cursor-pointer items-center gap-2'>
             <Checkbox
               checked={includeLocked}
+              disabled={matchingLocks.isFetching}
               onCheckedChange={(value) => {
                 setIncludeLocked(value)
                 setPage(1)
@@ -146,17 +191,38 @@ export function ActiveSessions() {
             {t('usageLogs.sessions.includeLocked')}
           </label>
         )}
-        {isAdmin && checked.size > 0 && (
-          <div className='flex items-center gap-2 sm:ms-auto'>
+        {isAdmin && (
+          <div className='flex flex-wrap items-center gap-2 sm:ms-auto'>
+            {checked.size > 0 && (
+              <Button
+                variant='ghost'
+                size='sm'
+                disabled={matchingLocks.isFetching}
+                onClick={() => setChecked(new Map())}
+              >
+                {t('Clear selection')}
+              </Button>
+            )}
             <Button
-              variant='ghost'
+              variant='outline'
               size='sm'
-              onClick={() => setChecked(new Map())}
+              disabled={
+                !total ||
+                matchingLocks.isFetching ||
+                searchInput.trim() !== search
+              }
+              onClick={() => void selectMatchingLocks()}
             >
-              {t('Clear selection')}
+              {matchingLocks.isFetching && <Spinner data-icon='inline-start' />}
+              {total > SESSION_BATCH_LIMIT
+                ? t('usageLogs.sessions.selectFirstLocks', {
+                    count: SESSION_BATCH_LIMIT,
+                  })
+                : t('usageLogs.sessions.selectMatchingLocks')}
             </Button>
             <Button
               size='sm'
+              disabled={!checked.size || matchingLocks.isFetching}
               onClick={() => setEditing(Array.from(checked.values()))}
             >
               {t('usageLogs.sessions.batchChannel', { count: checked.size })}
@@ -190,9 +256,10 @@ export function ActiveSessions() {
                   <Checkbox
                     aria-label={t('usageLogs.sessions.selectPage')}
                     disabled={
+                      matchingLocks.isFetching ||
                       locked.length === 0 ||
-                      (checked.size + locked.length - pageCount > 100 &&
-                        pageCount === 0)
+                      checked.size + locked.length - pageCount >
+                        SESSION_BATCH_LIMIT
                     }
                     checked={pageCount > 0 && pageCount === locked.length}
                     indeterminate={pageCount > 0 && pageCount < locked.length}
@@ -237,8 +304,10 @@ export function ActiveSessions() {
                     <Checkbox
                       aria-label={session.session_key}
                       disabled={
+                        matchingLocks.isFetching ||
                         !session.channel_id ||
-                        (checked.size === 100 && !checked.has(session.id))
+                        (checked.size >= SESSION_BATCH_LIMIT &&
+                          !checked.has(session.id))
                       }
                       checked={checked.has(session.id)}
                       onCheckedChange={(value) => toggle([session], value)}

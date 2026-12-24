@@ -175,7 +175,7 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 		BreakerScope:    breakerScope,
 		ConfigSignature: configSignature,
 	}
-	if s := currentRelaySession(c); s == nil || (s.LastChannelID == 0 && s.DisabledChannelID == 0) {
+	if session := lockedRelaySession(c); session == nil {
 		if cacheKey, ttlSeconds, currentIndex, resumed := groupCombinationSessionState(c, rootGroup, modelName, candidates); cacheKey != "" {
 			runtime.Resumed = resumed
 			runtime.CacheKey = cacheKey
@@ -185,7 +185,7 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 				model.TraceGroup(c, "resume", candidates[currentIndex].Group)
 			}
 		}
-	} else if session := lockedRelaySession(c); session != nil {
+	} else {
 		runtime.Resumed = true
 		// Ignore stale cache entries. A removed, filtered or unavailable
 		// member must fail closed instead of selecting a different member.

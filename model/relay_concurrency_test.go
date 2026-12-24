@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -590,21 +591,29 @@ func TestRedisGroupQueueAcrossUsers(t *testing.T) {
 	require.False(t, interval.Get("end_at").Exists())
 }
 
-func TestGroupOverflowAtCapacityOption(t *testing.T) {
+func TestRelayRoutingOptions(t *testing.T) {
 	setupBillingCostTest(t)
 	require.NoError(t, DB.AutoMigrate(&Option{}))
-	oldMode, oldOptions := setting.GroupOverflowAtCapacityEnabled.Load(), common.OptionMap
+	oldOptions := common.OptionMap
 	common.OptionMap = make(map[string]string)
-	t.Cleanup(func() { setting.GroupOverflowAtCapacityEnabled.Store(oldMode); common.OptionMap = oldOptions })
-	const key = "GroupOverflowAtCapacityEnabled"
-	for _, enabled := range []bool{true, false} {
-		require.NoError(t, UpdateOption(key, strconv.FormatBool(enabled)))
-		require.Equal(t, enabled, setting.GroupOverflowAtCapacityEnabled.Load())
-		var saved Option
-		require.NoError(t, DB.Where(&Option{Key: key}).First(&saved).Error)
-		setting.GroupOverflowAtCapacityEnabled.Store(!enabled)
-		require.NoError(t, updateOptionMap(saved.Key, saved.Value))
-		require.Equal(t, enabled, setting.GroupOverflowAtCapacityEnabled.Load())
+	t.Cleanup(func() { common.OptionMap = oldOptions })
+	for key, option := range map[string]*atomic.Bool{
+		"GroupOverflowAtCapacityEnabled":          &setting.GroupOverflowAtCapacityEnabled,
+		"SessionRerouteOnTokenGroupChangeEnabled": &setting.SessionRerouteOnTokenGroupChangeEnabled,
+	} {
+		t.Run(key, func(t *testing.T) {
+			previous := option.Load()
+			t.Cleanup(func() { option.Store(previous) })
+			for _, enabled := range []bool{true, false} {
+				require.NoError(t, UpdateOption(key, strconv.FormatBool(enabled)))
+				require.Equal(t, enabled, option.Load())
+				var saved Option
+				require.NoError(t, DB.Where(&Option{Key: key}).First(&saved).Error)
+				option.Store(!enabled)
+				require.NoError(t, updateOptionMap(saved.Key, saved.Value))
+				require.Equal(t, enabled, option.Load())
+			}
+		})
 	}
 }
 

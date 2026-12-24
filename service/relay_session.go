@@ -51,8 +51,8 @@ func relaySessionIdentity(c *gin.Context, modelName, group string) (string, stri
 	return "", ""
 }
 
-// PrepareRelaySession runs before automatic group selection. A manual override
-// updates both routing and billing context and bypasses automatic group policies.
+// PrepareRelaySession returns true if the session has already determined
+// the routing and billing group, before applying the key's current policies.
 func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	userID := c.GetInt("id")
 	tokenID := c.GetInt("token_id")
@@ -73,14 +73,14 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	session := &model.RelaySession{
 		ID: id, UserID: userID, Username: c.GetString("username"),
 		TokenID: tokenID, TokenName: c.GetString("token_name"),
-		GroupRevision: common.GetContextKeyInt(c, constant.ContextKeyTokenGroupRevision),
-		SessionKey:    value, Source: source, ModelName: modelName,
+		GroupRevision:   common.GetContextKeyInt(c, constant.ContextKeyTokenGroupRevision),
+		RerouteSessions: common.GetContextKeyBool(c, constant.ContextKeyTokenRerouteSessions),
+		SessionKey:      value, Source: source, ModelName: modelName,
 		RequestedGroup: group, LastGroup: group, CreatedAt: now, LastSeenAt: now,
 	}
 	if err := model.TouchRelaySession(session); err != nil {
 		return false, err
 	}
-	c.Set(relaySessionContextKey, session)
 	lastCleanup := relaySessionLastCleanup.Load()
 	if now-lastCleanup >= 600 && relaySessionLastCleanup.CompareAndSwap(lastCleanup, now) {
 		if err := model.DeleteExpiredRelaySessions(); err != nil {
@@ -91,19 +91,37 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if stored.GroupRevision != session.GroupRevision {
+	if stored.GroupRevision > session.GroupRevision {
 		return false, errors.New("令牌分组已变更，请重试")
 	}
-	session.LastGroup, session.LastChannelID, session.CreatedAt = stored.LastGroup, stored.LastChannelID, stored.CreatedAt
-	session.OverrideGroup, session.DisabledChannelID = stored.OverrideGroup, stored.DisabledChannelID
-	if stored.OverrideGroup == "" {
+	c.Set(relaySessionContextKey, stored)
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	target := stored.OverrideGroup
+	if target != "" {
+		if err := validateRelaySessionGroup(target, userGroup, modelName); err != nil {
+			return false, err
+		}
+		model.TraceGroup(c, "manual", target)
+	} else if stored.GroupRevision < session.GroupRevision && stored.LastChannelID > 0 {
+		// Keep the old selector for virtual groups so normal member, model,
+		// opening-hour and breaker checks still apply. For key-specific lists
+		// the old concrete member must remain accessible to this user.
+		target = stored.LastGroup
+		root := stored.RequestedGroup
+		if ratio_setting.IsGroupCombination(root) || root == "auto" || IsRuleAutoGroup(root) {
+			target = root
+		}
+		if !GroupInUserUsableGroups(userGroup, target) ||
+			(!ratio_setting.ContainsGroupRatio(target) && target != "auto" && !IsRuleAutoGroup(target)) {
+			return false, errSessionChannelUnavailable
+		}
+		model.TraceGroup(c, "resume", target)
+	} else {
 		return false, nil
 	}
-	if err := validateRelaySessionGroup(stored.OverrideGroup, common.GetContextKeyString(c, constant.ContextKeyUserGroup), modelName); err != nil {
-		return false, err
-	}
-	common.SetContextKey(c, constant.ContextKeyUsingGroup, stored.OverrideGroup)
-	common.SetContextKey(c, constant.ContextKeyTokenGroup, stored.OverrideGroup)
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, target)
+	common.SetContextKey(c, constant.ContextKeyTokenGroup, target)
+	common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationEnabled, false)
 	return true, nil
 }
 

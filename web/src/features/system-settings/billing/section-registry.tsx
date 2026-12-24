@@ -58,6 +58,8 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   DefaultUseAutoGroup: settings.DefaultUseAutoGroup,
   RuleAutoGroupsEnabled: settings.RuleAutoGroupsEnabled,
   GroupOverflowAtCapacityEnabled: settings.GroupOverflowAtCapacityEnabled,
+  SessionRerouteOnTokenGroupChangeEnabled:
+    settings.SessionRerouteOnTokenGroupChangeEnabled,
   GroupSpecialUsableGroup:
     settings['group_ratio_setting.group_special_usable_group'],
   UpstreamGroupRatioBindings:

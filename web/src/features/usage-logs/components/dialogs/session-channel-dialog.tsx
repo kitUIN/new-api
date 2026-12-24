@@ -123,7 +123,7 @@ export function SessionChannelDialog(props: Props) {
         if (!open && !mutation.isPending) props.onClose()
       }}
     >
-      <DialogContent className='sm:max-w-md'>
+      <DialogContent className='max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg'>
         <DialogHeader>
           <DialogTitle>
             {count === 1

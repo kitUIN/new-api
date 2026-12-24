@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,14 +40,12 @@ func TestRelaySessionActivityPreservesOverrideAndExpires(t *testing.T) {
 	require.Zero(t, stored.LastChannelID)
 }
 
-func TestRelaySessionLockRenewsAndAllowsDisabledClaim(t *testing.T) {
+func TestRelaySessionLockRenewsAndSurvivesDisabledChannel(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&RelaySession{}, &Channel{}))
 	one := Channel{Name: "one", Key: "one", Status: common.ChannelStatusEnabled}
-	two := Channel{Name: "two", Key: "two", Status: common.ChannelStatusEnabled}
 	require.NoError(t, DB.Create(&one).Error)
-	require.NoError(t, DB.Create(&two).Error)
 	t.Cleanup(func() {
-		DB.Where("id IN ?", []int{one.Id, two.Id}).Delete(&Channel{})
+		DB.Delete(&one)
 		DB.Where("id = ?", t.Name()).Delete(&RelaySession{})
 	})
 	now := time.Now().Unix()
@@ -63,19 +62,16 @@ func TestRelaySessionLockRenewsAndAllowsDisabledClaim(t *testing.T) {
 	require.Equal(t, "A", locked.OverrideGroup)
 	require.Equal(t, old.CreatedAt, locked.CreatedAt)
 	require.Equal(t, now, locked.LastSeenAt)
-	require.NoError(t, DB.Model(&one).Update("status", common.ChannelStatusAutoDisabled).Error)
-	replacement, err := GetRelaySessionForRouting(old.ID)
-	require.NoError(t, err)
-	require.Equal(t, one.Id, replacement.DisabledChannelID)
-	other := *replacement
-	require.NoError(t, DB.Model(&one).Update("status", common.ChannelStatusEnabled).Error)
-	require.Error(t, replacement.ClaimRoute("A", two.Id))
-	require.NoError(t, DB.Model(&one).Update("status", common.ChannelStatusAutoDisabled).Error)
-	require.NoError(t, replacement.ClaimRoute("A", two.Id))
-	require.NoError(t, other.ClaimRoute("B", 99999))
-	require.Equal(t, two.Id, other.LastChannelID)
-	require.Equal(t, "A", other.LastGroup)
-	require.NoError(t, DB.Delete(&two).Error)
+	for _, status := range []int{common.ChannelStatusManuallyDisabled, common.ChannelStatusAutoDisabled} {
+		require.NoError(t, DB.Model(&one).Update("status", status).Error)
+		_, err = GetRelaySessionForRouting(old.ID)
+		require.Error(t, err)
+		stored, err := GetActiveRelaySession(old.ID)
+		require.NoError(t, err)
+		require.Equal(t, one.Id, stored.LastChannelID)
+		require.Equal(t, "A", stored.OverrideGroup)
+	}
+	require.NoError(t, DB.Delete(&one).Error)
 	_, err = GetRelaySessionForRouting(old.ID)
 	require.Error(t, err)
 }
@@ -113,7 +109,38 @@ func TestRelaySessionLockIdleBoundaryAndReclaim(t *testing.T) {
 	}
 }
 
+func TestRelaySessionGroupEditWhileReroutingDisabledKeepsLiveLock(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
+	previous := setting.SessionRerouteOnTokenGroupChangeEnabled.Swap(false)
+	t.Cleanup(func() { setting.SessionRerouteOnTokenGroupChangeEnabled.Store(previous) })
+	now := time.Now().Unix()
+	locked := RelaySession{
+		ID: t.Name(), RequestedGroup: "A", LastGroup: "B", OverrideGroup: "B",
+		LastChannelID: 11, CreatedAt: now - 90000, LastSeenAt: now - 23*3600,
+	}
+	require.NoError(t, DB.Create(&locked).Error)
+	t.Cleanup(func() { DB.Delete(&locked) })
+	// The key was edited while enabled, but the switch was turned off
+	// before the next request. The existing WebSocket can still renew it.
+	next := RelaySession{
+		ID: locked.ID, RequestedGroup: "C", LastGroup: "C", CreatedAt: now, LastSeenAt: now,
+		GroupRevision: 1, RerouteSessions: true,
+	}
+	require.NoError(t, TouchRelaySession(&next))
+	require.NoError(t, locked.RefreshActivity(now+1))
+	stored, err := GetActiveRelaySession(locked.ID)
+	require.NoError(t, err)
+	require.Equal(t, now+1, stored.LastSeenAt)
+	require.Equal(t, locked.CreatedAt, stored.CreatedAt)
+	require.Equal(t, "A", stored.RequestedGroup)
+	require.Equal(t, "B", stored.LastGroup)
+	require.Equal(t, "B", stored.OverrideGroup)
+	require.Equal(t, 11, stored.LastChannelID)
+}
+
 func TestRelaySessionGroupEditRejectsLateClaimsAndActivity(t *testing.T) {
+	previous := setting.SessionRerouteOnTokenGroupChangeEnabled.Swap(true)
+	t.Cleanup(func() { setting.SessionRerouteOnTokenGroupChangeEnabled.Store(previous) })
 	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
 	now := time.Now().Unix()
 	old := RelaySession{ID: t.Name(), RequestedGroup: "A", LastGroup: "A", CreatedAt: now, LastSeenAt: now}
@@ -124,7 +151,7 @@ func TestRelaySessionGroupEditRejectsLateClaimsAndActivity(t *testing.T) {
 
 	// All requests start in the same second, including a switch back to A.
 	for i, group := range []string{"B", "A"} {
-		next := RelaySession{ID: old.ID, GroupRevision: i + 1, RequestedGroup: group, LastGroup: group, CreatedAt: now, LastSeenAt: now}
+		next := RelaySession{ID: old.ID, GroupRevision: i + 1, RerouteSessions: true, RequestedGroup: group, LastGroup: group, CreatedAt: now, LastSeenAt: now}
 		require.NoError(t, TouchRelaySession(&next))
 		require.Error(t, pending.ClaimRoute("A", 11))
 		other := next
@@ -158,9 +185,13 @@ func TestTokenGroupRevisionTracksConfiguredGroups(t *testing.T) {
 	token.ModelGroupCombinationGroups = `["A","B"]`
 	require.NoError(t, token.Update())
 	require.Equal(t, 1, token.GroupRevision)
+	require.False(t, token.RerouteSessions)
+	previous := setting.SessionRerouteOnTokenGroupChangeEnabled.Swap(true)
+	t.Cleanup(func() { setting.SessionRerouteOnTokenGroupChangeEnabled.Store(previous) })
 	token.ModelGroupCombinationGroups = `["A","C"]`
 	require.NoError(t, token.Update())
 	require.Equal(t, 2, token.GroupRevision)
+	require.True(t, token.RerouteSessions)
 	require.Error(t, stale.Update())
 	updated, err := UpdateTokenGroupByIds(token.Id, token.UserId, "A")
 	require.NoError(t, err)
@@ -172,6 +203,7 @@ func TestTokenGroupRevisionTracksConfiguredGroups(t *testing.T) {
 	cached, err := cacheGetTokenByKey(token.Key)
 	require.NoError(t, err)
 	require.Equal(t, updated.GroupRevision, cached.GroupRevision)
+	require.True(t, cached.RerouteSessions)
 }
 
 func TestRelaySessionChannelBatchRollsBackOnConcurrentChange(t *testing.T) {
@@ -235,7 +267,7 @@ func TestRelaySessionListScopesBeforeSearchAndPagination(t *testing.T) {
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "Session Nickname", items[0].DisplayName)
-	items, total, err = ListRelaySessions(0, "Nickname", 0, 20, true)
+	items, total, err = ListRelaySessions(0, "Nickname", 0, 20, RelaySessionFilter{IncludeLocked: true})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Equal(t, "scope-locked", items[1].ID)

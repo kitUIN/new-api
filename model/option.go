@@ -145,6 +145,7 @@ func InitOptionMap() {
 	common.OptionMap["AutoGroupOrderType"] = setting.GetAutoGroupOrderType()
 	common.OptionMap["DefaultUseAutoGroup"] = strconv.FormatBool(setting.DefaultUseAutoGroup)
 	common.OptionMap["GroupOverflowAtCapacityEnabled"] = strconv.FormatBool(setting.GroupOverflowAtCapacityEnabled.Load())
+	common.OptionMap["SessionRerouteOnTokenGroupChangeEnabled"] = strconv.FormatBool(setting.SessionRerouteOnTokenGroupChangeEnabled.Load())
 	common.OptionMap["RuleAutoGroupsEnabled"] = strconv.FormatBool(setting.RuleAutoGroupsEnabled())
 	common.OptionMap["PayMethods"] = operation_setting.PayMethods2JsonString()
 	common.OptionMap["GitHubClientId"] = ""
@@ -594,6 +595,8 @@ func updateOptionMap(key string, value string) (err error) {
 			setting.DefaultUseAutoGroup = boolValue
 		case "GroupOverflowAtCapacityEnabled":
 			setting.GroupOverflowAtCapacityEnabled.Store(boolValue)
+		case "SessionRerouteOnTokenGroupChangeEnabled":
+			setting.SessionRerouteOnTokenGroupChangeEnabled.Store(boolValue)
 		case "RuleAutoGroupsEnabled":
 			setting.SetRuleAutoGroupsEnabled(boolValue)
 		case "ExposeRatioEnabled":

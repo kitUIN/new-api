@@ -655,14 +655,9 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 
 func cachedAffinityChannelID(c *gin.Context) (int, bool) {
 	// A stale success cache (including a late completion after an edit)
-	// must not override the authoritative route or bias its replacement.
-	if s := currentRelaySession(c); s != nil {
-		if s.LastChannelID > 0 {
-			return s.LastChannelID, true
-		}
-		if s.DisabledChannelID > 0 {
-			return 0, false
-		}
+	// must not override the authoritative route.
+	if s := lockedRelaySession(c); s != nil {
+		return s.LastChannelID, true
 	}
 	if c == nil {
 		return 0, false

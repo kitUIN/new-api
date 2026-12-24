@@ -37,6 +37,7 @@ func TestRelayQueueAllowance(t *testing.T) {
 	previous := relayConcurrency.Load()
 	t.Cleanup(func() { relayConcurrency.Store(previous) })
 	require.True(t, GroupOverflowAtCapacityEnabled.Load())
+	require.False(t, SessionRerouteOnTokenGroupChangeEnabled.Load())
 	for _, tc := range []struct {
 		policy string
 		want   int

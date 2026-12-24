@@ -25,6 +25,9 @@ var relayConcurrency atomic.Pointer[RelayConcurrency]
 // Try other eligible channels before queuing new sessions by default.
 var GroupOverflowAtCapacityEnabled atomic.Bool
 
+// Existing session routes survive API key group edits by default.
+var SessionRerouteOnTokenGroupChangeEnabled atomic.Bool
+
 func defaultRelayConcurrency() *RelayConcurrency {
 	return &RelayConcurrency{
 		UserDefault: 4, ChannelDefault: 8, QueueLimit: 4,

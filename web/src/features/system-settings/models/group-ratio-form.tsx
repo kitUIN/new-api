@@ -98,6 +98,7 @@ type GroupFormValues = {
   DefaultUseAutoGroup: boolean
   RuleAutoGroupsEnabled: boolean
   GroupOverflowAtCapacityEnabled: boolean
+  SessionRerouteOnTokenGroupChangeEnabled: boolean
   GroupSpecialUsableGroup: string
   UpstreamGroupRatioBindings: string
 }
@@ -210,6 +211,31 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           disabled={isSaving}
           onCheckedChange={(enabled) =>
             form.setValue('GroupOverflowAtCapacityEnabled', enabled, {
+              shouldDirty: true,
+            })
+          }
+        />
+      </div>
+
+      <div className='flex items-center justify-between gap-4 rounded-lg border p-4'>
+        <div className='min-w-0 space-y-1'>
+          <Label htmlFor='session-reroute-on-group-change'>
+            {t('groupPricing.rerouteOnGroupChange')}
+          </Label>
+          <p
+            id='session-reroute-help'
+            className='text-muted-foreground text-sm'
+          >
+            {t('groupPricing.rerouteOnGroupChangeHint')}
+          </p>
+        </div>
+        <Switch
+          id='session-reroute-on-group-change'
+          aria-describedby='session-reroute-help'
+          checked={form.watch('SessionRerouteOnTokenGroupChangeEnabled')}
+          disabled={isSaving}
+          onCheckedChange={(enabled) =>
+            form.setValue('SessionRerouteOnTokenGroupChangeEnabled', enabled, {
               shouldDirty: true,
             })
           }

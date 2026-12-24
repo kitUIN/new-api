@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -30,6 +31,7 @@ type Token struct {
 	UsedQuota                    int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group                        string         `json:"group" gorm:"default:''"`
 	GroupRevision                int            `json:"-" gorm:"not null;default:0"`
+	RerouteSessions              bool           `json:"-" gorm:"not null;default:false"`
 	CrossGroupRetry              bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroupMode                string         `json:"auto_group_mode" gorm:"type:varchar(16);default:''"`
 	ModelGroupCombinationEnabled bool           `json:"model_group_combination_enabled"`
@@ -337,7 +339,7 @@ func (token *Token) groupChanged(old *Token) bool {
 }
 
 func (token *Token) updateFields(fields ...string) error {
-	before := token.GroupRevision
+	before, reroute := token.GroupRevision, token.RerouteSessions
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var old Token
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -351,12 +353,15 @@ func (token *Token) updateFields(fields ...string) error {
 		}
 		if token.groupChanged(&old) {
 			token.GroupRevision++
-			fields = append(fields, "group_revision")
+			// Record the policy with this revision. Enabling it later must
+			// not retroactively release sessions on previously edited keys.
+			token.RerouteSessions = setting.SessionRerouteOnTokenGroupChangeEnabled.Load()
+			fields = append(fields, "group_revision", "reroute_sessions")
 		}
 		return tx.Model(token).Select(fields).Updates(token).Error
 	})
 	if err != nil {
-		token.GroupRevision = before
+		token.GroupRevision, token.RerouteSessions = before, reroute
 		return err
 	}
 	// Publish the new settings before the edit returns to the owner.

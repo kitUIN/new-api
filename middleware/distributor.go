@@ -129,16 +129,14 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 				var selectGroup string
-				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				manualSessionGroup, sessionErr := service.PrepareRelaySession(c, modelRequest.Model)
+				sessionGroupSelected, sessionErr := service.PrepareRelaySession(c, modelRequest.Model)
 				modelCombinationEnabled := false
 				if sessionErr != nil {
 					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, sessionErr.Error())
 					return
 				}
-				usingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				if manualSessionGroup {
-					model.TraceGroup(c, "manual", usingGroup)
+				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+				if sessionGroupSelected {
 					service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
 				} else {
 					// check path is /pg/chat/completions

@@ -18,6 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
+export const SESSION_PAGE_SIZE = 20
+export const SESSION_BATCH_LIMIT = 100
+
 export interface RelaySession {
   id: string
   user_id: number
@@ -44,21 +47,24 @@ interface ApiResponse<T> {
   data: T
 }
 
-export async function getRelaySessions(
-  isAdmin: boolean,
-  page: number,
-  search: string,
-  includeLocked = false
-) {
-  const path = isAdmin ? '/api/log/sessions' : '/api/log/self/sessions'
+export async function getRelaySessions(params: {
+  isAdmin: boolean
+  page: number
+  search: string
+  includeLocked: boolean
+  lockedOnly?: boolean
+}) {
+  const path = params.isAdmin ? '/api/log/sessions' : '/api/log/self/sessions'
+  const lockedOnly = params.isAdmin && params.lockedOnly
   const response = await api.get<
     ApiResponse<{ items: RelaySession[]; total: number }>
   >(path, {
     params: {
-      p: page,
-      page_size: 20,
-      search,
-      include_locked: isAdmin && includeLocked,
+      p: params.page,
+      page_size: lockedOnly ? SESSION_BATCH_LIMIT : SESSION_PAGE_SIZE,
+      search: params.search,
+      include_locked: params.isAdmin && params.includeLocked,
+      locked_only: lockedOnly,
     },
   })
   if (!response.data.success) throw new Error(response.data.message)
