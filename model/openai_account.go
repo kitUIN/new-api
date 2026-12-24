@@ -33,6 +33,7 @@ type OpenAIAccount struct {
 	WindowID              string                 `json:"-" gorm:"size:64"`
 	WindowEnd             int64                  `json:"-" gorm:"not null;default:0"`
 	UsageJSON             string                 `json:"-" gorm:"type:text"`
+	Usage                 *UpstreamUsageData     `json:"usage,omitempty" gorm:"-"`
 	FetchedAt             int64                  `json:"fetched_at" gorm:"not null;default:0"`
 	RefreshFailed         bool                   `json:"refresh_failed"`
 	RetryAfter            int64                  `json:"retry_after" gorm:"not null;default:0"`
@@ -92,6 +93,7 @@ func ListOpenAIAccounts() ([]OpenAIAccount, error) {
 	}
 	for i := range accounts {
 		accounts[i].Channels = links[accounts[i].ID]
+		accounts[i].Usage = accounts[i].usageSnapshot()
 		if raw := accounts[i].Reset.SnapshotJSON; raw != "" {
 			var snapshot OpenAICardSnapshot
 			if common.UnmarshalJsonStr(raw, &snapshot) == nil && snapshot.Expires != nil {

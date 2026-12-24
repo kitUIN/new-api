@@ -14,28 +14,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-type UpstreamUsageStats struct {
-	Requests     *int64  `json:"requests,omitempty"`
-	Tokens       int64   `json:"tokens"`
-	Cost         float64 `json:"cost"`
-	StandardCost float64 `json:"standard_cost"`
-}
-
-type UpstreamUsageWindow struct {
-	WindowID           string              `json:"window_id,omitempty"`
-	UtilizationUnknown bool                `json:"utilization_unknown,omitempty"`
-	Utilization        *float64            `json:"utilization"`
-	StartedAt          string              `json:"started_at,omitempty"`
-	ResetsAt           string              `json:"resets_at"`
-	RemainingSeconds   int64               `json:"remaining_seconds"`
-	WindowStats        *UpstreamUsageStats `json:"window_stats"`
-}
-
-type UpstreamUsageData struct {
-	UpdatedAt string               `json:"updated_at"`
-	FiveHour  *UpstreamUsageWindow `json:"five_hour"`
-	SevenDay  *UpstreamUsageWindow `json:"seven_day"`
-}
+type UpstreamUsageStats = model.UpstreamUsageStats
+type UpstreamUsageWindow = model.UpstreamUsageWindow
+type UpstreamUsageData = model.UpstreamUsageData
 
 type UpstreamUsageAccountView struct {
 	model.UpstreamUsageAccount

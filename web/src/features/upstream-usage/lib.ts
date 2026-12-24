@@ -44,7 +44,7 @@ export function estimateUsageCapacity(window: UsageWindow): {
 }
 
 export function remainingUsage(
-  accounts: UsageAccount[],
+  accounts: Pick<UsageAccount, 'available' | 'usage'>[],
   window: 'five_hour' | 'seven_day'
 ): number | null {
   if (!accounts.length) return null
@@ -80,6 +80,26 @@ export function remainingUsage(
   if (!hasAllEstimates || !Number.isFinite(totalCapacity))
     return remainingSum / accounts.length
   return Math.max(0, 100 - (totalSpent / totalCapacity) * 100)
+}
+
+// The two OAuth windows can be observed separately. Once a window resets,
+// its last utilization no longer describes the new window.
+export function localAccountUsage(
+  usage: UsageAccount['usage'] | undefined,
+  now: number
+): UsageAccount['usage'] {
+  if (!usage) return null
+  const current = (window: UsageWindow | null) => {
+    if (!window) return null
+    if (window.utilization_unknown || Date.parse(window.resets_at) <= now)
+      return { ...window, utilization: null }
+    return window
+  }
+  return {
+    ...usage,
+    five_hour: current(usage.five_hour),
+    seven_day: current(usage.seven_day),
+  }
 }
 
 export function usageColor(remaining: number | null): string {

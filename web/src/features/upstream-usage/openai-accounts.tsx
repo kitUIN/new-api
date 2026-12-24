@@ -18,17 +18,29 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Network, Plus, Trash2 } from 'lucide-react'
+import {
+  AlertCircle,
+  Clock,
+  Gauge,
+  KeyRound,
+  Network,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Ticket,
+  Trash2,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import dayjs from '@/lib/dayjs'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CodexUsageDialog } from '@/features/channels/components/dialogs/codex-usage-dialog'
 import { AccountGroupsDialog } from './account-groups-dialog'
-import { parseSubscriptionTier } from './lib'
+import { localAccountUsage, type ResolvedAccountStatus } from './lib'
 import {
   accountUsage,
   openAIAccountsKey,
@@ -41,8 +53,33 @@ import {
 } from './openai-api'
 import { OpenAIChannelDialog } from './openai-channel-dialog'
 import { AccountProxyDialog } from './openai-proxy-choice'
-import { OpenAIResetDialog, ResetStatus } from './openai-reset-dialog'
+import { OpenAIResetDialog } from './openai-reset-dialog'
+import { UsageBattery } from './usage-battery'
+import {
+  DETAIL_BLOCK,
+  SubscriptionExpiry,
+  UsageHeader,
+  UsageTimestamps,
+  UsageWindows,
+} from './usage-details'
 import { useUsageClock } from './use-usage-clock'
+
+function dateLabel(at: number) {
+  return dayjs.unix(at).format('YYYY-MM-DD HH:mm:ss')
+}
+
+function resolveOpenAIStatus(
+  account: LocalAccount,
+  now: number
+): ResolvedAccountStatus {
+  const nowSec = now / 1000
+  if (account.reauth_required) return { kind: 'error' }
+  if (account.expires_at <= nowSec) return { kind: 'expired' }
+  if (account.limited_until > nowSec) return { kind: 'rate_limited' }
+  if (account.retry_after > nowSec) return { kind: 'paused' }
+  if (account.refresh_failed) return { kind: 'error' }
+  return { kind: 'normal' }
+}
 
 export function OpenAIAccounts(props: {
   accounts: LocalAccount[]
@@ -94,6 +131,7 @@ export function OpenAIAccounts(props: {
       a.email,
       a.account_id,
       a.user_id,
+      a.usage?.seven_day?.window_id ?? '',
       ...(a.channels ?? []).map((c) => c.name),
     ].some((v) => String(v).toLowerCase().includes(keyword))
   )
@@ -132,124 +170,195 @@ export function OpenAIAccounts(props: {
       )}
       <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,25rem),1fr))] gap-4'>
         {accounts.map((account) => {
-          const expired = account.expires_at <= now / 1000
-          const cooling = account.retry_after > now / 1000
-          const tier = parseSubscriptionTier(account.plan_type)
+          const nowSec = now / 1000
+          const expired = account.expires_at <= nowSec
+          const cooling = account.retry_after > nowSec
+          const limited = account.limited_until > nowSec
+          const snapshot = localAccountUsage(account.usage, now)
           const linked = Boolean(account.channels?.length)
           const busy =
-            account.reset.busy_until > now / 1000 ||
+            account.reset.busy_until > nowSec ||
             (refresh.isPending && refresh.variables === account.id) ||
             (usage.isFetching && viewing?.id === account.id)
           return (
             <section
               key={account.id}
-              className='bg-card flex min-w-0 flex-col rounded-xl border shadow-xs'
+              className='bg-card flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-xs'
             >
-              <header className='flex items-center gap-2 border-b px-4 py-3'>
-                <span className='text-muted-foreground text-xs'>
-                  #{account.id}
-                </span>
-                <h3
-                  className='min-w-0 flex-1 truncate font-semibold'
-                  title={account.name}
-                >
-                  {account.name}
-                </h3>
-                {tier && <Badge variant='secondary'>{tier.label}</Badge>}
-                {expired && <Badge variant='destructive'>{t('Expired')}</Badge>}
-              </header>
-              <div className='text-muted-foreground flex-1 space-y-1.5 px-4 py-3 text-xs break-all'>
-                {account.email && account.email !== account.name && (
-                  <p>{account.email}</p>
+              <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 text-xs tabular-nums'>
+                <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
+                  <span>
+                    {t('upstreamUsage.localId')}{' '}
+                    <strong className='text-foreground'>#{account.id}</strong>
+                  </span>
+                  {account.disable_training && (
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 text-[11px]',
+                        account.privacy_mode === 'training_off'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-destructive'
+                      )}
+                      title={
+                        account.privacy_mode === 'training_off'
+                          ? t('openaiAccount.trainingOff')
+                          : t('openaiAccount.trainingUnconfirmed')
+                      }
+                    >
+                      {account.privacy_mode === 'training_off' ? (
+                        <ShieldCheck
+                          aria-hidden='true'
+                          className='size-3 shrink-0'
+                        />
+                      ) : (
+                        <ShieldAlert
+                          aria-hidden='true'
+                          className='size-3 shrink-0'
+                        />
+                      )}
+                      <span className='sr-only'>
+                        {account.privacy_mode === 'training_off'
+                          ? t('openaiAccount.trainingOff')
+                          : t('openaiAccount.trainingUnconfirmed')}
+                      </span>
+                    </span>
+                  )}
+                </div>
+                {snapshot && <UsageBattery inline usage={snapshot} />}
+              </div>
+
+              <div className='flex flex-1 flex-col gap-3 px-4 py-3.5'>
+                <UsageHeader
+                  variant='embedded'
+                  name={account.name}
+                  email={account.email}
+                  accountId={account.account_id}
+                  tier={account.plan_type}
+                  status={resolveOpenAIStatus(account, now)}
+                />
+
+                {(account.reauth_required ||
+                  account.refresh_failed ||
+                  (cooling && !account.reauth_required) ||
+                  limited) && (
+                  <div className='space-y-1.5 text-xs'>
+                    {account.reauth_required && (
+                      <p
+                        role='alert'
+                        className='bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-md px-2.5 py-1.5'
+                      >
+                        <AlertCircle
+                          aria-hidden='true'
+                          className='mt-0.5 size-3.5 shrink-0'
+                        />
+                        <span>{t('openaiAccount.revoked')}</span>
+                      </p>
+                    )}
+                    {account.refresh_failed && (
+                      <p
+                        role='alert'
+                        className='bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-md px-2.5 py-1.5'
+                      >
+                        <AlertCircle
+                          aria-hidden='true'
+                          className='mt-0.5 size-3.5 shrink-0'
+                        />
+                        <span>{t('openaiAccount.refreshFailed')}</span>
+                      </p>
+                    )}
+                    {cooling && !account.reauth_required && (
+                      <p
+                        role='status'
+                        className='flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1.5 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300'
+                      >
+                        <Clock
+                          aria-hidden='true'
+                          className='mt-0.5 size-3.5 shrink-0'
+                        />
+                        <span>
+                          {t('openaiAccount.cooldown', {
+                            time: dayjs
+                              .unix(account.retry_after)
+                              .format('HH:mm:ss'),
+                          })}
+                        </span>
+                      </p>
+                    )}
+                    {limited && (
+                      <p
+                        role='status'
+                        className='flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1.5 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300'
+                      >
+                        <Clock
+                          aria-hidden='true'
+                          className='mt-0.5 size-3.5 shrink-0'
+                        />
+                        <span>
+                          {t('openaiAccount.limitedUntil', {
+                            time: dayjs
+                              .unix(account.limited_until)
+                              .format('YYYY-MM-DD HH:mm:ss'),
+                          })}
+                        </span>
+                      </p>
+                    )}
+                  </div>
                 )}
-                <p className='font-mono'>{account.account_id}</p>
-                <p>
-                  {t('openaiAccount.expires')} ·{' '}
-                  {dayjs.unix(account.expires_at).format('YYYY-MM-DD HH:mm')}
-                </p>
-                {account.subscription_expires_at && (
-                  <p>
-                    {t('upstreamUsage.subscriptionExpires')} ·{' '}
-                    {account.subscription_expires_at}
-                  </p>
-                )}
-                {account.disable_training && (
-                  <p
-                    className={
-                      account.privacy_mode === 'training_off'
-                        ? undefined
-                        : 'text-destructive'
-                    }
-                  >
-                    {account.privacy_mode === 'training_off'
-                      ? t('openaiAccount.trainingOff')
-                      : t('openaiAccount.trainingUnconfirmed')}
-                  </p>
-                )}
-                {account.reauth_required && (
-                  <p className='text-destructive' role='alert'>
-                    {t('openaiAccount.revoked')}
-                  </p>
-                )}
-                {cooling && !account.reauth_required && (
-                  <p role='status'>
-                    {t('openaiAccount.cooldown', {
-                      time: dayjs.unix(account.retry_after).format('HH:mm:ss'),
-                    })}
-                  </p>
-                )}
-                {account.limited_until > now / 1000 && (
-                  <p role='status'>
-                    {t('openaiAccount.limitedUntil', {
-                      time: dayjs
-                        .unix(account.limited_until)
-                        .format('YYYY-MM-DD HH:mm:ss'),
-                    })}
-                  </p>
-                )}
+
+                <div className={cn(DETAIL_BLOCK, 'divide-border/50 divide-y')}>
+                  <SubscriptionExpiry
+                    expiresAt={account.subscription_expires_at}
+                    now={now}
+                  />
+                  <div className='flex flex-wrap items-center justify-between gap-2 py-2'>
+                    <span className='text-foreground/85 inline-flex items-center gap-1.5 font-medium'>
+                      <KeyRound
+                        aria-hidden='true'
+                        className={cn(
+                          'size-3.5 shrink-0',
+                          expired ? 'text-destructive' : 'opacity-75'
+                        )}
+                        strokeWidth={1.75}
+                      />
+                      {t('openaiAccount.expires')}
+                    </span>
+                    <span
+                      className={cn(
+                        'font-mono font-semibold whitespace-nowrap',
+                        expired ? 'text-destructive' : 'text-foreground'
+                      )}
+                    >
+                      {dayjs
+                        .unix(account.expires_at)
+                        .format('YYYY-MM-DD HH:mm')}
+                    </span>
+                  </div>
+                </div>
+
+                <UsageWindows usage={snapshot} now={now} showWindowId />
+
+                <ResetCardTile
+                  reset={account.reset}
+                  now={now}
+                  busy={busy}
+                  onOpen={() => setResetting(account)}
+                />
+
                 <AccountConcurrency
                   key={account.concurrency_limit ?? -1}
                   account={account}
                 />
-                <ResetStatus reset={account.reset} now={now} />
+
                 <div className='flex flex-wrap items-center gap-1.5'>
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    disabled={busy}
-                    onClick={() => setResetting(account)}
-                  >
-                    {t('openaiReset.title')}
-                  </Button>
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    disabled={busy}
-                    onClick={() => setBinding(account)}
-                  >
-                    {t('upstreamUsage.bindGroups')}
-                  </Button>
-                  {account.groups.map((group) => (
-                    <Badge key={group} variant='secondary'>
-                      {group}
-                    </Badge>
-                  ))}
-                </div>
-                {account.refresh_failed && (
-                  <p className='text-destructive' role='alert'>
-                    {t('openaiAccount.refreshFailed')}
-                  </p>
-                )}
-                <div className='flex flex-wrap items-center gap-1.5 pt-1'>
                   <Button
                     type='button'
                     variant='outline'
                     size='sm'
-                    className='max-w-full'
+                    className='h-7 max-w-full rounded-full px-2.5 text-xs font-normal'
                     disabled={busy}
                     onClick={() => setChangingProxy(account)}
                   >
-                    <Network aria-hidden='true' />
+                    <Network aria-hidden='true' className='size-3.5' />
                     <span className='truncate'>
                       {t('upstreamProxy.tab')} ·{' '}
                       {proxies.data?.find((p) => p.id === account.proxy_id)
@@ -263,17 +372,57 @@ export function OpenAIAccounts(props: {
                     <Badge
                       key={ch.id}
                       variant='secondary'
-                      className='max-w-full'
+                      className='h-7 max-w-full rounded-full px-2.5 text-xs font-normal'
                     >
                       <span className='truncate' title={ch.name}>
                         #{ch.id} · {ch.name}
                       </span>
                     </Badge>
                   ))}
-                  {!linked && <span>{t('openaiAccount.unlinked')}</span>}
+                  {!linked && (
+                    <span className='text-muted-foreground px-1 text-xs'>
+                      {t('openaiAccount.unlinked')}
+                    </span>
+                  )}
                 </div>
+
+                <UsageTimestamps
+                  className='mt-auto'
+                  updatedAt={
+                    snapshot?.updated_at || account.updated_at || undefined
+                  }
+                  fetchedAt={account.fetched_at}
+                />
               </div>
-              <footer className='flex flex-wrap items-center gap-1 border-t p-2.5'>
+
+              <div className='flex items-center justify-between gap-2 border-t px-4 py-2'>
+                <div className='flex min-w-0 flex-wrap gap-1'>
+                  {account.groups.map((group) => (
+                    <Badge
+                      key={group}
+                      variant='secondary'
+                      className='max-w-full font-normal'
+                    >
+                      <span className='truncate'>{group}</span>
+                    </Badge>
+                  ))}
+                  {!account.groups.length && (
+                    <span className='text-muted-foreground text-xs'>
+                      {t('upstreamUsage.noBinding')}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  disabled={busy}
+                  onClick={() => setBinding(account)}
+                >
+                  {t('upstreamUsage.bindGroups')}
+                </Button>
+              </div>
+
+              <footer className='bg-muted/20 flex flex-wrap items-center gap-0.5 border-t p-2 sm:gap-1 sm:px-3 max-sm:[&>button]:px-1.5'>
                 <Button
                   size='sm'
                   disabled={
@@ -399,6 +548,117 @@ export function OpenAIAccounts(props: {
   )
 }
 
+function ResetCardTile(props: {
+  reset: LocalAccount['reset']
+  now: number
+  busy: boolean
+  onOpen: () => void
+}) {
+  const { t } = useTranslation()
+  const { reset, now } = props
+  const expirations = reset.snapshot?.expires_at.filter((ts) => ts * 1000 > now)
+  const enabled = reset.five_hour > 0 || reset.seven_day > 0
+  const hasMeta =
+    enabled ||
+    reset.scheduled_at > 0 ||
+    reset.busy_until * 1000 > now ||
+    Boolean(reset.result)
+
+  return (
+    <div className={cn(DETAIL_BLOCK, 'space-y-2 py-2.5')}>
+      <div className='flex items-center justify-between gap-2'>
+        <span className='text-foreground inline-flex items-center gap-1.5 font-medium'>
+          <Ticket
+            aria-hidden='true'
+            className='text-foreground/75 size-3.5 shrink-0'
+            strokeWidth={1.75}
+          />
+          {t('openaiReset.title')}
+        </span>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          className='bg-background/70 h-6 px-2 text-[11px]'
+          disabled={props.busy}
+          onClick={props.onOpen}
+        >
+          {t('Manage')}
+        </Button>
+      </div>
+
+      {expirations && (
+        <div className='grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3'>
+          <div className='min-w-0 space-y-0.5'>
+            <div className='text-foreground font-semibold'>
+              {t('openaiReset.available', { n: expirations.length })}
+            </div>
+            {expirations.length > 0 && (
+              <div
+                className='text-muted-foreground truncate text-[11px]'
+                title={
+                  reset.snapshot?.fetched_at
+                    ? dateLabel(reset.snapshot.fetched_at)
+                    : undefined
+                }
+              >
+                {t('openaiReset.expiry')} {dateLabel(expirations[0])}
+              </div>
+            )}
+          </div>
+          {reset.snapshot?.balance != null && (
+            <div className='space-y-0.5 text-right'>
+              <div className='text-muted-foreground text-[11px]'>
+                {t('openaiReset.balance')}
+              </div>
+              <div className='text-foreground font-mono font-semibold'>
+                {reset.snapshot.balance}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasMeta && (
+        <div className='border-border/50 text-muted-foreground space-y-1 border-t pt-1.5 text-[11px]'>
+          {enabled && (
+            <p>
+              {t('openaiReset.auto')} ·{' '}
+              {[
+                reset.five_hour && `5h ≥ ${reset.five_hour}%`,
+                reset.seven_day && `7d ≥ ${reset.seven_day}%`,
+              ]
+                .filter(Boolean)
+                .join(' / ')}
+            </p>
+          )}
+          {reset.scheduled_at > 0 && (
+            <p>
+              {t('openaiReset.scheduled')} · {dateLabel(reset.scheduled_at)}
+            </p>
+          )}
+          {reset.busy_until * 1000 > now ? (
+            <p role='status'>{t('Loading...')}</p>
+          ) : (
+            reset.result && (
+              <p
+                role='status'
+                className={reset.result === 'success' ? '' : 'text-destructive'}
+              >
+                {dateLabel(reset.last_at)} · {t(`openaiReset.${reset.source}`)}{' '}
+                · {t(`openaiReset.${reset.result}`, { windows: reset.windows })}
+              </p>
+            )
+          )}
+          {enabled && reset.auto_hold && reset.result !== 'unknown' && (
+            <p>{t('openaiReset.hold')}</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function AccountConcurrency(props: { account: LocalAccount }) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -411,38 +671,50 @@ function AccountConcurrency(props: { account: LocalAccount }) {
   })
   return (
     <form
-      className='space-y-1 pt-1'
+      className={cn(
+        DETAIL_BLOCK,
+        'flex flex-wrap items-center justify-between gap-2 py-2'
+      )}
+      title={t('openaiAccount.sharedHint')}
       onSubmit={(event) => {
         event.preventDefault()
         if (!save.isPending && value !== '' && Number.isInteger(Number(value)))
           save.mutate(Number(value))
       }}
     >
-      <label className='flex flex-wrap items-center gap-2'>
+      <label className='text-foreground/85 inline-flex items-center gap-1.5 font-medium'>
+        <Gauge
+          aria-hidden='true'
+          className='size-3.5 shrink-0 opacity-75'
+          strokeWidth={1.75}
+        />
         <span>{t('openaiAccount.sharedLimit')}</span>
+      </label>
+      <div className='flex items-center gap-1.5'>
         <Input
           type='number'
           min={-1}
           max={100000000}
           step={1}
           required
+          aria-label={t('openaiAccount.sharedLimit')}
           value={value}
           disabled={save.isPending}
           onChange={(e) => setValue(e.target.value)}
-          className='h-8 w-24'
+          className='bg-background/70 h-7 w-20 text-right font-mono text-xs'
         />
-      </label>
-      <p>{t('openaiAccount.sharedHint')}</p>
-      {value !== String(initial) && (
-        <Button
-          size='sm'
-          variant='outline'
-          type='submit'
-          disabled={save.isPending}
-        >
-          {t('Save')}
-        </Button>
-      )}
+        {value !== String(initial) && (
+          <Button
+            size='sm'
+            variant='outline'
+            type='submit'
+            className='h-7 px-2 text-xs'
+            disabled={save.isPending}
+          >
+            {t('Save')}
+          </Button>
+        )}
+      </div>
     </form>
   )
 }

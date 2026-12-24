@@ -30,7 +30,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { remainingUsage, usageColor, usageTone } from './lib'
 import { ResetCountdown } from './reset-countdown'
-import type { GroupUsageAccount } from './types'
+import type { GroupUsageAccount, UsageAccount } from './types'
 import { UsageDetails } from './usage-details'
 
 function AccountDetails(props: { accounts: GroupUsageAccount[] }) {
@@ -93,16 +93,25 @@ function AccountDetails(props: { accounts: GroupUsageAccount[] }) {
   )
 }
 
-export function UsageBattery(props: {
-  accounts: GroupUsageAccount[]
-  showResetCountdown?: boolean
-  inline?: boolean
-}) {
+type UsageBatteryProps =
+  | { inline: true; usage: NonNullable<UsageAccount['usage']> }
+  | {
+      accounts: GroupUsageAccount[]
+      showResetCountdown?: boolean
+      inline?: boolean
+    }
+
+export function UsageBattery(props: UsageBatteryProps) {
   const { t } = useTranslation()
-  const sevenDay = remainingUsage(props.accounts, 'seven_day')
-  const fiveHour = remainingUsage(props.accounts, 'five_hour')
+  const accounts =
+    'usage' in props
+      ? [{ available: true, usage: props.usage }]
+      : props.accounts
+  const sevenDay = remainingUsage(accounts, 'seven_day')
+  const fiveHour = remainingUsage(accounts, 'five_hour')
   if (sevenDay === null) return null
-  const showCountdown = props.showResetCountdown && sevenDay === 0
+  const showCountdown =
+    'accounts' in props && props.showResetCountdown && sevenDay === 0
 
   const indicator = showCountdown ? (
     <ResetCountdown accounts={props.accounts} />

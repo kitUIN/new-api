@@ -148,7 +148,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			if usageCalls == 1 {
 				status = 401
 			}
-			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true,"primary_window":{"limit_window_seconds":604800,"used_percent":0,"reset_after_seconds":30000}}}`
+			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true,"primary_window":{"limit_window_seconds":604800,"used_percent":78,"reset_after_seconds":30000},"secondary_window":{"limit_window_seconds":18000,"used_percent":0,"reset_after_seconds":3600}}}`
 		case "chatgpt.com/backend-api/wham/rate-limit-reset-credits":
 			body = `{"credits":[{"id":"private-card","expires_at":"2099-01-01T00:00:00Z"}]}`
 			if consumed > 0 {
@@ -237,6 +237,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	result = call("GET", path, "")
 	require.Equal(t, int64(2), result.Get("data.accounts.0.channels.#").Int(), result.Raw)
 	require.False(t, result.Get("data.accounts.0.credential").Exists())
+	require.False(t, result.Get("data.accounts.0.usage").Exists())
 	require.False(t, call("DELETE", path+"/1", "").Get("success").Bool())
 	require.False(t, call("PUT", "/api/channel/", `{"id":1,"base_url":"https://example.org"}`).Get("success").Bool())
 	require.False(t, call("POST", "/api/channel/1/codex/oauth/start", "").Get("success").Bool())
@@ -260,6 +261,21 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	flow = auth()
 	require.True(t, exchange(flow.Get("state"), 1).Get("success").Bool())
 	inventory := call("GET", path, "").Get("data.accounts.0")
+	require.Equal(t, "workspace", inventory.Get("account_id").Str)
+	require.False(t, inventory.Get("usage_json").Exists())
+	require.False(t, inventory.Get("window_id").Exists())
+	require.False(t, inventory.Get("window_end").Exists())
+	usage := inventory.Get("usage")
+	require.True(t, usage.IsObject(), inventory.Raw)
+	require.Equal(t, "0", usage.Get("five_hour.utilization").Raw)
+	require.Equal(t, "null", usage.Get("five_hour.window_stats").Raw)
+	require.Equal(t, 78.0, usage.Get("seven_day.utilization").Float())
+	require.Equal(t, model.LocalOpenAIWindowID(1), usage.Get("seven_day.window_id").Str)
+	require.NotEmpty(t, usage.Get("seven_day.window_id").Str)
+	for _, field := range []string{"updated_at", "five_hour.resets_at", "seven_day.resets_at"} {
+		_, err := time.Parse(time.RFC3339, usage.Get(field).Str)
+		require.NoError(t, err, field)
+	}
 	require.Equal(t, 99.5, inventory.Get("reset.seven_day").Float())
 	require.Equal(t, `["default"]`, inventory.Get("groups").Raw)
 	require.EqualValues(t, 1, inventory.Get("reset.snapshot.expires_at.#").Int())

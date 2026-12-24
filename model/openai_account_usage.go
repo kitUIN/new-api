@@ -9,6 +9,24 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+func (a *OpenAIAccount) usageSnapshot() *UpstreamUsageData {
+	var usage UpstreamUsageData
+	if a.UsageJSON == "" || common.UnmarshalJsonStr(a.UsageJSON, &usage) != nil {
+		return nil
+	}
+	if usage.FiveHour == nil && usage.SevenDay == nil {
+		return nil
+	}
+	if usage.SevenDay != nil && a.WindowID != "" {
+		usage.SevenDay.WindowID = a.WindowID
+	}
+	// A 5h-only observation can update the snapshot without advancing FetchedAt.
+	if usage.UpdatedAt == "" && a.FetchedAt > 0 {
+		usage.UpdatedAt = time.Unix(a.FetchedAt, 0).UTC().Format(time.RFC3339)
+	}
+	return &usage
+}
+
 func LimitOpenAIAccount(id int, until int64) error {
 	if id <= 0 || DB == nil || until <= time.Now().Unix() {
 		return nil

@@ -48,7 +48,8 @@ import {
 import type { UsageAccount, UsageWindow } from './types'
 import { useUsageClock } from './use-usage-clock'
 
-const DETAIL_BLOCK = 'bg-metric-tile rounded-md px-3 text-xs tabular-nums'
+export const DETAIL_BLOCK =
+  'bg-metric-tile rounded-md px-3 text-xs tabular-nums'
 
 const TIER_STYLES: Record<SubscriptionTierTone, string> = {
   platinum:
@@ -316,181 +317,192 @@ function WindowDetails(props: {
   )
 }
 
-export function UsageDetails(props: {
-  account: UsageAccount
+export function UsageHeader(props: {
+  name?: string
+  email?: string | null
+  accountId: number | string
+  tier?: string | null
+  status: ResolvedAccountStatus
   baseURL?: string
-  variant?: 'card' | 'embedded'
+  variant: 'card' | 'embedded'
 }) {
   const { t } = useTranslation()
-  const now = useUsageClock()
-  const account = props.account
-  const variant = props.variant ?? 'card'
-
-  const nickname = account.name?.trim()
+  const nickname = props.name?.trim()
   const email =
-    variant === 'embedded' ? account.email : maskEmail(account.email)
-  const tier = parseSubscriptionTier(account.subscription_tier)
-  const resolvedStatus = resolveAccountStatus(account)
+    props.variant === 'embedded' ? props.email : maskEmail(props.email)
+  const tier = parseSubscriptionTier(props.tier)
+  const resolvedStatus = props.status
   const statusStyle = STATUS_STYLES[resolvedStatus.kind]
   let statusLabel = ''
   if (resolvedStatus.kind === 'custom') statusLabel = resolvedStatus.rawLabel
   else if (statusStyle.i18nKey) statusLabel = t(statusStyle.i18nKey)
 
-  const expiryInfo = getSubscriptionExpiryInfo(
-    account.subscription_expires_at,
-    now
-  )
+  return (
+    <header className='flex items-start justify-between gap-2.5'>
+      <div className='min-w-0 flex-1 space-y-1'>
+        <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
+          <h3
+            className='text-foreground max-w-full truncate font-mono text-[13px] font-semibold tracking-tight'
+            title={nickname || email || undefined}
+          >
+            {nickname ||
+              email ||
+              t('upstreamUsage.accountLabel', { id: props.accountId })}
+          </h3>
+          {(nickname || email) && props.variant === 'card' && (
+            <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
+              #{props.accountId}
+            </span>
+          )}
+          {tier && (
+            <span
+              className={cn(
+                'inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] leading-none font-semibold tracking-tight',
+                TIER_STYLES[tier.tone]
+              )}
+            >
+              {tier.premium ? (
+                <Crown
+                  aria-hidden='true'
+                  className='size-3 shrink-0'
+                  strokeWidth={1.75}
+                />
+              ) : (
+                <Sparkles
+                  aria-hidden='true'
+                  className='size-3 shrink-0'
+                  strokeWidth={1.75}
+                />
+              )}
+              {tier.label}
+            </span>
+          )}
+        </div>
 
-  let expiryLabel = ''
-  if (expiryInfo?.state === 'expired')
+        {nickname && email && nickname !== email && (
+          <p className='text-muted-foreground truncate text-xs' title={email}>
+            {email}
+          </p>
+        )}
+        {typeof props.accountId === 'string' && props.accountId && (
+          <p
+            className='text-muted-foreground/80 truncate font-mono text-[11px] select-all'
+            title={props.accountId}
+          >
+            {props.accountId}
+          </p>
+        )}
+        {props.baseURL && (
+          <p
+            className='text-muted-foreground flex items-center gap-1 truncate text-xs'
+            title={props.baseURL}
+          >
+            <Globe
+              aria-hidden='true'
+              className='size-3 shrink-0 opacity-65'
+              strokeWidth={1.75}
+            />
+            <span className='truncate'>{props.baseURL}</span>
+          </p>
+        )}
+      </div>
+
+      <span
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] leading-none font-medium whitespace-nowrap',
+          statusStyle.pill
+        )}
+      >
+        <span
+          aria-hidden='true'
+          className={cn('size-1.5 shrink-0 rounded-full', statusStyle.dot)}
+        />
+        {statusLabel}
+      </span>
+    </header>
+  )
+}
+
+export function SubscriptionExpiry(props: {
+  expiresAt?: UsageAccount['subscription_expires_at']
+  now: number
+  className?: string
+}) {
+  const { t } = useTranslation()
+  const expiryInfo = getSubscriptionExpiryInfo(props.expiresAt, props.now)
+  if (!expiryInfo) return null
+
+  let expiryLabel: string
+  if (expiryInfo.state === 'expired')
     expiryLabel = t('upstreamUsage.subscriptionExpired')
-  else if (expiryInfo?.daysRemaining === 0)
+  else if (expiryInfo.daysRemaining === 0)
     expiryLabel = t('upstreamUsage.subscriptionExpiresToday')
-  else if (expiryInfo)
+  else
     expiryLabel = t('upstreamUsage.subscriptionExpiresInDays', {
       days: expiryInfo.daysRemaining,
     })
 
-  const updatedAt = account.usage?.updated_at
-    ? dayjs(account.usage.updated_at)
-    : null
-  const hasUpdatedAt = Boolean(updatedAt && updatedAt.isValid())
-  const hasFetchedAt = account.fetched_at > 0
-  const unavailable =
-    Boolean(account.last_error) || (!account.available && hasFetchedAt)
-  const hasWindows = Boolean(
-    account.usage?.five_hour || account.usage?.seven_day
-  )
-
   return (
-    <article className={cn('space-y-3', variant === 'card' && 'px-4 py-3.5')}>
-      <header className='flex items-start justify-between gap-2.5'>
-        <div className='min-w-0 flex-1 space-y-1'>
-          <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-            <span
-              className='text-foreground max-w-full truncate font-mono text-[13px] font-semibold tracking-tight'
-              title={nickname || email || undefined}
-            >
-              {nickname ||
-                email ||
-                t('upstreamUsage.accountLabel', { id: account.account_id })}
-            </span>
-            {(nickname || email) && variant === 'card' && (
-              <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
-                #{account.account_id}
-              </span>
-            )}
-            {tier && (
-              <span
-                className={cn(
-                  'inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] leading-none font-semibold tracking-tight',
-                  TIER_STYLES[tier.tone]
-                )}
-              >
-                {tier.premium ? (
-                  <Crown
-                    aria-hidden='true'
-                    className='size-3 shrink-0'
-                    strokeWidth={1.75}
-                  />
-                ) : (
-                  <Sparkles
-                    aria-hidden='true'
-                    className='size-3 shrink-0'
-                    strokeWidth={1.75}
-                  />
-                )}
-                {tier.label}
-              </span>
-            )}
-          </div>
-
-          {nickname && email && nickname !== email && (
-            <p className='text-muted-foreground truncate text-xs' title={email}>
-              {email}
-            </p>
+    <div
+      className={cn(
+        props.className,
+        'flex flex-wrap items-center justify-between gap-2 py-2'
+      )}
+      title={`${t('upstreamUsage.subscriptionExpires')}: ${dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm:ss')}`}
+    >
+      <span className='text-foreground/85 inline-flex items-center gap-1.5 font-medium'>
+        <CalendarClock
+          aria-hidden='true'
+          className={cn(
+            'size-3.5 shrink-0',
+            expiryInfo.state === 'expired' && 'text-destructive',
+            expiryInfo.state === 'expiringSoon' &&
+              'text-amber-600 dark:text-amber-400',
+            expiryInfo.state === 'active' && 'opacity-75'
           )}
-          {props.baseURL && (
-            <p
-              className='text-muted-foreground flex items-center gap-1 truncate text-xs'
-              title={props.baseURL}
-            >
-              <Globe
-                aria-hidden='true'
-                className='size-3 shrink-0 opacity-65'
-                strokeWidth={1.75}
-              />
-              <span className='truncate'>{props.baseURL}</span>
-            </p>
-          )}
-        </div>
-
+          strokeWidth={1.75}
+        />
+        {t('upstreamUsage.subscriptionExpires')}
+      </span>
+      <span className='inline-flex items-baseline gap-1.5 whitespace-nowrap'>
+        <span className='text-foreground font-mono font-semibold'>
+          {dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm')}
+        </span>
+        <span className='text-muted-foreground/50' aria-hidden='true'>
+          ·
+        </span>
         <span
           className={cn(
-            'inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] leading-none font-medium whitespace-nowrap',
-            statusStyle.pill
+            'text-[11px] font-medium',
+            expiryInfo.state === 'expired' && 'text-destructive',
+            expiryInfo.state === 'expiringSoon' &&
+              'text-amber-700 dark:text-amber-300',
+            expiryInfo.state === 'active' && 'text-foreground/75'
           )}
         >
-          <span
-            aria-hidden='true'
-            className={cn('size-1.5 shrink-0 rounded-full', statusStyle.dot)}
-          />
-          {statusLabel}
+          {expiryLabel}
         </span>
-      </header>
+      </span>
+    </div>
+  )
+}
 
-      {expiryInfo && (
-        <div
-          className={cn(
-            DETAIL_BLOCK,
-            'flex flex-wrap items-center justify-between gap-2 py-2'
-          )}
-          title={`${t('upstreamUsage.subscriptionExpires')}: ${dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm:ss')}`}
-        >
-          <span className='text-foreground/85 inline-flex items-center gap-1.5 font-medium'>
-            <CalendarClock
-              aria-hidden='true'
-              className={cn(
-                'size-3.5 shrink-0',
-                expiryInfo.state === 'expired' && 'text-destructive',
-                expiryInfo.state === 'expiringSoon' &&
-                  'text-amber-600 dark:text-amber-400',
-                expiryInfo.state === 'active' && 'opacity-75'
-              )}
-              strokeWidth={1.75}
-            />
-            {t('upstreamUsage.subscriptionExpires')}
-          </span>
-          <span className='inline-flex items-baseline gap-1.5 whitespace-nowrap'>
-            <span className='text-foreground font-mono font-semibold'>
-              {dayjs(expiryInfo.timestampMs).format('YYYY-MM-DD HH:mm')}
-            </span>
-            <span className='text-muted-foreground/50' aria-hidden='true'>
-              ·
-            </span>
-            <span
-              className={cn(
-                'text-[11px] font-medium',
-                expiryInfo.state === 'expired' && 'text-destructive',
-                expiryInfo.state === 'expiringSoon' &&
-                  'text-amber-700 dark:text-amber-300',
-                expiryInfo.state === 'active' && 'text-foreground/75'
-              )}
-            >
-              {expiryLabel}
-            </span>
-          </span>
-        </div>
-      )}
+export function UsageWindows(props: {
+  usage: UsageAccount['usage']
+  now: number
+  unavailable?: boolean
+  lastError?: string
+  showWindowId?: boolean
+}) {
+  const { t } = useTranslation()
+  const unavailable = props.unavailable
+  const hasWindows = Boolean(props.usage?.five_hour || props.usage?.seven_day)
 
-      {!hasFetchedAt && !account.last_error && (
-        <p className='text-muted-foreground text-xs'>
-          {t('upstreamUsage.syncing')}
-        </p>
-      )}
+  return (
+    <>
       {(hasWindows || unavailable) && (
         <div className='grid min-w-0 overflow-hidden rounded-md'>
-          {hasWindows && account.usage && (
+          {hasWindows && props.usage && (
             <div
               aria-hidden={unavailable || undefined}
               className={cn(
@@ -499,16 +511,16 @@ export function UsageDetails(props: {
               )}
             >
               <WindowDetails
-                now={now}
+                now={props.now}
                 kind='five_hour'
                 label={t('upstreamUsage.fiveHourLimit')}
-                window={account.usage.five_hour}
+                window={props.usage.five_hour}
               />
               <WindowDetails
-                now={now}
+                now={props.now}
                 kind='seven_day'
                 label={t('upstreamUsage.weeklyLimit')}
-                window={account.usage.seven_day}
+                window={props.usage.seven_day}
               />
             </div>
           )}
@@ -524,7 +536,7 @@ export function UsageDetails(props: {
                 />
                 <span className='min-w-0 [overflow-wrap:anywhere]'>
                   {t('upstreamUsage.unavailable')}
-                  {account.last_error && ` · ${account.last_error}`}
+                  {props.lastError && ` · ${props.lastError}`}
                 </span>
               </strong>
               {hasWindows && (
@@ -536,51 +548,123 @@ export function UsageDetails(props: {
           )}
         </div>
       )}
-      {variant === 'embedded' && account.usage?.seven_day?.window_id && (
+      {props.showWindowId && props.usage?.seven_day?.window_id && (
         <div className='text-muted-foreground flex items-baseline gap-2 text-xs'>
           <span className='shrink-0'>{t('dashboardWindows.id')}</span>
           <code className='break-all select-all'>
-            {account.usage.seven_day.window_id}
+            {props.usage.seven_day.window_id}
           </code>
         </div>
       )}
+    </>
+  )
+}
 
-      {(hasUpdatedAt || hasFetchedAt) && (
-        <footer className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11px] tabular-nums'>
-          {hasUpdatedAt && updatedAt && (
-            <span
-              className='inline-flex items-center gap-1 whitespace-nowrap'
-              title={`${t('upstreamUsage.updatedAt')}: ${updatedAt.format('YYYY-MM-DD HH:mm:ss')}`}
-            >
-              <Clock
-                aria-hidden='true'
-                className='size-3 shrink-0 opacity-65'
-                strokeWidth={1.75}
-              />
-              <span>{t('upstreamUsage.updatedAt')}:</span>
-              <time dateTime={updatedAt.toISOString()}>
-                {updatedAt.format('MM-DD HH:mm')}
-              </time>
-            </span>
-          )}
-          {hasFetchedAt && (
-            <span
-              className='inline-flex items-center gap-1 whitespace-nowrap'
-              title={`${t('upstreamUsage.fetchedAt')}: ${dayjs.unix(account.fetched_at).format('YYYY-MM-DD HH:mm:ss')}`}
-            >
-              <RefreshCw
-                aria-hidden='true'
-                className='size-3 shrink-0 opacity-65'
-                strokeWidth={1.75}
-              />
-              <span>{t('upstreamUsage.fetchedAt')}:</span>
-              <time dateTime={dayjs.unix(account.fetched_at).toISOString()}>
-                {dayjs.unix(account.fetched_at).format('MM-DD HH:mm')}
-              </time>
-            </span>
-          )}
-        </footer>
+export function UsageTimestamps(props: {
+  updatedAt?: string | number
+  fetchedAt?: number
+  className?: string
+}) {
+  const { t } = useTranslation()
+  const updatedAt =
+    typeof props.updatedAt === 'number'
+      ? dayjs.unix(props.updatedAt)
+      : dayjs(props.updatedAt || null)
+  const fetchedAt =
+    props.fetchedAt && props.fetchedAt > 0 ? dayjs.unix(props.fetchedAt) : null
+  if (!updatedAt.isValid() && !fetchedAt) return null
+  const updatedLabel =
+    typeof props.updatedAt === 'number'
+      ? t('Updated')
+      : t('upstreamUsage.updatedAt')
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11px] tabular-nums',
+        props.className
       )}
+    >
+      {updatedAt.isValid() && (
+        <span
+          className='inline-flex items-center gap-1 whitespace-nowrap'
+          title={`${updatedLabel}: ${updatedAt.format('YYYY-MM-DD HH:mm:ss')}`}
+        >
+          <Clock
+            aria-hidden='true'
+            className='size-3 shrink-0 opacity-65'
+            strokeWidth={1.75}
+          />
+          <span>{updatedLabel}:</span>
+          <time dateTime={updatedAt.toISOString()}>
+            {updatedAt.format('MM-DD HH:mm')}
+          </time>
+        </span>
+      )}
+      {fetchedAt && (
+        <span
+          className='inline-flex items-center gap-1 whitespace-nowrap'
+          title={`${t('upstreamUsage.fetchedAt')}: ${fetchedAt.format('YYYY-MM-DD HH:mm:ss')}`}
+        >
+          <RefreshCw
+            aria-hidden='true'
+            className='size-3 shrink-0 opacity-65'
+            strokeWidth={1.75}
+          />
+          <span>{t('upstreamUsage.fetchedAt')}:</span>
+          <time dateTime={fetchedAt.toISOString()}>
+            {fetchedAt.format('MM-DD HH:mm')}
+          </time>
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function UsageDetails(props: {
+  account: UsageAccount
+  baseURL?: string
+  variant?: 'card' | 'embedded'
+}) {
+  const { t } = useTranslation()
+  const now = useUsageClock()
+  const account = props.account
+  const variant = props.variant ?? 'card'
+  const hasFetchedAt = account.fetched_at > 0
+  const unavailable =
+    Boolean(account.last_error) || (!account.available && hasFetchedAt)
+
+  return (
+    <article className={cn('space-y-3', variant === 'card' && 'px-4 py-3.5')}>
+      <UsageHeader
+        name={account.name}
+        email={account.email}
+        accountId={account.account_id}
+        tier={account.subscription_tier}
+        status={resolveAccountStatus(account)}
+        baseURL={props.baseURL}
+        variant={variant}
+      />
+      <SubscriptionExpiry
+        expiresAt={account.subscription_expires_at}
+        now={now}
+        className={DETAIL_BLOCK}
+      />
+      {!hasFetchedAt && !account.last_error && (
+        <p className='text-muted-foreground text-xs'>
+          {t('upstreamUsage.syncing')}
+        </p>
+      )}
+      <UsageWindows
+        now={now}
+        usage={account.usage}
+        unavailable={unavailable}
+        lastError={account.last_error}
+        showWindowId={variant === 'embedded'}
+      />
+      <UsageTimestamps
+        updatedAt={account.usage?.updated_at}
+        fetchedAt={account.fetched_at}
+      />
     </article>
   )
 }

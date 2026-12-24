@@ -38,6 +38,30 @@ type UpstreamUsageAccount struct {
 	LastError             string `json:"last_error" gorm:"type:text"`
 }
 
+// Local OAuth and remote accounts store the same usage snapshot.
+type UpstreamUsageStats struct {
+	Requests     *int64  `json:"requests,omitempty"`
+	Tokens       int64   `json:"tokens"`
+	Cost         float64 `json:"cost"`
+	StandardCost float64 `json:"standard_cost"`
+}
+
+type UpstreamUsageWindow struct {
+	WindowID           string              `json:"window_id,omitempty"`
+	UtilizationUnknown bool                `json:"utilization_unknown,omitempty"`
+	Utilization        *float64            `json:"utilization"`
+	StartedAt          string              `json:"started_at,omitempty"`
+	ResetsAt           string              `json:"resets_at"`
+	RemainingSeconds   int64               `json:"remaining_seconds"`
+	WindowStats        *UpstreamUsageStats `json:"window_stats"`
+}
+
+type UpstreamUsageData struct {
+	UpdatedAt string               `json:"updated_at"`
+	FiveHour  *UpstreamUsageWindow `json:"five_hour"`
+	SevenDay  *UpstreamUsageWindow `json:"seven_day"`
+}
+
 // Keep a short prefix so accounts at the same domain remain distinguishable.
 func MaskedUpstreamEmail(email string) string {
 	local, domain, ok := strings.Cut(email, "@")

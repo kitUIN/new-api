@@ -22,6 +22,7 @@ import {
   type AccountInput,
   type AccountChannelInput,
 } from './openai-input'
+import type { UsageAccount } from './types'
 
 const path = '/api/upstream-accounts/openai'
 export const openAIAccountsKey = ['upstream-accounts', 'openai'] as const
@@ -69,6 +70,9 @@ export type LocalAccount = {
   concurrency_limit: number | null
   reauth_required: boolean
   groups: string[]
+  usage?: UsageAccount['usage']
+  fetched_at?: number
+  updated_at?: number
   reset: ResetConfig & {
     result: ResetResult['result'] | ''
     windows: number
