@@ -491,3 +491,40 @@ test('new channels start unassigned with Juice and temporary URLs off', () => {
     )
   }
 })
+
+test('degradation checks retain non-streaming schedules and stay out of channel edits', () => {
+  const degradation = {
+    model: 'alias',
+    stream: false,
+    interval_minutes: 30,
+    next_run_at: 12345,
+    running_until: 0,
+    manual: null,
+    scheduled: {
+      model: 'alias',
+      tested_at: 123,
+      decision: 'mismatch',
+      checks: [
+        { prompt: '叮咚鸡', expected: '大狗叫', status: 'passed' },
+        { prompt: 'ciallo', expected: 'Ciallo', status: 'mismatch' },
+      ],
+    },
+  }
+  const channel = channelSchema.parse({
+    id: 1,
+    name: 'Channel',
+    key: '',
+    type: 1,
+    status: 1,
+    models: 'alias',
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+    degradation,
+  })
+  assert.deepEqual(channel.degradation, degradation)
+  const form = transformChannelToFormDefaults(channel)
+  const payload = transformFormDataToUpdatePayload(form, channel.id)
+  assert.equal(Object.hasOwn(payload, 'degradation'), false)
+})

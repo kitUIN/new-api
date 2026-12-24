@@ -46,11 +46,11 @@ type fingerprintAnalyzer interface {
 	Analyze([]lmfpd.Output, bool) (*lmfpd.Analysis, error)
 }
 
-type FingerprintSample func(ctx context.Context, prompt string) (string, error)
+type ChannelSample func(ctx context.Context, prompt string) (string, error)
 
 // Generate and score locally. Only the existing channel test adapter sees
 // credentials. Sequential requests also work on single-concurrency channels.
-func DetectChannelFingerprint(ctx context.Context, sample FingerprintSample) model.FingerprintResult {
+func DetectChannelFingerprint(ctx context.Context, sample ChannelSample) model.FingerprintResult {
 	detector := loadFingerprintDetector(ctx)
 	if detector == nil {
 		return model.FingerprintResult{Decision: "reference_error"}
@@ -58,7 +58,7 @@ func DetectChannelFingerprint(ctx context.Context, sample FingerprintSample) mod
 	return scoreChannelFingerprint(ctx, detector, sample)
 }
 
-func scoreChannelFingerprint(ctx context.Context, detector fingerprintAnalyzer, sample FingerprintSample) model.FingerprintResult {
+func scoreChannelFingerprint(ctx context.Context, detector fingerprintAnalyzer, sample ChannelSample) model.FingerprintResult {
 	challenges, err := lmfpd.GenerateChallenges(3)
 	if err != nil {
 		return model.FingerprintResult{Decision: "detector_error"}

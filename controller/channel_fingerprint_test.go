@@ -56,7 +56,7 @@ func TestChannelFingerprintSample(t *testing.T) {
 				_, _ = w.Write([]byte(tc.response))
 			}))
 			ch := &model.Channel{Id: 1, Type: tc.channelType, Key: "test-key", BaseURL: &server.URL, Models: "alias", ModelMapping: common.GetPointer(`{"alias":"target"}`)}
-			text, err := fingerprintSample(context.Background(), ch, "target", "sample prompt", false)
+			text, err := fingerprintDetector.sample(context.Background(), ch, "target", "sample prompt", false)
 			server.Close()
 			require.NoError(t, err)
 			require.Equal(t, "123 321", text)
@@ -95,7 +95,7 @@ func TestChannelFingerprintFullStream(t *testing.T) {
 			}))
 			defer server.Close()
 			ch := &model.Channel{Id: 1, Type: tc.channelType, Key: "test-key", BaseURL: &server.URL, Models: "target"}
-			text, err := fingerprintSample(t.Context(), ch, "target", "sample", true)
+			text, err := fingerprintDetector.sample(t.Context(), ch, "target", "sample", true)
 			require.NoError(t, err)
 			require.Equal(t, strings.Repeat("123 ", count), text)
 		})
@@ -103,11 +103,11 @@ func TestChannelFingerprintFullStream(t *testing.T) {
 }
 
 func TestExtractFingerprintStreamText(t *testing.T) {
-	chat, err := extractFingerprintStreamText(string(constant.EndpointTypeOpenAI), []byte("data: {\"choices\":[{\"delta\":{\"content\":\"123 \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"321\"}}]}\n\ndata: [DONE]\n"))
+	chat, err := extractDetectorStreamText(string(constant.EndpointTypeOpenAI), []byte("data: {\"choices\":[{\"delta\":{\"content\":\"123 \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"321\"}}]}\n\ndata: [DONE]\n"))
 	require.NoError(t, err)
 	require.Equal(t, "123 321", chat)
 
-	responses, err := extractFingerprintStreamText(string(constant.EndpointTypeOpenAIResponse), []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"123 \"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"321\"}\n\ndata: {\"type\":\"response.completed\"}\n"))
+	responses, err := extractDetectorStreamText(string(constant.EndpointTypeOpenAIResponse), []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"123 \"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"321\"}\n\ndata: {\"type\":\"response.completed\"}\n"))
 	require.NoError(t, err)
 	require.Equal(t, "123 321", responses)
 }
@@ -140,7 +140,7 @@ func TestChannelFingerprintAPI(t *testing.T) {
 	// If the mapping disappears before a scheduled round, record the failure
 	// without contacting either the reference bank or the upstream.
 	require.NoError(t, model.DB.Table("channels").Where("id = ?", 1).Updates(map[string]any{"model_mapping": "", "fingerprint_next_run_at": 1}).Error)
-	testDueFingerprints()
+	fingerprintDetector.testDue()
 	stored, err = model.GetChannelById(1, false)
 	require.NoError(t, err)
 	require.NotNil(t, stored.Fingerprint.Scheduled)

@@ -22,7 +22,7 @@ import dayjs from 'dayjs'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fingerprint, Loader2 } from 'lucide-react'
+import { Brain, Fingerprint, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -46,8 +46,8 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
   getChannel,
-  testChannelFingerprint,
-  updateChannelFingerprintSchedule,
+  runChannelDetector,
+  updateChannelDetectorSchedule,
 } from '../../api'
 import {
   channelsQueryKeys,
@@ -56,7 +56,8 @@ import {
   isChannelEnabled,
   parseModelsList,
 } from '../../lib'
-import type { Channel } from '../../types'
+import type { Channel, ChannelDetector } from '../../types'
+import { DegradationResults } from './degradation-results'
 import { FingerprintResults } from './fingerprint-results'
 
 const schema = z.object({
@@ -66,48 +67,57 @@ const schema = z.object({
   stream: z.boolean(),
 })
 
-function running(channel?: Channel) {
-  return (channel?.fingerprint?.running_until ?? 0) > dayjs().unix()
+function running(kind: ChannelDetector, channel?: Channel) {
+  return (channel?.[kind]?.running_until ?? 0) > dayjs().unix()
 }
 
-type Props = { channel: Channel; onClose: () => void }
+type Props = { kind: ChannelDetector; channel: Channel; onClose: () => void }
 
-export function ChannelFingerprintDialog(props: Props) {
+export function ChannelDetectorDialog(props: Props) {
   const { t } = useTranslation()
   const id = props.channel.id
+  const degradation = props.kind === 'degradation'
+  const Icon = degradation ? Brain : Fingerprint
   const detail = useQuery({
     queryKey: channelsQueryKeys.detail(id),
     queryFn: () => getChannel(id),
     refetchOnMount: 'always',
     refetchInterval: (query) =>
-      running(query.state.data?.data) ? 2500 : 30000,
+      running(props.kind, query.state.data?.data) ? 2500 : 30000,
   })
   const channel = detail.data?.data
+  const state = channel?.[props.kind]
 
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
         <DialogHeader className='pr-6'>
           <DialogTitle className='flex min-w-0 items-center gap-2'>
-            <Fingerprint className='size-5 shrink-0' />
-            {t('channels.fingerprint.title')}
+            <Icon className='size-5 shrink-0' />
+            {degradation
+              ? t('channels.degradation.title')
+              : t('channels.fingerprint.title')}
             <span className='text-muted-foreground truncate text-sm font-normal'>
               {props.channel.name}
             </span>
           </DialogTitle>
           <DialogDescription>
-            {t('channels.fingerprint.hint')}
+            {degradation
+              ? t('channels.degradation.hint')
+              : t('channels.fingerprint.hint')}
           </DialogDescription>
         </DialogHeader>
         {detail.isLoading && (
           <Loader2 className='mx-auto size-5 animate-spin' />
         )}
         {channel && (
-          <FingerprintForm
+          <DetectorForm
+            kind={props.kind}
             key={JSON.stringify([
-              channel.fingerprint?.model,
-              channel.fingerprint?.interval_minutes,
-              channel.fingerprint?.stream,
+              props.kind,
+              state?.model,
+              state?.interval_minutes,
+              state?.stream,
             ])}
             channel={channel}
           />
@@ -117,10 +127,11 @@ export function ChannelFingerprintDialog(props: Props) {
   )
 }
 
-function FingerprintForm({ channel }: { channel: Channel }) {
+function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
+  const channel = props.channel
   const { t } = useTranslation()
   const client = useQueryClient()
-  const state = channel.fingerprint
+  const state = channel[props.kind]
   const models = useMemo(() => {
     const mapping = channel.model_mapping ?? ''
     const sources = new Set(extractMappingSourceModels(mapping))
@@ -152,13 +163,19 @@ function FingerprintForm({ channel }: { channel: Channel }) {
     client.invalidateQueries({ queryKey: channelsQueryKeys.detail(channel.id) })
   const test = useMutation({
     mutationFn: () =>
-      testChannelFingerprint(channel.id, name, form.getValues('stream')),
+      runChannelDetector(
+        channel.id,
+        props.kind,
+        name,
+        form.getValues('stream')
+      ),
     onSettled: refresh,
   })
   const save = useMutation({
     mutationFn: (data: z.infer<typeof schema>) =>
-      updateChannelFingerprintSchedule(
+      updateChannelDetectorSchedule(
         channel.id,
+        props.kind,
         data.model,
         data.enabled ? data.minutes : 0,
         data.stream
@@ -168,12 +185,12 @@ function FingerprintForm({ channel }: { channel: Channel }) {
     },
     onSettled: refresh,
   })
-  const busy = test.isPending || running(channel)
+  const busy = test.isPending || running(props.kind, channel)
   const valid = models.includes(name)
   return (
     <>
       <div className='grid min-w-0 gap-2'>
-        <Label htmlFor='fingerprint-model'>{t('Model')}</Label>
+        <Label htmlFor='detector-model'>{t('Model')}</Label>
         <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2'>
           <Controller
             control={form.control}
@@ -184,10 +201,7 @@ function FingerprintForm({ channel }: { channel: Channel }) {
                 value={field.value || null}
                 onValueChange={(value) => field.onChange(value ?? '')}
               >
-                <ComboboxInput
-                  id='fingerprint-model'
-                  placeholder={t('Model')}
-                />
+                <ComboboxInput id='detector-model' placeholder={t('Model')} />
                 <ComboboxContent>
                   <ComboboxEmpty>{t('No models found')}</ComboboxEmpty>
                   <ComboboxList>
@@ -226,11 +240,11 @@ function FingerprintForm({ channel }: { channel: Channel }) {
       >
         <div className='flex items-center justify-between gap-3 rounded-lg border p-3'>
           <div className='space-y-0.5'>
-            <Label htmlFor='fingerprint-stream'>
+            <Label htmlFor='detector-stream'>
               {t('channels.fingerprint.stream')}
             </Label>
             <p className='text-muted-foreground text-xs'>
-              {t('channels.fingerprint.streamHint')}
+              {t('channels.detector.streamHint')}
             </p>
           </div>
           <Controller
@@ -238,7 +252,7 @@ function FingerprintForm({ channel }: { channel: Channel }) {
             name='stream'
             render={({ field }) => (
               <Switch
-                id='fingerprint-stream'
+                id='detector-stream'
                 checked={field.value}
                 onCheckedChange={field.onChange}
               />
@@ -246,7 +260,7 @@ function FingerprintForm({ channel }: { channel: Channel }) {
           />
         </div>
         <div className='flex items-center justify-between'>
-          <Label htmlFor='fingerprint-enabled'>
+          <Label htmlFor='detector-enabled'>
             {t('channels.fingerprint.schedule')}
           </Label>
           <Controller
@@ -254,7 +268,7 @@ function FingerprintForm({ channel }: { channel: Channel }) {
             name='enabled'
             render={({ field }) => (
               <Switch
-                id='fingerprint-enabled'
+                id='detector-enabled'
                 checked={field.value}
                 onCheckedChange={(checked) => {
                   field.onChange(checked)
@@ -266,11 +280,16 @@ function FingerprintForm({ channel }: { channel: Channel }) {
         </div>
         {enabled && (
           <div className='flex items-center justify-between gap-2'>
-            <Label htmlFor='fingerprint-minutes'>
-              {t('channels.fingerprint.interval')}
-            </Label>
+            <div className='space-y-0.5'>
+              <Label htmlFor='detector-minutes'>
+                {t('channels.fingerprint.interval')}
+              </Label>
+              <p className='text-muted-foreground text-xs'>
+                {t('channels.detector.offset')}
+              </p>
+            </div>
             <Input
-              id='fingerprint-minutes'
+              id='detector-minutes'
               type='number'
               min={1}
               max={10080}
@@ -300,7 +319,11 @@ function FingerprintForm({ channel }: { channel: Channel }) {
           </Button>
         </div>
       </form>
-      <FingerprintResults state={state} />
+      {props.kind === 'degradation' ? (
+        <DegradationResults state={channel.degradation} />
+      ) : (
+        <FingerprintResults state={channel.fingerprint} />
+      )}
     </>
   )
 }

@@ -108,6 +108,14 @@ const AUTH_SECTIONS = [
             settings[
               'qq_group_change_notify_setting.fingerprint_mismatch_target'
             ],
+          'qq_group_change_notify_setting.degradation_mismatch_enabled':
+            settings[
+              'qq_group_change_notify_setting.degradation_mismatch_enabled'
+            ],
+          'qq_group_change_notify_setting.degradation_mismatch_target':
+            settings[
+              'qq_group_change_notify_setting.degradation_mismatch_target'
+            ],
         }}
       />
     ),

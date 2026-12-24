@@ -41,7 +41,7 @@ func TestChannelFingerprintScheduleAndResults(t *testing.T) {
 	}
 	require.Empty(t, due(now))
 	require.Error(t, ch.SetFingerprintSchedule("a", -1, now))
-	require.Error(t, ch.SetFingerprintSchedule("a", MaxFingerprintIntervalMinutes+1, now))
+	require.Error(t, ch.SetFingerprintSchedule("a", MaxCheckIntervalMinutes+1, now))
 	require.NoError(t, ch.SetFingerprintSchedule("a", 10, now))
 	first := load()
 	require.Empty(t, due(now+599))

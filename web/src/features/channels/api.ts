@@ -25,6 +25,7 @@ import type {
   BatchSetTagParams,
   Channel,
   ChannelBalanceResponse,
+  ChannelDetector,
   ChannelProvidersResponse,
   ChannelTestResponse,
   CopyChannelParams,
@@ -188,26 +189,28 @@ export async function testChannel(
   return res.data
 }
 
-export async function testChannelFingerprint(
+export async function runChannelDetector(
   id: number,
+  kind: ChannelDetector,
   model: string,
   stream = true
 ) {
   const res = await api.post<{ success: boolean }>(
-    `/api/channel/${id}/fingerprint/test`,
+    `/api/channel/${id}/${kind}/test`,
     { model, stream }
   )
   return res.data
 }
 
-export async function updateChannelFingerprintSchedule(
+export async function updateChannelDetectorSchedule(
   id: number,
+  kind: ChannelDetector,
   model: string,
   intervalMinutes: number,
   stream = true
 ) {
   const res = await api.put<{ success: boolean }>(
-    `/api/channel/${id}/fingerprint/schedule`,
+    `/api/channel/${id}/${kind}/schedule`,
     { model, interval_minutes: intervalMinutes, stream }
   )
   return res.data

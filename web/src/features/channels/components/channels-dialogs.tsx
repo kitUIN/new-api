@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useChannels } from './channels-provider'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
-import { ChannelFingerprintDialog } from './dialogs/channel-fingerprint-dialog'
+import { ChannelDetectorDialog } from './dialogs/channel-detector-dialog'
 import { ChannelTestDialog } from './dialogs/channel-test-dialog'
 import { CopyChannelDialog } from './dialogs/copy-channel-dialog'
 import { EditProviderDialog } from './dialogs/edit-provider-dialog'
@@ -49,9 +49,10 @@ export function ChannelsDialogs() {
         onOpenChange={(v) => !v && setOpen(null)}
       />
 
-      {open === 'fingerprint' && currentRow && (
-        <ChannelFingerprintDialog
+      {(open === 'fingerprint' || open === 'degradation') && currentRow && (
+        <ChannelDetectorDialog
           key={currentRow.id}
+          kind={open}
           channel={currentRow}
           onClose={() => setOpen(null)}
         />

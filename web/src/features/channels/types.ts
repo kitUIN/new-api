@@ -44,10 +44,37 @@ export const channelProviderSummarySchema = z.object({
   settings: z.string().optional(),
 })
 
-const fingerprintResultSchema = z.object({
+export type ChannelDetector = 'fingerprint' | 'degradation'
+
+const detectorScheduleSchema = z.object({
+  model: z.string(),
+  interval_minutes: z.number(),
+  next_run_at: z.number(),
+  running_until: z.number(),
+  stream: z.boolean().nullish(),
+})
+
+const detectorResultSchema = z.object({
   model: z.string(),
   tested_at: z.number(),
   decision: z.string(),
+})
+
+const degradationResultSchema = detectorResultSchema.extend({
+  checks: z
+    .array(
+      z.object({
+        prompt: z.string(),
+        expected: z.string(),
+        status: z.enum(['passed', 'mismatch', 'request_error']),
+      })
+    )
+    .optional(),
+})
+
+export type DegradationResult = z.infer<typeof degradationResultSchema>
+
+const fingerprintResultSchema = detectorResultSchema.extend({
   prediction: z.string().optional(),
   probability: z.number().optional(),
   used_outputs: z.number(),
@@ -77,15 +104,16 @@ export const channelSchema = z.object({
   juice_test_error: z.string().default(''),
   juice_test_eligible: z.boolean().default(false),
   juice_test_enabled: z.boolean().default(false),
-  fingerprint: z
-    .object({
-      model: z.string(),
-      interval_minutes: z.number(),
-      next_run_at: z.number(),
-      running_until: z.number(),
-      stream: z.boolean().nullish(),
+  fingerprint: detectorScheduleSchema
+    .extend({
       manual: fingerprintResultSchema.nullable(),
       scheduled: fingerprintResultSchema.nullable(),
+    })
+    .optional(),
+  degradation: detectorScheduleSchema
+    .extend({
+      manual: degradationResultSchema.nullable(),
+      scheduled: degradationResultSchema.nullable(),
     })
     .optional(),
   base_url: z.string().nullish(),

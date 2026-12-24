@@ -71,6 +71,8 @@ const defaultAuthSettings: AuthSettings = {
   'qq_group_change_notify_setting.user_usable_group_change_target': 'group',
   'qq_group_change_notify_setting.fingerprint_mismatch_enabled': false,
   'qq_group_change_notify_setting.fingerprint_mismatch_target': 'group',
+  'qq_group_change_notify_setting.degradation_mismatch_enabled': false,
+  'qq_group_change_notify_setting.degradation_mismatch_target': 'group',
   TurnstileCheckEnabled: false,
   TurnstileSiteKey: '',
   TurnstileSecretKey: '',

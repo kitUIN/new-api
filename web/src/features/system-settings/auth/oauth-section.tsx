@@ -92,6 +92,8 @@ const oauthSchema = z.object({
     user_usable_group_change_target: z.string(),
     fingerprint_mismatch_enabled: z.boolean(),
     fingerprint_mismatch_target: z.string(),
+    degradation_mismatch_enabled: z.boolean(),
+    degradation_mismatch_target: z.string(),
   }),
 })
 
@@ -150,6 +152,8 @@ type OAuthDefaultValues = {
   'qq_group_change_notify_setting.user_usable_group_change_target': string
   'qq_group_change_notify_setting.fingerprint_mismatch_enabled': boolean
   'qq_group_change_notify_setting.fingerprint_mismatch_target': string
+  'qq_group_change_notify_setting.degradation_mismatch_enabled': boolean
+  'qq_group_change_notify_setting.degradation_mismatch_target': string
 }
 
 type OAuthSectionProps = {
@@ -261,6 +265,11 @@ function toOAuthFormValues(values: OAuthDefaultValues): OAuthFormValues {
       fingerprint_mismatch_target: normalizeQQNotifyTarget(
         values['qq_group_change_notify_setting.fingerprint_mismatch_target']
       ),
+      degradation_mismatch_enabled:
+        values['qq_group_change_notify_setting.degradation_mismatch_enabled'],
+      degradation_mismatch_target: normalizeQQNotifyTarget(
+        values['qq_group_change_notify_setting.degradation_mismatch_target']
+      ),
     },
   }
 }
@@ -321,6 +330,12 @@ function toFlatOAuthOptions(values: OAuthFormValues): OAuthDefaultValues {
     'qq_group_change_notify_setting.fingerprint_mismatch_target':
       normalizeQQNotifyTarget(
         values.qq_group_change_notify_setting.fingerprint_mismatch_target
+      ),
+    'qq_group_change_notify_setting.degradation_mismatch_enabled':
+      values.qq_group_change_notify_setting.degradation_mismatch_enabled,
+    'qq_group_change_notify_setting.degradation_mismatch_target':
+      normalizeQQNotifyTarget(
+        values.qq_group_change_notify_setting.degradation_mismatch_target
       ),
   }
 }
@@ -463,9 +478,11 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
 
       <SettingsSection title={t('OAuth Integrations')}>
         <Form {...form}>
-          <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+          <SettingsForm
+            onSubmit={(event) => form.handleSubmit(onSubmit)(event)}
+          >
             <SettingsPageFormActions
-              onSave={form.handleSubmit(onSubmit)}
+              onSave={() => form.handleSubmit(onSubmit)()}
               onReset={handleReset}
               isSaving={updateOption.isPending}
               isResetDisabled={!form.formState.isDirty}
@@ -1185,43 +1202,55 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name='qq_group_change_notify_setting.fingerprint_mismatch_enabled'
-                    render={({ field }) => (
-                      <SettingsSwitchItem>
-                        <SettingsSwitchContent>
-                          <FormLabel>
-                            {t('Fingerprint mismatch push')}
-                          </FormLabel>
-                          <FormDescription>
-                            {t(
-                              'Push when a scheduled channel fingerprint check does not match a language model'
-                            )}
-                          </FormDescription>
-                        </SettingsSwitchContent>
-                        <div className='flex flex-wrap items-center justify-end gap-3'>
-                          <FormField
-                            control={form.control}
-                            name='qq_group_change_notify_setting.fingerprint_mismatch_target'
-                            render={({ field: targetField }) => (
-                              <QQNotifyTargetField
-                                value={targetField.value}
-                                onChange={targetField.onChange}
-                                disabled={!field.value}
-                              />
-                            )}
-                          />
-                          <FormControl>
-                            <Switch
-                              checked={field.value}
-                              onCheckedChange={field.onChange}
+                  {(
+                    [
+                      {
+                        event: 'fingerprint_mismatch',
+                        label: t('Fingerprint mismatch push'),
+                        description: t(
+                          'Push when a scheduled channel fingerprint check does not match a language model'
+                        ),
+                      },
+                      {
+                        event: 'degradation_mismatch',
+                        label: t('channels.degradation.notify'),
+                        description: t('channels.degradation.notifyHint'),
+                      },
+                    ] as const
+                  ).map(({ event, label, description }) => (
+                    <FormField
+                      control={form.control}
+                      key={event}
+                      name={`qq_group_change_notify_setting.${event}_enabled`}
+                      render={({ field }) => (
+                        <SettingsSwitchItem>
+                          <SettingsSwitchContent>
+                            <FormLabel>{label}</FormLabel>
+                            <FormDescription>{description}</FormDescription>
+                          </SettingsSwitchContent>
+                          <div className='flex flex-wrap items-center justify-end gap-3'>
+                            <FormField
+                              control={form.control}
+                              name={`qq_group_change_notify_setting.${event}_target`}
+                              render={({ field: targetField }) => (
+                                <QQNotifyTargetField
+                                  value={targetField.value}
+                                  onChange={targetField.onChange}
+                                  disabled={!field.value}
+                                />
+                              )}
                             />
-                          </FormControl>
-                        </div>
-                      </SettingsSwitchItem>
-                    )}
-                  />
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                onCheckedChange={field.onChange}
+                              />
+                            </FormControl>
+                          </div>
+                        </SettingsSwitchItem>
+                      )}
+                    />
+                  ))}
                 </div>
 
                 <FormField

@@ -21,7 +21,7 @@ import React, { createContext, useContext, useState, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useChannelUpstreamUpdates } from '../hooks/use-channel-upstream-updates'
 import { channelsQueryKeys } from '../lib'
-import type { Channel, ProviderRow } from '../types'
+import type { Channel, ChannelDetector, ProviderRow } from '../types'
 
 // ============================================================================
 // Types
@@ -31,7 +31,7 @@ type DialogType =
   | 'create-channel'
   | 'update-channel'
   | 'test-channel'
-  | 'fingerprint'
+  | ChannelDetector
   | 'balance-query'
   | 'fetch-models'
   | 'ollama-models'

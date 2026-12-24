@@ -29,3 +29,24 @@
 | `POST /api/channel/:id/fingerprint/test` | 传入 `{"model":"gpt-5.4","stream":true}`。`stream` 默认是 `true`。成功表示任务已接受。 |
 | `PUT /api/channel/:id/fingerprint/schedule` | 传入 `{"model":"gpt-5.4","interval_minutes":60,"stream":true}`。传入 `{"interval_minutes":0}` 关闭。 |
 | `GET /api/channel/:id` | `data.fingerprint` 包含定时模型与间隔、下次运行时间 `next_run_at`、运行锁到期时间 `running_until`、最近手动结果 `manual` 和定时结果 `scheduled`。时间均为 Unix 秒。 |
+
+## 降智检测
+
+在「渠道」的「更多」菜单中选择「降智检测」。选定文本模型或映射目标后，可立即检测或保存定时计划。它与模型指纹检测各自保存模型、流式开关、间隔和结果。每轮串行发送两次独立请求，可能产生上游费用。多密钥渠道在同一轮使用同一把可用密钥。成功请求按「降智检测」记录用量。
+
+| 发送的题目 | 回复正文必须包含 |
+| --- | --- |
+| `叮咚鸡` | `大狗叫` |
+| `ciallo` | `Ciallo` |
+
+匹配区分大小写，允许前后有其他文字。流式检测先拼接回复正文再匹配。仅保存每题的命中状态和检测摘要，不保存上游原文。两题都命中为通过（`passed`）。任一有效回复未命中为疑似降智（`mismatch`），即使另一题请求失败也会记录该未命中。若有空回复或请求失败，其他有效回复均通过，结果为 `request_error`。检测不改变渠道状态或路由。
+
+定时检测默认关闭，流式默认开启。每轮间隔为 1 到 10080 分钟，首次及后续执行均额外随机偏移 1 到 2 分钟。主节点每分钟扫描一次，最多并行检测三个渠道。禁用渠道暂停检测。手动检测不改变定时计划，复制渠道不会带入检测配置或结果。
+
+在系统设置的 QQ 通知区域开启「降智检测通知」，接收方可选管理员、通知群或两者。开关默认关闭。只有定时检测出现 `mismatch` 时才会推送，每轮一条，列出渠道、模型和未命中题目。手动检测、模型配置失效和单纯的请求失败都不推送。
+
+| 管理接口 | 请求或响应 |
+| --- | --- |
+| `POST /api/channel/:id/degradation/test` | 传入 `{"model":"gpt-5.4","stream":false}` 启动后台任务。省略 `stream` 时沿用计划设置。 |
+| `PUT /api/channel/:id/degradation/schedule` | 传入 `{"model":"gpt-5.4","interval_minutes":60,"stream":true}` 保存计划。传入 `{"interval_minutes":0}` 关闭。 |
+| `GET /api/channel/:id` | `data.degradation` 返回计划、运行状态和最近的 `manual`、`scheduled` 结果。每个结果的 `checks` 列出题目、预期文字和状态。 |

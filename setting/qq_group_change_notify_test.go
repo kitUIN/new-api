@@ -116,3 +116,24 @@ func TestSendQQGroupChangeNotificationTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestDegradationNotificationIsIndependent(t *testing.T) {
+	original := qqGroupChangeNotifySetting
+	admin, group := sendQQAdminMessageFunc, sendQQGroupMessageFunc
+	t.Cleanup(func() {
+		qqGroupChangeNotifySetting = original
+		sendQQAdminMessageFunc, sendQQGroupMessageFunc = admin, group
+	})
+	var recipients []string
+	sendQQAdminMessageFunc = func(string, string) { recipients = append(recipients, "admin") }
+	sendQQGroupMessageFunc = func(string, string) { recipients = append(recipients, "group") }
+	qqGroupChangeNotifySetting = QQGroupChangeNotifySetting{
+		FingerprintMismatchEnabled: true,
+		DegradationMismatchTarget:  QQGroupChangeNotifyTargetAdmin,
+	}
+	SendQQGroupChangeNotification(QQGroupChangeNotifyEventDegradationMismatch, "miss", "test")
+	require.Empty(t, recipients)
+	qqGroupChangeNotifySetting.DegradationMismatchEnabled = true
+	SendQQGroupChangeNotification(QQGroupChangeNotifyEventDegradationMismatch, "miss", "test")
+	require.Equal(t, []string{"admin"}, recipients)
+}

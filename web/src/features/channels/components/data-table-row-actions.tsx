@@ -25,6 +25,7 @@ import {
   Pencil,
   TestTube,
   Fingerprint,
+  Brain,
   Gauge,
   Download,
   Copy,
@@ -327,6 +328,18 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             {t('channels.fingerprint.title')}
             <DropdownMenuShortcut>
               <Fingerprint size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+
+          <DropdownMenuItem
+            onClick={() => {
+              setCurrentRow(channel)
+              setOpen('degradation')
+            }}
+          >
+            {t('channels.degradation.title')}
+            <DropdownMenuShortcut>
+              <Brain size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
 

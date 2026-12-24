@@ -20,6 +20,7 @@ const (
 	QQGroupChangeNotifyEventBinding             QQGroupChangeNotifyEvent = "binding"
 	QQGroupChangeNotifyEventUserUsableGroup     QQGroupChangeNotifyEvent = "user_usable_group"
 	QQGroupChangeNotifyEventFingerprintMismatch QQGroupChangeNotifyEvent = "fingerprint_mismatch"
+	QQGroupChangeNotifyEventDegradationMismatch QQGroupChangeNotifyEvent = "degradation_mismatch"
 )
 
 type QQGroupChangeNotifySetting struct {
@@ -31,6 +32,8 @@ type QQGroupChangeNotifySetting struct {
 	UserUsableGroupChangeTarget  string `json:"user_usable_group_change_target"`
 	FingerprintMismatchEnabled   bool   `json:"fingerprint_mismatch_enabled"`
 	FingerprintMismatchTarget    string `json:"fingerprint_mismatch_target"`
+	DegradationMismatchEnabled   bool   `json:"degradation_mismatch_enabled"`
+	DegradationMismatchTarget    string `json:"degradation_mismatch_target"`
 }
 
 var qqGroupChangeNotifySetting = QQGroupChangeNotifySetting{
@@ -42,6 +45,8 @@ var qqGroupChangeNotifySetting = QQGroupChangeNotifySetting{
 	UserUsableGroupChangeTarget:  QQGroupChangeNotifyTargetGroup,
 	FingerprintMismatchEnabled:   false,
 	FingerprintMismatchTarget:    QQGroupChangeNotifyTargetGroup,
+	DegradationMismatchEnabled:   false,
+	DegradationMismatchTarget:    QQGroupChangeNotifyTargetGroup,
 }
 
 var (
@@ -78,6 +83,8 @@ func getQQGroupChangeNotifyEventConfig(event QQGroupChangeNotifyEvent) (bool, st
 		return qqGroupChangeNotifySetting.UserUsableGroupChangeEnabled, qqGroupChangeNotifySetting.UserUsableGroupChangeTarget
 	case QQGroupChangeNotifyEventFingerprintMismatch:
 		return qqGroupChangeNotifySetting.FingerprintMismatchEnabled, qqGroupChangeNotifySetting.FingerprintMismatchTarget
+	case QQGroupChangeNotifyEventDegradationMismatch:
+		return qqGroupChangeNotifySetting.DegradationMismatchEnabled, qqGroupChangeNotifySetting.DegradationMismatchTarget
 	default:
 		return false, QQGroupChangeNotifyTargetGroup
 	}
