@@ -99,9 +99,10 @@ func WriteResponsesWebSocketError(c *gin.Context, ws *websocket.Conn, status int
 // Do not run the override pipeline twice: header conditions can depend on body
 // edits, and the exact payload that produced the handshake must be sent once.
 type ResponsesWebSocketStart struct {
-	event   *dto.OpenAIResponsesWebSocketEvent
-	round   *relaycommon.RelayInfo
-	payload []byte
+	event     *dto.OpenAIResponsesWebSocketEvent
+	round     *relaycommon.RelayInfo
+	payload   []byte
+	converted []byte // unframed first request, only needed until the handshake completes
 }
 
 func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, raw []byte) (*ResponsesWebSocketStart, *types.NewAPIError) {
@@ -109,12 +110,10 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 		return nil, types.NewError(errors.New("relay info is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 	info.InitChannelMeta(c)
-	if !info.ChannelOtherSettings.IsResponsesWebSocketEnabled() {
-		return nil, types.NewErrorWithStatusCode(
-			fmt.Errorf("channel %d explicitly disables Responses WebSocket support", info.ChannelId),
-			types.ErrorCodeChannelResponsesWebSocketUnsupported,
-			http.StatusBadGateway,
-		)
+	info.TargetWs = nil
+	info.UpstreamTransport = types.RelayTransportWebSocket
+	if !info.ChannelOtherSettings.IsResponsesWebSocketEnabled() || !channel.SupportsResponsesWebSocketUpstream(info.ChannelType) {
+		info.UpstreamTransport = types.RelayTransportHTTP
 	}
 	if event == nil {
 		return nil, types.NewError(errors.New("missing first response.create"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
@@ -122,6 +121,10 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 	first, apiErr := prepareResponsesWebSocketStart(c, info, event, raw)
 	if apiErr != nil {
 		return nil, apiErr
+	}
+	defer func() { first.converted = nil }()
+	if info.UpstreamTransport == types.RelayTransportHTTP {
+		return first, nil
 	}
 	// Keep handshake timing on the connection and billing on the round. Each
 	// attempt gets fresh overrides, including when the next channel has none.
@@ -139,6 +142,16 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 		var upstream *types.NewAPIError
 		if errors.As(err, &upstream) {
 			dialErr.UpstreamStatusCode = upstream.UpstreamStatusCode
+			if unsupportedResponsesWebSocketHandshake(upstream.UpstreamStatusCode) {
+				// No create has been sent. Reuse the conversion and overrides
+				// from this attempt, before WS-only Codex normalization.
+				info.UpstreamTransport = types.RelayTransportHTTP
+				first.payload, apiErr = prepareResponsesSSEPayload(first.round, first.converted, raw)
+				if apiErr != nil {
+					return nil, apiErr
+				}
+				return first, nil
+			}
 		}
 		if !model.SkipRelayHealthStats(c, info, dialErr) {
 			responsesWebSocketStats.upstreamDialFails.Add(1)
@@ -151,17 +164,22 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 
 func prepareResponsesWebSocketStart(c *gin.Context, info *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, raw []byte) (*ResponsesWebSocketStart, *types.NewAPIError) {
 	setResponsesWebSocketBodyInfo(c, raw, true)
-	round, payload, apiErr := prepareResponsesWebSocketRound(c, info, event, raw, 1)
+	round, converted, apiErr := convertResponsesWebSocketRound(c, info, event, 1)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	return &ResponsesWebSocketStart{event: event, round: round, payload: payload}, nil
+	payload, apiErr := responsesWebSocketPayload(info, round, converted, raw, event)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &ResponsesWebSocketStart{event: event, round: round, payload: payload, converted: converted}, nil
 }
 
 type responsesWebSocketFrame struct {
 	messageType int
 	data        []byte
 	err         error
+	sseResult   *responsesSSEResult
 }
 
 type responsesWebSocketSession struct {
@@ -170,6 +188,7 @@ type responsesWebSocketSession struct {
 	connectionInfo  *relaycommon.RelayInfo
 	client          *websocket.Conn
 	upstream        *websocket.Conn
+	sse             *responsesSSEBridge
 	state           string
 	round           *relaycommon.RelayInfo
 	roundNumber     int64
@@ -186,7 +205,7 @@ func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 }
 
 func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *ResponsesWebSocketStart, reconnect, lifetime <-chan time.Time) error {
-	if info == nil || info.ClientWs == nil || info.TargetWs == nil || first == nil || first.round == nil || first.event == nil {
+	if info == nil || info.ClientWs == nil || (info.TargetWs == nil && info.UpstreamTransport != types.RelayTransportHTTP) || first == nil || first.round == nil || first.event == nil {
 		return errors.New("responses websocket connections are not initialized")
 	}
 	session := &responsesWebSocketSession{
@@ -207,18 +226,28 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 		info.ResponsesWebSocketState = responsesWebSocketStateClosing
 	}()
 	done := make(chan struct{})
+	clientFrames := make(chan responsesWebSocketFrame, 1)
+	upstreamFrames := make(chan responsesWebSocketFrame, 1)
 	var readers sync.WaitGroup
 	defer func() {
 		close(done)
 		_ = session.client.Close()
-		_ = session.upstream.Close()
+		if session.upstream != nil {
+			_ = session.upstream.Close()
+		} else {
+			session.sse.stop()
+		}
 		readers.Wait()
 	}()
 
 	session.configureConnection(session.client)
-	session.configureConnection(session.upstream)
-	// Adopt the routed reservation and pre-charge only after a successful
-	// handshake. Do not retain a converted first frame for the session lifetime.
+	if session.upstream != nil {
+		session.configureConnection(session.upstream)
+	} else {
+		session.sse = &responsesSSEBridge{frames: upstreamFrames}
+	}
+	// Adopt the routed reservation and pre-charge once after transport
+	// selection. Do not retain a converted first frame for the session lifetime.
 	apiErr := session.admitRound(first.round, first.event, true)
 	if apiErr == nil {
 		apiErr = session.writeCreate(first.payload)
@@ -229,17 +258,18 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 		return apiErr
 	}
 
-	clientFrames := make(chan responsesWebSocketFrame, 1)
-	upstreamFrames := make(chan responsesWebSocketFrame, 1)
-	readers.Add(2)
+	readers.Add(1)
 	go func() {
 		defer readers.Done()
 		readResponsesWebSocketFrames(session.client, clientFrames, done)
 	}()
-	go func() {
-		defer readers.Done()
-		readResponsesWebSocketFrames(session.upstream, upstreamFrames, done)
-	}()
+	if session.upstream != nil {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			readResponsesWebSocketFrames(session.upstream, upstreamFrames, done)
+		}()
+	}
 
 	pingTicker := time.NewTicker(responsesWebSocketPingInterval)
 	defer pingTicker.Stop()
@@ -268,6 +298,13 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 				service.RefreshRelaySessionActivity(c, receivedAt)
 			}
 		case frame := <-upstreamFrames:
+			if session.sse != nil {
+				if err := session.handleSSEFrame(frame); err != nil {
+					session.markRoundDisconnect(relaycommon.StreamEndReasonClientGone, err)
+					return err
+				}
+				continue
+			}
 			if frame.err != nil {
 				session.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, frame.err)
 				session.refundRound()
@@ -300,10 +337,16 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 				session.markRoundDisconnect(relaycommon.StreamEndReasonClientGone, err)
 				return err
 			}
+			if session.upstream == nil {
+				continue
+			}
 			if err := session.upstream.WriteControl(websocket.PingMessage, nil, deadline); err != nil {
 				session.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, err)
 				return err
 			}
+		case <-c.Request.Context().Done():
+			session.markRoundDisconnect(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+			return c.Request.Context().Err()
 		case <-reconnect:
 			reconnectPending = true
 		case <-lifetime:
@@ -395,6 +438,9 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	if envelope.Type == dto.OpenAIResponsesWebSocketEventTypeSteer {
+		if s.sse != nil {
+			return types.NewErrorWithStatusCode(errors.New("response.steer requires an upstream WebSocket"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 		return s.handleSteer(data)
 	}
 	if s.state != responsesWebSocketStateIdle || (len(s.steering.pending) > 0 && !s.steering.waitingForInput) {
@@ -426,6 +472,11 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 		return types.NewErrorWithStatusCode(errors.New("background is not supported in Responses WebSocket mode"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 
+	if s.sse != nil {
+		if err := s.sse.resolveWarmup(event); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	}
 	payload, apiErr := s.startRound(event, data, true)
 	if apiErr != nil {
 		return apiErr
@@ -434,6 +485,9 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 }
 
 func (s *responsesWebSocketSession) writeCreate(payload []byte) *types.NewAPIError {
+	if s.sse != nil {
+		return s.startSSE(payload)
+	}
 	_ = s.upstream.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	// The connection handshake belongs to connectionInfo; usage logs are
 	// generated from a fresh RelayInfo for each response.create.
@@ -682,6 +736,10 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 			s.c.Set("image_generation_call_size", response.GetSize())
 		}
 	}
+	s.settleRound(usage)
+}
+
+func (s *responsesWebSocketSession) settleRound(usage *dto.Usage) {
 	if shouldRecordResponsesWebSocketConsumption(s.state, usage) {
 		if usage.TotalTokens > 0 && !s.round.PriceData.FreeModel && s.round.Billing == nil {
 			if apiErr := service.PreConsumeBilling(s.c, 0, s.round); apiErr != nil {
@@ -720,6 +778,9 @@ func isResponsesWebSocketClientDisconnect(err error) bool {
 }
 
 func (s *responsesWebSocketSession) markRoundDisconnect(reason relaycommon.StreamEndReason, err error) {
+	if s.sse != nil {
+		s.sse.stop()
+	}
 	if s.round == nil || (reason == relaycommon.StreamEndReasonClientGone && !isResponsesWebSocketClientDisconnect(err)) {
 		return
 	}
@@ -745,6 +806,15 @@ func (s *responsesWebSocketSession) refundRound() {
 }
 
 func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, rawEvent []byte, roundNumber int64) (*relaycommon.RelayInfo, []byte, *types.NewAPIError) {
+	round, converted, apiErr := convertResponsesWebSocketRound(c, connectionInfo, event, roundNumber)
+	if apiErr != nil {
+		return nil, nil, apiErr
+	}
+	payload, apiErr := responsesWebSocketPayload(connectionInfo, round, converted, rawEvent, event)
+	return round, payload, apiErr
+}
+
+func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.RelayInfo, event *dto.OpenAIResponsesWebSocketEvent, roundNumber int64) (*relaycommon.RelayInfo, []byte, *types.NewAPIError) {
 	request, err := common.DeepCopy(&event.OpenAIResponsesRequest)
 	if err != nil {
 		return nil, nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
@@ -784,6 +854,10 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		return nil, nil, types.NewError(fmt.Errorf("invalid api type: %d", round.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
 	}
 	adaptor.Init(round)
+	if connectionInfo.UpstreamTransport == types.RelayTransportHTTP {
+		round.IsStream = true
+		request.Stream = common.GetPointer(true)
+	}
 	converted, err := adaptor.ConvertOpenAIResponsesRequest(c, round, *request)
 	if err != nil {
 		return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -816,11 +890,18 @@ func prepareResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		}
 		connectionInfo.ResponsesWebSocketLite = strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
 	}
-	payload, err = mergeResponsesWebSocketEnvelope(payload, rawEvent, event, round.ReasoningEffort, connectionInfo.ResponsesWebSocketLite, round)
-	if err != nil {
-		return nil, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-	}
 	return round, payload, nil
+}
+
+func responsesWebSocketPayload(connection, round *relaycommon.RelayInfo, converted, raw []byte, event *dto.OpenAIResponsesWebSocketEvent) ([]byte, *types.NewAPIError) {
+	if connection.UpstreamTransport == types.RelayTransportHTTP {
+		return prepareResponsesSSEPayload(round, converted, raw)
+	}
+	payload, err := mergeResponsesWebSocketEnvelope(converted, raw, event, round.ReasoningEffort, connection.ResponsesWebSocketLite, round)
+	if err != nil {
+		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	return payload, nil
 }
 
 func preConsumeResponsesWebSocketRound(c *gin.Context, round *relaycommon.RelayInfo, generate bool) *types.NewAPIError {
@@ -867,7 +948,7 @@ func responsesWebSocketRoundRequestID(base string, roundNumber int64) string {
 	return string(baseRunes) + suffix
 }
 
-func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite bool, round *relaycommon.RelayInfo) ([]byte, error) {
+func responsesWebSocketFields(converted, rawEvent []byte, effort string) (map[string]json.RawMessage, error) {
 	var output map[string]json.RawMessage
 	if err := common.Unmarshal(converted, &output); err != nil {
 		return nil, err
@@ -892,6 +973,14 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 		if _, exists := output[key]; !exists {
 			output[key] = value
 		}
+	}
+	return output, nil
+}
+
+func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.OpenAIResponsesWebSocketEvent, effort string, lite bool, round *relaycommon.RelayInfo) ([]byte, error) {
+	output, err := responsesWebSocketFields(converted, rawEvent, effort)
+	if err != nil {
+		return nil, err
 	}
 	delete(output, "stream")
 	delete(output, "background")

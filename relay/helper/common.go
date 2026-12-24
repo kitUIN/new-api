@@ -72,7 +72,20 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 	_ = FlushWriter(c)
 }
 
+const responsesEventHandlerKey = "responses_event_handler"
+
+// SetResponsesEventHandler lets a WebSocket consume adapter events before SSE
+// framing. The HTTP writer has already been hijacked and must stay untouched.
+func SetResponsesEventHandler(c *gin.Context, handler func(dto.ResponsesStreamResponse, string)) {
+	c.Set("event_stream_headers_set", true)
+	c.Set(responsesEventHandlerKey, handler)
+}
+
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) {
+	if handler, ok := c.Get(responsesEventHandlerKey); ok {
+		handler.(func(dto.ResponsesStreamResponse, string))(resp, data)
+		return
+	}
 	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
 	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
 	_ = FlushWriter(c)

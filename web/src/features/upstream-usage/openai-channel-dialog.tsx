@@ -79,9 +79,9 @@ export function OpenAIChannelDialog(props: {
   const switches = [
     {
       name: 'supports_responses_websocket',
-      label: t('Enable Responses WebSocket'),
+      label: t('客户端 WS 优先使用上游 WebSocket'),
       hint: t(
-        'Allow this channel to relay GET /v1/responses WebSocket connections'
+        '客户端始终可以连接 WebSocket。上游不支持时自动改用 SSE。关闭此项可跳过上游握手，直接使用 SSE。'
       ),
     },
     {

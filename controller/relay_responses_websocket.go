@@ -127,8 +127,10 @@ func RelayResponsesWebSocket(c *gin.Context) {
 		first, dialErr := relay.DialResponsesWebSocketUpstream(c, info, event, firstFrame)
 		if dialErr == nil {
 			finalErr = nil
-			service.RecordGroupCombinationSuccess(c)
-			service.RecordChannelAffinity(c, selectedChannel.Id)
+			if info.TargetWs != nil {
+				service.RecordGroupCombinationSuccess(c)
+				service.RecordChannelAffinity(c, selectedChannel.Id)
+			}
 			if runErr := relay.RunResponsesWebSocket(c, info, first); runErr != nil && !websocket.IsCloseError(runErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				finalErr = types.NewError(runErr, types.ErrorCodeBadResponse)
 				logger.LogError(c, "Responses WebSocket relay ended: "+runErr.Error())
@@ -138,13 +140,11 @@ func RelayResponsesWebSocket(c *gin.Context) {
 		finalErr = dialErr
 		// Invalid first-round input or a configured rejection is not a failed
 		// handshake. Do not record a channel outage or retry it elsewhere.
-		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketDialFailed && dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketUnsupported {
+		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketDialFailed {
 			break
 		}
 		info.LastError = dialErr
-		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketUnsupported {
-			processChannelError(c, *types.NewChannelError(selectedChannel.Id, selectedChannel.Type, selectedChannel.Name, selectedChannel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), selectedChannel.GetAutoBan()), dialErr, info)
-		}
+		processChannelError(c, *types.NewChannelError(selectedChannel.Id, selectedChannel.Type, selectedChannel.Name, selectedChannel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), selectedChannel.GetAutoBan()), dialErr, info)
 		shouldRetryNow := shouldRetry(c, dialErr, common.RetryTimes-retryParam.GetRetry())
 		groupCombinationSwitched := false
 		if shouldRetry(c, dialErr, 1) {

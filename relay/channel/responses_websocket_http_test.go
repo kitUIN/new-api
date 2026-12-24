@@ -56,6 +56,17 @@ func bridgeTestInfo(t *testing.T, baseURL string, channelType int, stream bool) 
 	return c, info, adaptor
 }
 
+func TestUpstreamWebSocketSettingIndependentOfClientCapability(t *testing.T) {
+	_, info, _ := bridgeTestInfo(t, "https://example.test", constant.ChannelTypeOpenAI, true)
+	require.True(t, channel.UseResponsesWebSocket(info))
+	info.ChannelOtherSettings.SupportsResponsesWebSocket = common.GetPointer(false)
+	require.True(t, channel.UseResponsesWebSocket(info))
+	require.True(t, channel.SupportsResponsesWebSocketUpstream(constant.ChannelTypeOpenAI))
+	require.True(t, channel.SupportsResponsesWebSocketUpstream(constant.ChannelTypeAzure))
+	require.True(t, channel.SupportsResponsesWebSocketUpstream(constant.ChannelTypeCodex))
+	require.False(t, channel.SupportsResponsesWebSocketUpstream(constant.ChannelTypeAnthropic))
+}
+
 func TestResponsesWebSocketHTTPBridge(t *testing.T) {
 	for _, channelType := range []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeCodex} {
 		for _, stream := range []bool{false, true} {

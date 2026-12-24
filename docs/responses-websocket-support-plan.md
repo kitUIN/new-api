@@ -80,7 +80,7 @@ Responses WebSocket Controller
   ▼
 按首条消息中的 model 选择渠道
   │
-  ├─ 上游不支持 Responses WS → 返回 WebSocket error 并关闭
+  ├─ 上游不支持 Responses WS → 每轮通过 SSE 转发，客户端保持 WS
   │
   ▼
 建立 wss://upstream/v1/responses
@@ -200,7 +200,7 @@ type OpenAIResponsesWebSocketEvent struct {
    ```
 
 2. 默认值为 `true`；缺少该字段或显式设为 `true` 时支持 Responses WebSocket。
-3. 仅显式设为 `false` 的渠道禁止进入 WebSocket 转发。
+3. 显式设为 `false` 的渠道跳过上游 WS 握手，客户端 WS 仍可使用 SSE 桥接。
 4. 上游地址转换不能原地修改 `ChannelBaseUrl`：
    - `https://` 转为 `wss://`。
    - `http://` 转为 `ws://`。
@@ -214,7 +214,7 @@ type OpenAIResponsesWebSocketEvent struct {
 
 验收条件：
 
-- 未声明能力的渠道不会被误用。
+- 上游握手不支持升级时自动转为 SSE。
 - 上游能收到正确的认证信息和 `/v1/responses` 路径。
 - 下游凭据不会泄露给上游。
 - HTTP 渠道 Base URL 不会因 WebSocket 请求被永久改写。
@@ -318,7 +318,7 @@ type OpenAIResponsesWebSocketEvent struct {
 - `https/http` 到 `wss/ws` 的 URL 转换。
 - WebSocket 请求头过滤和 Header Override。
 - 模型映射、参数覆盖及工具过滤。
-- 渠道能力开关默认开启，显式关闭时禁用。
+- 默认优先上游 WS，关闭后直接使用 SSE。
 - `response.completed` usage 转换。
 - 成功、失败和断开情况下的预扣/结算/退款。
 
@@ -366,7 +366,7 @@ bun run build
 - `GET /v1/responses` 是 WebSocket 端点。
 - 支持的客户端事件和服务端事件。
 - 单连接单并发限制。
-- 渠道必须显式启用 Responses WebSocket 能力。
+- 客户端 WebSocket 无需显式启用；上游 WS 不可用时桥接为 SSE。
 - Codex 客户端配置示例。
 - 不支持 `background`，`stream` 不应发送。
 
@@ -387,7 +387,7 @@ bun run build
 - 首次请求、工具调用续接和多回合连续请求均成功。
 - `previous_response_id` 在同一上游连接内有效。
 - HTTP/SSE Responses API 与 Realtime WebSocket 无回归。
-- 仅显式支持的渠道可承载 Responses WebSocket。
+- 支持 Responses 流式请求的渠道可承载 WebSocket 客户端。
 - 每个生成回合均正确预扣、结算或退款。
 - 所有 JSON 操作遵守项目 JSON 包装规则。
 - SQLite、MySQL、PostgreSQL 均不需要数据库专用迁移；如未来新增持久字段，必须补齐三数据库兼容方案。
@@ -395,8 +395,8 @@ bun run build
 
 ## 10. 上线策略
 
-1. 服务端功能上线后渠道能力默认开启，不支持的渠道需显式关闭。
+1. 服务端默认接受客户端 WS，优先使用上游支持的传输方式。
 2. 使用测试渠道和 Codex 完成多轮工具调用验证。
 3. 观察连接失败率、未结算计费回合和 goroutine 数量。
-4. 确认不支持 Responses WebSocket 的渠道已显式关闭该能力。
+4. 确认仅支持 SSE 的渠道能通过 WS 接收和返回多轮请求。
 5. 服务端验证稳定后，客户端再配置 `supports_websockets = true`。

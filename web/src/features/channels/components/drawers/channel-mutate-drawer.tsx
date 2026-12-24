@@ -4120,11 +4120,11 @@ export function ChannelMutateDrawer({
                                   <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
                                     <div className='space-y-0.5'>
                                       <FormLabel className='text-sm'>
-                                        {t('Enable Responses WebSocket')}
+                                        {t('客户端 WS 优先使用上游 WebSocket')}
                                       </FormLabel>
                                       <FormDescription>
                                         {t(
-                                          'Allow this channel to relay GET /v1/responses WebSocket connections'
+                                          '客户端始终可以连接 WebSocket。上游不支持时自动改用 SSE。关闭此项可跳过上游握手，直接使用 SSE。'
                                         )}
                                       </FormDescription>
                                     </div>

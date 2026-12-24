@@ -104,6 +104,14 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 			resp.Body.Close()
 		}
 
+		// The WS bridge may still be draining queued events to a slow client.
+		// Its callback is cancellable. Join it before returning the round's
+		// usage, otherwise it could race settlement or send into the next turn.
+		if _, bridge := c.Get(responsesEventHandlerKey); bridge {
+			wg.Wait()
+			return
+		}
+
 		// 等待所有 goroutine 退出，最多等待5秒
 		done := make(chan struct{})
 		gopool.Go(func() {

@@ -113,6 +113,8 @@ func (s *ChannelOtherSettings) IsJuiceTestEnabled() bool {
 }
 
 func (s *ChannelOtherSettings) IsResponsesWebSocketEnabled() bool {
+	// This setting describes the upstream capability. Client WebSocket access
+	// stays available when false, using the SSE bridge for this channel.
 	if s == nil || s.SupportsResponsesWebSocket == nil {
 		return true
 	}

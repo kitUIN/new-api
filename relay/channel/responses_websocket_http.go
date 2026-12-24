@@ -25,13 +25,17 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// UseResponsesWebSocket selects the upstream transport independently of the
-// client's transport. Only channels with a Responses-compatible adapter qualify.
+// UseResponsesWebSocket controls only the optional HTTP/SSE to WS bridge.
 func UseResponsesWebSocket(info *relaycommon.RelayInfo) bool {
-	if info == nil || info.ChannelMeta == nil || !info.ChannelOtherSettings.UseResponsesWebSocket {
-		return false
-	}
-	switch info.ChannelType {
+	return info != nil && info.ChannelMeta != nil && info.ChannelOtherSettings.UseResponsesWebSocket &&
+		SupportsResponsesWebSocketUpstream(info.ChannelType)
+}
+
+// SupportsResponsesWebSocketUpstream reports whether the channel adapter has
+// a known Responses WebSocket endpoint. Downstream WebSocket clients can still
+// use channels without this capability through the SSE bridge.
+func SupportsResponsesWebSocketUpstream(channelType int) bool {
+	switch channelType {
 	case constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeCodex:
 		return true
 	default:

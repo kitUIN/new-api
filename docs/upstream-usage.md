@@ -81,10 +81,10 @@ socks5h://user:password@proxy.example.com:1080
 | `POST /v1/chat/completions` | 转为 Responses 后走 HTTP | 转为 Responses 后走 WebSocket |
 | `POST /v1/messages` | 转为 Responses 后走 HTTP | 转为 Responses 后走 WebSocket |
 | `POST /v1/messages/count_tokens` | 本地预估，不生成、不扣费 | 本地预估，不生成、不扣费 |
-| `GET /v1/responses` WebSocket | WebSocket | WebSocket |
+| `GET /v1/responses` WebSocket | WS 优先，可回退 SSE | WS 优先，可回退 SSE |
 | `POST /v1/responses/compact` | HTTP | HTTP |
 
-本地 OAuth 渠道在创建和编辑时可独立设置「启用 Responses WebSocket」（默认开，控制客户端原生 WS）和「上游使用 WebSocket 连接」（默认关，控制 HTTP/SSE 客户端的上游传输）。启用后可单独关闭上游 WS 连接复用。详见 [Responses WebSocket 接入](responses-websocket.md)。
+本地 OAuth 渠道在创建和编辑时可独立设置「客户端 WS 优先使用上游 WebSocket」（默认开，关闭后 WS 客户端直接桥接到 SSE）和「上游使用 WebSocket 连接」（默认关，控制 HTTP/SSE 客户端的上游传输）。启用后可单独关闭上游 WS 连接复用。详见 [Responses WebSocket 接入](responses-websocket.md)。
 
 普通 HTTP 请求默认返回完整 JSON，`stream: true` 时返回 SSE。Codex 上游的普通 Responses HTTP 请求使用 `stream: true` 和 `store: false`，网关为非流式客户端收集合并结果，保留用量、工具调用和扩展字段。Chat Completions 的返回格式保持不变。Compact 不发送 `stream` 和 `store`。客户端使用本站令牌，OpenAI 凭证仅在服务端使用。托管账号 HTTP 返回头按白名单写回。Messages 使用现有的 Claude → Chat → Responses 转换，计数结果用 `X-Token-Count-Source: local-estimate` 标记，与上游实际计费 token 可能不同。首轮自定义指令在适用模型上移入 developer 消息，保留前置工具和配置项。Spark 自动移除图片生成工具。
 

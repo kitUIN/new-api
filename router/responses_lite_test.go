@@ -166,6 +166,89 @@ func TestResponsesLiteWebSocket(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketSSEBridge(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings, path, expectedPath string
+		channelType                        int
+	}{
+		{"auto", "", "/v1/responses", "/v1/responses", constant.ChannelTypeOpenAI},
+		{"disabled with upstream WS for POST", `{"supports_responses_websocket":false,"use_responses_websocket":true}`, "/v1/responses/lite", "/v1/responses", constant.ChannelTypeOpenAI},
+		{"Azure", "", "/v1/responses", "/openai/v1/responses", constant.ChannelTypeAzure},
+		{"Codex", "", "/v1/responses", "/backend-api/codex/responses", constant.ChannelTypeCodex},
+		{"SSE adapter", "", "/v1/responses", "/api/v2/apps/protocols/compatible-mode/v1/responses", constant.ChannelTypeAli},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan string, 8)
+			key := "upstream-key"
+			if tc.channelType == constant.ChannelTypeCodex {
+				key = `{"access_token":"upstream-key","account_id":"test"}`
+			}
+			engine := newLiteRouter(t, func(w http.ResponseWriter, r *http.Request) {
+				requests <- r.Method
+				assert.Equal(t, tc.expectedPath, r.URL.Path)
+				if tc.channelType == constant.ChannelTypeAzure {
+					assert.Equal(t, "upstream-key", r.Header.Get("api-key"))
+					assert.Equal(t, "preview", r.URL.Query().Get("api-version"))
+				} else {
+					assert.Equal(t, "Bearer upstream-key", r.Header.Get("Authorization"))
+				}
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
+				assert.Empty(t, r.Header.Get("Upgrade"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, "true", gjson.GetBytes(body, "stream").Raw)
+				assert.False(t, gjson.GetBytes(body, "type").Exists())
+				if tc.channelType == constant.ChannelTypeOpenAI {
+					if tc.path == "/v1/responses/lite" || gjson.GetBytes(body, "input").Str == "first" {
+						assert.Equal(t, "true", r.Header.Get(constant.ResponsesLiteHeader))
+					} else {
+						assert.Empty(t, r.Header.Get(constant.ResponsesLiteHeader))
+					}
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":"+liteResponse+"}\n\n")
+			}, model.Channel{Type: tc.channelType, Key: key, OtherSettings: tc.settings})
+			gateway := parallelResponsesServer(t, engine)
+			ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gateway.URL, "http")+tc.path, http.Header{"Authorization": {"Bearer litetestkey"}})
+			require.NoError(t, err)
+			defer ws.Close()
+			_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
+			for _, raw := range []string{
+				`{"type":"response.create","model":"gpt-4o","input":"first","client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"}}`,
+				`{"type":"response.create","input":"second"}`,
+			} {
+				require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(raw)))
+				message, data, err := ws.ReadMessage()
+				require.NoError(t, err)
+				require.Equal(t, websocket.TextMessage, message)
+				require.JSONEq(t, `{"type":"response.completed","response":`+liteResponse+`}`, string(data))
+			}
+			if tc.settings == "" && tc.channelType != constant.ChannelTypeAli {
+				require.Len(t, requests, 3)
+				require.Equal(t, "GET", <-requests)
+			}
+			require.Len(t, requests, 2)
+			require.Equal(t, "POST", <-requests)
+			require.Equal(t, "POST", <-requests)
+			var logs []model.Log
+			require.NoError(t, model.DB.Order("id").Find(&logs).Error)
+			require.Len(t, logs, 2)
+			require.NotEqual(t, logs[0].RequestId, logs[1].RequestId)
+			for _, log := range logs {
+				require.Equal(t, "completed", log.Status)
+				require.Equal(t, 16, log.PromptTokens)
+				require.Equal(t, 4, log.CompletionTokens)
+				require.True(t, gjson.Get(log.Other, "ws").Bool())
+				require.False(t, gjson.Get(log.Other, "upstream_ws").Bool())
+			}
+		})
+	}
+}
+
 func TestAlphaSearchBilling(t *testing.T) {
 	const request = `{"model":"gpt-4o","id":"search_1","commands":{"search_query":[{"q":"news"},{"q":"events"}]},"settings":{"external_web_access":false,"limit":0},"prompt_cache_key":"ignored","store":false,"sequence":9007199254740993}`
 	const result = `{"output":"answer","encrypted_output":"cipher","results":[{"ref_id":"turn0search0"}]}`

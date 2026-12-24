@@ -118,6 +118,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 		channel.CaptureCodexInterruption(info, streamResponse)
 		if streamErr = responsesStreamEventError(streamResponse); streamErr != nil {
+			if info.RelayFormat == types.RelayFormatOpenAIResponsesWebSocket {
+				sendResponsesStreamData(c, streamResponse, data)
+			}
 			sr.Stop(streamErr)
 			return
 		}

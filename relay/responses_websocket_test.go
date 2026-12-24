@@ -133,15 +133,24 @@ func TestResponsesWebSocketRoundRequestIDLimitedTo64Runes(t *testing.T) {
 	}
 }
 
-func TestDialResponsesWebSocketUpstreamRejectsExplicitDisable(t *testing.T) {
+func TestDialResponsesWebSocketUpstreamUsesSSEWhenDisabled(t *testing.T) {
 	c, info := newResponsesWebSocketTestContext(t)
 	disabled := false
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{SupportsResponsesWebSocket: &disabled})
 
-	_, apiErr := DialResponsesWebSocketUpstream(c, info, nil, nil)
-
-	require.NotNil(t, apiErr)
-	require.Equal(t, types.ErrorCodeChannelResponsesWebSocketUnsupported, apiErr.GetErrorCode())
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":"hi"}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	first, apiErr := DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.Nil(t, apiErr)
+	require.Nil(t, info.TargetWs)
+	require.Equal(t, types.RelayTransportHTTP, info.UpstreamTransport)
+	require.True(t, first.round.IsStream)
+	var upstream dto.OpenAIResponsesRequest
+	require.NoError(t, common.Unmarshal(first.payload, &upstream))
+	require.Equal(t, "gpt-4o", upstream.Model)
+	require.True(t, upstream.IsStream(c))
+	require.NotContains(t, string(first.payload), "response.create")
 }
 
 func TestResponsesWebSocketIncompleteEventReleasesRound(t *testing.T) {

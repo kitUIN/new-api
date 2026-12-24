@@ -29,17 +29,26 @@ curl "$BASE_URL/v1/alpha/search" \
   -d '{"model":"YOUR_MODEL","commands":{"search_query":[{"q":"OpenAI API"}]}}'
 ```
 
-## 启用渠道
+## 客户端 WebSocket 自动选择上游
 
-在 OpenAI、Azure 或 Codex 渠道的设置中启用“Responses WebSocket”，或在渠道 `settings` JSON 中设置：
+客户端可以直接连接 `GET /v1/responses` 或 `GET /v1/responses/lite`，无需为渠道开启 WS。鉴权、模型访问和并发限制照常生效。渠道须能处理 Responses 请求。
 
-```json
-{
-  "supports_responses_websocket": true
-}
-```
+| 客户端 | 渠道设置 | 上游传输 |
+| --- | --- | --- |
+| WebSocket | `supports_responses_websocket` 未设置或为 `true` | OpenAI、Azure 和 Codex 渠道优先尝试 WS。其他支持 Responses 流式转换的渠道走 SSE |
+| WebSocket | `supports_responses_websocket: false` | 跳过上游 WS 握手，直接走 SSE |
+| HTTP/SSE | `use_responses_websocket: false` 或未设置 | 保持各渠道原有 HTTP 传输 |
+| HTTP/SSE | `use_responses_websocket: true` | 适用的请求仍使用上游 WS，连接复用设置照常生效 |
 
-该能力默认开启；旧渠道未保存该字段时也视为开启，只有显式设为 `false` 才会关闭。上游地址会按连接临时从 `https/http` 转换为 `wss/ws`，不会修改渠道保存的 Base URL。
+原「启用 Responses WebSocket」改为「客户端 WS 优先使用上游 WebSocket」。旧渠道保留配置。网关仅在连接时将 `https/http` 转为 `wss/ws`，不会改写 Base URL。
+
+上游握手返回 200、204、400、404、405、426 或 501 时，网关在同一渠道改用 SSE。401、403、429、网络故障和其他握手错误沿用原有错误处理和渠道重试规则。一旦发送过 `response.create`，网关不会因中断改走 SSE 重发。
+
+### WebSocket 客户端连接 SSE 上游
+
+- 同一条客户端连接可依次发送多轮 `response.create`。每轮单独发起流式 POST。网关把每个 Responses 事件作为一条 WS 文本消息返回，过滤 SSE 注释和 `[DONE]`。并发提交返回 409，`response.steer` 返回 400，当前回合继续执行。
+- `generate: false` 由网关本地返回 `response.created` 和 `response.completed`，不请求上游或扣费。下一轮通过预热 ID 续接时，网关合并预热输入与新增输入。正式生成的 `previous_response_id` 仍依赖上游 HTTP 续接能力。无状态上游需要客户端发送完整历史。
+- 生成回合沿用 WS 的并发、预扣、结算和退款流程。客户端断开会取消正在进行的 POST。
 
 ### 原生 WS 握手与并行会话
 
@@ -80,7 +89,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 }
 ```
 
-该开关与控制客户端 `GET /v1/responses` 的 `supports_responses_websocket` 独立。消费日志附加 `upstream_ws: true`，客户端 HTTP 请求不会被标记为客户端 WebSocket。
+`use_responses_websocket` 与上游能力提示 `supports_responses_websocket` 独立，仅控制 HTTP/SSE 客户端是否使用上游 WS。消费日志附加 `upstream_ws: true`，客户端 HTTP 请求不会被标记为客户端 WebSocket。
 
 对于 HTTP/SSE 客户端，直接使用 Responses 或经 Responses 转换的 Chat Completions 都按首个语义事件记录通用日志的首字耗时（`frt`）。上游走 SSE 或 WebSocket 时，`response.created`、`response.queued`、`response.in_progress` 等前置事件不计入；`response.output_item.added` 即使内容为空也计入。若上游省略该事件，首个内容分块或增量也能触发计时。WebSocket 上游还会跳过 `codex.*` 带外事件和终止帧。此规则不改变上游首字节计时，也不适用于客户端直接连接的 WebSocket。
 
@@ -88,7 +97,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 
 ### 复用上游连接，增量发送上下文（默认开启）
 
-客户端仍然 `POST /v1/responses`，`stream: true` 仍收到 SSE。打开渠道的“上游使用 WebSocket 连接”后，默认启用“复用上游 WebSocket，增量发送上下文”。已使用上游 WS 的旧渠道未设置复用字段时也默认开启，不用重新保存。未启用上游 WS 的渠道不受影响，不要求开放客户端 WS，也不需要图片临时 URL。以下示例只开放 HTTP/SSE 客户端：
+客户端仍然 `POST /v1/responses`，`stream: true` 仍收到 SSE。打开渠道的“上游使用 WebSocket 连接”后，默认启用“复用上游 WebSocket，增量发送上下文”。已使用上游 WS 的旧渠道未设置复用字段时也默认开启，不用重新保存。该功能不需要图片临时 URL。以下示例中，HTTP/SSE 客户端使用上游 WS，WS 客户端直接使用上游 SSE。
 
 ```json
 {
@@ -213,11 +222,11 @@ PY
 }
 ```
 
-- `stream` 会被移除，WebSocket 传输本身即为流式。
+- 原生 WS 转发时移除 `stream`，桥接到 Responses HTTP 时强制 `stream: true`。
 - `background` 不受支持；只要传入该字段就会返回参数错误。
-- `generate: false` 用于预热，并保留显式 `false`。
-- `stream_id` 及未识别的 WebSocket 信封字段会原样保留。
-- 单连接同一时刻只允许一个活动回合；生成期间允许 `response.steer` 插话，独立并行请求需建立多个连接。
+- `generate: false` 用于预热，原生 WS 保留显式 `false`。
+- `stream_id` 等 WS 专用字段仅用于原生 WS 转发。
+- 单连接同一时刻只允许一个活动回合；使用原生 WS 上游时允许 `response.steer` 插话，独立并行请求需建立多个连接。
 - 单连接最长保持 60 分钟。连接满 55 分钟后，网关会在当前回合结束、没有待处理插话且不等待工具结果时，以 WebSocket 关闭码 `1012` 通知客户端重新连接；已开始的回合仍可运行至 60 分钟硬上限。
 - 上游返回 `websocket_connection_limit_reached`（或同义的 60 分钟到期消息）时，网关会关闭两端连接，向客户端发送 `1012` 重连信号，不再将该错误作为普通 `400` 转发并保留失效连接。未结算回合沿用原有退款流程；原始上游错误保留在请求日志中。
 - 上游直接发送关闭帧 `1012`（服务重启）或 `1013`（稍后重试，包括会话被抢占）时，网关向客户端发送同码关闭帧，不先插入 `502` 错误事件，不自动重放，未结算回合仍退款。收到 `1013` 时应退避，若是会话抢占，先检查并行连接是否误用了相同执行标识。其他异常断连仍走原有错误处理。

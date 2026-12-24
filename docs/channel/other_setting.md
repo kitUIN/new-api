@@ -15,11 +15,11 @@
    - 类型为布尔值，设置为 true 时启用思考内容转换
 
 4. supports_responses_websocket
-   - 声明渠道上游支持 Responses WebSocket 协议
-   - 类型为布尔值，默认 true；只有显式设为 false 时才禁止处理 `GET /v1/responses`
+   - 控制客户端 WS 请求是否优先尝试上游 WebSocket，握手不支持升级时自动回退 SSE
+   - 类型为布尔值，默认 true；显式设为 false 时，客户端仍可连接 `GET /v1/responses`，该渠道改用 HTTP/SSE 转发
 
 5. use_responses_websocket
-   - 仅将 HTTP/SSE 客户端的 Responses 和转为 Responses 的 Chat 请求通过 WebSocket 发送至上游，默认 false，独立于客户端 WebSocket 开关。
+   - 仅将 HTTP/SSE 客户端的 Responses 和转为 Responses 的 Chat 请求通过 WebSocket 发送至上游，默认 false。客户端 WebSocket 到上游的自动选择独立于该设置。
 
 6. reuse_responses_websocket
    - 启用上游 WebSocket 时，允许复用已完成的连接，并在完整历史匹配时通过 `previous_response_id` 增量转发。默认 true，只有显式设为 false 时才关闭复用，不会自动开启上游 WebSocket。详见 [Responses WebSocket](../responses-websocket.md)。
