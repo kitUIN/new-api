@@ -52,6 +52,66 @@ func TestManagedCodexIdentityAndReplay(t *testing.T) {
 	require.NotEqual(t, key, build(1, 2, true))
 }
 
+func TestManagedCodexRelatedIDs(t *testing.T) {
+	info := &relaycommon.RelayInfo{UserId: 1, TokenId: 2, ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 3}}
+	const root = `{"session_id":"main","thread_id":"main","turn_id":"first","root_turn_id":"first","context_window_id":"context"}`
+	const child = `{"session_id":"main","thread_id":"child","parent_thread_id":"main","forked_from_thread_id":"main","parent_turn_id":"first","root_turn_id":"first","turn_id":"next"}`
+	project := func(thread, turn, nested string) gjson.Result {
+		t.Helper()
+		outer := map[string]string{
+			"session_id": "main", "thread_id": thread, "turn_id": turn, "root_turn_id": "first",
+			codexTurnField: nested,
+		}
+		if thread != "main" {
+			outer["x-codex-parent-thread-id"] = "main"
+			outer["parent_turn_id"] = "first"
+		}
+		meta, err := common.Marshal(outer)
+		require.NoError(t, err)
+		fields := map[string]json.RawMessage{"client_metadata": meta, "prompt_cache_key": []byte(`"main"`)}
+		require.NoError(t, PrepareCodexAccountFields(fields, info, true, false))
+		headers := http.Header{}
+		headers.Set("Thread-Id", thread)
+		headers.Set("X-Client-Request-Id", thread)
+		headers.Set(codexTurnHeader, nested)
+		scopeCodexHeaders(info, headers)
+		body := gjson.ParseBytes(fields["client_metadata"])
+		require.Equal(t, info.CodexSessionID, body.Get("session_id").Str)
+		require.Equal(t, headers.Get("Thread-Id"), body.Get("thread_id").Str)
+		require.Equal(t, headers.Get("X-Client-Request-Id"), body.Get("thread_id").Str)
+		require.JSONEq(t, headers.Get(codexTurnHeader), body.Get(codexTurnField).Str)
+		inner := gjson.Parse(headers.Get(codexTurnHeader))
+		for _, key := range []string{"session_id", "thread_id", "turn_id", "root_turn_id"} {
+			require.NotEmpty(t, inner.Get(key).Str)
+			require.Equal(t, body.Get(key).Str, inner.Get(key).Str)
+			require.NotEqual(t, gjson.Get(nested, key).Str, inner.Get(key).Str)
+		}
+		if thread != "main" {
+			require.Equal(t, inner.Get("parent_thread_id").Str, body.Get("x-codex-parent-thread-id").Str)
+			require.Equal(t, inner.Get("parent_turn_id").Str, body.Get("parent_turn_id").Str)
+		}
+		return inner
+	}
+	parent := project("main", "first", root)
+	require.Equal(t, parent.Get("session_id").Str, parent.Get("thread_id").Str)
+	require.Equal(t, parent.Get("turn_id").Str, parent.Get("root_turn_id").Str)
+	require.NotEmpty(t, parent.Get("context_window_id").Str)
+	require.NotEqual(t, "context", parent.Get("context_window_id").Str)
+	fork := project("child", "next", child)
+	require.NotEqual(t, fork.Get("thread_id").Str, fork.Get("session_id").Str)
+	require.NotEqual(t, fork.Get("turn_id").Str, fork.Get("root_turn_id").Str)
+	for _, key := range []string{"session_id", "parent_thread_id", "forked_from_thread_id"} {
+		require.Equal(t, parent.Get("thread_id").Str, fork.Get(key).Str)
+	}
+	for _, key := range []string{"parent_turn_id", "root_turn_id"} {
+		require.Equal(t, parent.Get("turn_id").Str, fork.Get(key).Str)
+	}
+	info.UserId++
+	other := project("main", "first", root)
+	require.NotEqual(t, parent.Get("root_turn_id").Str, other.Get("root_turn_id").Str)
+	require.NotEqual(t, parent.Get("thread_id").Str, other.Get("thread_id").Str)
+}
+
 func TestManagedCodexLiteAndCompact(t *testing.T) {
 	info := &relaycommon.RelayInfo{UserId: 1, TokenId: 2, UsingGroup: "test", ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}
 	var fields map[string]json.RawMessage
@@ -72,11 +132,14 @@ func TestManagedCodexLiteAndCompact(t *testing.T) {
 	info.RelayMode = relayconstant.RelayModeResponsesCompact
 	fields["text"] = []byte(`{"verbosity":"low"}`)
 	fields["prompt_cache_key"] = []byte(`"cache"`)
+	fields["prompt_cache_options"] = []byte(`{"ttl":"12h"}`)
+	fields["stream_options"] = []byte(`{"reasoning_summary_delivery":"sequential_cutoff"}`)
 	require.NoError(t, PrepareCodexAccountFields(fields, info, false, false))
+	require.Equal(t, `""`, string(fields["instructions"]))
 	for _, k := range []string{"text", "tools", "parallel_tool_calls", "previous_response_id"} {
 		require.Contains(t, fields, k)
 	}
-	for _, k := range []string{"stream", "store", "prompt_cache_key", "include"} {
+	for _, k := range []string{"stream", "stream_options", "store", "prompt_cache_key", "prompt_cache_options", "include"} {
 		require.NotContains(t, fields, k)
 	}
 }

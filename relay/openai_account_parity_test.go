@@ -121,6 +121,90 @@ data: {"type":"response.output_item.done","output_index":2,"item":{"type":"web_s
 	}
 }
 
+func TestManagedCodexResponsesWireFields(t *testing.T) {
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	sent := make(chan []byte, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent <- raw
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"stop before billing"}}`)
+	}))
+	defer upstream.Close()
+	const body = `{"model":"gpt-6.3-astra","input":[{"type":"message","role":"developer","content":"rules"},{"role":"user","content":"hello"}],
+		"stream":true,"store":false,"service_tier":"priority","reasoning":{"effort":"xhigh"},"parallel_tool_calls":false,
+		"prompt_cache_options":{"ttl":"12h","extra":9007199254740993},"request_country":null,"access_programs":{"example":false},
+		"stream_options":{"reasoning_summary_delivery":"sequential_cutoff","include_usage":true,"include_obfuscation":true}}`
+	for _, tc := range []struct {
+		name                               string
+		ws, passthrough, allowTier, manual bool
+	}{
+		{name: "http"},
+		{name: "http priority", allowTier: true},
+		{name: "http passthrough", passthrough: true},
+		{name: "ws", ws: true},
+		{name: "manual key", manual: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, connection := newResponsesWebSocketTestContext(t)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-6.3-astra")
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+			if !tc.manual {
+				common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 3)
+			}
+			common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.passthrough, RequestBodyCompression: "none"})
+			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allowTier})
+			var got []byte
+			if tc.ws {
+				raw := []byte(`{"type":"response.create","generate":false,` + body[1:])
+				event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+				require.NoError(t, err)
+				_, payload, apiErr := prepareResponsesWebSocketRound(c, connection, event, raw, 1)
+				require.Nil(t, apiErr)
+				got = payload
+				require.Equal(t, "false", gjson.GetBytes(got, "generate").Raw)
+			} else {
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+				defer common.CleanupBodyStorage(c)
+				var request dto.OpenAIResponsesRequest
+				require.NoError(t, common.UnmarshalJsonStr(body, &request))
+				apiErr := ResponsesHelper(c, relaycommon.GenRelayInfoResponses(c, &request))
+				require.NotNil(t, apiErr)
+				require.Equal(t, http.StatusBadRequest, apiErr.UpstreamStatusCode)
+				require.Len(t, sent, 1)
+				got = <-sent
+			}
+			out := gjson.ParseBytes(got)
+			require.Equal(t, tc.allowTier || tc.passthrough, out.Get("service_tier").Exists())
+			require.JSONEq(t, gjson.Get(body, "input").Raw, out.Get("input").Raw)
+			if tc.manual {
+				require.Equal(t, `""`, out.Get("instructions").Raw)
+				for _, key := range []string{"prompt_cache_options", "request_country", "access_programs", "stream_options.reasoning_summary_delivery"} {
+					require.False(t, out.Get(key).Exists(), key)
+				}
+				return
+			}
+			require.False(t, out.Get("instructions").Exists())
+			require.Equal(t, "true", out.Get("stream").Raw)
+			require.Equal(t, "false", out.Get("store").Raw)
+			require.Equal(t, "false", out.Get("parallel_tool_calls").Raw)
+			require.Equal(t, "xhigh", out.Get("reasoning.effort").Str)
+			require.Equal(t, "12h", out.Get("prompt_cache_options.ttl").Str)
+			require.Equal(t, "9007199254740993", out.Get("prompt_cache_options.extra").Raw)
+			require.Equal(t, "null", out.Get("request_country").Raw)
+			require.Equal(t, "false", out.Get("access_programs.example").Raw)
+			require.JSONEq(t, `{"reasoning_summary_delivery":"sequential_cutoff"}`, out.Get("stream_options").Raw)
+		})
+	}
+}
+
 func TestManagedCodexCompactRequest(t *testing.T) {
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()

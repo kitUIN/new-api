@@ -51,7 +51,6 @@ func ResponsesRequestToChatCompletionsRequest(req *dto.OpenAIResponsesRequest) (
 		Model:                req.Model,
 		Messages:             messages,
 		Stream:               req.Stream,
-		StreamOptions:        req.StreamOptions,
 		MaxCompletionTokens:  req.MaxOutputTokens,
 		Temperature:          req.Temperature,
 		TopP:                 req.TopP,
@@ -67,6 +66,9 @@ func ResponsesRequestToChatCompletionsRequest(req *dto.OpenAIResponsesRequest) (
 		EnableThinking:       req.EnableThinking,
 	}
 
+	if req.StreamOptions != nil {
+		out.StreamOptions = &req.StreamOptions.StreamOptions
+	}
 	if req.Reasoning != nil {
 		out.ReasoningEffort = req.Reasoning.Effort
 	}

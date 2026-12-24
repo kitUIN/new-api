@@ -41,6 +41,9 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 		fields["prompt_cache_key"], _ = common.Marshal(info.CodexSessionID)
 	}
 	if compact {
+		if raw := fields["instructions"]; len(raw) == 0 || common.GetJsonType(raw) == "null" {
+			fields["instructions"] = json.RawMessage(`""`)
+		}
 		for key := range fields {
 			switch key {
 			case "model", "instructions", "input", "tools", "parallel_tool_calls", "reasoning", "service_tier", "text", "previous_response_id":
@@ -52,6 +55,19 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 			delete(fields, "parallel_tool_calls")
 		}
 	} else {
+		// Codex streams on both HTTP and response.create. The client's
+		// response format is selected independently using info.IsStream.
+		fields["stream"] = json.RawMessage("true")
+		fields["store"] = json.RawMessage("false")
+		if common.GetJsonType(fields["instructions"]) == "null" {
+			delete(fields, "instructions")
+		}
+		// Only the Codex summary delivery option belongs on this upstream.
+		if gjson.GetBytes(fields["stream_options"], "reasoning_summary_delivery").Str == "sequential_cutoff" {
+			fields["stream_options"] = json.RawMessage(`{"reasoning_summary_delivery":"sequential_cutoff"}`)
+		} else {
+			delete(fields, "stream_options")
+		}
 		if len(meta) > 0 && common.GetJsonType(meta) != "null" {
 			scoped, err := scopeCodexMetadata(info, meta, false)
 			if err != nil {

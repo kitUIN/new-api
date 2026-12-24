@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -40,4 +41,22 @@ func TestCodexChannelInstructions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManagedCodexInstructions(t *testing.T) {
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}
+	for _, model := range []string{"gpt-5.4", "gpt-6.3-astra"} {
+		for _, instructions := range []string{"", `""`, `"this turn"`} {
+			request := dto.OpenAIResponsesRequest{Model: model, Input: []byte(`"hello"`), Instructions: []byte(instructions)}
+			out, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(nil, info, request)
+			require.NoError(t, err)
+			require.Equal(t, instructions, string(out.(dto.OpenAIResponsesRequest).Instructions), model)
+		}
+	}
+	c, replayInfo, replay := openCodeReplay(t, httptest.NewRecorder())
+	replayInfo.OpenAIAccountID = 1
+	out, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(c, replayInfo, *replay)
+	require.NoError(t, err)
+	require.Empty(t, out.(dto.OpenAIResponsesRequest).Instructions)
+	require.Equal(t, replayInstructions, string(replayInfo.ResponsesInstructionsEcho))
 }

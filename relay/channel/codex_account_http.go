@@ -39,16 +39,12 @@ func PrepareCodexAccountFields(fields map[string]json.RawMessage, info *relaycom
 		}
 	}
 	for _, name := range []string{
-		"stream", "stream_options", "max_output_tokens", "max_completion_tokens",
+		"max_output_tokens", "max_completion_tokens",
 		"temperature", "top_p", "frequency_penalty", "presence_penalty",
 		"user", "metadata", "prompt_cache_retention", "safety_identifier",
 		"truncation", "stop_sequences", "chat_template_kwargs",
 	} {
 		delete(fields, name)
-	}
-	fields["store"] = json.RawMessage("false")
-	if raw := fields["instructions"]; len(raw) == 0 || common.GetJsonType(raw) == "null" {
-		fields["instructions"] = json.RawMessage(`""`)
 	}
 	if input := fields["input"]; common.GetJsonType(input) == "string" {
 		if strings.TrimSpace(gjson.ParseBytes(input).Str) == "" {
@@ -83,12 +79,6 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
-	if compact {
-		delete(fields, "store")
-	} else {
-		// Codex HTTP requires streaming. Preserve the original client mode on info.
-		fields["stream"] = json.RawMessage("true")
-	}
 	payload, err := common.Marshal(fields)
 	if err != nil {
 		return nil, err

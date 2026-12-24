@@ -98,7 +98,9 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 						return
 					}
 					assert.Equal(t, "response.create", gjson.GetBytes(frame, "type").Str)
-					assert.False(t, gjson.GetBytes(frame, "stream").Exists())
+					assert.Equal(t, "true", gjson.GetBytes(frame, "stream").Raw)
+					assert.False(t, gjson.GetBytes(frame, "instructions").Exists())
+					assert.False(t, gjson.GetBytes(frame, "stream_options").Exists())
 					assert.Equal(t, "hi", gjson.GetBytes(frame, "input.0.content").Str)
 					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(completedResponse)))
 					return
@@ -191,7 +193,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			conn, err := channel.DoWssRequest(adaptor, c, info, nil)
 			require.NoError(t, err)
 			defer conn.Close()
-			require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","input":[{"role":"user","content":"hi"}]}`)))
+			require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream":true,"input":[{"role":"user","content":"hi"}]}`)))
 			_, _, err = conn.ReadMessage()
 			require.NoError(t, err)
 			// The HTTP transport can reuse one CONNECT. Each WS opens its own tunnel.

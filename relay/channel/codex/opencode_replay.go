@@ -2,7 +2,6 @@ package codex
 
 import (
 	"bytes"
-	"encoding/json"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -67,6 +66,6 @@ func prefixOpenCodeReplayInstructions(c *gin.Context, info *relaycommon.RelayInf
 	prefixed = append(prefixed, ',')
 	info.ResponsesInstructionsEcho = req.Instructions
 	req.Input = append(prefixed, input[1:]...)
-	req.Instructions = json.RawMessage(`""`)
+	req.Instructions = nil
 	return nil
 }

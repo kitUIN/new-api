@@ -13,11 +13,15 @@ import (
 )
 
 var codexIdentityFields = map[string]string{
+	// A root thread can also be its own session. Scope references with the
+	// same namespace so equal IDs stay equal even in a child thread's metadata.
 	"session_id": "session", "session-id": "session", "conversation_id": "session", "conversation-id": "session",
 	"x-session-id": "session", "x-conversation-id": "session",
-	"thread_id": "thread", "thread-id": "thread", "turn_id": "turn", "turn-id": "turn",
+	"thread_id": "session", "thread-id": "session", "x-client-request-id": "session",
+	"parent_thread_id": "session", "x-codex-parent-thread-id": "session", "forked_from_thread_id": "session",
+	"turn_id": "turn", "turn-id": "turn", "parent_turn_id": "turn", "root_turn_id": "turn",
 	"installation_id": "installation", "x-codex-installation-id": "installation",
-	"window_id": "window", "x-codex-window-id": "window", "x-client-request-id": "request",
+	"window_id": "window", "x-codex-window-id": "window", "context_window_id": "context_window",
 }
 
 // Use the stable local account ID, never a rotating access token. Transform

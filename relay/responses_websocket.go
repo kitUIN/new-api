@@ -862,6 +862,9 @@ func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		round.IsStream = true
 		request.Stream = common.GetPointer(true)
 	}
+	if round.OpenAIAccountID == 0 && request.StreamOptions != nil {
+		request.StreamOptions.ReasoningSummaryDelivery = nil
+	}
 	converted, err := adaptor.ConvertOpenAIResponsesRequest(c, round, *request)
 	if err != nil {
 		return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

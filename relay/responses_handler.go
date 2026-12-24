@@ -77,6 +77,14 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if !channel.UseResponsesWebSocket(info) {
 		request.Background = nil
 	}
+	// Keep Codex extensions out of ordinary HTTP adapters. Explicit body
+	// passthrough below still reads the original request.
+	if info.OpenAIAccountID == 0 {
+		request.PromptCacheOptions, request.AccessPrograms, request.RequestCountry = nil, nil, nil
+		if request.StreamOptions != nil {
+			request.StreamOptions.ReasoningSummaryDelivery = nil
+		}
+	}
 	filteredResponsesToolTypes := getFilteredResponsesToolTypes(info.ChannelOtherSettings)
 	if len(filteredResponsesToolTypes) > 0 {
 		if err = request.RemoveTools(filteredResponsesToolTypes...); err != nil {

@@ -59,7 +59,6 @@ func responsesWebSocketFields(requestBody io.Reader) (map[string]json.RawMessage
 	}
 	delete(payload, "background")
 	delete(payload, "stream")
-	delete(payload, "stream_options")
 	payload["type"] = json.RawMessage(`"response.create"`)
 	return payload, nil
 }
@@ -94,6 +93,8 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 		if err = PrepareCodexAccountFields(fields, info, true, lite); err != nil {
 			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 		}
+	} else {
+		delete(fields, "stream_options")
 	}
 	target, err := prepareWebSocketTarget(a, c, info)
 	if err != nil {

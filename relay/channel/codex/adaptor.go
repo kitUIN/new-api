@@ -101,9 +101,10 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	}
 	// The Codex backend accepts prompt_cache_key but not prompt_cache_retention.
 	request.PromptCacheRetention = nil
-	// Codex backend requires the `instructions` field to be present.
-	// Keep it consistent with Codex CLI behavior by defaulting to an empty string.
-	if len(request.Instructions) == 0 {
+	// Current Codex sends base instructions in input. Keep the legacy default
+	// for manually configured channels and the separate compact endpoint.
+	managed := info != nil && info.ChannelMeta != nil && info.OpenAIAccountID > 0
+	if len(request.Instructions) == 0 && (!managed || isCompact) {
 		request.Instructions = json.RawMessage(`""`)
 	}
 
