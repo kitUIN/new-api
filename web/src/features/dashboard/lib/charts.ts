@@ -17,11 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { dataScheme as vchartDefaultDataScheme } from '@visactor/vchart/esm/theme/color-scheme/builtin/default'
-import { startOfDay, startOfHour, startOfWeek } from 'date-fns'
+import {
+  startOfDay,
+  startOfHour,
+  startOfWeek,
+  subDays,
+  subHours,
+  subWeeks,
+} from 'date-fns'
 import { getCurrencyDisplay } from '@/lib/currency'
+import { formatPercent } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
 import type {
+  ConsumptionDistributionChartType,
   QuotaDataItem,
   ProcessedChartData,
   ProcessedUserChartData,
@@ -31,6 +40,24 @@ import { getQuotaDataTokenBreakdown } from './stats'
 import { getUserDisplayName } from './stats-user'
 
 type TFunction = (key: string) => string
+type DistributionPoint = {
+  Time: string
+  Model: string
+  rawQuota: number
+  Tokens: number
+  PromptTokens: number
+  CompletionTokens: number
+  CacheReadTokens: number
+  CacheWriteTokens: number
+  CacheHitRate: number | null
+  Usage: number
+  TimeSum: number
+}
+
+function cacheHitRate(read: number, input: number): number | null {
+  return input > 0 ? (read / input) * 100 : null
+}
+
 type TooltipLineItem = {
   key: string
   value: string | number
@@ -113,6 +140,76 @@ export function processChartData(
   const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
   const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
 
+  const makeCacheSpec = (
+    type: ConsumptionDistributionChartType,
+    values: DistributionPoint[] = [],
+    totalRate: number | null = null
+  ) => ({
+    type,
+    data: [{ id: 'cacheData', values }],
+    // Each model has its own denominator, so percentages cannot be stacked.
+    xField: type === 'bar' ? ['Time', 'Model'] : 'Time',
+    yField: 'CacheHitRate',
+    seriesField: 'Model',
+    stack: false,
+    invalidType: 'break',
+    legends: { visible: true, selectMode: 'single' },
+    title: {
+      visible: true,
+      text: tt('Model cache distribution (%)'),
+      subtext:
+        totalRate === null
+          ? tt('No data available')
+          : `${tt('usageLogs.cacheHitRate')}: ${formatPercent(totalRate)}`,
+    },
+    axes: [
+      { orient: 'bottom', type: 'band' },
+      {
+        orient: 'left',
+        type: 'linear',
+        min: 0,
+        max: 100,
+        label: {
+          formatMethod: (value: number | string) =>
+            formatPercent(Number(value)),
+        },
+      },
+    ],
+    tooltip: {
+      mark: {
+        content: [
+          {
+            key: tt('Model'),
+            value: (datum: DistributionPoint) => datum.Model,
+          },
+          {
+            key: tt('usageLogs.cacheHitRate'),
+            value: (datum: DistributionPoint) =>
+              formatPercent(datum.CacheHitRate),
+          },
+          {
+            key: tt('Cache Read'),
+            value: (datum: DistributionPoint) =>
+              formatInt(datum.CacheReadTokens),
+          },
+          {
+            key: tt('Total input'),
+            value: (datum: DistributionPoint) => formatInt(datum.PromptTokens),
+          },
+        ],
+      },
+      dimension: {
+        content: [
+          {
+            key: (datum: DistributionPoint) => datum.Model,
+            value: (datum: DistributionPoint) =>
+              formatPercent(datum.CacheHitRate),
+          },
+        ],
+      },
+    },
+  })
+
   const isOtherTooltipKey = (key: string) =>
     key === 'Other' || key === otherLabel
 
@@ -182,6 +279,11 @@ export function processChartData(
   ]
 
   if (!data || data.length === 0) {
+    const emptyTokenTitle = {
+      visible: true,
+      text: tt('Model token distribution'),
+      subtext: tt('No data available'),
+    }
     return {
       spec_pie: {
         type: 'pie',
@@ -206,6 +308,7 @@ export function processChartData(
       },
       spec_line: {
         type: 'bar',
+        title: emptyTokenTitle,
         data: [{ id: 'barData', values: [] }],
         xField: 'Time',
         yField: 'Usage',
@@ -215,6 +318,7 @@ export function processChartData(
       },
       spec_area: {
         type: 'area',
+        title: emptyTokenTitle,
         data: [{ id: 'areaData', values: [] }],
         xField: 'Time',
         yField: 'Usage',
@@ -222,6 +326,8 @@ export function processChartData(
         stack: true,
         legends: { visible: true, selectMode: 'single' },
       },
+      spec_cache_bar: makeCacheSpec('bar'),
+      spec_cache_area: makeCacheSpec('area'),
       spec_model_line: {
         type: 'area',
         data: [{ id: 'lineData', values: [] }],
@@ -273,16 +379,19 @@ export function processChartData(
   })
 
   // Aggregate all metrics by time and model
-  const timeModelMap = new Map<string, Map<string, ModelUsageStats>>()
+  const timeModelMap = new Map<number, Map<string, ModelUsageStats>>()
   const modelTotalsMap = new Map<string, ModelUsageStats>()
+  let totalPromptTokens = 0
+  let totalCacheReadTokens = 0
 
   data.forEach((item) => {
-    const timestamp = Number(item.created_at)
-    const timeKey = formatChartTime(timestamp, timeGranularity)
+    const timeKey = getChartTimeBucket(item.created_at, timeGranularity)
     const model = item.model_name || 'Unknown'
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
     const tokens = getQuotaDataTokenBreakdown(item)
+    totalPromptTokens += tokens.promptTokens
+    totalCacheReadTokens += tokens.cacheReadTokens
 
     // Aggregate by time and model
     if (!timeModelMap.has(timeKey)) {
@@ -316,7 +425,6 @@ export function processChartData(
   })
 
   const allModels = Array.from(modelTotalsMap.keys())
-  const sortedTimes = Array.from(timeModelMap.keys()).sort()
   const sortedModels = [...allModels].sort()
   const modelColorDomain = Array.from(new Set([...sortedModels, otherLabel]))
   const modelColorRange = getVChartDefaultColors(
@@ -329,28 +437,32 @@ export function processChartData(
     range: modelColorRange,
   }
 
-  // Pad time points if too few (default 7 points)
-  const MAX_TREND_POINTS = MAX_CHART_TREND_POINTS
-  const fillTimePoints = (times: string[]) => {
-    if (times.length >= MAX_TREND_POINTS) return times
-    const lastTime = Math.max(
-      ...data.map((item) => Number(item.created_at) || 0)
-    )
-    const intervalSec =
-      timeGranularity === 'week'
-        ? 604800
-        : timeGranularity === 'day'
-          ? 86400
-          : 3600
-    const padded = Array.from({ length: MAX_TREND_POINTS }, (_, i) =>
-      formatChartTime(
-        lastTime - (MAX_TREND_POINTS - 1 - i) * intervalSec,
-        timeGranularity
-      )
-    )
-    return padded
+  // Pad sparse charts without replacing earlier buckets that contain usage.
+  const times = new Set(timeModelMap.keys())
+  if (times.size < MAX_CHART_TREND_POINTS) {
+    const last = Math.max(...times) * 1000
+    const subtract = { hour: subHours, day: subDays, week: subWeeks }[
+      timeGranularity
+    ]
+    for (
+      let i = 1;
+      i < MAX_CHART_TREND_POINTS && times.size < MAX_CHART_TREND_POINTS;
+      i++
+    ) {
+      times.add(subtract(last, i).getTime() / 1000)
+    }
   }
-  const chartTimes = fillTimePoints(sortedTimes)
+  const sortedTimes = [...times].sort((a, b) => a - b)
+  const showYear =
+    new Date(sortedTimes[0] * 1000).getFullYear() !==
+    new Date(sortedTimes[sortedTimes.length - 1] * 1000).getFullYear()
+  const chartTimes = sortedTimes.map((timestamp) => {
+    const year = showYear ? `${new Date(timestamp * 1000).getFullYear()}-` : ''
+    return {
+      time: year + formatChartTime(timestamp, timeGranularity),
+      modelMap: timeModelMap.get(timestamp),
+    }
+  })
 
   const totalTimes = Array.from(modelTotalsMap.values()).reduce(
     (sum, x) => sum + (Number(x.count) || 0),
@@ -374,22 +486,12 @@ export function processChartData(
     .sort((a, b) => b.value - a.value)
 
   // Stacked bar: model token distribution.
-  const lineValues: Array<{
-    Time: string
-    Model: string
-    rawQuota: number
-    Tokens: number
-    PromptTokens: number
-    CompletionTokens: number
-    CacheReadTokens: number
-    CacheWriteTokens: number
-    Usage: number
-    TimeSum: number
-  }> = []
+  const totalCacheRate = cacheHitRate(totalCacheReadTokens, totalPromptTokens)
+  const lineValues: DistributionPoint[] = []
 
-  chartTimes.forEach((time) => {
+  chartTimes.forEach(({ time, modelMap }) => {
     let timeData = sortedModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
+      const stats = modelMap?.get(model)
       const rawQuota = Number(stats?.quota) || 0
       const tokens = Number(stats?.tokens) || 0
       return {
@@ -400,6 +502,9 @@ export function processChartData(
         PromptTokens: Number(stats?.promptTokens) || 0,
         CompletionTokens: Number(stats?.completionTokens) || 0,
         CacheReadTokens: Number(stats?.cacheReadTokens) || 0,
+        CacheHitRate: stats
+          ? cacheHitRate(stats.cacheReadTokens, stats.promptTokens)
+          : null,
         CacheWriteTokens: Number(stats?.cacheWriteTokens) || 0,
         Usage: tokens,
         TimeSum: 0,
@@ -411,7 +516,6 @@ export function processChartData(
     timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
     lineValues.push(...timeData)
   })
-  lineValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Area chart: top models by tokens + "Other" bucket (too many series = unreadable)
   const MAX_AREA_MODELS = 15
@@ -426,7 +530,7 @@ export function processChartData(
   )
 
   const areaValues: typeof lineValues = []
-  chartTimes.forEach((time) => {
+  chartTimes.forEach(({ time, modelMap }) => {
     const buckets = new Map<
       string,
       {
@@ -438,7 +542,6 @@ export function processChartData(
         cacheWriteTokens: number
       }
     >()
-    const modelMap = timeModelMap.get(time)
     let timeSum = 0
     sortedModels.forEach((model) => {
       const stats = modelMap?.get(model)
@@ -475,13 +578,13 @@ export function processChartData(
         PromptTokens: vals.promptTokens,
         CompletionTokens: vals.completionTokens,
         CacheReadTokens: vals.cacheReadTokens,
+        CacheHitRate: cacheHitRate(vals.cacheReadTokens, vals.promptTokens),
         CacheWriteTokens: vals.cacheWriteTokens,
         Usage: vals.tokens,
         TimeSum: timeSum,
       })
     }
   })
-  areaValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Line chart: model call trend (top models + "Other" bucket)
   const MAX_TREND_MODELS = 20
@@ -503,9 +606,9 @@ export function processChartData(
     Model: string
     Count: number
   }> = []
-  chartTimes.forEach((time) => {
+  chartTimes.forEach(({ time, modelMap }) => {
     const timeData = topTrendModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
+      const stats = modelMap?.get(model)
       return {
         Time: time,
         Model: model,
@@ -514,7 +617,7 @@ export function processChartData(
     })
     if (otherTrendModels.length > 0) {
       const otherCount = otherTrendModels.reduce((sum, model) => {
-        const stats = timeModelMap.get(time)?.get(model)
+        const stats = modelMap?.get(model)
         return sum + (Number(stats?.count) || 0)
       }, 0)
       timeData.push({
@@ -525,7 +628,6 @@ export function processChartData(
     }
     modelLineValues.push(...timeData)
   })
-  modelLineValues.sort((a, b) => a.Time.localeCompare(b.Time))
 
   // Rank bar: model call count ranking (top 20 + "Other" bucket)
   const MAX_RANK_MODELS = 20
@@ -545,6 +647,11 @@ export function processChartData(
     rankValues = [...topModels, { Model: otherLabel, Count: otherCount }]
   } else {
     rankValues = allRankValues
+  }
+
+  const areaStyle = {
+    area: { style: { fillOpacity: 0.08, curveType: 'monotone' } },
+    line: { style: { lineWidth: 2, curveType: 'monotone' } },
   }
 
   return {
@@ -651,21 +758,20 @@ export function processChartData(
           updateContent: makeTokenDimensionUpdateContent(),
         },
       },
-      area: {
-        style: {
-          fillOpacity: 0.08,
-          curveType: 'monotone',
-        },
-      },
-      line: {
-        style: {
-          lineWidth: 2,
-          curveType: 'monotone',
-        },
-      },
+      ...areaStyle,
       point: { visible: false },
       background: { fill: 'transparent' },
       animation: true,
+    },
+    spec_cache_bar: {
+      ...makeCacheSpec('bar', lineValues, totalCacheRate),
+      color: modelColor,
+    },
+    spec_cache_area: {
+      ...makeCacheSpec('area', areaValues, totalCacheRate),
+      color: modelColor,
+      ...areaStyle,
+      point: { visible: true, style: { size: 4 } },
     },
     spec_model_line: {
       type: 'area',
@@ -837,7 +943,7 @@ function getUserSeriesNames(ranking: UserConsumptionRow[]) {
   return series
 }
 
-function getUserTimeBucket(timestamp: number, granularity: TimeGranularity) {
+function getChartTimeBucket(timestamp: number, granularity: TimeGranularity) {
   const date = new Date(timestamp * 1000)
   if (granularity === 'hour') return startOfHour(date).getTime() / 1000
   if (granularity === 'week')
@@ -872,7 +978,7 @@ export function processUserChartData(
   for (const item of data) {
     const name = series.get(userKey(item))
     if (!name) continue
-    const time = getUserTimeBucket(item.created_at, timeGranularity)
+    const time = getChartTimeBucket(item.created_at, timeGranularity)
     const bucket = buckets.get(time) ?? new Map<string, number>()
     bucket.set(name, (bucket.get(name) ?? 0) + (Number(item.quota) || 0))
     buckets.set(time, bucket)

@@ -3131,6 +3131,7 @@
     "Model Access": "Доступ к моделям",
     "Model Analytics": "Аналитика моделей",
     "model billing support": "поддержка биллинга моделей",
+    "Model cache distribution (%)": "Распределение кэша по моделям (%)",
     "Model Call Analytics": "Аналитика вызовов моделей",
     "Model context usage": "Использование контекста модели",
     "Model deleted": "Модель удалена",

@@ -74,10 +74,6 @@ export function ConsumptionDistributionChart(
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
 
   useEffect(() => {
-    if (props.defaultChartType) setChartType(props.defaultChartType)
-  }, [props.defaultChartType])
-
-  useEffect(() => {
     const updateTheme = async () => {
       setThemeReady(false)
 
@@ -114,11 +110,13 @@ export function ConsumptionDistributionChart(
       chartRadius,
     ]
   )
-  const spec = chartType === 'bar' ? chartData.spec_line : chartData.spec_area
-  const specType = typeof spec?.type === 'string' ? spec.type : chartType
+  const specs =
+    chartType === 'bar'
+      ? [chartData.spec_line, chartData.spec_cache_bar]
+      : [chartData.spec_area, chartData.spec_cache_area]
   const chartKey = [
     chartType,
-    specType,
+    timeGranularity,
     props.loading ? 'loading' : 'ready',
     props.data.length,
     resolvedTheme,
@@ -126,7 +124,7 @@ export function ConsumptionDistributionChart(
   ].join('-')
 
   return (
-    <div className='overflow-hidden rounded-lg border'>
+    <div className='@container overflow-hidden rounded-lg border'>
       <div className='flex w-full flex-col gap-1.5 border-b px-3 py-2 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <WalletCards className='text-muted-foreground/60 size-4' />
@@ -145,6 +143,7 @@ export function ConsumptionDistributionChart(
               <button
                 key={item.value}
                 type='button'
+                aria-pressed={chartType === item.value}
                 onClick={() => setChartType(item.value)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
                   chartType === item.value
@@ -160,18 +159,25 @@ export function ConsumptionDistributionChart(
         </div>
       </div>
 
-      <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
-        {themeReady && spec && (
-          <VChart
-            key={chartKey}
-            spec={{
-              ...spec,
-              theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-              background: 'transparent',
-            }}
-            option={VCHART_OPTION}
-          />
-        )}
+      <div className='grid grid-cols-1 divide-y @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-y-0'>
+        {specs.map((spec) => (
+          <div
+            key={spec.yField}
+            className='h-[300px] min-w-0 p-1.5 sm:h-96 sm:p-2'
+          >
+            {themeReady && (
+              <VChart
+                key={chartKey}
+                spec={{
+                  ...spec,
+                  theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+                  background: 'transparent',
+                }}
+                option={VCHART_OPTION}
+              />
+            )}
+          </div>
+        ))}
       </div>
     </div>
   )
