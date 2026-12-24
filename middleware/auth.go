@@ -439,6 +439,7 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 		c.Set("token_model_limit_enabled", false)
 	}
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, token.Group)
+	common.SetContextKey(c, constant.ContextKeyTokenGroupRevision, token.GroupRevision)
 	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, token.CrossGroupRetry)
 	common.SetContextKey(c, constant.ContextKeyTokenAutoGroupMode, token.AutoGroupMode)
 	common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationEnabled, token.ModelGroupCombinationEnabled)

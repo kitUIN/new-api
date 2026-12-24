@@ -694,7 +694,7 @@
     "usageLogs.sessions.keepGroups": "Conserver les groupes actuels",
     "usageLogs.sessions.selectChannel": "Choisir un canal",
     "usageLogs.sessions.noChannels": "Aucun canal commun. Réduisez la sélection ou vérifiez les groupes et les modèles.",
-    "usageLogs.sessions.lockHint": "Les requêtes suivantes utiliseront le canal choisi. Si le canal est désactivé ou si la session reste inactive pendant 24 heures, la prochaine requête relancera la sélection du canal.",
+    "usageLogs.sessions.lockHint": "Les requêtes suivantes utiliseront le canal choisi. Si l’utilisateur change le groupe de la clé API, si le canal est désactivé ou si la session reste inactive pendant 24 heures, le système sélectionnera à nouveau un canal à la prochaine requête.",
     "usageLogs.sessions.channelUpdated": "Canal mis à jour pour {{count}} session(s)",
     "usageLogs.sessions.changeGroup": "Modifier le groupe de la session",
     "usageLogs.sessions.resetGroup": "Rétablir le routage automatique",

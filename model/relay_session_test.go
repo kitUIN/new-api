@@ -113,6 +113,67 @@ func TestRelaySessionLockIdleBoundaryAndReclaim(t *testing.T) {
 	}
 }
 
+func TestRelaySessionGroupEditRejectsLateClaimsAndActivity(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&RelaySession{}))
+	now := time.Now().Unix()
+	old := RelaySession{ID: t.Name(), RequestedGroup: "A", LastGroup: "A", CreatedAt: now, LastSeenAt: now}
+	require.NoError(t, TouchRelaySession(&old))
+	t.Cleanup(func() { DB.Delete(&old) })
+	pending := old
+	require.NoError(t, old.ClaimRoute("A", 11))
+
+	// All requests start in the same second, including a switch back to A.
+	for i, group := range []string{"B", "A"} {
+		next := RelaySession{ID: old.ID, GroupRevision: i + 1, RequestedGroup: group, LastGroup: group, CreatedAt: now, LastSeenAt: now}
+		require.NoError(t, TouchRelaySession(&next))
+		require.Error(t, pending.ClaimRoute("A", 11))
+		other := next
+		require.NoError(t, next.ClaimRoute(group, 22))
+		require.NoError(t, other.ClaimRoute(group, 33))
+		require.Equal(t, 22, other.LastChannelID)
+		require.Error(t, pending.ClaimRoute("A", 11))
+		require.NoError(t, old.RefreshActivity(now+60))
+		pending.LastSeenAt = now + 120
+		require.NoError(t, TouchRelaySession(&pending))
+		stored, err := GetActiveRelaySession(old.ID)
+		require.NoError(t, err)
+		require.Equal(t, i+1, stored.GroupRevision)
+		require.Equal(t, now, stored.LastSeenAt)
+		require.Equal(t, group, stored.RequestedGroup)
+		require.Equal(t, group, stored.LastGroup)
+		require.Equal(t, 22, stored.LastChannelID)
+	}
+}
+
+func TestTokenGroupRevisionTracksConfiguredGroups(t *testing.T) {
+	setupRelayRedis(t, `{"user_default":1}`)
+	token := Token{UserId: 1, Key: "edit-test", Group: "A"}
+	require.NoError(t, token.Insert())
+	stale := token
+	token.Name = "renamed"
+	token.RemainQuota = 123
+	require.NoError(t, token.Update())
+	require.Zero(t, token.GroupRevision)
+	token.ModelGroupCombinationEnabled = true
+	token.ModelGroupCombinationGroups = `["A","B"]`
+	require.NoError(t, token.Update())
+	require.Equal(t, 1, token.GroupRevision)
+	token.ModelGroupCombinationGroups = `["A","C"]`
+	require.NoError(t, token.Update())
+	require.Equal(t, 2, token.GroupRevision)
+	require.Error(t, stale.Update())
+	updated, err := UpdateTokenGroupByIds(token.Id, token.UserId, "A")
+	require.NoError(t, err)
+	require.Equal(t, 3, updated.GroupRevision)
+	updated, err = UpdateTokenGroupByIds(token.Id, token.UserId, "A")
+	require.NoError(t, err)
+	require.Equal(t, 3, updated.GroupRevision)
+	require.NoError(t, cacheSetToken(stale))
+	cached, err := cacheGetTokenByKey(token.Key)
+	require.NoError(t, err)
+	require.Equal(t, updated.GroupRevision, cached.GroupRevision)
+}
+
 func TestRelaySessionChannelBatchRollsBackOnConcurrentChange(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&RelaySession{}, &Channel{}))
 	target := Channel{Name: "target", Key: "test", Status: common.ChannelStatusEnabled}

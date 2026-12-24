@@ -104,12 +104,9 @@ func RedisDelKey(key string) error {
 	return RDB.Del(ctx, key).Err()
 }
 
-func RedisHSetObj(key string, obj interface{}, expiration time.Duration) error {
-	if DebugEnabled {
-		SysLog(fmt.Sprintf("Redis HSET: key=%s, obj=%+v, expiration=%v", key, obj, expiration))
-	}
-	ctx := context.Background()
-
+// RedisHashFields uses the same field names and scalar encoding for regular
+// hash updates and conditional writes performed in a Redis script.
+func RedisHashFields(obj interface{}) map[string]interface{} {
 	data := make(map[string]interface{})
 
 	// 使用反射遍历结构体字段
@@ -119,8 +116,7 @@ func RedisHSetObj(key string, obj interface{}, expiration time.Duration) error {
 		field := t.Field(i)
 		value := v.Field(i)
 
-		// Skip DeletedAt field
-		if field.Type.String() == "gorm.DeletedAt" {
+		if field.Type.String() == "gorm.DeletedAt" || field.Tag.Get("redis") == "-" {
 			continue
 		}
 
@@ -142,7 +138,15 @@ func RedisHSetObj(key string, obj interface{}, expiration time.Duration) error {
 		// 其他类型直接转换为字符串
 		data[field.Name] = fmt.Sprintf("%v", value.Interface())
 	}
+	return data
+}
 
+func RedisHSetObj(key string, obj interface{}, expiration time.Duration) error {
+	if DebugEnabled {
+		SysLog(fmt.Sprintf("Redis HSET: key=%s, obj=%+v, expiration=%v", key, obj, expiration))
+	}
+	ctx := context.Background()
+	data := RedisHashFields(obj)
 	txn := RDB.TxPipeline()
 	txn.HSet(ctx, key, data)
 
@@ -187,6 +191,9 @@ func RedisHGetObj(key string, obj interface{}) error {
 	t := v.Type()
 	for i := 0; i < v.NumField(); i++ {
 		field := t.Field(i)
+		if field.Tag.Get("redis") == "-" {
+			continue
+		}
 		fieldName := field.Name
 		if value, ok := result[fieldName]; ok {
 			fieldValue := v.Field(i)

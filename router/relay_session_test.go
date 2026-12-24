@@ -10,8 +10,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-contrib/sessions"
@@ -131,7 +133,8 @@ func TestRelaySessionAPIPermissions(t *testing.T) {
 	require.EqualValues(t, 2, changed)
 }
 
-func TestRelaySessionOverrideControlsDistributedChannel(t *testing.T) {
+func setupRelaySessionRoutes(t *testing.T) {
+	t.Helper()
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.RelaySession{}, &model.Channel{}))
 	oldRatios, oldUsable := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
@@ -152,6 +155,70 @@ func TestRelaySessionOverrideControlsDistributedChannel(t *testing.T) {
 		{ChannelId: 1, Group: "A", Model: "gpt-test", Enabled: true},
 		{ChannelId: 2, Group: "B", Model: "gpt-test", Enabled: true},
 	}).Error)
+}
+
+func TestRelaySessionFollowsOwnerKeyGroupEdit(t *testing.T) {
+	setupRelaySessionRoutes(t)
+	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "owner", Group: "A", Status: common.UserStatusEnabled}).Error)
+	require.NoError(t, model.DB.Create([]model.Token{
+		{Id: 1, UserId: 1, Key: "first", Group: "A", UnlimitedQuota: true},
+		{Id: 2, UserId: 1, Key: "second", Group: "A", UnlimitedQuota: true},
+	}).Error)
+	engine := gin.New()
+	engine.PUT("/api/token/", func(c *gin.Context) { c.Set("id", 1) }, controller.UpdateToken)
+	engine.POST("/v1/responses", middleware.BodyStorageCleanup(), middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+		require.NoError(t, service.ClaimRelaySessionRoute(c))
+		c.String(http.StatusOK, "%s/%s/%d", c.GetString("group"), c.GetString("token_group"), c.GetInt("channel_id"))
+	})
+	request := func(key, expected string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"gpt-test","prompt_cache_key":"shared"}`))
+		req.Header.Set("Authorization", "Bearer sk-"+key)
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.Equal(t, expected, recorder.Body.String())
+	}
+	edit := func(group string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest("PUT", "/api/token/", strings.NewReader(`{"id":1,"name":"edited","group":"`+group+`","unlimited_quota":true,"expired_time":-1}`))
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(recorder, req)
+		var response struct{ Success bool }
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		require.True(t, response.Success, recorder.Body.String())
+	}
+
+	request("first", "A/A/1")
+	request("second", "A/A/1")
+	var first model.RelaySession
+	require.NoError(t, model.DB.First(&first, "token_id = ?", 1).Error)
+	require.NoError(t, model.DB.Model(&first).Update("override_group", "A").Error)
+	edit("A")
+	request("first", "A/A/1")
+	unchanged, err := model.GetActiveRelaySession(first.ID)
+	require.NoError(t, err)
+	require.Equal(t, "A", unchanged.OverrideGroup)
+	edit("B")
+	request("first", "B/B/2")
+	request("first", "B/B/2")
+	request("second", "A/A/1")
+	switched, err := model.GetActiveRelaySession(first.ID)
+	require.NoError(t, err)
+	require.Empty(t, switched.OverrideGroup)
+	require.Equal(t, "B", switched.LastGroup)
+	require.Equal(t, 2, switched.LastChannelID)
+
+	// The QQ endpoint also supports clearing the key group to inherit the user's.
+	_, err = model.UpdateTokenGroupByIds(1, 1, "")
+	require.NoError(t, err)
+	request("first", "A//1")
+}
+
+func TestRelaySessionOverrideControlsDistributedChannel(t *testing.T) {
+	setupRelaySessionRoutes(t)
 	engine := gin.New()
 	engine.POST("/v1/responses", middleware.BodyStorageCleanup(), func(c *gin.Context) {
 		c.Set("id", 1)

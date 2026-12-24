@@ -694,7 +694,7 @@
     "usageLogs.sessions.keepGroups": "Giữ nguyên nhóm của từng phiên",
     "usageLogs.sessions.selectChannel": "Chọn kênh mới",
     "usageLogs.sessions.noChannels": "Không có kênh chung khả dụng. Hãy chọn ít phiên hơn hoặc kiểm tra nhóm và mô hình.",
-    "usageLogs.sessions.lockHint": "Các yêu cầu sau sẽ sử dụng kênh đã chọn. Nếu kênh bị vô hiệu hóa hoặc phiên không có yêu cầu nào trong 24 giờ, hệ thống sẽ chọn lại kênh khi có yêu cầu tiếp theo.",
+    "usageLogs.sessions.lockHint": "Các yêu cầu sau sẽ sử dụng kênh đã chọn. Nếu người dùng thay đổi nhóm của khóa API, kênh bị vô hiệu hóa hoặc phiên không có yêu cầu nào trong 24 giờ, hệ thống sẽ chọn lại kênh khi có yêu cầu tiếp theo.",
     "usageLogs.sessions.channelUpdated": "Đã cập nhật kênh cho {{count}} phiên",
     "usageLogs.sessions.changeGroup": "Đổi nhóm phiên",
     "usageLogs.sessions.resetGroup": "Khôi phục định tuyến tự động",

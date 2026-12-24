@@ -694,7 +694,7 @@
     "usageLogs.sessions.keepGroups": "Keep each current group",
     "usageLogs.sessions.selectChannel": "Select a channel",
     "usageLogs.sessions.noChannels": "No channel is available to all selected sessions. Select fewer sessions or check their groups and models.",
-    "usageLogs.sessions.lockHint": "Future requests will use the selected channel. If the channel is disabled or the session is idle for 24 hours, the next request will go through channel selection again.",
+    "usageLogs.sessions.lockHint": "Future requests will use the selected channel. The system will select a channel again on the next request if the user changes the API key’s group, the channel is disabled, or the session is idle for 24 hours.",
     "usageLogs.sessions.channelUpdated": "Updated channels for {{count}} sessions",
     "usageLogs.sessions.changeGroup": "Change session group",
     "usageLogs.sessions.resetGroup": "Restore automatic routing",

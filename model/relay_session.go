@@ -25,6 +25,7 @@ type RelaySession struct {
 	DisplayName       string `json:"display_name,omitempty" gorm:"->;-:migration"`
 	TokenID           int    `json:"token_id"`
 	TokenName         string `json:"token_name" gorm:"size:255"`
+	GroupRevision     int    `json:"-" gorm:"not null;default:0"`
 	SessionKey        string `json:"session_key" gorm:"type:text"`
 	Source            string `json:"source" gorm:"size:128"`
 	ModelName         string `json:"model_name" gorm:"size:255"`
@@ -47,22 +48,31 @@ func liveRelaySession(now int64) clause.Expr {
 }
 
 func TouchRelaySession(session *RelaySession) error {
-	live := liveRelaySession(session.LastSeenAt)
-	reset := func(value any, column string) clause.Assignment {
+	// A request authenticated before a key edit may arrive after the new
+	// route has been claimed. Never move the revision or its activity back.
+	revision := clause.Column{Table: "relay_sessions", Name: "group_revision"}
+	incoming := session.GroupRevision
+	accept := gorm.Expr("? <= ?", revision, incoming)
+	restart := gorm.Expr("? < ? OR (? = ? AND NOT ?)", revision, incoming, revision, incoming, liveRelaySession(session.LastSeenAt))
+	setIf := func(condition clause.Expr, column string, value any) clause.Assignment {
 		return clause.Assignment{Column: clause.Column{Name: column}, Value: gorm.Expr(
-			"CASE WHEN ? THEN ? ELSE ? END", live, clause.Column{Table: "relay_sessions", Name: column}, value)}
+			"CASE WHEN ? THEN ? ELSE ? END", condition, value, clause.Column{Table: "relay_sessions", Name: column})}
 	}
-	// MySQL evaluates assignments left to right. Read both expiry inputs
-	// before updating the channel and advancing last_seen_at.
-	updates := clause.Set{
-		reset(session.LastGroup, "last_group"),
-		reset("", "override_group"),
-		reset(session.CreatedAt, "created_at"),
-		reset(0, "last_channel_id"),
-	}
-	updates = append(updates, clause.AssignmentColumns([]string{"username", "token_name", "model_name", "requested_group"})...)
+	// MySQL evaluates assignments left to right. Keep the channel, activity
+	// and revision unchanged until their last use as conditions.
 	lastSeen := clause.Column{Table: "relay_sessions", Name: "last_seen_at"}
-	updates = append(updates, clause.Assignment{Column: clause.Column{Name: "last_seen_at"}, Value: gorm.Expr("CASE WHEN ? > ? THEN ? ELSE ? END", lastSeen, session.LastSeenAt, lastSeen, session.LastSeenAt)})
+	updates := clause.Set{
+		setIf(restart, "last_group", session.LastGroup),
+		setIf(restart, "override_group", ""),
+		setIf(restart, "created_at", session.CreatedAt),
+		setIf(restart, "last_channel_id", 0),
+		setIf(accept, "username", session.Username),
+		setIf(accept, "token_name", session.TokenName),
+		setIf(accept, "model_name", session.ModelName),
+		setIf(accept, "requested_group", session.RequestedGroup),
+		setIf(gorm.Expr("? AND ? < ?", accept, lastSeen, session.LastSeenAt), "last_seen_at", session.LastSeenAt),
+		setIf(accept, "group_revision", incoming),
+	}
 	return DB.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
 		DoUpdates: updates,
@@ -74,6 +84,7 @@ func TouchRelaySession(session *RelaySession) error {
 func (session *RelaySession) RefreshActivity(at int64) error {
 	return DB.Model(&RelaySession{}).
 		Where("id = ? AND created_at = ? AND last_channel_id > 0 AND last_seen_at < ?", session.ID, session.CreatedAt, at).
+		Where("group_revision = ?", session.GroupRevision).
 		Where(liveRelaySession(at)).
 		UpdateColumn("last_seen_at", at).Error
 }
@@ -169,6 +180,7 @@ func (session *RelaySession) ClaimRoute(group string, channelID int) error {
 		return errors.New("会话渠道或分组无效")
 	}
 	query := DB.Model(&RelaySession{}).Where("id = ? AND created_at = ? AND last_channel_id = ? AND override_group = ?", session.ID, session.CreatedAt, session.DisabledChannelID, session.OverrideGroup).
+		Where("group_revision = ?", session.GroupRevision).
 		Where(liveRelaySession(time.Now().Unix()))
 	if session.DisabledChannelID > 0 {
 		if session.DisabledChannelID == channelID {
@@ -190,7 +202,8 @@ func (session *RelaySession) ClaimRoute(group string, channelID int) error {
 	if err != nil {
 		return err
 	}
-	if stored.CreatedAt != session.CreatedAt || stored.LastChannelID <= 0 || stored.LastChannelID == session.DisabledChannelID || stored.OverrideGroup != session.OverrideGroup {
+	if stored.CreatedAt != session.CreatedAt || stored.GroupRevision != session.GroupRevision ||
+		stored.LastChannelID <= 0 || stored.LastChannelID == session.DisabledChannelID || stored.OverrideGroup != session.OverrideGroup {
 		return errors.New("会话已变更，请重试")
 	}
 	session.LastGroup, session.LastChannelID = stored.LastGroup, stored.LastChannelID

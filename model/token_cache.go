@@ -1,21 +1,40 @@
 package model
 
 import (
+	"context"
 	"fmt"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/bytedance/gopkg/util/gopool"
+	"github.com/go-redis/redis/v8"
 )
+
+// An asynchronous cache fill from before a group edit must not undo the edit.
+var cacheTokenScript = redis.NewScript(`
+local revision = redis.call('HGET', KEYS[1], 'GroupRevision')
+if revision and tonumber(revision) > tonumber(ARGV[1]) then return 0 end
+redis.call('HSET', KEYS[1], unpack(ARGV, 3))
+if tonumber(ARGV[2]) > 0 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+return 1`)
+
+// Snapshot the group and revision together before the caller edits the token.
+func cacheTokenAsync(token Token) {
+	gopool.Go(func() {
+		if err := cacheSetToken(token); err != nil {
+			common.SysLog("failed to update token cache: " + err.Error())
+		}
+	})
+}
 
 func cacheSetToken(token Token) error {
 	key := common.GenerateHMAC(token.Key)
 	token.Clean()
-	err := common.RedisHSetObj(fmt.Sprintf("token:%s", key), &token, time.Duration(common.RedisKeyCacheSeconds())*time.Second)
-	if err != nil {
-		return err
+	args := []any{token.GroupRevision, common.RedisKeyCacheSeconds()}
+	for field, value := range common.RedisHashFields(&token) {
+		args = append(args, field, value)
 	}
-	return nil
+	return cacheTokenScript.Run(context.Background(), common.RDB, []string{"token:" + key}, args...).Err()
 }
 
 func cacheDeleteToken(key string) error {

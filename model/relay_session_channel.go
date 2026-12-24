@@ -101,7 +101,7 @@ func UpdateLockedRelaySessions(changes []RelaySessionChange) error {
 			}
 			q := tx.Model(&RelaySession{}).Where("id = ? AND last_channel_id = ? AND last_group = ? AND override_group = ? AND model_name = ? AND requested_group = ?",
 				s.ID, s.LastChannelID, s.LastGroup, s.OverrideGroup, s.ModelName, s.RequestedGroup).
-				Where("created_at = ?", s.CreatedAt).Where(liveRelaySession(time.Now().Unix()))
+				Where("created_at = ? AND group_revision = ?", s.CreatedAt, s.GroupRevision).Where(liveRelaySession(time.Now().Unix()))
 			// Check availability again at write time. A channel can be disabled
 			// after the options were read, including during a batch.
 			q = q.Where("EXISTS (?)", tx.Model(&Channel{}).Select("1").Where("id = ? AND status = ?", change.ChannelID, common.ChannelStatusEnabled))

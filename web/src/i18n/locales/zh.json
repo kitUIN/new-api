@@ -694,7 +694,7 @@
     "usageLogs.sessions.keepGroups": "保留各自分组",
     "usageLogs.sessions.selectChannel": "选择目标渠道",
     "usageLogs.sessions.noChannels": "所选会话没有共同可用的渠道。请减少选择或检查分组和模型。",
-    "usageLogs.sessions.lockHint": "后续请求使用所选渠道。渠道被禁用或会话连续 24 小时无请求后，下一次请求将重新选择渠道。",
+    "usageLogs.sessions.lockHint": "后续请求使用所选渠道。若用户修改 API Key 分组、渠道被禁用或会话连续 24 小时无请求，系统将在下次请求时重新选择渠道。",
     "usageLogs.sessions.channelUpdated": "已更新 {{count}} 个会话的渠道",
     "usageLogs.sessions.changeGroup": "修改会话分组",
     "usageLogs.sessions.resetGroup": "恢复自动分组",

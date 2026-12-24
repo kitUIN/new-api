@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Token struct {
@@ -28,6 +29,7 @@ type Token struct {
 	AllowIps                     *string        `json:"allow_ips" gorm:"default:''"`
 	UsedQuota                    int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group                        string         `json:"group" gorm:"default:''"`
+	GroupRevision                int            `json:"-" gorm:"not null;default:0"`
 	CrossGroupRetry              bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroupMode                string         `json:"auto_group_mode" gorm:"type:varchar(16);default:''"`
 	ModelGroupCombinationEnabled bool           `json:"model_group_combination_enabled"`
@@ -35,7 +37,7 @@ type Token struct {
 	SessionGroupFailoverEnabled  bool           `json:"session_group_failover_enabled"`
 	SessionFailoverGroups        string         `json:"session_failover_groups" gorm:"type:text"`
 	SessionFailoverThreshold     int            `json:"session_failover_threshold" gorm:"default:3"`
-	ApiKeyGroupFailoverRuntime   any            `json:"api_key_group_failover_runtime,omitempty" gorm:"-"`
+	ApiKeyGroupFailoverRuntime   any            `json:"api_key_group_failover_runtime,omitempty" gorm:"-" redis:"-"`
 	DeletedAt                    gorm.DeletedAt `gorm:"index"`
 }
 
@@ -260,11 +262,7 @@ func GetTokenById(id int) (*Token, error) {
 	var err error = nil
 	err = DB.First(&token, "id = ?", id).Error
 	if shouldUpdateRedis(true, err) {
-		gopool.Go(func() {
-			if err := cacheSetToken(token); err != nil {
-				common.SysLog("failed to update user status cache: " + err.Error())
-			}
-		})
+		cacheTokenAsync(token)
 	}
 	return &token, err
 }
@@ -283,16 +281,9 @@ func UpdateTokenGroupByIds(id int, userId int, group string) (token *Token, err 
 	}
 	token.ModelGroupCombinationEnabled = false
 	token.ModelGroupCombinationGroups = ""
-	err = DB.Model(token).Select("group", "auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups").Updates(token).Error
+	err = token.updateFields("group", "auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups")
 	if err != nil {
 		return nil, err
-	}
-	if common.RedisEnabled && token.Key != "" {
-		gopool.Go(func() {
-			if err := cacheSetToken(*token); err != nil {
-				common.SysLog("failed to update token cache: " + err.Error())
-			}
-		})
 	}
 	return token, nil
 }
@@ -301,11 +292,7 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 	defer func() {
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) && token != nil {
-			gopool.Go(func() {
-				if err := cacheSetToken(*token); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
-				}
-			})
+			cacheTokenAsync(*token)
 		}
 	}()
 	if !fromDB && common.RedisEnabled {
@@ -327,34 +314,64 @@ func (token *Token) Insert() error {
 	return err
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
-func (token *Token) Update() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	err = DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
+func (token *Token) Update() error {
+	return token.updateFields("name", "status", "expired_time", "remain_quota", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry",
 		"auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups",
-		"session_group_failover_enabled", "session_failover_groups", "session_failover_threshold").Updates(token).Error
-	return err
+		"session_group_failover_enabled", "session_failover_groups", "session_failover_threshold")
+}
+
+// Compare configured groups, never a member chosen at runtime. Both the console
+// and QQ group edits must advance the revision in the same write as the group.
+func (token *Token) groupChanged(old *Token) bool {
+	if token.Group != old.Group {
+		// Saving a legacy selector under its current name is a no-op.
+		if normalized := constant.NormalizeRuleAutoGroupName(old.Group); normalized == "" || token.Group != normalized {
+			return true
+		}
+	}
+	return token.ModelGroupCombinationEnabled != old.ModelGroupCombinationEnabled ||
+		token.ModelGroupCombinationEnabled && token.ModelGroupCombinationGroups != old.ModelGroupCombinationGroups ||
+		token.SessionGroupFailoverEnabled != old.SessionGroupFailoverEnabled ||
+		token.SessionGroupFailoverEnabled && token.SessionFailoverGroups != old.SessionFailoverGroups
+}
+
+func (token *Token) updateFields(fields ...string) error {
+	before := token.GroupRevision
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var old Token
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("group", "group_revision", "model_group_combination_enabled", "model_group_combination_groups",
+				"session_group_failover_enabled", "session_failover_groups").
+			First(&old, "id = ? AND user_id = ?", token.Id, token.UserId).Error; err != nil {
+			return err
+		}
+		if before != old.GroupRevision {
+			return errors.New("令牌分组已变更，请刷新后重试")
+		}
+		if token.groupChanged(&old) {
+			token.GroupRevision++
+			fields = append(fields, "group_revision")
+		}
+		return tx.Model(token).Select(fields).Updates(token).Error
+	})
+	if err != nil {
+		token.GroupRevision = before
+		return err
+	}
+	// Publish the new settings before the edit returns to the owner.
+	if common.RedisEnabled && token.Key != "" {
+		if cacheErr := cacheSetToken(*token); cacheErr != nil {
+			common.SysLog("failed to update token cache: " + cacheErr.Error())
+		}
+	}
+	return nil
 }
 
 func (token *Token) SelectUpdate() (err error) {
 	defer func() {
 		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
+			cacheTokenAsync(*token)
 		}
 	}()
 	// This can update zero values

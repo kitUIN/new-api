@@ -73,7 +73,8 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	session := &model.RelaySession{
 		ID: id, UserID: userID, Username: c.GetString("username"),
 		TokenID: tokenID, TokenName: c.GetString("token_name"),
-		SessionKey: value, Source: source, ModelName: modelName,
+		GroupRevision: common.GetContextKeyInt(c, constant.ContextKeyTokenGroupRevision),
+		SessionKey:    value, Source: source, ModelName: modelName,
 		RequestedGroup: group, LastGroup: group, CreatedAt: now, LastSeenAt: now,
 	}
 	if err := model.TouchRelaySession(session); err != nil {
@@ -89,6 +90,9 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	stored, err := model.GetRelaySessionForRouting(id)
 	if err != nil {
 		return false, err
+	}
+	if stored.GroupRevision != session.GroupRevision {
+		return false, errors.New("令牌分组已变更，请重试")
 	}
 	session.LastGroup, session.LastChannelID, session.CreatedAt = stored.LastGroup, stored.LastChannelID, stored.CreatedAt
 	session.OverrideGroup, session.DisabledChannelID = stored.OverrideGroup, stored.DisabledChannelID

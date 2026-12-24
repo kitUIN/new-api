@@ -694,7 +694,7 @@
     "usageLogs.sessions.keepGroups": "各グループを維持",
     "usageLogs.sessions.selectChannel": "変更先のチャネルを選択",
     "usageLogs.sessions.noChannels": "共通で利用できるチャネルがありません。選択数を減らすか、グループとモデルを確認してください。",
-    "usageLogs.sessions.lockHint": "以降のリクエストには選択したチャネルを使用します。チャネルが無効になった場合や、セッションに 24 時間リクエストがなかった場合は、次のリクエスト時にチャネルを再選択します。",
+    "usageLogs.sessions.lockHint": "以降のリクエストには選択したチャネルを使用します。ユーザーが API キーのグループを変更した場合、チャネルが無効になった場合、またはセッションに 24 時間リクエストがなかった場合は、次のリクエスト時にチャネルを再選択します。",
     "usageLogs.sessions.channelUpdated": "{{count}} 件のセッションのチャネルを更新しました",
     "usageLogs.sessions.changeGroup": "セッショングループを変更",
     "usageLogs.sessions.resetGroup": "自動ルーティングに戻す",
