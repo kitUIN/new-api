@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,7 +140,7 @@ func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt stri
 		}
 	}
 	result := testChannelWithOptions(ch, name, endpoint, useStream, "", channelTestOptions{
-		ctx: ctx, request: request, skipPricing: true, usageLogLabel: "指纹检测", usageLogModel: name,
+		ctx: ctx, request: request, fullStream: true, skipPricing: true, usageLogLabel: "指纹检测", usageLogModel: name,
 	})
 	if result.localErr != nil {
 		return "", result.localErr
@@ -167,18 +168,18 @@ func fingerprintSample(ctx context.Context, ch *model.Channel, name, prompt stri
 func extractFingerprintStreamText(endpoint string, body []byte) (string, error) {
 	var text strings.Builder
 	found := false
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "data:") {
+	for line := range bytes.Lines(body) {
+		payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
+		if !ok {
 			continue
 		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" || payload == "[DONE]" {
+		payload = bytes.TrimSpace(payload)
+		if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
 			continue
 		}
 		if endpoint == string(constant.EndpointTypeOpenAIResponse) {
 			var event dto.ResponsesStreamResponse
-			if err := common.UnmarshalJsonStr(payload, &event); err != nil {
+			if err := common.Unmarshal(payload, &event); err != nil {
 				return "", err
 			}
 			if event.Type == "response.output_text.delta" {
@@ -188,7 +189,7 @@ func extractFingerprintStreamText(endpoint string, body []byte) (string, error) 
 			continue
 		}
 		var event dto.ChatCompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(payload, &event); err != nil {
+		if err := common.Unmarshal(payload, &event); err != nil {
 			return "", err
 		}
 		for _, choice := range event.Choices {

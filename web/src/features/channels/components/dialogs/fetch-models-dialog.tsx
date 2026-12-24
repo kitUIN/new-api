@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useMemo } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Search, Info, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -51,7 +51,9 @@ import {
   normalizeModelName,
   parseModelsString,
 } from '../../lib'
-import { useChannels } from '../channels-provider'
+import type { Channel } from '../../types'
+
+const EMPTY_MODELS: string[] = []
 
 function normalizeModelNameList(models: readonly string[]): string[] {
   return Array.from(
@@ -61,6 +63,7 @@ function normalizeModelNameList(models: readonly string[]): string[] {
 
 type FetchModelsDialogProps = {
   open: boolean
+  channel?: Channel | null
   onOpenChange: (open: boolean) => void
   onModelsSelected?: (models: string[]) => void
   redirectModels?: string[]
@@ -72,6 +75,7 @@ type FetchModelsDialogProps = {
 
 export function FetchModelsDialog({
   open,
+  channel,
   onOpenChange,
   onModelsSelected,
   redirectModels = [],
@@ -81,12 +85,9 @@ export function FetchModelsDialog({
   channelName,
 }: FetchModelsDialogProps) {
   const { t } = useTranslation()
-  const { currentRow } = useChannels()
-  const activeChannel = customFetcher ? null : currentRow
+  const activeChannel = customFetcher ? null : channel
   const queryClient = useQueryClient()
-  const [isFetching, setIsFetching] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  const [fetchedModels, setFetchedModels] = useState<string[]>([])
   const [selectedModels, setSelectedModels] = useState<string[]>([])
   const [searchKeyword, setSearchKeyword] = useState('')
 
@@ -104,6 +105,35 @@ export function FetchModelsDialog({
   )
 
   const { classificationSet, redirectOnlySet } = modelCategories
+
+  const channelId = activeChannel?.id
+  const {
+    mutate: fetchModels,
+    data: fetchedModels = EMPTY_MODELS,
+    isPending: isFetching,
+    reset: resetFetch,
+  } = useMutation({
+    mutationFn: async () => {
+      if (customFetcher) return customFetcher()
+      if (!channelId) throw new Error(t('No channel selected'))
+      const response = await fetchUpstreamModels(channelId)
+      if (!response.success) {
+        throw new Error(response.message || t('Failed to fetch models'))
+      }
+      return Array.isArray(response.data) ? response.data : []
+    },
+    onSuccess: (list) => {
+      setSelectedModels(existingModels)
+      toast.success(t('Fetched {{count}} models', { count: list.length }))
+    },
+    onError: (error) => {
+      toast.error(error.message || t('Failed to fetch models'))
+    },
+  })
+
+  useEffect(() => {
+    if (open && (channelId || customFetcher)) fetchModels()
+  }, [open, channelId, customFetcher, fetchModels])
 
   const fetchedModelSet = useMemo(
     () => new Set(normalizeModelNameList(fetchedModels)),
@@ -127,45 +157,6 @@ export function FetchModelsDialog({
       return model.toLowerCase().includes(kw)
     })
   }, [fetchedModelSet, redirectSourceKeysSet, searchKeyword, selectedModels])
-
-  useEffect(() => {
-    if (open && (activeChannel || customFetcher)) {
-      handleFetchModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeChannel?.id, customFetcher])
-
-  const handleFetchModels = async () => {
-    if (!activeChannel && !customFetcher) return
-
-    setIsFetching(true)
-    try {
-      if (customFetcher) {
-        const list = await customFetcher()
-        setFetchedModels(list)
-        setSelectedModels(existingModels)
-        toast.success(t('Fetched {{count}} models', { count: list.length }))
-      } else {
-        const response = await fetchUpstreamModels(activeChannel!.id)
-        if (response.success) {
-          const list = Array.isArray(response.data) ? response.data : []
-          setFetchedModels(list)
-          setSelectedModels(existingModels)
-          toast.success(t('Fetched {{count}} models', { count: list.length }))
-        } else {
-          toast.error(response.message || t('Failed to fetch models'))
-          setFetchedModels([])
-        }
-      }
-    } catch (error: unknown) {
-      toast.error(
-        error instanceof Error ? error.message : t('Failed to fetch models')
-      )
-      setFetchedModels([])
-    } finally {
-      setIsFetching(false)
-    }
-  }
 
   const handleSave = async () => {
     // If onModelsSelected callback is provided, use it (form filling mode)
@@ -201,7 +192,7 @@ export function FetchModelsDialog({
   }
 
   const handleClose = () => {
-    setFetchedModels([])
+    resetFetch()
     setSelectedModels([])
     setSearchKeyword('')
     onOpenChange(false)
@@ -400,7 +391,7 @@ export function FetchModelsDialog({
             <p>{t('No models fetched yet.')}</p>
             <Button
               className='mt-4'
-              onClick={handleFetchModels}
+              onClick={() => fetchModels()}
               disabled={isFetching}
             >
               {t('Fetch Models')}

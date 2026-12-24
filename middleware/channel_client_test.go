@@ -10,7 +10,9 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -151,9 +153,9 @@ func TestOpenAIAccountSetupFailover(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.OpenAIAccount{}, &model.Channel{}, &model.Ability{}))
 	a := model.OpenAIAccount{Identity: "unreadable", Credential: "broken"}
 	require.NoError(t, db.Create(&a).Error)
-	for id := 1; id <= 3; id++ {
+	for id := 1; id <= 4; id++ {
 		ch := &model.Channel{Id: id, Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com"), Group: "pool", Models: "test", Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(10 - id))}
-		if id == 3 {
+		if id >= 3 {
 			ch.OpenAIAccountID = 0
 			ch.Type = constant.ChannelTypeOpenAI
 			ch.Key = "healthy"
@@ -180,5 +182,31 @@ func TestOpenAIAccountSetupFailover(t *testing.T) {
 		require.Equal(t, 3, c.GetInt("channel_id"))
 		require.Equal(t, "healthy", c.GetString("channel_key"))
 		require.Zero(t, common.GetContextKeyInt(c, constant.ContextKeyChannelOpenAIAccountID))
+
+		// The first healthy channel is full. The pending admission must now
+		// start at channel 3 and rotate to 4, skipping the failed account.
+		oldRedis, oldLogs := common.RedisEnabled, common.LogConsumeEnabled
+		oldMode, policy := setting.GroupOverflowAtCapacityEnabled.Swap(true), setting.RelayConcurrencyJSON()
+		common.RedisEnabled, common.LogConsumeEnabled = false, false
+		t.Cleanup(func() {
+			common.RedisEnabled, common.LogConsumeEnabled = oldRedis, oldLogs
+			setting.GroupOverflowAtCapacityEnabled.Store(oldMode)
+			require.NoError(t, setting.UpdateRelayConcurrency(policy))
+		})
+		require.NoError(t, setting.UpdateRelayConcurrency(`{"channel_default":1,"queue_limit":0}`))
+		busy, _ := gin.CreateTestContext(httptest.NewRecorder())
+		busy.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		first := &relaycommon.RelayInfo{UserId: 1, UsingGroup: "pool"}
+		slot, apiErr := model.ReserveRelayRoute(busy, first, "pool", 3, nil, false)
+		defer model.FinishRequestLog(busy, first, nil)
+		require.Nil(t, apiErr)
+		require.True(t, slot.Accepted)
+		info := &relaycommon.RelayInfo{UserId: 2, UsingGroup: "pool", OriginModelName: "test"}
+		next, apiErr := service.ReserveGroupRoute(c, info)
+		defer model.FinishRequestLog(c, info, nil)
+		require.Nil(t, apiErr)
+		require.NotNil(t, next)
+		require.Equal(t, 4, next.Id)
+		require.False(t, service.PendingGroupRoute(c))
 	}
 }

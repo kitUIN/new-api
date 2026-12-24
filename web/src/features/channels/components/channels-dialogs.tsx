@@ -78,6 +78,7 @@ export function ChannelsDialogs() {
       {/* Fetch Models Dialog */}
       <FetchModelsDialog
         open={open === 'fetch-models'}
+        channel={currentRow}
         onOpenChange={(v) => !v && setOpen(null)}
       />
 

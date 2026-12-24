@@ -1095,6 +1095,7 @@ func FetchModels(c *gin.Context) {
 		BaseURL string `json:"base_url"`
 		Type    int    `json:"type"`
 		Key     string `json:"key"`
+		Proxy   string `json:"proxy"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1108,6 +1109,19 @@ func FetchModels(c *gin.Context) {
 	baseURL := req.BaseURL
 	if baseURL == "" {
 		baseURL = constant.ChannelBaseURLs[req.Type]
+	}
+
+	// Codex credentials can be multi-line JSON. Preserve the complete key.
+	if req.Type == constant.ChannelTypeCodex {
+		ch := &model.Channel{Type: req.Type, BaseURL: &baseURL, Key: req.Key}
+		ch.SetSetting(dto.ChannelSettings{Proxy: strings.TrimSpace(req.Proxy)})
+		models, err := service.FetchCodexChannelModels(ch)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, models)
+		return
 	}
 
 	// remove line breaks and extra spaces.

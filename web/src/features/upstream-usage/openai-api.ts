@@ -131,10 +131,10 @@ export async function accountUsage(id: number) {
 }
 
 export async function fetchAccountModels(id: number): Promise<string[]> {
-	return unwrap(
-		(await api.get<Result<string[]>>(`${path}/${id}/models`, { timeout: 30000 }))
-			.data
-	)
+  const response = await api.get<Result<string[]>>(`${path}/${id}/models`, {
+    timeout: 30000,
+  })
+  return unwrap(response.data)
 }
 
 export async function redeemResetCredit(id: number, version: number) {

@@ -1,12 +1,62 @@
 package service
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFetchCodexModelsUsesAccountProxyAfterRefresh(t *testing.T) {
+	setupLocalOpenAI(t)
+	t.Cleanup(ResetProxyClientCache)
+	const proxy = "http://localhost:3128"
+	account := model.OpenAIAccount{}
+	require.NoError(t, applyOpenAIAccountTokens(&account, mockOAuthTokens("user", "first", time.Hour), proxy))
+	require.NoError(t, model.SaveOpenAIAccount(&account))
+	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected direct request to %s", r.URL.Host)
+		return nil, nil
+	})}
+	client, err := NewProxyHttpClient(proxy)
+	require.NoError(t, err)
+	modelCalls, refreshes := 0, 0
+	client.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, "{}"
+		switch r.URL.Path {
+		case "/repos/openai/codex/releases/latest":
+			body = `{"name":"0.178.0"}`
+		case "/backend-api/codex/models":
+			modelCalls++
+			require.Equal(t, "workspace", r.Header.Get("ChatGPT-Account-Id"))
+			if modelCalls == 1 {
+				status = http.StatusUnauthorized
+			} else {
+				body = `{"models":[{"slug":"gpt-test"}]}`
+			}
+		case "/oauth/token":
+			refreshes++
+			body = fmt.Sprintf(`{"access_token":%q,"refresh_token":"new","expires_in":3600}`, mockOAuthTokens("user", "new", time.Hour).AccessToken)
+		case "/backend-api/subscriptions":
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: account.ID}
+	models, err := FetchCodexChannelModels(ch)
+	require.NoError(t, err)
+	require.Equal(t, []string{"gpt-test"}, models)
+	require.Equal(t, 2, modelCalls)
+	require.Equal(t, 1, refreshes)
+}
 
 func TestFetchCodexModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

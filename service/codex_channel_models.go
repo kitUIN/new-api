@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/constant"
@@ -21,70 +20,64 @@ func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
 		return nil, fmt.Errorf("codex channel does not support multi-key model discovery")
 	}
 
-	setting := channel.GetSetting()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	releaseClient, err := GetHttpClientWithProxy(setting.Proxy)
-	if err != nil {
-		return nil, err
-	}
-	clientVersion, err := GetLatestCodexClientVersion(ctx, releaseClient)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get Codex client version: %w", err)
-	}
-	client, err := GetHttpClientWithProxy(setting.Proxy)
-	if err != nil {
-		return nil, err
-	}
 	baseURL := channel.GetBaseURL()
-	if baseURL == "" {
+	if channel.OpenAIAccountID > 0 || baseURL == "" {
 		baseURL = constant.ChannelBaseURLs[constant.ChannelTypeCodex]
 	}
 
-	var oauthKey *CodexOAuthKey
+	for attempt := 0; ; attempt++ {
+		key, proxy, err := codexModelCredentials(ctx, channel, attempt > 0)
+		if err != nil {
+			return nil, err
+		}
+		client, err := getCodexOAuthHTTPClient(proxy)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize Codex proxy")
+		}
+		version, err := GetLatestCodexClientVersion(ctx, client)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get Codex client version: %w", err)
+		}
+		status, models, err := FetchCodexModels(ctx, client, baseURL, key, version)
+		if err != nil {
+			return nil, err
+		}
+		if status == http.StatusUnauthorized && attempt == 0 {
+			continue
+		}
+		if status < http.StatusOK || status >= http.StatusMultipleChoices {
+			return nil, fmt.Errorf("upstream status: %d", status)
+		}
+		return models, nil
+	}
+}
+
+// Resolve the proxy together with the credential, including after a 401.
+func codexModelCredentials(ctx context.Context, channel *model.Channel, refresh bool) (*CodexOAuthKey, string, error) {
 	if channel.OpenAIAccountID > 0 {
+		if refresh {
+			if _, err := RefreshOpenAIAccount(ctx, channel.OpenAIAccountID); err != nil {
+				return nil, "", fmt.Errorf("failed to refresh OpenAI account credential: %w", err)
+			}
+		}
 		account, credential, err := currentOpenAIAccount(ctx, channel.OpenAIAccountID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		oauthKey = &CodexOAuthKey{AccessToken: credential.AccessToken, AccountID: account.AccountID}
-	} else {
-		oauthKey, err = parseCodexOAuthKey(strings.TrimSpace(channel.Key))
-		if err != nil {
-			return nil, err
-		}
+		return &CodexOAuthKey{AccessToken: credential.AccessToken, AccountID: account.AccountID}, credential.Proxy, nil
 	}
-
-	statusCode, models, err := FetchCodexModels(ctx, client, baseURL, oauthKey, clientVersion)
+	if !refresh {
+		key, err := parseCodexOAuthKey(channel.Key)
+		return key, channel.GetSetting().Proxy, err
+	}
+	if channel.Id <= 0 {
+		return nil, "", fmt.Errorf("codex channel credential expired; save the channel before retrying model fetch")
+	}
+	key, updated, err := RefreshCodexChannelCredential(ctx, channel.Id, CodexCredentialRefreshOptions{ResetCaches: true})
 	if err != nil {
-		return nil, err
+		return nil, "", fmt.Errorf("failed to refresh Codex channel credential: %w", err)
 	}
-	if statusCode == http.StatusUnauthorized {
-		if channel.OpenAIAccountID > 0 {
-			if _, err = RefreshOpenAIAccount(ctx, channel.OpenAIAccountID); err != nil {
-				return nil, fmt.Errorf("failed to refresh OpenAI account credential: %w", err)
-			}
-			account, credential, err := currentOpenAIAccount(ctx, channel.OpenAIAccountID)
-			if err != nil {
-				return nil, err
-			}
-			statusCode, models, err = FetchCodexModels(ctx, client, baseURL, &CodexOAuthKey{AccessToken: credential.AccessToken, AccountID: account.AccountID}, clientVersion)
-		} else {
-			if channel.Id <= 0 {
-				return nil, fmt.Errorf("codex channel credential expired; save the channel before retrying model fetch")
-			}
-			refreshedKey, _, refreshErr := RefreshCodexChannelCredential(ctx, channel.Id, CodexCredentialRefreshOptions{ResetCaches: true})
-			if refreshErr != nil {
-				return nil, fmt.Errorf("failed to refresh Codex channel credential: %w", refreshErr)
-			}
-			statusCode, models, err = FetchCodexModels(ctx, client, baseURL, &CodexOAuthKey{AccessToken: refreshedKey.AccessToken, AccountID: refreshedKey.AccountID}, clientVersion)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("upstream status: %d", statusCode)
-	}
-	return models, nil
+	return key, updated.GetSetting().Proxy, nil
 }

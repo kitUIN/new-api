@@ -3,10 +3,24 @@ package controller
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUpstreamModelBatchPreservesAccountAndMapping(t *testing.T) {
+	setupChannelTestDB(t)
+	ch := model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: 77,
+		Status: common.ChannelStatusEnabled, ModelMapping: common.GetPointer(`{"alias":"target"}`)}
+	require.NoError(t, model.DB.Create(&ch).Error)
+	batch, err := findEnabledChannelsAfterID(0, 10)
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	require.Equal(t, ch.OpenAIAccountID, batch[0].OpenAIAccountID)
+	require.Equal(t, ch.GetModelMapping(), batch[0].GetModelMapping())
+}
 
 func TestNormalizeModelNames(t *testing.T) {
 	result := normalizeModelNames([]string{

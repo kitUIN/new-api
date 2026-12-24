@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func setupFingerprintDB(t *testing.T) {
+func setupChannelTestDB(t *testing.T) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -35,7 +35,7 @@ func setupFingerprintDB(t *testing.T) {
 }
 
 func TestChannelFingerprintSample(t *testing.T) {
-	setupFingerprintDB(t)
+	setupChannelTestDB(t)
 	service.InitHttpClient()
 	for _, tc := range []struct {
 		channelType           int
@@ -70,6 +70,38 @@ func TestChannelFingerprintSample(t *testing.T) {
 	}
 }
 
+func TestChannelFingerprintFullStream(t *testing.T) {
+	setupChannelTestDB(t)
+	service.InitHttpClient()
+	const count = 200
+	for _, tc := range []struct {
+		name        string
+		channelType int
+		delta, done string
+	}{
+		{"responses", constant.ChannelTypeOpenAI,
+			`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"123 "}`,
+			`{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":5,"output_tokens":200,"total_tokens":205}}}`},
+		{"chat", constant.ChannelTypeOpenRouter,
+			`{"id":"chatcmpl_1","model":"target","choices":[{"index":0,"delta":{"content":"123 "}}]}`,
+			`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":200,"total_tokens":205}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := strings.Repeat("data: "+tc.delta+"\n\n", count) + "data: " + tc.done + "\n\ndata: [DONE]\n\n"
+			require.Greater(t, len(stream), 8<<10)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(stream))
+			}))
+			defer server.Close()
+			ch := &model.Channel{Id: 1, Type: tc.channelType, Key: "test-key", BaseURL: &server.URL, Models: "target"}
+			text, err := fingerprintSample(t.Context(), ch, "target", "sample", true)
+			require.NoError(t, err)
+			require.Equal(t, strings.Repeat("123 ", count), text)
+		})
+	}
+}
+
 func TestExtractFingerprintStreamText(t *testing.T) {
 	chat, err := extractFingerprintStreamText(string(constant.EndpointTypeOpenAI), []byte("data: {\"choices\":[{\"delta\":{\"content\":\"123 \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"321\"}}]}\n\ndata: [DONE]\n"))
 	require.NoError(t, err)
@@ -81,7 +113,7 @@ func TestExtractFingerprintStreamText(t *testing.T) {
 }
 
 func TestChannelFingerprintAPI(t *testing.T) {
-	setupFingerprintDB(t)
+	setupChannelTestDB(t)
 	ch := &model.Channel{Id: 1, Models: "alias", ModelMapping: common.GetPointer(`{"alias":"target"}`)}
 	require.NoError(t, model.DB.Create(ch).Error)
 	router := gin.New()

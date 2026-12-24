@@ -51,6 +51,7 @@ type testResult struct {
 type channelTestOptions struct {
 	ctx              context.Context
 	request          dto.Request
+	fullStream       bool
 	skipPricing      bool
 	recordPerfMetric bool
 	usageLogLabel    string
@@ -637,14 +638,12 @@ func testChannelWithOptions(channel *model.Channel, testModel string, endpointTy
 			newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
 		}
 	}
-	httpResult := w.Result()
-	respBody, err := readTestResponseBody(httpResult.Body, effectiveStream)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
-		}
+	// The recorder already owns the entire response. Only diagnostics can use
+	// a prefix, since cutting an SSE event in half invalidates its JSON.
+	respBody := w.Body.Bytes()
+	const maxStreamLogBytes = 8 << 10
+	if effectiveStream && !options.fullStream && len(respBody) > maxStreamLogBytes {
+		respBody = respBody[:maxStreamLogBytes]
 	}
 	if bodyErr := detectErrorFromTestResponseBody(respBody); bodyErr != nil {
 		return testResult{
@@ -744,15 +743,6 @@ func coerceTestUsage(usageAny any, isStream bool, estimatePromptTokens int) (*dt
 	}
 }
 
-func readTestResponseBody(body io.ReadCloser, isStream bool) ([]byte, error) {
-	defer func() { _ = body.Close() }()
-	const maxStreamLogBytes = 8 << 10
-	if isStream {
-		return io.ReadAll(io.LimitReader(body, maxStreamLogBytes))
-	}
-	return io.ReadAll(body)
-}
-
 func detectErrorFromTestResponseBody(respBody []byte) error {
 	b := bytes.TrimSpace(respBody)
 	if len(b) == 0 {
@@ -762,7 +752,7 @@ func detectErrorFromTestResponseBody(respBody []byte) error {
 		return fmt.Errorf("upstream error: %s", message)
 	}
 
-	for _, line := range bytes.Split(b, []byte{'\n'}) {
+	for line := range bytes.Lines(b) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue

@@ -116,6 +116,13 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		status := 200
 		var body string
 		switch r.URL.Host + r.URL.Path {
+		case "api.github.com/repos/openai/codex/releases/latest":
+			body = `{"name":"0.178.0"}`
+		case "codex.example.org/backend-api/codex/models":
+			require.NotEmpty(t, r.URL.Query().Get("client_version"))
+			require.Equal(t, "Bearer test-access", r.Header.Get("Authorization"))
+			require.Equal(t, "test-account", r.Header.Get("ChatGPT-Account-Id"))
+			body = `{"models":[{"slug":"gpt-test"}]}`
 		case "auth.openai.com/oauth/token":
 			require.NoError(t, r.ParseForm())
 			if r.Form.Get("grant_type") == "authorization_code" {
@@ -194,7 +201,11 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, result.Get("data.1.secret").Exists())
 	require.True(t, call("PUT", proxies+"/1", `{"name":"renamed","url":""}`).Get("success").Bool())
 	for i := 1; i <= 2; i++ {
-		result = call("POST", path+"/1/channels", `{"name":"local","models":["gpt-5","gpt-5"],"group":"default","concurrency_limit":0,"base_url":"https://example.org","key":"ignored","supports_responses_websocket":true,"use_responses_websocket":false,"reuse_responses_websocket":false}`)
+		body := `{"name":"local","models":["gpt-5","gpt-5"],"group":"default","concurrency_limit":0,"base_url":"https://example.org","key":"ignored","supports_responses_websocket":true,"use_responses_websocket":false,"reuse_responses_websocket":false}`
+		if i == 2 {
+			body = `{"name":"defaults","models":["gpt-5"],"concurrency_limit":0}`
+		}
+		result = call("POST", path+"/1/channels", body)
 		require.True(t, result.Get("success").Bool(), result.Raw)
 		ch, err := model.GetChannelById(i, true)
 		require.NoError(t, err)
@@ -208,7 +219,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		settings := ch.GetOtherSettings()
 		require.True(t, settings.IsResponsesWebSocketEnabled())
 		require.False(t, settings.UseResponsesWebSocket)
-		require.False(t, settings.IsResponsesWebSocketReuseEnabled())
+		require.Equal(t, i == 2, settings.IsResponsesWebSocketReuseEnabled())
 		_, proxy, err := service.OpenAIChannelKey(t.Context(), ch)
 		require.NoError(t, err)
 		require.Equal(t, "https://user:proxy-password@localhost:7890", proxy)
@@ -276,4 +287,17 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, exchange(flow.Get("state"), 1).Get("success").Bool())
 	require.NoError(t, model.BatchDeleteChannels([]int{1, 2}))
 	require.True(t, call("DELETE", path+"/1", "").Get("success").Bool())
+
+	// Standalone channel creation accepts a multi-line OAuth JSON key.
+	role = common.RoleRootUser
+	reqBody, err := common.Marshal(map[string]any{
+		"type": constant.ChannelTypeCodex, "base_url": "https://codex.example.org",
+		"key": `{
+			"access_token":"test-access",
+			"account_id":"test-account"
+		}`,
+	})
+	require.NoError(t, err)
+	result = call("POST", "/api/channel/fetch_models", string(reqBody))
+	require.Equal(t, "gpt-test", result.Get("data.0").Str, result.Raw)
 }

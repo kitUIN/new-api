@@ -273,10 +273,8 @@ func Distribute() func(c *gin.Context) {
 		// claiming a session or charging, preserving explicit and locked routes.
 		retry := &service.RetryParam{Ctx: c, TokenGroup: selectionGroup, ModelName: modelRequest.Model}
 		for setupErr != nil && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey && channel != nil && channel.OpenAIAccountID > 0 && selectionGroup != "" && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" && !service.ShouldSkipRetryAfterChannelAffinityFailure(c) && c.Request.Context().Err() == nil {
-			service.ExcludeOpenAIAccount(c, channel.OpenAIAccountID)
-			retry.ExcludeChannel(channel.Id)
-			next, _, selectErr := service.CacheGetRandomSatisfiedChannel(retry)
-			if selectErr != nil || next == nil || service.OpenAIAccountExcluded(c, next.OpenAIAccountID) {
+			next := retry.FailoverOpenAIAccount(channel)
+			if next == nil {
 				break
 			}
 			channel = next

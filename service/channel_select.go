@@ -62,6 +62,25 @@ func (p *RetryParam) ExcludeChannel(channelID int) {
 	p.ExcludedChannelIDs = append(p.ExcludedChannelIDs, channelID)
 }
 
+// FailoverOpenAIAccount replaces a failed initial selection before admission.
+// Combination selection updates its own runtime. Fixed groups normally keep
+// their first draw on retry, so explicitly move the pending draw here.
+func (p *RetryParam) FailoverOpenAIAccount(failed *model.Channel) *model.Channel {
+	ExcludeOpenAIAccount(p.Ctx, failed.OpenAIAccountID)
+	p.ExcludeChannel(failed.Id)
+	next, _, err := CacheGetRandomSatisfiedChannel(p)
+	if err != nil || next == nil || OpenAIAccountExcluded(p.Ctx, next.OpenAIAccountID) {
+		return nil
+	}
+	if v, ok := p.Ctx.Get(ginKeyFixedGroupRoute); ok {
+		r := v.(*groupCombinationRuntime)
+		if r.AdmittedChannelID == 0 && r.SelectedChannel == failed {
+			r.SelectedChannel = next
+		}
+	}
+	return next
+}
+
 func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*model.Channel, error) {
 	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
 		return nil, err

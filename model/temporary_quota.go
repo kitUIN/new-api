@@ -82,7 +82,9 @@ func (user *User) quotaDue(now int64) bool {
 
 func lockedWallet(tx *gorm.DB, id int) (*User, error) {
 	var user User
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "username", "quota", "dividend_quota", "temporary_lots", "next_quota_expiry").First(&user, id).Error
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "username", "quota", "dividend_quota", "temporary_lots", "next_quota_expiry", "allow_negative_balance", "negative_balance_limit").
+		First(&user, id).Error
 	return &user, err
 }
 

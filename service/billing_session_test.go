@@ -3,6 +3,7 @@ package service
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
@@ -58,6 +59,69 @@ func TestWalletNegativeBalanceLimitUsesActualSettlement(t *testing.T) {
 	_, apiErr = NewBillingSession(ctx, info, 1)
 	require.NotNil(t, apiErr)
 	require.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+}
+
+func TestWalletPrechargeRespectsNegativeLimit(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, -4)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
+		"allow_negative_balance": true, "negative_balance_limit": 5,
+	}).Error)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		UserId: 1, IsPlayground: true, ForcePreConsume: true,
+		UserSetting: dto.UserSetting{BillingPreference: "wallet_only"},
+	}
+	_, apiErr := NewBillingSession(ctx, info, 100)
+	require.NotNil(t, apiErr)
+	require.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+	require.Equal(t, -4, getUserQuota(t, 1))
+
+	session, apiErr := NewBillingSession(ctx, info, 1)
+	require.Nil(t, apiErr)
+	require.Equal(t, -5, getUserQuota(t, 1))
+	require.NoError(t, session.Settle(3))
+	require.Equal(t, -7, getUserQuota(t, 1))
+}
+
+func TestWalletPrechargeRechecksBalanceAndRollsBackToken(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, 2)
+	seedToken(t, 1, 1, "precharge", 50)
+	lots := types.TemporaryLots{{Quota: 3, ExpiresAt: time.Now().Unix() + 3600, Description: "grant"}}
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
+		"allow_negative_balance": true, "negative_balance_limit": 5,
+		"dividend_quota": 3, "temporary_lots": lots, "next_quota_expiry": lots[0].ExpiresAt,
+	}).Error)
+	// Both requests can pass preflight before the first takes the last credit.
+	for range 2 {
+		_, allowed, err := model.CheckWalletQuota(1, 10)
+		require.NoError(t, err)
+		require.True(t, allowed)
+	}
+	first := &WalletFunding{userId: 1}
+	require.ErrorIs(t, first.PreConsume(11), model.ErrInsufficientWalletQuota)
+	require.NoError(t, first.PreConsume(10))
+	require.Equal(t, lots, first.debits)
+	require.Equal(t, -5, getUserQuota(t, 1))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	second := &BillingSession{
+		relayInfo: &relaycommon.RelayInfo{UserId: 1, TokenId: 1, TokenKey: "precharge", ForcePreConsume: true},
+		funding:   &WalletFunding{userId: 1},
+	}
+	apiErr := second.preConsume(ctx, 10)
+	require.NotNil(t, apiErr)
+	require.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+	require.Equal(t, 50, getTokenRemainQuota(t, 1))
+	require.Zero(t, getTokenUsedQuota(t, 1))
+	require.Equal(t, -5, getUserQuota(t, 1))
+	require.NoError(t, first.Refund())
+	var restored model.User
+	require.NoError(t, model.DB.First(&restored, 1).Error)
+	require.Equal(t, 2, restored.Quota)
+	require.Equal(t, 3, restored.DividendQuota)
+	require.Equal(t, lots, restored.TemporaryLots)
 }
 
 func TestDividendWalletSettleAndRefund(t *testing.T) {

@@ -9,10 +9,25 @@ import (
 	"gorm.io/gorm"
 )
 
+var ErrInsufficientWalletQuota = errors.New("insufficient wallet quota")
+
+// PreConsumeWalletQuota rechecks the available credit in the debit transaction.
+// Settlement must still charge actual usage even when it exceeds the estimate.
+func PreConsumeWalletQuota(userID, amount int, debits *types.TemporaryLots) (int, error) {
+	if amount < 0 {
+		return 0, errors.New("invalid wallet precharge")
+	}
+	return adjustWalletCharge(userID, amount, 0, 0, debits, true)
+}
+
 // AdjustWalletCharge returns the signed change to the dividend-funded portion
 // of this charge. A partial refund unwinds the ordinary portion first, so the
 // final charge uses the same split as a direct debit of the final amount.
 func AdjustWalletCharge(userID, delta, charged, dividendCharged int, debits *types.TemporaryLots) (int, error) {
+	return adjustWalletCharge(userID, delta, charged, dividendCharged, debits, false)
+}
+
+func adjustWalletCharge(userID, delta, charged, dividendCharged int, debits *types.TemporaryLots, precharge bool) (int, error) {
 	if delta == 0 {
 		return 0, nil
 	}
@@ -25,7 +40,11 @@ func AdjustWalletCharge(userID, delta, charged, dividendCharged int, debits *typ
 		if delta > 0 {
 			// Most wallets have no dividends. This conditional write also obtains
 			// SQLite's write lock before reading the balance in the mixed case.
-			result := tx.Model(&User{}).Where("id = ? AND dividend_quota = 0", userID).UpdateColumn("quota", gorm.Expr("quota - ?", delta))
+			query := tx.Model(&User{}).Where("id = ? AND dividend_quota = 0", userID)
+			if precharge {
+				query = query.Where("quota >= ?", delta)
+			}
+			result := query.UpdateColumn("quota", gorm.Expr("quota - ?", delta))
 			if result.Error != nil || result.RowsAffected == 1 {
 				return result.Error
 			}
@@ -38,6 +57,9 @@ func AdjustWalletCharge(userID, delta, charged, dividendCharged int, debits *typ
 		if delta > 0 {
 			if err := user.expireLots(tx, now); err != nil {
 				return err
+			}
+			if precharge && !user.canPreConsume(user.Quota+user.DividendQuota, delta) {
+				return ErrInsufficientWalletQuota
 			}
 			dividend = min(delta, user.DividendQuota)
 			for left := dividend; left > 0 && len(user.TemporaryLots) > 0; {

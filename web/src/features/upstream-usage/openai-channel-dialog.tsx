@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useId, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -49,7 +49,7 @@ import {
 } from './openai-input'
 
 export function OpenAIChannelDialog(props: {
-  account: LocalAccount
+  account: Pick<LocalAccount, 'id' | 'name'>
   models: string[]
   onClose: () => void
 }) {
@@ -63,7 +63,7 @@ export function OpenAIChannelDialog(props: {
       models: props.models.join(', '),
       concurrency_limit: -1,
       supports_responses_websocket: true,
-      use_responses_websocket: true,
+      use_responses_websocket: false,
       reuse_responses_websocket: true,
     },
   })
@@ -72,6 +72,10 @@ export function OpenAIChannelDialog(props: {
     name: 'use_responses_websocket',
   })
   const [fetchModelsOpen, setFetchModelsOpen] = useState(false)
+  const fetchModels = useCallback(
+    () => fetchAccountModels(props.account.id),
+    [props.account.id]
+  )
   const switches = [
     {
       name: 'supports_responses_websocket',
@@ -226,7 +230,7 @@ export function OpenAIChannelDialog(props: {
       <FetchModelsDialog
         open={fetchModelsOpen}
         onOpenChange={setFetchModelsOpen}
-        customFetcher={() => fetchAccountModels(props.account.id)}
+        customFetcher={fetchModels}
         existingModelsOverride={splitModels(form.watch('models'))}
         onModelsSelected={(models) => {
           form.setValue('models', models.join(', '), { shouldValidate: true })

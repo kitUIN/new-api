@@ -845,15 +845,17 @@ func CheckWalletQuota(id, required int) (balance int, allowed bool, err error) {
 	if err != nil {
 		return balance, false, err
 	}
-	if !user.AllowNegativeBalance {
-		return balance, false, nil
+	return balance, user.canPreConsume(balance, required), nil
+}
+
+func (user *User) canPreConsume(balance, required int) bool {
+	if balance >= required {
+		return true
 	}
-	// A zero limit means unlimited, retaining compatibility with users that
-	// already had negative balances enabled before the limit was introduced.
-	if user.NegativeBalanceLimit > 0 && balance <= -user.NegativeBalanceLimit {
-		return balance, false, nil
-	}
-	return balance, true, nil
+	// Zero retains unlimited overdrafts. Subtract from the requested amount
+	// to avoid overflowing when the balance is already negative.
+	return user.AllowNegativeBalance && (user.NegativeBalanceLimit == 0 ||
+		balance >= required-user.NegativeBalanceLimit)
 }
 
 func GetUserUsedQuota(id int) (quota int, err error) {

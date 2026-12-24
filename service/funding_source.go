@@ -40,7 +40,12 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	return w.Settle(amount)
+	change, err := model.PreConsumeWalletQuota(w.userId, amount, &w.debits)
+	if err == nil {
+		w.consumed += amount
+		w.dividend += change
+	}
+	return err
 }
 
 func (w *WalletFunding) Settle(delta int) error {

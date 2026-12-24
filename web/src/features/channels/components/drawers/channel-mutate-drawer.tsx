@@ -901,10 +901,12 @@ export function ChannelMutateDrawer({
   }, [isEditing, form, t])
 
   const createModeFetcher = useCallback(async (): Promise<string[]> => {
+    const type = form.getValues('type')
     const response = await fetchModels({
-      type: form.getValues('type'),
+      type,
       key: form.getValues('key'),
       base_url: form.getValues('base_url') || '',
+      proxy: type === 57 ? form.getValues('proxy')?.trim() : undefined,
     })
     if (response.success && response.data) {
       return response.data
@@ -4828,6 +4830,7 @@ export function ChannelMutateDrawer({
       {/* Fetch Models Dialog */}
       <FetchModelsDialog
         open={fetchModelsDialogOpen}
+        channel={currentRow}
         onOpenChange={setFetchModelsDialogOpen}
         onModelsSelected={(models) => {
           form.setValue('models', formatModelsArray(models))

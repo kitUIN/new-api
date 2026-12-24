@@ -198,22 +198,10 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 		Name: strings.TrimSpace(req.Name), Type: constant.ChannelTypeCodex, OpenAIAccountID: id,
 		Models: strings.Join(models, ","), CreatedTime: common.GetTimestamp(), ConcurrencyLimit: req.ConcurrencyLimit,
 	}}
-	supportsResponsesWebSocket := true
-	if req.SupportsResponsesWebSocket != nil {
-		supportsResponsesWebSocket = *req.SupportsResponsesWebSocket
-	}
-	useResponsesWebSocket := true
-	if req.UseResponsesWebSocket != nil {
-		useResponsesWebSocket = *req.UseResponsesWebSocket
-	}
-	reuseResponsesWebSocket := true
-	if req.ReuseResponsesWebSocket != nil {
-		reuseResponsesWebSocket = *req.ReuseResponsesWebSocket
-	}
 	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
-		SupportsResponsesWebSocket: common.GetPointer(supportsResponsesWebSocket),
-		UseResponsesWebSocket:      useResponsesWebSocket,
-		ReuseResponsesWebSocket:    common.GetPointer(reuseResponsesWebSocket),
+		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,
+		UseResponsesWebSocket:      req.UseResponsesWebSocket != nil && *req.UseResponsesWebSocket,
+		ReuseResponsesWebSocket:    req.ReuseResponsesWebSocket,
 	})
 	if err := validateChannel(&channels[0], false); err != nil {
 		common.ApiError(c, err)
