@@ -12,6 +12,7 @@ import (
 type UpstreamProxy struct {
 	ID            int    `json:"id"`
 	Name          string `json:"name" gorm:"size:128;not null"`
+	Enabled       bool   `json:"enabled" gorm:"not null;default:true"`
 	Endpoint      string `json:"endpoint" gorm:"size:512;not null"`
 	Authenticated bool   `json:"authenticated"`
 	Secret        string `json:"-" gorm:"type:text;not null"`
@@ -57,25 +58,42 @@ func UpdateUpstreamProxy(p UpstreamProxy) error {
 	if p.Secret != "" {
 		updates["endpoint"], updates["authenticated"], updates["secret"] = p.Endpoint, p.Authenticated, p.Secret
 	}
-	result := DB.Model(&UpstreamProxy{}).Where("id = ?", p.ID).Updates(updates)
+	return updateUpstreamProxy(p.ID, updates)
+}
+
+func SetUpstreamProxyEnabled(id int, enabled bool) error {
+	return updateUpstreamProxy(id, map[string]any{"enabled": enabled})
+}
+
+func updateUpstreamProxy(id int, updates map[string]any) error {
+	result := DB.Model(&UpstreamProxy{}).Where("id = ?", id).Updates(updates)
 	if result.Error == nil && result.RowsAffected == 0 {
 		// An unchanged update can report zero affected rows on MySQL.
-		_, err := GetUpstreamProxy(p.ID)
+		_, err := GetUpstreamProxy(id)
 		return err
 	}
 	return result.Error
 }
 
-func lockUpstreamProxy(tx *gorm.DB, id int) error {
+var ErrUpstreamProxyDisabled = errors.New("代理已禁用，请启用或更换代理")
+
+func lockUpstreamProxyForBinding(tx *gorm.DB, id int) error {
 	if id == 0 {
 		return nil
 	}
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&UpstreamProxy{}, "id = ?", id).Error
+	var p UpstreamProxy
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("enabled").First(&p, "id = ?", id).Error; err != nil {
+		return err
+	}
+	if !p.Enabled {
+		return ErrUpstreamProxyDisabled
+	}
+	return nil
 }
 
 func DeleteUpstreamProxy(id int) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockUpstreamProxy(tx, id); err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&UpstreamProxy{}, "id = ?", id).Error; err != nil {
 			return err
 		}
 		var count int64
@@ -92,7 +110,7 @@ func DeleteUpstreamProxy(id int) error {
 // Never replace credentials read before a concurrent refresh or reauthorization.
 func SetOpenAIAccountProxy(a *OpenAIAccount) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockUpstreamProxy(tx, a.ProxyID); err != nil {
+		if err := lockUpstreamProxyForBinding(tx, a.ProxyID); err != nil {
 			return err
 		}
 		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ? AND refresh_until <= ?", a.ID, a.Revision, time.Now().Unix()).

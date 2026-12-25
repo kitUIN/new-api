@@ -20,7 +20,7 @@ import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LockKeyhole, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import {
@@ -38,10 +38,12 @@ import {
   deleteProxy,
   listProxies,
   proxiesKey,
+  proxyProbeKey,
   saveProxies,
   type UpstreamProxy,
 } from './openai-api'
 import { proxyFormSchema, proxyLines } from './openai-input'
+import { UpstreamProxyRow } from './upstream-proxy-row'
 
 function ProxyForm(props: { proxy?: UpstreamProxy; onClose: () => void }) {
   const { t } = useTranslation()
@@ -61,6 +63,10 @@ function ProxyForm(props: { proxy?: UpstreamProxy; onClose: () => void }) {
       return saveProxies(items, props.proxy?.id)
     },
     onSuccess: () => {
+      // A change of credentials may leave the public endpoint unchanged.
+      if (props.proxy) {
+        void client.resetQueries({ queryKey: proxyProbeKey(props.proxy.id) })
+      }
       void client.invalidateQueries({ queryKey: proxiesKey })
       props.onClose()
     },
@@ -202,46 +208,12 @@ export function UpstreamProxies() {
       {proxies && proxies.length > 0 && (
         <ul className='divide-y rounded-xl border'>
           {proxies.map((p) => (
-            <li key={p.id} className='flex flex-wrap items-center gap-3 p-4'>
-              <div className='min-w-0 flex-1 basis-52 space-y-1'>
-                <div className='flex items-center gap-2'>
-                  <span className='text-muted-foreground text-xs'>#{p.id}</span>
-                  <span className='truncate font-medium' title={p.name}>
-                    {p.name}
-                  </span>
-                  {p.authenticated && (
-                    <LockKeyhole
-                      className='size-3.5 shrink-0'
-                      aria-label={t('upstreamProxy.authenticated')}
-                    />
-                  )}
-                </div>
-                <p className='text-muted-foreground font-mono text-xs break-all'>
-                  {p.endpoint}
-                </p>
-              </div>
-              <div className='flex flex-wrap items-center gap-2'>
-                <span className='text-muted-foreground mr-2 text-xs'>
-                  {t('upstreamProxy.accounts', { count: p.accounts })}
-                </span>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  onClick={() => setEditing(p)}
-                >
-                  {t('Edit')}
-                </Button>
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  className='text-destructive'
-                  disabled={p.accounts > 0}
-                  onClick={() => setDeleting(p)}
-                >
-                  {t('Delete')}
-                </Button>
-              </div>
-            </li>
+            <UpstreamProxyRow
+              key={p.id}
+              proxy={p}
+              onEdit={setEditing}
+              onDelete={setDeleting}
+            />
           ))}
         </ul>
       )}

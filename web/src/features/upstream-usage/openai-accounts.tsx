@@ -70,13 +70,14 @@ function dateLabel(at: number) {
 
 function resolveOpenAIStatus(
   account: LocalAccount,
-  now: number
+  now: number,
+  proxyDisabled: boolean
 ): ResolvedAccountStatus {
   const nowSec = now / 1000
   if (account.reauth_required) return { kind: 'error' }
   if (account.expires_at <= nowSec) return { kind: 'expired' }
   if (account.limited_until > nowSec) return { kind: 'rate_limited' }
-  if (account.retry_after > nowSec) return { kind: 'paused' }
+  if (proxyDisabled || account.retry_after > nowSec) return { kind: 'paused' }
   if (account.refresh_failed) return { kind: 'error' }
   return { kind: 'normal' }
 }
@@ -170,6 +171,8 @@ export function OpenAIAccounts(props: {
       )}
       <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,25rem),1fr))] gap-4'>
         {accounts.map((account) => {
+          const proxy = proxies.data?.find((p) => p.id === account.proxy_id)
+          const proxyDisabled = proxy?.enabled === false
           const nowSec = now / 1000
           const expired = account.expires_at <= nowSec
           const cooling = account.retry_after > nowSec
@@ -234,7 +237,7 @@ export function OpenAIAccounts(props: {
                   email={account.email}
                   accountId={account.account_id}
                   tier={account.plan_type}
-                  status={resolveOpenAIStatus(account, now)}
+                  status={resolveOpenAIStatus(account, now, proxyDisabled)}
                 />
 
                 {(account.reauth_required ||
@@ -361,12 +364,14 @@ export function OpenAIAccounts(props: {
                     <Network aria-hidden='true' className='size-3.5' />
                     <span className='truncate'>
                       {t('upstreamProxy.tab')} ·{' '}
-                      {proxies.data?.find((p) => p.id === account.proxy_id)
-                        ?.name ??
+                      {proxy?.name ??
                         (account.has_proxy
                           ? t('upstreamProxy.custom')
                           : t('upstreamProxy.default'))}
                     </span>
+                    {proxyDisabled && (
+                      <span className='text-destructive'>{t('Disabled')}</span>
+                    )}
                   </Button>
                   {account.channels?.map((ch) => (
                     <Badge
@@ -436,7 +441,9 @@ export function OpenAIAccounts(props: {
                 <Button
                   size='sm'
                   variant='ghost'
-                  disabled={busy || account.reauth_required || cooling}
+                  disabled={
+                    busy || proxyDisabled || account.reauth_required || cooling
+                  }
                   onClick={() => setViewing(account)}
                 >
                   {t('Usage')}
@@ -444,7 +451,7 @@ export function OpenAIAccounts(props: {
                 <Button
                   size='sm'
                   variant='ghost'
-                  disabled={busy || account.reauth_required}
+                  disabled={busy || proxyDisabled || account.reauth_required}
                   onClick={() => refresh.mutate(account.id)}
                 >
                   {t('Refresh credential')}

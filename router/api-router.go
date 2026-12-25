@@ -51,6 +51,8 @@ func SetApiRouter(router *gin.Engine) {
 		proxies.GET("", controller.ListUpstreamProxies)
 		proxies.POST("", controller.AddUpstreamProxies)
 		proxies.PUT("/:id", controller.UpdateUpstreamProxy)
+		proxies.PUT("/:id/enabled", controller.SetUpstreamProxyEnabled)
+		proxies.POST("/:id/test/:kind", controller.ProbeUpstreamProxy)
 		proxies.DELETE("/:id", controller.DeleteUpstreamProxy)
 		billingAudit := apiRouter.Group("/billing-audit", middleware.AdminAuth())
 		billingAudit.GET("", controller.GetBillingAudit)

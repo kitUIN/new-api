@@ -160,6 +160,8 @@ export async function setOpenAIUsageGroups(id: number, groups: string[]) {
 
 const proxyPath = '/api/upstream-accounts/proxies'
 export const proxiesKey = ['upstream-accounts', 'proxies'] as const
+export const proxyProbeKey = (id: number) =>
+  ['upstream-accounts', 'proxy-probe', id] as const
 export function initialProxyID(account?: LocalAccount) {
   if (!account?.has_proxy) return 0
   return account.proxy_id || -1
@@ -167,14 +169,36 @@ export function initialProxyID(account?: LocalAccount) {
 export type UpstreamProxy = {
   id: number
   name: string
+  enabled: boolean
   endpoint: string
   authenticated: boolean
   accounts: number
+}
+export type ProxyProbeKind = 'latency' | 'gpt'
+type ProxyProbeResult = {
+  ok: boolean
+  latency_ms: number
+  status_code?: number
+  timeout?: boolean
 }
 export type ProxyInput = { name: string; url: string }
 
 export async function listProxies() {
   return unwrap((await api.get<Result<UpstreamProxy[]>>(proxyPath)).data)
+}
+export async function setProxyEnabled(id: number, enabled: boolean) {
+  const res = await api.put<Result<null>>(`${proxyPath}/${id}/enabled`, {
+    enabled,
+  })
+  unwrap(res.data)
+}
+export async function probeProxy(id: number, kind: ProxyProbeKind) {
+  const res = await api.post<Result<ProxyProbeResult>>(
+    `${proxyPath}/${id}/test/${kind}`,
+    null,
+    { timeout: 15000 }
+  )
+  return unwrap(res.data)
 }
 export async function saveProxies(items: ProxyInput[], id?: number) {
   const response = id

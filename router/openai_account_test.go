@@ -83,6 +83,8 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, call("GET", path, "").Get("success").Bool())
 	require.False(t, call("GET", proxies, "").Get("success").Bool())
 	require.False(t, call("POST", proxies, `{"items":[{"url":"http://localhost:1080"}]}`).Get("success").Bool())
+	require.False(t, call("PUT", proxies+"/1/enabled", `{"enabled":false}`).Get("success").Bool())
+	require.False(t, call("POST", proxies+"/1/test/gpt", "").Get("success").Bool())
 	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
 	require.False(t, call("POST", path+"/oauth/start", "").Get("success").Bool())
 	require.False(t, call("POST", path+"/1/channels", "{}").Get("success").Bool())
@@ -197,9 +199,22 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	result = call("GET", proxies, "")
 	require.Equal(t, "https://localhost:7890", result.Get("data.1.endpoint").Str)
 	require.True(t, result.Get("data.1.authenticated").Bool())
+	require.True(t, result.Get("data.1.enabled").Bool())
 	require.Equal(t, int64(1), result.Get("data.1.accounts").Int())
 	require.False(t, result.Get("data.1.secret").Exists())
+	require.False(t, call("PUT", proxies+"/1/enabled", `{}`).Get("success").Bool())
+	require.False(t, call("PUT", proxies+"/99/enabled", `{"enabled":true}`).Get("success").Bool())
+	require.True(t, call("PUT", proxies+"/1/enabled", `{"enabled":false}`).Get("success").Bool())
 	require.True(t, call("PUT", proxies+"/1", `{"name":"renamed","url":""}`).Get("success").Bool())
+	result = call("GET", proxies, "")
+	require.Equal(t, "false", result.Get("data.1.enabled").Raw)
+	require.Equal(t, int64(1), result.Get("data.1.accounts").Int())
+	require.True(t, model.OpenAIAccountBlocked(1))
+	require.False(t, call("PUT", path+"/1/proxy", `{"proxy_id":1}`).Get("success").Bool())
+	require.False(t, call("GET", path+"/1/usage", "").Get("success").Bool())
+	require.Zero(t, usageCalls)
+	require.True(t, call("PUT", proxies+"/1/enabled", `{"enabled":true}`).Get("success").Bool())
+	require.False(t, model.OpenAIAccountBlocked(1))
 	for i := 1; i <= 2; i++ {
 		body := `{"name":"local","models":["gpt-5","gpt-5"],"group":"default","concurrency_limit":0,"base_url":"https://example.org","key":"ignored","supports_responses_websocket":true,"use_responses_websocket":false,"reuse_responses_websocket":false}`
 		if i == 2 {
@@ -234,6 +249,40 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.True(t, call("DELETE", proxies+"/1", "").Get("success").Bool())
 	require.True(t, call("PUT", path+"/1/proxy", `{"proxy_id":0}`).Get("success").Bool())
 	require.True(t, call("DELETE", proxies+"/2", "").Get("success").Bool())
+	probeHosts := make(chan string, 2)
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect && r.Header.Get("Proxy-Authorization") != "" {
+			probeHosts <- r.Host
+		}
+		status := http.StatusProxyAuthRequired
+		if r.Host == "chatgpt.com:443" {
+			status = http.StatusUnauthorized
+		}
+		http.Error(w, "proxy-password", status)
+	}))
+	defer proxyServer.Close()
+	proxyURL := strings.Replace(proxyServer.URL, "http://", "http://user:proxy-password@", 1)
+	require.True(t, call("POST", proxies, fmt.Sprintf(`{"items":[{"url":%q}]}`, proxyURL)).Get("success").Bool())
+	probePath := proxies + "/" + call("GET", proxies, "").Get("data.0.id").String()
+	require.True(t, call("PUT", probePath+"/enabled", `{"enabled":false}`).Get("success").Bool())
+	require.False(t, call("POST", probePath+"/test/custom", "").Get("success").Bool())
+	for _, probe := range []struct {
+		kind string
+		code int
+	}{
+		{"latency", http.StatusProxyAuthRequired},
+		{"gpt", http.StatusUnauthorized},
+	} {
+		result = call("POST", probePath+"/test/"+probe.kind, "")
+		require.True(t, result.Get("success").Bool(), result.Raw)
+		require.Equal(t, "false", result.Get("data.ok").Raw)
+		require.Equal(t, int64(probe.code), result.Get("data.status_code").Int())
+		require.True(t, result.Get("data.latency_ms").Exists())
+	}
+	require.Len(t, probeHosts, 2)
+	require.Equal(t, "www.gstatic.com:443", <-probeHosts)
+	require.Equal(t, "chatgpt.com:443", <-probeHosts)
+	require.True(t, call("DELETE", probePath, "").Get("success").Bool())
 	result = call("GET", path, "")
 	require.Equal(t, int64(2), result.Get("data.accounts.0.channels.#").Int(), result.Raw)
 	require.False(t, result.Get("data.accounts.0.credential").Exists())

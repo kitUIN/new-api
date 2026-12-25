@@ -24,7 +24,13 @@ import { test } from 'node:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
 import { OpenAIAccounts } from './openai-accounts'
-import type { LocalAccount } from './openai-api'
+import {
+  proxiesKey,
+  proxyProbeKey,
+  type LocalAccount,
+  type UpstreamProxy,
+} from './openai-api'
+import { UpstreamProxies } from './upstream-proxies'
 
 const i18n = createInstance()
 void i18n.init({ lng: 'zh', resources: { zh }, initAsync: false })
@@ -81,12 +87,30 @@ const usage = {
   },
 }
 
-function render(snapshot?: LocalAccount['usage']) {
+const disabledProxy: UpstreamProxy = {
+  id: 2,
+  name: 'Office',
+  enabled: false,
+  endpoint: 'http://localhost:8080',
+  authenticated: true,
+  accounts: 1,
+}
+
+function render(snapshot?: LocalAccount['usage'], proxy?: UpstreamProxy) {
+  const client = new QueryClient()
+  if (proxy) client.setQueryData(proxiesKey, [proxy])
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <OpenAIAccounts
-          accounts={[{ ...account, usage: snapshot }]}
+          accounts={[
+            {
+              ...account,
+              usage: snapshot,
+              has_proxy: Boolean(proxy),
+              proxy_id: proxy?.id ?? 0,
+            },
+          ]}
           models={[]}
           onAuthorize={() => {}}
         />
@@ -94,6 +118,39 @@ function render(snapshot?: LocalAccount['usage']) {
     </I18nextProvider>
   )
 }
+
+test('a disabled proxy pauses its linked account and keeps the binding visible', () => {
+  const html = render(usage, disabledProxy)
+  assert.match(html, /已暂停/)
+  assert.match(html, /代理 · Office.*已禁用/)
+  assert.doesNotMatch(
+    render(usage, { ...disabledProxy, enabled: true }),
+    /已暂停|已禁用/
+  )
+})
+
+test('disabled proxies still show both manual checks with separate results', () => {
+  const client = new QueryClient()
+  client.setQueryData(proxiesKey, [disabledProxy])
+  const key = [...proxyProbeKey(disabledProxy.id), disabledProxy.endpoint]
+  client.setQueryData([...key, 'latency'], { ok: true, latency_ms: 42 })
+  client.setQueryData([...key, 'gpt'], {
+    ok: false,
+    status_code: 407,
+    latency_ms: 7,
+  })
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <UpstreamProxies />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  assert.match(html, /role="switch"/)
+  assert.match(html, /aria-checked="false"/)
+  assert.match(html, /已禁用.*延迟检测.*42 ms.*GPT 连通性.*代理认证失败/)
+  assert.doesNotMatch(html, /已连通/)
+})
 
 test('local OAuth cards show both limits and the weekly battery without remote IDs or stats', () => {
   const html = render(usage)

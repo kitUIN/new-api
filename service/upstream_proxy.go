@@ -86,6 +86,13 @@ func upstreamProxyURL(id int) (string, error) {
 	if err != nil {
 		return "", errors.New("无法找到已选代理")
 	}
+	if !p.Enabled {
+		return "", model.ErrUpstreamProxyDisabled
+	}
+	return decryptUpstreamProxy(p)
+}
+
+func decryptUpstreamProxy(p *model.UpstreamProxy) (string, error) {
 	cipher, err := openAICipher()
 	if err != nil {
 		return "", err

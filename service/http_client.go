@@ -102,6 +102,16 @@ func NewProxyHttpClient(proxyURL string) (*http.Client, error) {
 		return client, nil
 	}
 
+	transport, err := newProxyTransport(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	client := newRelayClient(transport)
+	proxyClients[proxyURL] = client
+	return client, nil
+}
+
+func newProxyTransport(proxyURL string) (*http.Transport, error) {
 	parsedURL, err := url.Parse(proxyURL)
 	if err != nil {
 		return nil, err
@@ -140,7 +150,5 @@ func NewProxyHttpClient(proxyURL string) (*http.Client, error) {
 	default:
 		return nil, fmt.Errorf("unsupported proxy scheme: %s, must be http, https, socks5 or socks5h", parsedURL.Scheme)
 	}
-	client := newRelayClient(transport)
-	proxyClients[proxyURL] = client
-	return client, nil
+	return transport, nil
 }

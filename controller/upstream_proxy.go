@@ -49,6 +49,36 @@ func UpdateUpstreamProxy(c *gin.Context) {
 	common.ApiSuccess(c, nil)
 }
 
+func SetUpstreamProxyEnabled(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err != nil || id <= 0 || c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		common.ApiErrorMsg(c, "无效的代理配置")
+		return
+	}
+	if err := model.SetUpstreamProxyEnabled(id, *req.Enabled); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func ProbeUpstreamProxy(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "无效的代理 ID")
+		return
+	}
+	result, err := service.ProbeUpstreamProxy(c.Request.Context(), id, c.Param("kind"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
 func DeleteUpstreamProxy(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

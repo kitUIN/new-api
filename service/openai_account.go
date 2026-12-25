@@ -139,7 +139,7 @@ func refreshDueOpenAIAccounts(ctx context.Context) {
 		if err == nil {
 			err = refreshOpenAIAccount(ctx, a, key)
 		}
-		if err != nil && !errors.Is(err, model.ErrAccountBusy) {
+		if err != nil && !errors.Is(err, model.ErrAccountBusy) && !errors.Is(err, model.ErrUpstreamProxyDisabled) {
 			common.SysLog(fmt.Sprintf("OpenAI 账号 #%d 续期失败", id))
 		}
 	}

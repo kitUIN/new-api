@@ -68,9 +68,16 @@ func RejectOpenAICredential(a *OpenAIAccount, revoked bool) error {
 
 func OpenAIAccountBlocked(id int) bool {
 	var a OpenAIAccount
-	err := DB.Select("retry_after", "reauth_required", "limited_until", "refresh_failed", "expires_at", "updated_at").First(&a, "id = ?", id).Error
+	err := DB.Select("retry_after", "reauth_required", "limited_until", "refresh_failed", "expires_at", "updated_at", "proxy_id").First(&a, "id = ?", id).Error
 	now := time.Now().Unix()
-	return err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now || (a.RefreshFailed && (a.ExpiresAt <= now || a.RetryAfter > 0) && now-a.UpdatedAt < 60)
+	if err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now || (a.RefreshFailed && (a.ExpiresAt <= now || a.RetryAfter > 0) && now-a.UpdatedAt < 60) {
+		return true
+	}
+	if a.ProxyID > 0 {
+		var p UpstreamProxy
+		return DB.Select("enabled").First(&p, "id = ?", a.ProxyID).Error != nil || !p.Enabled
+	}
+	return false
 }
 
 func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
@@ -119,7 +126,7 @@ var ErrAccountBusy = errors.New("账号正在刷新或已更新，请稍后重�
 // Reauthorization preserves the local ID and every channel binding.
 func SaveOpenAIAccount(a *OpenAIAccount) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockUpstreamProxy(tx, a.ProxyID); err != nil {
+		if err := lockUpstreamProxyForBinding(tx, a.ProxyID); err != nil {
 			return err
 		}
 		var old OpenAIAccount

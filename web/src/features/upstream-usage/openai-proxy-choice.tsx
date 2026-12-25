@@ -75,8 +75,9 @@ export function OpenAIProxyChoice(props: { account?: LocalAccount }) {
           <NativeSelectOption value={value}>#{value}</NativeSelectOption>
         )}
         {proxies.data?.map((p) => (
-          <NativeSelectOption key={p.id} value={p.id}>
+          <NativeSelectOption key={p.id} value={p.id} disabled={!p.enabled}>
             {p.name} · {p.endpoint}
+            {!p.enabled && ` · ${t('Disabled')}`}
           </NativeSelectOption>
         ))}
         <NativeSelectOption value={-1}>
