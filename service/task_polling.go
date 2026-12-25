@@ -100,73 +100,57 @@ func (p *TaskPoller) Run(jobs *common.Scheduler) {
 		ctx := jobs.Context
 		sweepTimedOutTasks(ctx)
 		allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
-		platformTask := make(map[constant.TaskPlatform][]*model.Task)
-		for _, t := range allTasks {
-			platformTask[t.Platform] = append(platformTask[t.Platform], t)
-		}
-		for platform, tasks := range platformTask {
-			if len(tasks) == 0 {
-				continue
-			}
-			taskChannelM := make(map[int][]string)
-			taskM := make(map[string]*model.Task)
-			nullTaskIds := make([]int64, 0)
-			for _, task := range tasks {
-				upstreamID := task.GetUpstreamTaskID()
-				if upstreamID == "" {
-					// 统计失败的未完成任务
-					nullTaskIds = append(nullTaskIds, task.ID)
-					continue
-				}
-				taskM[upstreamID] = task
-				taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
-			}
-			if len(nullTaskIds) > 0 {
-				err := model.TaskBulkUpdateByID(nullTaskIds, map[string]any{
-					"status":   "FAILURE",
-					"progress": "100%",
-				})
-				if err != nil {
-					logger.LogError(ctx, fmt.Sprintf("Fix null task_id task error: %v", err))
-				} else {
-					logger.LogInfo(ctx, fmt.Sprintf("Fix null task_id task success: %v", nullTaskIds))
-				}
-			}
-			if len(taskChannelM) == 0 {
-				continue
-			}
-
-			p.DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
-		}
+		p.Poll(ctx, allTasks)
 		common.SysLog("任务进度轮询完成")
 	}
 }
 
-// DispatchPlatformUpdate 按平台分发轮询更新
-func (p *TaskPoller) DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) {
-	switch platform {
-	case constant.TaskPlatformMidjourney:
-		// MJ 轮询由其自身处理，这里预留入口
-	case constant.TaskPlatformImage:
-		// Playground image tasks are processed by image_task_queue.
-	case constant.TaskPlatformSuno:
-		_ = p.UpdateSunoTasks(ctx, taskChannelM, taskM)
-	default:
-		if err := p.UpdateVideoTasks(ctx, platform, taskChannelM, taskM); err != nil {
-			common.SysLog(fmt.Sprintf("UpdateVideoTasks fail: %s", err))
-		}
+// Poll scopes provider-assigned IDs to a channel. Two upstreams may issue
+// identical IDs, and neither is allowed to settle the other's task.
+func (p *TaskPoller) Poll(ctx context.Context, tasks []*model.Task) {
+	type source struct {
+		platform constant.TaskPlatform
+		channel  int
 	}
-}
-
-// UpdateSunoTasks 按渠道更新所有 Suno 任务
-func (p *TaskPoller) UpdateSunoTasks(ctx context.Context, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	for channelId, taskIds := range taskChannelM {
-		err := p.updateSunoTasks(ctx, channelId, taskIds, taskM)
+	groups := make(map[source][]*model.Task)
+	for _, task := range tasks {
+		key := source{task.Platform, task.ChannelId}
+		groups[key] = append(groups[key], task)
+	}
+	for key, rows := range groups {
+		if ctx.Err() != nil {
+			return
+		}
+		if key.platform == constant.TaskPlatformImage || key.platform == constant.TaskPlatformMidjourney {
+			continue
+		}
+		ids := make([]string, 0, len(rows))
+		index := make(map[string]*model.Task, len(rows))
+		for _, t := range rows {
+			id := t.GetUpstreamTaskID()
+			if id == "" {
+				from := t.Status
+				t.Status = model.TaskStatusFailure
+				t.Progress = "100%"
+				t.FailReason = "missing upstream task id"
+				if _, err := FinishPolledTask(ctx, t, from, t.Quota, t.FailReason); err != nil {
+					logger.LogError(ctx, err.Error())
+				}
+				continue
+			}
+			ids = append(ids, id)
+			index[id] = t
+		}
+		var err error
+		if key.platform == constant.TaskPlatformSuno {
+			err = p.updateSunoTasks(ctx, key.channel, ids, index)
+		} else {
+			err = p.updateVideoTasks(ctx, key.platform, key.channel, ids, index)
+		}
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("渠道 #%d 更新异步任务失败: %s", channelId, err.Error()))
+			logger.LogError(ctx, fmt.Sprintf("poll channel %d: %v", key.channel, err))
 		}
 	}
-	return nil
 }
 
 func (p *TaskPoller) updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM map[string]*model.Task) error {
@@ -286,16 +270,7 @@ func taskNeedsUpdate(oldTask *model.Task, newTask dto.SunoDataResponse) bool {
 	return false
 }
 
-// UpdateVideoTasks 按渠道更新所有视频任务
-func (p *TaskPoller) UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	for channelId, taskIds := range taskChannelM {
-		if err := p.updateVideoTasks(ctx, platform, channelId, taskIds, taskM); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("Channel #%d failed to update video async tasks: %s", channelId, err.Error()))
-		}
-	}
-	return nil
-}
-
+// updateVideoTasks 按渠道更新所有视频任务
 func (p *TaskPoller) updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task) error {
 	logger.LogInfo(ctx, fmt.Sprintf("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
 	if len(taskIds) == 0 {

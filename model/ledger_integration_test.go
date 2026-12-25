@@ -3,8 +3,10 @@ package model
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -53,7 +55,7 @@ func TestLedgerDialects(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(query).Scan(&version).Error)
 			t.Log(version)
-			require.NoError(t, db.AutoMigrate(&User{}, &UsageJournal{}, &Token{}, &Task{}, &ChannelProvider{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &UsageJournal{}, &Token{}, &Task{}, &ChannelProvider{}, &DrawingDispatch{}, &DrawingMessage{}, &UserSubscription{}, &SubscriptionPlan{}, &SubscriptionPreConsumeRecord{}))
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(&TaskSubmission{}, &TaskSettlement{}, &ChannelProvider{}))
 			}
@@ -93,6 +95,31 @@ func TestLedgerDialects(t *testing.T) {
 			require.EqualValues(t, 100000000, u.DividendQuota)
 			require.NoError(t, db.First(&token, token.Id).Error)
 			require.EqualValues(t, 5000000000, token.RemainQuota)
+			plan := SubscriptionPlan{Title: "ledger"}
+			require.NoError(t, db.Create(&plan).Error)
+			sub := UserSubscription{UserId: u.Id, PlanId: plan.Id, AmountTotal: 10000000000, EndTime: time.Now().Unix() + 3600, Status: "active"}
+			require.NoError(t, db.Create(&sub).Error)
+			job := Task{TaskID: GenerateTaskID(), UserId: u.Id, Quota: 300000000, PrivateData: TaskPrivateData{TokenId: token.Id}}
+			receipt, err := ReserveTask(ctx, &job, "subscription_only", false)
+			require.NoError(t, err)
+			require.Equal(t, sub.Id, receipt.UserSubscriptionId)
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			require.EqualValues(t, job.Quota, sub.AmountUsed)
+			_, err = FinalizeSubmission(ctx, job.TaskID, true)
+			require.NoError(t, err)
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			require.Zero(t, sub.AmountUsed)
+			require.NoError(t, db.First(&token, token.Id).Error)
+			require.EqualValues(t, 5000000000, token.RemainQuota)
+			drawing := Task{TaskID: GenerateTaskID(), UserId: u.Id, Platform: constant.TaskPlatformImage, Status: TaskStatusSubmitted}
+			msg := DrawingMessage{UserId: u.Id, TaskID: drawing.TaskID, Status: "pending"}
+			require.NoError(t, CreateDrawingTask(ctx, &msg, &drawing))
+			require.NoError(t, ClaimDrawing(ctx, drawing.TaskID, "node"))
+			require.NoError(t, StartDrawing(ctx, drawing.TaskID, "node"))
+			require.NoError(t, StageDrawing(ctx, drawing.TaskID, "node", []byte(`[{"url":"result"}]`), ""))
+			require.NoError(t, FinishDrawing(ctx, drawing.TaskID))
+			require.NoError(t, db.First(&msg, msg.ID).Error)
+			require.Contains(t, string(msg.ResultData), "result")
 			p := ChannelProvider{Name: "provider", BaseURL: "https://" + id + ".test"}
 			require.NoError(t, db.Create(&p).Error)
 			q := p

@@ -1,6 +1,8 @@
 package model
 
 import (
+	"slices"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/QuantumNous/new-api/types"
@@ -57,6 +59,7 @@ func (c *RelayCharge) Apply(delta money.USD, precharge, cancel bool) error {
 		return nil
 	}
 	next := *c
+	next.Lots = slices.Clone(c.Lots)
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if c.SubscriptionID > 0 {
 			if err := adjustSubscription(tx, c.SubscriptionID, delta); err != nil {

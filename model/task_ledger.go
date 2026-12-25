@@ -87,6 +87,9 @@ func ReserveTask(ctx context.Context, t *Task, preference string, free bool) (*S
 				if source == billing.Subscription {
 					sub, err = reserveSubscription(tx, t.TaskID, t.UserId, max(1, t.Quota), now)
 					if err == nil {
+						if sub.Reused {
+							return ErrSubmissionState
+						}
 						p.SubscriptionId = sub.UserSubscriptionId
 						t.Quota = sub.PreConsumed
 					}

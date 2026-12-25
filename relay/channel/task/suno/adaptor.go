@@ -24,11 +24,11 @@ type TaskAdaptor struct {
 }
 
 // ParseTaskResult is not used for Suno tasks.
-// Suno polling uses a dedicated batch-fetch path (service.UpdateSunoTasks) that
+// Suno polling uses a dedicated batch-fetch path (TaskPoller.updateSunoTasks) that
 // receives dto.TaskResponse[[]dto.SunoDataResponse] from the upstream /fetch API.
 // This differs from the per-task polling used by video adaptors.
 func (a *TaskAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) {
-	return nil, fmt.Errorf("suno uses batch polling via UpdateSunoTasks, ParseTaskResult is not applicable")
+	return nil, fmt.Errorf("suno uses batch polling via TaskPoller, ParseTaskResult is not applicable")
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {

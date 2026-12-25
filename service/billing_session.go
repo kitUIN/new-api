@@ -3,11 +3,11 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"sync"
+
 	"github.com/QuantumNous/new-api/internal/billing"
 	"github.com/QuantumNous/new-api/pkg/money"
-	"net/http"
-
-	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -93,7 +93,7 @@ func (s *BillingSession) GetPreConsumedQuota() money.USD {
 // PreConsume — 统一预扣费入口（含信任额度旁路）
 // ---------------------------------------------------------------------------
 
-// preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
+// preConsume 在信任检查后原子预扣资金与令牌。
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota money.USD) *types.NewAPIError {
 	effectiveQuota := quota

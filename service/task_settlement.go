@@ -67,7 +67,11 @@ func deliverTaskLog(t *model.Task, op model.TaskSettlement, initial bool) error 
 	other["reason"] = op.Reason
 	other["pre_consumed_quota"] = op.Previous
 	other["actual_quota"] = op.Amount
-	return model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{LifecycleID: &lifecycle, UserId: t.UserId, LogType: logType, DividendQuota: op.DividendDelta, Content: op.Reason, ChannelId: t.ChannelId, ModelName: taskModelName(t), Quota: delta, TokenId: t.PrivateData.TokenId, Group: t.Group, Other: other})
+	return model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
+		LifecycleID: &lifecycle, UserId: t.UserId, LogType: logType,
+		DividendQuota: op.DividendDelta, Content: op.Reason, ChannelId: t.ChannelId,
+		ModelName: taskModelName(t), Quota: delta, TokenId: t.PrivateData.TokenId, Group: t.Group, Other: other,
+	})
 }
 
 func RecoverTaskLedger(ctx context.Context, now time.Time) {
