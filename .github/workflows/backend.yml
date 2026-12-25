@@ -33,6 +33,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - working-directory: web
         run: bun install --frozen-lockfile && bun run build:check
+      - run: python3 scripts/check-backend-imports.py
       - run: go vet ./...
       - run: go test -count=1 ./...
         env:
