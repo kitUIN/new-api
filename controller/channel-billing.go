@@ -1327,19 +1327,6 @@ func shouldRunProviderBalanceQuery(provider *model.ChannelProvider, now int64) b
 	return config.LastCheckTime <= 0 || now-config.LastCheckTime >= int64(interval)
 }
 
-func shouldRunChannelBalanceQuery(channel *model.Channel, now int64) bool {
-	settings := channel.GetOtherSettings()
-	config := settings.BalanceQuery
-	if !config.Enabled {
-		return false
-	}
-	interval := getBalanceQueryIntervalSeconds(config)
-	if interval == 0 {
-		return false
-	}
-	return config.LastCheckTime <= 0 || now-config.LastCheckTime >= int64(interval)
-}
-
 func updateConfiguredChannelsBalanceDue() error {
 	providers, _, err := model.ListChannelProviders(0, 0)
 	if err != nil {
@@ -1571,72 +1558,6 @@ func durationUntilNextMidnight(now time.Time) time.Duration {
 	return next.Sub(now)
 }
 
-func updateConfiguredChannelsBalanceDueLegacy() error {
-	channels, err := model.GetAllChannels(0, 0, true, false)
-	if err != nil {
-		return err
-	}
-	now := common.GetTimestamp()
-	executedSharedSources := map[int]struct{}{}
-	for _, channel := range channels {
-		if channel.Status != common.ChannelStatusEnabled {
-			continue
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			continue
-		}
-		if !shouldRunChannelBalanceQuery(channel, now) {
-			continue
-		}
-		settings := channel.GetOtherSettings()
-		config := settings.BalanceQuery
-		if config.SourceChannelID > 0 && config.SourceChannelID != channel.Id {
-			if _, ok := executedSharedSources[config.SourceChannelID]; ok {
-				continue
-			}
-			sourceChannel, sourceErr := model.GetChannelById(config.SourceChannelID, true)
-			if sourceErr != nil {
-				result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: sourceErr.Error(), CheckedAt: common.GetTimestamp()}
-				persistBalanceQueryResult(channel, settings, result, sourceErr)
-				continue
-			}
-			sourceSettings := sourceChannel.GetOtherSettings()
-			if !sourceSettings.BalanceQuery.Enabled || sourceSettings.BalanceQuery.SourceChannelID > 0 {
-				sourceErr = errors.New("共享余额查询源渠道未启用独立余额查询配置")
-				result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: sourceErr.Error(), CheckedAt: common.GetTimestamp()}
-				persistBalanceQueryResult(channel, settings, result, sourceErr)
-				continue
-			}
-			balance, result, _, sourceErr := executeChannelConfiguredBalance(sourceChannel, sourceSettings, balanceQueryExecution{Channel: sourceChannel, Settings: sourceSettings})
-			executedSharedSources[config.SourceChannelID] = struct{}{}
-			propagateSharedBalanceQueryResult(channels, config.SourceChannelID, result, sourceErr)
-			if sourceErr == nil {
-				sendChannelLowBalanceNotify(sourceChannel, balance)
-			}
-			if sourceErr == nil && balance <= 0 {
-				service.DisableChannel(*types.NewChannelError(sourceChannel.Id, sourceChannel.Type, sourceChannel.Name, sourceChannel.ChannelInfo.IsMultiKey, "", sourceChannel.GetAutoBan()), "余额不足")
-			}
-			time.Sleep(common.RequestInterval)
-			continue
-		}
-		balance, _, configured, err := executeChannelConfiguredBalance(channel, settings, balanceQueryExecution{Channel: channel, Settings: settings})
-		if !configured {
-			continue
-		}
-		executedSharedSources[channel.Id] = struct{}{}
-		if err == nil {
-			lastResult := channel.GetOtherSettings().BalanceQuery.LastResult
-			propagateSharedBalanceQueryResult(channels, channel.Id, lastResult, nil)
-			sendChannelLowBalanceNotify(channel, balance)
-		}
-		if err == nil && balance <= 0 {
-			service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "余额不足")
-		}
-		time.Sleep(common.RequestInterval)
-	}
-	return nil
-}
-
 func disableProviderChannelsForBalance(providerID int) {
 	var channels []*model.Channel
 	if err := model.DB.Where("provider_id = ? AND status = ?", providerID, common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
@@ -1645,22 +1566,6 @@ func disableProviderChannelsForBalance(providerID int) {
 	}
 	for _, channel := range channels {
 		service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "供应商余额不足")
-	}
-}
-
-func propagateSharedBalanceQueryResult(channels []*model.Channel, sourceChannelID int, result *dto.BalanceQueryResult, queryErr error) {
-	if result == nil {
-		return
-	}
-	for _, channel := range channels {
-		if channel.Id == sourceChannelID {
-			continue
-		}
-		settings := channel.GetOtherSettings()
-		if !settings.BalanceQuery.Enabled || settings.BalanceQuery.SourceChannelID != sourceChannelID {
-			continue
-		}
-		persistBalanceQueryResult(channel, settings, *result, queryErr)
 	}
 }
 
@@ -1676,36 +1581,6 @@ func updateAllChannelsBalance() error {
 		balance, err := updateProviderBalance(context.Background(), provider)
 		if err == nil && balance <= 0 {
 			disableProviderChannelsForBalance(provider.Id)
-		}
-		time.Sleep(common.RequestInterval)
-	}
-	return nil
-}
-
-func updateAllChannelsBalanceLegacy() error {
-	channels, err := model.GetAllChannels(0, 0, true, false)
-	if err != nil {
-		return err
-	}
-	for _, channel := range channels {
-		if channel.Status != common.ChannelStatusEnabled {
-			continue
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			continue // skip multi-key channels
-		}
-		// TODO: support Azure
-		//if channel.Type != common.ChannelTypeOpenAI && channel.Type != common.ChannelTypeCustom {
-		//	continue
-		//}
-		balance, err := updateChannelBalance(channel)
-		if err != nil {
-			continue
-		} else {
-			// err is nil & balance <= 0 means quota is used up
-			if balance <= 0 {
-				service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "余额不足")
-			}
 		}
 		time.Sleep(common.RequestInterval)
 	}

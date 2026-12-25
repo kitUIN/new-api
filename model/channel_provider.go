@@ -482,49 +482,63 @@ func UpdateChannelProvider(provider *ChannelProvider) error {
 	if strings.TrimSpace(provider.Name) == "" {
 		provider.Name = defaultChannelProviderName(provider.BaseURL)
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var origin ChannelProvider
-		if err := tx.First(&origin, "id = ?", provider.Id).Error; err != nil {
-			return err
-		}
-		provider.CreatedTime = origin.CreatedTime
-		provider.UpdatedTime = common.GetTimestamp()
-		current, err := origin.QuerySettings()
-		if err != nil {
-			return err
-		}
-		next := current
-		if provider.Settings != "" {
-			next, err = provider.QuerySettings()
+	input := *provider
+	for range 4 {
+		candidate := input
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			provider := &candidate
+			var origin ChannelProvider
+			if err := tx.First(&origin, "id = ?", provider.Id).Error; err != nil {
+				return err
+			}
+			provider.CreatedTime = origin.CreatedTime
+			provider.Balance, provider.BalanceUpdatedTime = origin.Balance, origin.BalanceUpdatedTime
+			provider.UpdatedTime = common.GetTimestamp()
+			current, err := origin.QuerySettings()
 			if err != nil {
 				return err
 			}
-			copyQueryResults(&next, current)
+			next := current
+			if provider.Settings != "" {
+				next, err = provider.QuerySettings()
+				if err != nil {
+					return err
+				}
+				copyQueryResults(&next, current)
+			}
+			provider.SettingsRevision = origin.SettingsRevision
+			if err := provider.saveSettings(tx, next, map[string]any{
+				"name":         provider.Name,
+				"base_url":     provider.BaseURL,
+				"status":       provider.Status,
+				"updated_time": provider.UpdatedTime,
+				"remark":       provider.Remark,
+			}); err != nil {
+				return err
+			}
+			if origin.BaseURL != provider.BaseURL {
+				var linked int64
+				if err := tx.Model(&Channel{}).Where("provider_id = ? AND openai_account_id > 0", provider.Id).Count(&linked).Error; err != nil {
+					return err
+				}
+				if linked > 0 {
+					return errors.New("该供应商下的渠道已绑定 OpenAI 账号，不能更换地址")
+				}
+				if err := tx.Model(&Channel{}).Where("provider_id = ?", provider.Id).Update("base_url", provider.BaseURL).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			*provider = candidate
+			return nil
 		}
-		provider.SettingsRevision = origin.SettingsRevision
-		if err := provider.saveSettings(tx, next, map[string]any{
-			"name":         provider.Name,
-			"base_url":     provider.BaseURL,
-			"status":       provider.Status,
-			"updated_time": provider.UpdatedTime,
-			"remark":       provider.Remark,
-		}); err != nil {
+		if !errors.Is(err, ErrProviderChanged) {
 			return err
 		}
-		if origin.BaseURL != provider.BaseURL {
-			var linked int64
-			if err := tx.Model(&Channel{}).Where("provider_id = ? AND openai_account_id > 0", provider.Id).Count(&linked).Error; err != nil {
-				return err
-			}
-			if linked > 0 {
-				return errors.New("该供应商下的渠道已绑定 OpenAI 账号，不能更换地址")
-			}
-			if err := tx.Model(&Channel{}).Where("provider_id = ?", provider.Id).Update("base_url", provider.BaseURL).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return ErrProviderChanged
 }
 
 func DeleteChannelProvider(id int) error {

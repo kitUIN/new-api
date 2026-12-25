@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
+var errProviderRevision = errors.New("provider revision conflict")
 var ErrProviderChanged = errors.New("供应商配置或查询结果已变更，请重新查询")
 
 func copyQueryResults(dst *dto.ChannelProviderSettings, src dto.ChannelProviderSettings) {
@@ -112,13 +113,17 @@ func SaveProviderQuery(ctx context.Context, base *ChannelProvider, field Provide
 				s.BalanceQuery.AccessToken, s.BalanceQuery.RefreshToken = next.BalanceQuery.AccessToken, next.BalanceQuery.RefreshToken
 				s.GroupQuery.AccessToken, s.GroupQuery.RefreshToken = next.GroupQuery.AccessToken, next.GroupQuery.RefreshToken
 			}
-			return current.saveSettings(tx, s, fields)
+			err = current.saveSettings(tx, s, fields)
+			if errors.Is(err, ErrProviderChanged) {
+				return errProviderRevision
+			}
+			return err
 		})
 		if err == nil {
 			*base = current
 			return nil
 		}
-		if !errors.Is(err, ErrProviderChanged) || current.SettingsRevision == base.SettingsRevision {
+		if !errors.Is(err, errProviderRevision) {
 			return err
 		}
 	}

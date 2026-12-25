@@ -678,19 +678,6 @@ func executeChannelConfiguredGroups(target *model.Channel, targetSettings dto.Ch
 	return result, true, nil
 }
 
-func shouldRunChannelGroupQuery(channel *model.Channel, now int64) bool {
-	settings := channel.GetOtherSettings()
-	config := settings.GroupQuery
-	if !config.Enabled {
-		return false
-	}
-	interval := getGroupQueryIntervalSeconds(config)
-	if interval == 0 {
-		return false
-	}
-	return config.LastCheckTime <= 0 || now-config.LastCheckTime >= int64(interval)
-}
-
 func shouldRunProviderGroupQuery(provider *model.ChannelProvider, now int64) bool {
 	settings := provider.GetOtherSettings()
 	config := settings.GroupQuery
@@ -702,22 +689,6 @@ func shouldRunProviderGroupQuery(provider *model.ChannelProvider, now int64) boo
 		return false
 	}
 	return config.LastCheckTime <= 0 || now-config.LastCheckTime >= int64(interval)
-}
-
-func propagateSharedGroupQueryResult(channels []*model.Channel, sourceChannelID int, result map[string]dto.GroupQueryItem, queryErr error) {
-	if result == nil && queryErr == nil {
-		return
-	}
-	for _, channel := range channels {
-		if channel.Id == sourceChannelID {
-			continue
-		}
-		settings := channel.GetOtherSettings()
-		if !settings.GroupQuery.Enabled || settings.GroupQuery.SourceChannelID != sourceChannelID {
-			continue
-		}
-		persistGroupQueryResult(channel, settings, result, queryErr)
-	}
 }
 
 func updateConfiguredChannelsGroupsDue() error {
@@ -742,59 +713,6 @@ func updateConfiguredChannelsGroupsDue() error {
 	return nil
 }
 
-func updateConfiguredChannelsGroupsDueLegacy() error {
-	channels, err := model.GetAllChannels(0, 0, true, false)
-	if err != nil {
-		return err
-	}
-	now := common.GetTimestamp()
-	executedSharedSources := map[int]struct{}{}
-	for _, channel := range channels {
-		if channel.Status != common.ChannelStatusEnabled {
-			continue
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			continue
-		}
-		if !shouldRunChannelGroupQuery(channel, now) {
-			continue
-		}
-		settings := channel.GetOtherSettings()
-		config := settings.GroupQuery
-		if config.SourceChannelID > 0 && config.SourceChannelID != channel.Id {
-			if _, ok := executedSharedSources[config.SourceChannelID]; ok {
-				continue
-			}
-			sourceChannel, sourceErr := model.GetChannelById(config.SourceChannelID, true)
-			if sourceErr != nil {
-				persistGroupQueryResult(channel, settings, nil, sourceErr)
-				continue
-			}
-			sourceSettings := sourceChannel.GetOtherSettings()
-			if !sourceSettings.GroupQuery.Enabled || sourceSettings.GroupQuery.SourceChannelID > 0 {
-				sourceErr = errors.New("共享上游分组查询源渠道未启用独立分组查询配置")
-				persistGroupQueryResult(channel, settings, nil, sourceErr)
-				continue
-			}
-			result, _, sourceErr := executeChannelConfiguredGroups(sourceChannel, sourceSettings, groupQueryExecution{Channel: sourceChannel, Settings: sourceSettings})
-			executedSharedSources[config.SourceChannelID] = struct{}{}
-			propagateSharedGroupQueryResult(channels, config.SourceChannelID, result, sourceErr)
-			time.Sleep(common.RequestInterval)
-			continue
-		}
-		result, configured, err := executeChannelConfiguredGroups(channel, settings, groupQueryExecution{Channel: channel, Settings: settings})
-		if !configured {
-			continue
-		}
-		executedSharedSources[channel.Id] = struct{}{}
-		if err == nil {
-			propagateSharedGroupQueryResult(channels, channel.Id, result, nil)
-		}
-		time.Sleep(common.RequestInterval)
-	}
-	return nil
-}
-
 func updateAllChannelsGroups() error {
 	providers, _, err := model.ListChannelProviders(0, 0)
 	if err != nil {
@@ -806,27 +724,6 @@ func updateAllChannelsGroups() error {
 		}
 		_, configured, _ := providerQueries(provider, nil).RefreshGroups(context.Background())
 		if !configured {
-			continue
-		}
-		time.Sleep(common.RequestInterval)
-	}
-	return nil
-}
-
-func updateAllChannelsGroupsLegacy() error {
-	channels, err := model.GetAllChannels(0, 0, true, false)
-	if err != nil {
-		return err
-	}
-	for _, channel := range channels {
-		if channel.Status != common.ChannelStatusEnabled {
-			continue
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			continue
-		}
-		_, configured, err := updateChannelConfiguredGroups(channel)
-		if !configured || err != nil {
 			continue
 		}
 		time.Sleep(common.RequestInterval)
