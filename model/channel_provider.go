@@ -16,6 +16,7 @@ import (
 )
 
 type ChannelProvider struct {
+	SettingsRevision   int64   `json:"settings_revision" gorm:"not null;default:0"`
 	Id                 int     `json:"id"`
 	Name               string  `json:"name" gorm:"size:128;not null"`
 	BaseURL            string  `json:"base_url" gorm:"size:255;not null;uniqueIndex"`
@@ -139,17 +140,30 @@ func GetChannelProviderByID(id int) (*ChannelProvider, error) {
 	return &provider, nil
 }
 
+func (provider *ChannelProvider) QuerySettings() (dto.ChannelProviderSettings, error) {
+	var settings dto.ChannelProviderSettings
+	if provider == nil {
+		return settings, errors.New("missing provider")
+	}
+	if provider.Settings == "" {
+		return settings, nil
+	}
+	if !strings.HasPrefix(strings.TrimSpace(provider.Settings), "{") {
+		return settings, errors.New("invalid provider settings")
+	}
+	if err := common.UnmarshalJsonStr(provider.Settings, &settings); err != nil {
+		return dto.ChannelProviderSettings{}, fmt.Errorf("provider %d settings: %w", provider.Id, err)
+	}
+	return settings, nil
+}
+
+// Read-only compatibility accessor. Writers must use QuerySettings.
 func (provider *ChannelProvider) GetOtherSettings() dto.ChannelProviderSettings {
-	setting := dto.ChannelProviderSettings{}
-	if provider == nil || provider.Settings == "" {
-		return setting
+	settings, err := provider.QuerySettings()
+	if err != nil {
+		common.SysLog(err.Error())
 	}
-	if err := common.UnmarshalJsonStr(provider.Settings, &setting); err != nil {
-		common.SysLog(fmt.Sprintf("failed to unmarshal provider settings: provider_id=%d, error=%v", provider.Id, err))
-		provider.Settings = "{}"
-		_ = DB.Model(&ChannelProvider{}).Where("id = ?", provider.Id).Update("settings", provider.Settings).Error
-	}
-	return setting
+	return settings
 }
 
 func (provider *ChannelProvider) SetOtherSettings(setting dto.ChannelProviderSettings) {
@@ -285,7 +299,10 @@ func MigrateChannelProviderQuerySettings() error {
 		return err
 	}
 	for _, provider := range providers {
-		settings := provider.GetOtherSettings()
+		settings, err := provider.QuerySettings()
+		if err != nil {
+			return err
+		}
 		if settings.BalanceQuery.Enabled && settings.GroupQuery.Enabled {
 			if err := ClearChannelQuerySettingsForProvider(provider.Id); err != nil {
 				return err
@@ -343,13 +360,11 @@ func MigrateChannelProviderQuerySettings() error {
 			}
 			continue
 		}
-		provider.SetOtherSettings(settings)
-		if err := DB.Model(&ChannelProvider{}).Where("id = ?", provider.Id).Updates(map[string]interface{}{
-			"settings":             provider.Settings,
+		if err := provider.saveSettings(DB, settings, map[string]any{
 			"balance":              provider.Balance,
 			"balance_updated_time": provider.BalanceUpdatedTime,
 			"updated_time":         common.GetTimestamp(),
-		}).Error; err != nil {
+		}); err != nil {
 			return err
 		}
 		if settings.BalanceQuery.Enabled || settings.GroupQuery.Enabled {
@@ -474,17 +489,26 @@ func UpdateChannelProvider(provider *ChannelProvider) error {
 		}
 		provider.CreatedTime = origin.CreatedTime
 		provider.UpdatedTime = common.GetTimestamp()
-		if provider.Settings == "" {
-			provider.Settings = origin.Settings
+		current, err := origin.QuerySettings()
+		if err != nil {
+			return err
 		}
-		if err := tx.Model(&ChannelProvider{}).Where("id = ?", provider.Id).Updates(map[string]interface{}{
+		next := current
+		if provider.Settings != "" {
+			next, err = provider.QuerySettings()
+			if err != nil {
+				return err
+			}
+			copyQueryResults(&next, current)
+		}
+		provider.SettingsRevision = origin.SettingsRevision
+		if err := provider.saveSettings(tx, next, map[string]any{
 			"name":         provider.Name,
 			"base_url":     provider.BaseURL,
 			"status":       provider.Status,
 			"updated_time": provider.UpdatedTime,
 			"remark":       provider.Remark,
-			"settings":     provider.Settings,
-		}).Error; err != nil {
+		}); err != nil {
 			return err
 		}
 		if origin.BaseURL != provider.BaseURL {

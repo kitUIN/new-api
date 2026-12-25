@@ -59,31 +59,30 @@ func CreateChannelProvider(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "供应商 API 地址不能为空"})
 		return
 	}
+	if _, err := provider.QuerySettings(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	created, err := model.GetOrCreateChannelProviderByBaseURL(nil, provider.BaseURL)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	updates := map[string]interface{}{}
-	if strings.TrimSpace(provider.Name) != "" && provider.Name != created.Name {
-		updates["name"] = provider.Name
+	if strings.TrimSpace(provider.Name) != "" {
+		created.Name = provider.Name
 	}
-	if provider.Status != 0 && provider.Status != created.Status {
-		updates["status"] = provider.Status
+	if provider.Status != 0 {
+		created.Status = provider.Status
 	}
 	if strings.TrimSpace(provider.Settings) != "" {
-		updates["settings"] = provider.Settings
+		created.Settings = provider.Settings
 	}
 	if strings.TrimSpace(provider.Remark) != "" {
-		updates["remark"] = provider.Remark
+		created.Remark = provider.Remark
 	}
-	if len(updates) > 0 {
-		updates["updated_time"] = common.GetTimestamp()
-		if err := model.DB.Model(&model.ChannelProvider{}).Where("id = ?", created.Id).Updates(updates).Error; err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		created, _ = model.GetChannelProviderByID(created.Id)
+	if err := model.UpdateChannelProvider(created); err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	common.ApiSuccess(c, created)
 }

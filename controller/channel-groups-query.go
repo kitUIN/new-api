@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -574,7 +575,7 @@ func persistGroupQueryResult(channel *model.Channel, settings dto.ChannelOtherSe
 	}
 }
 
-func persistProviderGroupQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result map[string]dto.GroupQueryItem, queryErr error) {
+func persistProviderGroupQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result map[string]dto.GroupQueryItem, queryErr error) error {
 	settings.GroupQuery.LastCheckTime = common.GetTimestamp()
 	if queryErr != nil {
 		settings.GroupQuery.LastError = queryErr.Error()
@@ -582,16 +583,13 @@ func persistProviderGroupQueryResult(provider *model.ChannelProvider, settings d
 		settings.GroupQuery.LastResult = result
 		settings.GroupQuery.LastError = ""
 	}
-	provider.SetOtherSettings(settings)
-	if updateErr := model.DB.Model(&model.ChannelProvider{}).Where("id = ?", provider.Id).Updates(map[string]interface{}{
-		"settings":     provider.Settings,
-		"updated_time": common.GetTimestamp(),
-	}).Error; updateErr != nil {
-		common.SysLog(fmt.Sprintf("failed to persist provider group query result: provider_id=%d, error=%v", provider.Id, updateErr))
+	if err := model.SaveProviderQuery(context.Background(), provider, model.ProviderGroups, settings); err != nil {
+		return err
 	}
 	if queryErr == nil {
 		syncUpstreamGroupRatioBindings(ratio_setting.UpstreamGroupRatioBindingSourceProvider, provider.Id, result)
 	}
+	return nil
 }
 
 func updateChannelConfiguredGroups(channel *model.Channel) (map[string]dto.GroupQueryItem, bool, error) {
@@ -619,14 +617,20 @@ func updateChannelConfiguredGroups(channel *model.Channel) (map[string]dto.Group
 }
 
 func updateProviderConfiguredGroups(provider *model.ChannelProvider) (map[string]dto.GroupQueryItem, bool, error) {
-	settings := provider.GetOtherSettings()
+	settings, readErr := provider.QuerySettings()
+	if readErr != nil {
+		return nil, true, readErr
+	}
 	config := settings.GroupQuery
 	if !config.Enabled {
 		return nil, false, nil
 	}
 	sourceChannel, err := getProviderQuerySourceChannel(provider, config.SourceChannelID)
 	if err != nil {
-		persistProviderGroupQueryResult(provider, settings, nil, err)
+
+		if saveErr := persistProviderGroupQueryResult(provider, settings, nil, err); saveErr != nil {
+			return nil, true, saveErr
+		}
 		return nil, true, err
 	}
 	return executeProviderConfiguredGroups(provider, settings, providerGroupQueryExecution{Provider: provider, Channel: sourceChannel, Settings: settings})
@@ -642,7 +646,10 @@ func executeProviderConfiguredGroups(provider *model.ChannelProvider, providerSe
 	url := replaceGroupQueryVars(config.Request.URL, channel, config)
 	if strings.TrimSpace(url) == "" {
 		err := errors.New("上游分组查询请求地址不能为空")
-		persistProviderGroupQueryResult(provider, providerSettings, nil, err)
+
+		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
+			return nil, true, saveErr
+		}
 		return nil, true, err
 	}
 	headers := http.Header{}
@@ -677,9 +684,10 @@ func executeProviderConfiguredGroups(provider *model.ChannelProvider, providerSe
 			debugInfo.Body = requestBody
 			return getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
 		}
+		candidate := *provider
 		body, providerSettings, err = recoverSub2APIProviderQueryWithProxy(
 			channel,
-			provider,
+			&candidate,
 			providerSettings,
 			config.Template,
 			config.RefreshToken,
@@ -691,7 +699,10 @@ func executeProviderConfiguredGroups(provider *model.ChannelProvider, providerSe
 	if err != nil {
 		debugInfo.Error = err.Error()
 		logGroupQueryDebug(debugInfo)
-		persistProviderGroupQueryResult(provider, providerSettings, nil, err)
+
+		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
+			return nil, true, saveErr
+		}
 		return nil, true, err
 	}
 	debugInfo.Response = string(body)
@@ -699,11 +710,17 @@ func executeProviderConfiguredGroups(provider *model.ChannelProvider, providerSe
 	if err != nil {
 		debugInfo.Error = err.Error()
 		logGroupQueryDebug(debugInfo)
-		persistProviderGroupQueryResult(provider, providerSettings, nil, err)
+
+		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
+			return nil, true, saveErr
+		}
 		return nil, true, err
 	}
 	previous := providerSettings.GroupQuery.LastResult
-	persistProviderGroupQueryResult(provider, providerSettings, result, nil)
+
+	if saveErr := persistProviderGroupQueryResult(provider, providerSettings, result, nil); saveErr != nil {
+		return nil, true, saveErr
+	}
 	if previous != nil && !reflect.DeepEqual(previous, result) {
 		sendProviderGroupQueryChangedNotify(provider, previous, result)
 	}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -1090,7 +1091,7 @@ func persistBalanceQueryResult(channel *model.Channel, settings dto.ChannelOther
 	}
 }
 
-func persistProviderBalanceQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result dto.BalanceQueryResult, err error) {
+func persistProviderBalanceQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result dto.BalanceQueryResult, err error) error {
 	settings.BalanceQuery.LastCheckTime = common.GetTimestamp()
 	settings.BalanceQuery.LastResult = &result
 	if err != nil {
@@ -1100,20 +1101,7 @@ func persistProviderBalanceQueryResult(provider *model.ChannelProvider, settings
 	} else {
 		settings.BalanceQuery.LastError = ""
 	}
-	provider.SetOtherSettings(settings)
-	updates := map[string]interface{}{
-		"settings":     provider.Settings,
-		"updated_time": common.GetTimestamp(),
-	}
-	if err == nil && result.IsValid {
-		provider.Balance = result.Remaining
-		provider.BalanceUpdatedTime = common.GetTimestamp()
-		updates["balance"] = provider.Balance
-		updates["balance_updated_time"] = provider.BalanceUpdatedTime
-	}
-	if updateErr := model.DB.Model(&model.ChannelProvider{}).Where("id = ?", provider.Id).Updates(updates).Error; updateErr != nil {
-		common.SysLog(fmt.Sprintf("failed to persist provider balance query result: provider_id=%d, error=%v", provider.Id, updateErr))
-	}
+	return model.SaveProviderQuery(context.Background(), provider, model.ProviderBalance, settings)
 }
 
 func updateChannelConfiguredBalance(channel *model.Channel) (float64, *dto.BalanceQueryResult, bool, error) {
@@ -1180,7 +1168,10 @@ func getProviderQuerySourceChannel(provider *model.ChannelProvider, sourceChanne
 }
 
 func updateProviderConfiguredBalance(provider *model.ChannelProvider) (float64, *dto.BalanceQueryResult, bool, error) {
-	settings := provider.GetOtherSettings()
+	settings, readErr := provider.QuerySettings()
+	if readErr != nil {
+		return 0, nil, true, readErr
+	}
 	config := settings.BalanceQuery
 	if !config.Enabled {
 		return 0, nil, false, nil
@@ -1188,7 +1179,10 @@ func updateProviderConfiguredBalance(provider *model.ChannelProvider) (float64, 
 	sourceChannel, err := getProviderQuerySourceChannel(provider, config.SourceChannelID)
 	if err != nil {
 		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-		persistProviderBalanceQueryResult(provider, settings, result, err)
+
+		if saveErr := persistProviderBalanceQueryResult(provider, settings, result, err); saveErr != nil {
+			return 0, nil, true, saveErr
+		}
 		return 0, &result, true, err
 	}
 	return executeProviderConfiguredBalance(provider, settings, providerBalanceQueryExecution{Provider: provider, Channel: sourceChannel, Settings: settings})
@@ -1205,7 +1199,10 @@ func executeProviderConfiguredBalance(provider *model.ChannelProvider, providerS
 	if strings.TrimSpace(url) == "" {
 		err := errors.New("余额查询请求地址不能为空")
 		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-		persistProviderBalanceQueryResult(provider, providerSettings, result, err)
+
+		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
+			return 0, nil, true, saveErr
+		}
 		return 0, &result, true, err
 	}
 	headers := http.Header{}
@@ -1240,9 +1237,10 @@ func executeProviderConfiguredBalance(provider *model.ChannelProvider, providerS
 			debugInfo.Body = requestBody
 			return getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
 		}
+		candidate := *provider
 		body, providerSettings, err = recoverSub2APIProviderQueryWithProxy(
 			channel,
-			provider,
+			&candidate,
 			providerSettings,
 			config.Template,
 			config.RefreshToken,
@@ -1255,7 +1253,10 @@ func executeProviderConfiguredBalance(provider *model.ChannelProvider, providerS
 		debugInfo.Error = err.Error()
 		logBalanceQueryDebug(debugInfo)
 		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-		persistProviderBalanceQueryResult(provider, providerSettings, result, err)
+
+		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
+			return 0, nil, true, saveErr
+		}
 		return 0, &result, true, err
 	}
 	debugInfo.Response = string(body)
@@ -1264,10 +1265,16 @@ func executeProviderConfiguredBalance(provider *model.ChannelProvider, providerS
 		err = errors.New(result.InvalidMessage)
 		debugInfo.Error = err.Error()
 		logBalanceQueryDebug(debugInfo)
-		persistProviderBalanceQueryResult(provider, providerSettings, result, err)
+
+		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
+			return 0, nil, true, saveErr
+		}
 		return 0, &result, true, err
 	}
-	persistProviderBalanceQueryResult(provider, providerSettings, result, nil)
+
+	if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, nil); saveErr != nil {
+		return 0, nil, true, saveErr
+	}
 	return result.Remaining, &result, true, nil
 }
 
@@ -1746,12 +1753,9 @@ func updateConfiguredProviderBalancesDaily() error {
 		dailyUsed, hasDailyUsed := calculateBalanceQueryDailyUsed(previousDailyResult, newResult)
 		if err == nil && newResult != nil && newResult.IsValid {
 			newSettings.BalanceQuery.LastDailyResult = cloneBalanceQueryResult(newResult)
-			updated.SetOtherSettings(newSettings)
-			if updateErr := model.DB.Model(&model.ChannelProvider{}).Where("id = ?", updated.Id).Updates(map[string]interface{}{
-				"settings":     updated.Settings,
-				"updated_time": common.GetTimestamp(),
-			}).Error; updateErr != nil {
-				common.SysLog(fmt.Sprintf("failed to persist provider daily balance snapshot: provider_id=%d, error=%v", provider.Id, updateErr))
+			if updateErr := model.SaveProviderQuery(context.Background(), updated, model.ProviderDaily, newSettings); updateErr != nil {
+				common.SysLog(updateErr.Error())
+				continue
 			}
 		}
 		reports = append(reports, providerBalanceDailyReport{
