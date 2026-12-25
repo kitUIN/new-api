@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/billing"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"strings"
@@ -313,39 +314,27 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 
-	switch pref {
-	case "subscription_only":
-		return trySubscription()
-	case "wallet_only":
-		return tryWallet()
-	case "wallet_first":
-		session, err := tryWallet()
-		if err != nil {
-			if err.GetErrorCode() == types.ErrorCodeInsufficientUserQuota {
-				return trySubscription()
+	sources := billing.Sources(pref)
+	for i, source := range sources {
+		if source == billing.Subscription && i == 0 && len(sources) > 1 {
+			active, err := model.HasActiveUserSubscription(relayInfo.UserId)
+			if err != nil {
+				return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 			}
-			return nil, err
-		}
-		return session, nil
-	case "subscription_first":
-		fallthrough
-	default:
-		hasSub, subCheckErr := model.HasActiveUserSubscription(relayInfo.UserId)
-		if subCheckErr != nil {
-			return nil, types.NewError(subCheckErr, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
-		}
-		if !hasSub {
-			return tryWallet()
-		}
-		session, apiErr := trySubscription()
-		if apiErr != nil {
-			if apiErr.GetErrorCode() == types.ErrorCodeInsufficientUserQuota {
-				return tryWallet()
+			if !active {
+				continue
 			}
-			return nil, apiErr
 		}
-		return session, nil
+		attempt := tryWallet
+		if source == billing.Subscription {
+			attempt = trySubscription
+		}
+		session, err := attempt()
+		if err == nil || err.GetErrorCode() != types.ErrorCodeInsufficientUserQuota || i == len(sources)-1 {
+			return session, err
+		}
 	}
+	panic("empty funding preference")
 }
 
 func (s *BillingSession) reserveRealtime(total money.USD) error {

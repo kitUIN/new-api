@@ -605,7 +605,7 @@ func RelayTask(c *gin.Context) {
 				apiErr = relayInfo.LastError
 			}
 		}
-		service.FinishRelay(c, relayInfo, apiErr, taskErr != nil)
+		service.FinishRelay(c, relayInfo, apiErr, false)
 	}()
 
 	if apiErr := beginRoutedRelayLog(c, relayInfo); apiErr != nil {
@@ -615,6 +615,7 @@ func RelayTask(c *gin.Context) {
 	}
 	retryParam := service.NewRelayAttempts(c, relayInfo)
 	defer retryParam.FinishFailure(relayInfo)
+	defer service.CancelUnsentTask(relayInfo)
 	for {
 		var channel *model.Channel
 
@@ -684,39 +685,10 @@ func RelayTask(c *gin.Context) {
 		logger.LogInfo(c, retryLogStr)
 	}
 
-	// ── 成功：结算 + 日志 + 插入任务 ──
 	if taskErr == nil {
-		if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
-			common.SysError("settle task billing error: " + settleErr.Error())
-		}
 		service.LogTaskConsumption(c, relayInfo)
-
-		task := model.InitTask(result.Platform, relayInfo)
-		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
-		task.PrivateData.DividendCharged = relayInfo.DividendCharged
-		task.PrivateData.TemporaryDebits = relayInfo.TemporaryDebits
-		task.PrivateData.BillingSource = relayInfo.BillingSource
-		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
-		task.PrivateData.TokenId = relayInfo.TokenId
-		task.PrivateData.BillingContext = &model.TaskBillingContext{
-			TokenPrices:            relayInfo.PriceData.TokenPrices,
-			TrafficFeeQuota:        relayInfo.TrafficFeeQuota(),
-			OriginalGroupRatio:     relayInfo.PriceData.GroupRatioInfo.OriginalGroupRatio,
-			SubscriptionModelRatio: relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio,
-			TimedRatio:             relayInfo.PriceData.GroupRatioInfo.TimedRatio,
-			ModelPrice:             relayInfo.PriceData.ModelPrice,
-			GroupRatio:             relayInfo.PriceData.GroupRatioInfo.GroupRatio,
-
-			OtherRatios:     relayInfo.PriceData.OtherRatios,
-			OriginModelName: relayInfo.OriginModelName,
-			PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
-		}
-		task.Quota = result.Quota
-		task.Data = result.TaskData
-		task.Action = relayInfo.Action
-		if insertErr := task.Insert(); insertErr != nil {
-			common.SysError("insert task error: " + insertErr.Error())
-		}
+		c.Header("X-New-Api-Other-Ratios", result.Ratios)
+		c.JSON(http.StatusOK, result.Public)
 	}
 
 	if taskErr != nil {

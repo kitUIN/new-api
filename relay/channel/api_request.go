@@ -670,6 +670,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, source
 
 	common2.TrackRequestBody(c, req, globalconstant.ContextKeyUpstreamRequestBodyInfo)
 	info.MarkUpstreamRequestStart()
+	if info.TaskRelayInfo != nil {
+		info.TaskDispatched = true
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		info.MarkUpstreamRequestEnd()

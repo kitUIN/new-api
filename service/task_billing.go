@@ -269,8 +269,13 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota mon
 // 当任务成功且返回了 totalTokens 时，根据提交时的输入单价和分组倍率重新计算实际扣费额度，
 // 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
 func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) {
+	amount, reason := taskTokenCost(task, totalTokens)
+	RecalculateTaskQuota(ctx, task, amount, reason)
+}
+
+func taskTokenCost(task *model.Task, totalTokens int) (money.USD, string) {
 	if totalTokens <= 0 {
-		return
+		return 0, ""
 	}
 
 	modelName := taskModelName(task)
@@ -280,7 +285,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	var inputUSD, finalGroupRatio float64
 	if bc != nil {
 		if bc.PerCallBilling {
-			return
+			return 0, ""
 		}
 		if bc.TokenPrices != nil {
 			inputUSD = bc.TokenPrices.Input
@@ -291,7 +296,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		if group == "" {
 			user, err := model.GetUserById(task.UserId, false)
 			if err != nil || user.Group == "" {
-				return
+				return 0, ""
 			}
 			group = user.Group
 		}
@@ -300,7 +305,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	if bc == nil || bc.TokenPrices == nil {
 		prices, ok := ratio_setting.GetTokenPrices(modelName)
 		if !ok {
-			return
+			return 0, ""
 		}
 		inputUSD = prices.Input
 	}
@@ -325,5 +330,5 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		Mul(otherMultiplier))
 
 	reason := fmt.Sprintf("token重算：tokens=%d, inputUSD=%.2f, groupRatio=%g, otherMultiplier=%.4f", totalTokens, inputUSD, finalGroupRatio, otherMultiplier.InexactFloat64())
-	RecalculateTaskQuota(ctx, task, actualQuota, reason)
+	return actualQuota, reason
 }

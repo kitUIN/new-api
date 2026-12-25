@@ -19,6 +19,23 @@ func UpdateTaskBulk(jobs *common.Scheduler) {
 	service.TaskPollingLoop(jobs)
 }
 
+func ReconcileTaskSubmission(c *gin.Context) {
+	var in struct {
+		UpstreamID string `json:"upstream_id"`
+		Evidence   string `json:"evidence"`
+		Rejected   bool   `json:"rejected"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &in); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.ReconcileSubmission(c.Request.Context(), c.Param("id"), in.UpstreamID, in.Evidence, c.GetInt("id"), in.Rejected); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func PendingTaskSubmissions(c *gin.Context) {
 	rows, err := model.PendingSubmissions(c.Request.Context(), c.Query("after"))
 	if err != nil {

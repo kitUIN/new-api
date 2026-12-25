@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"github.com/QuantumNous/new-api/pkg/money"
@@ -26,11 +27,38 @@ import (
 )
 
 type TaskSubmitResult struct {
-	UpstreamTaskID string
-	TaskData       []byte
-	Platform       constant.TaskPlatform
-	Quota          money.USD
-	//PerCallPrice   types.PriceData
+	Public any
+	Ratios string
+}
+
+func submissionTask(platform constant.TaskPlatform, relayInfo *relaycommon.RelayInfo) *model.Task {
+	task := model.InitTask(platform, relayInfo)
+
+	task.PrivateData.DividendCharged = relayInfo.DividendCharged
+	task.PrivateData.TemporaryDebits = relayInfo.TemporaryDebits
+	task.PrivateData.BillingSource = relayInfo.BillingSource
+	task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+	task.PrivateData.TokenId = relayInfo.TokenId
+	task.PrivateData.BillingContext = &model.TaskBillingContext{
+		TokenPrices:            relayInfo.PriceData.TokenPrices,
+		TrafficFeeQuota:        relayInfo.TrafficFeeQuota(),
+		OriginalGroupRatio:     relayInfo.PriceData.GroupRatioInfo.OriginalGroupRatio,
+		SubscriptionModelRatio: relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio,
+		TimedRatio:             relayInfo.PriceData.GroupRatioInfo.TimedRatio,
+		ModelPrice:             relayInfo.PriceData.ModelPrice,
+		GroupRatio:             relayInfo.PriceData.GroupRatioInfo.GroupRatio,
+
+		OtherRatios:     relayInfo.PriceData.OtherRatios,
+		OriginModelName: relayInfo.OriginModelName,
+		PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+	}
+
+	if relayInfo.IsPlayground {
+		task.PrivateData.TokenId = 0
+	}
+	task.Quota = relayInfo.PriceData.Quota + relayInfo.TrafficFeeQuota()
+	task.Action = relayInfo.Action
+	return task
 }
 
 // ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
@@ -144,11 +172,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	return nil
 }
 
-// RelayTaskSubmit 完成 task 提交的全部流程（每次尝试调用一次）：
-// 刷新渠道元数据 → 确定 platform/adaptor → 验证请求 →
-// 估算计费(EstimateBilling) → 计算价格 → 预扣费（仅首次）→
-// 构建/发送/解析上游请求 → 提交后计费调整(AdjustBillingOnSubmit)。
-// 控制器负责 defer Refund 和成功后 Settle。
+// RelayTaskSubmit never writes to the downstream. A success always refers to a committed task.
 func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
 	info.InitChannelMeta(c)
 
@@ -207,14 +231,6 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		info.PriceData.Quota = taskAmount(baseUSD, info.PriceData.OtherRatios)
 	}
 
-	// 7. 预扣费（仅首次 — 重试时 info.Billing 已存在，跳过）
-	if info.Billing == nil {
-		info.ForcePreConsume = true
-		if apiErr := service.PreConsumeBilling(c, info.PriceData.Quota, info); apiErr != nil {
-			return nil, service.TaskErrorFromAPIError(apiErr)
-		}
-	}
-
 	// 8. 构建请求体
 	requestBody, err := adaptor.BuildRequestBody(c, info)
 	if err != nil {
@@ -226,40 +242,44 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	recordDetail := buildRecordDetailFunc(c, info, reqBodyForLog, &httpResp)
 	defer recordDetail(false)
 
-	// 9. 发送请求
+	if !info.TaskReserved {
+		info.TrafficFee = service.RequestTrafficFee(c, info)
+	}
+	task := submissionTask(platform, info)
+	if err := service.BeginTaskAttempt(c.Request.Context(), task, info); err != nil {
+		return nil, err
+	}
+
 	resp, err := adaptor.DoRequest(c, info, requestBody)
+	httpResp = resp
 	if err != nil {
 		recordDetail(true)
-		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
+		return nil, service.FailTaskAttempt(info, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError), !info.TaskDispatched)
 	}
-	httpResp = resp
-	if resp != nil && resp.StatusCode != http.StatusOK {
-		responseBody, _ := io.ReadAll(resp.Body)
-		if common.IsRequestDetailLoggingEnabled() {
-			c.Set("upstream_response_body", string(responseBody))
-		}
-		resp.Body = io.NopCloser(bytes.NewReader(responseBody))
-		recordDetail(true)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
-	}
-
-	// 10. 返回 OtherRatios 给下游（header 必须在 DoResponse 写 body 之前设置）
-	otherRatios := info.PriceData.OtherRatios
-	if otherRatios == nil {
-		otherRatios = map[string]float64{}
-	}
-	ratiosJSON, _ := common.Marshal(otherRatios)
-	c.Header("X-New-Api-Other-Ratios", string(ratiosJSON))
-
-	// 11. 解析响应
 	defer resp.Body.Close()
-	upstreamTaskID, taskData, public, taskErr := adaptor.ParseSubmission(resp, info)
-	if taskErr != nil {
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		if common.IsRequestDetailLoggingEnabled() {
+			c.Set("upstream_response_body", string(body))
+		}
 		recordDetail(true)
-		return nil, taskErr
+		// Timeouts, gateway errors and unexpected 2xx bodies cannot prove rejection.
+		rejected := resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout
+		return nil, service.FailTaskAttempt(info, service.TaskErrorWrapper(errors.New(string(body)), "fail_to_fetch_task", resp.StatusCode), rejected)
 	}
-
-	c.JSON(http.StatusOK, public)
+	ratios := info.PriceData.OtherRatios
+	if ratios == nil {
+		ratios = map[string]float64{}
+	}
+	ratiosJSON, _ := common.Marshal(ratios)
+	upstreamTaskID, taskData, public, taskErr := adaptor.ParseSubmission(resp, info)
+	if taskErr != nil || strings.TrimSpace(upstreamTaskID) == "" {
+		recordDetail(true)
+		if taskErr == nil {
+			taskErr = service.TaskErrorWrapper(errors.New("missing upstream id"), "invalid_response", 502)
+		}
+		return nil, service.FailTaskAttempt(info, taskErr, taskErr.Rejected)
+	}
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
@@ -273,12 +293,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// Keep the flat request fee out of duration and resolution adjustments.
 	finalQuota += info.TrafficFeeQuota()
 	info.PriceData.Quota = finalQuota
-	return &TaskSubmitResult{
-		UpstreamTaskID: upstreamTaskID,
-		TaskData:       taskData,
-		Platform:       platform,
-		Quota:          finalQuota,
-	}, nil
+	task = submissionTask(platform, info)
+	task.Quota = finalQuota
+	task.PrivateData.UpstreamTaskID = upstreamTaskID
+	task.Data = taskData
+	if taskErr := service.CommitTask(task, info); taskErr != nil {
+		return nil, taskErr
+	}
+	return &TaskSubmitResult{Public: public, Ratios: string(ratiosJSON)}, nil
 }
 
 func taskAmount(base money.USD, ratios map[string]float64) money.USD {
@@ -488,7 +510,13 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	}
 
 	if !snap.Equal(task.Snapshot()) {
-		_, _ = task.UpdateWithStatus(snap.Status)
+		if task.Status == model.TaskStatusFailure || task.Status == model.TaskStatusSuccess {
+			if won, err := service.FinishProviderTask(context.Background(), adaptor, task, snap.Status, ti); err != nil || !won {
+				return nil
+			}
+		} else {
+			_, _ = task.UpdateWithStatus(snap.Status)
+		}
 	}
 
 	// OpenAI Video API 由调用者的 ConvertToOpenAIVideo 分支处理

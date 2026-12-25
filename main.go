@@ -297,6 +297,9 @@ func InitResources() error {
 func startGatewayJobs(jobs *common.Scheduler) {
 	common.BatchUpdateEnabled = os.Getenv("BATCH_UPDATE_ENABLED") == "true"
 	model.StartMaintenance(jobs)
+	if common.IsMasterNode {
+		jobs.Every(time.Minute, true, func() { service.RecoverTaskLedger(jobs.Context, time.Now()) })
+	}
 	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
 		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
 		if err != nil {

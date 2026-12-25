@@ -29,15 +29,35 @@ func AdjustWalletCharge(userID int, delta, charged, dividendCharged money.USD, d
 }
 
 func adjustWalletCharge(userID int, delta, charged, dividendCharged money.USD, debits *types.TemporaryLots, precharge bool) (money.USD, error) {
-	if delta == 0 {
-		return 0, nil
-	}
-	var dividend money.USD
+	var change money.USD
 	var lots types.TemporaryLots
 	if debits != nil {
 		lots = slices.Clone(*debits)
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		change, err = adjustWalletInTx(tx, userID, delta, charged, dividendCharged, &lots, precharge)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	if debits != nil {
+		*debits = lots
+	}
+	if delta != 0 {
+		clearWalletCache(userID)
+	}
+	return change, nil
+}
+
+func adjustWalletInTx(tx *gorm.DB, userID int, delta, charged, dividendCharged money.USD, debits *types.TemporaryLots, precharge bool) (money.USD, error) {
+	if delta == 0 {
+		return 0, nil
+	}
+	var dividend money.USD
+	lots := *debits
+	err := func() error {
 		if delta > 0 {
 			// Most wallets have no dividends. This conditional write also obtains
 			// SQLite's write lock before reading the balance in the mixed case.
@@ -103,13 +123,9 @@ func adjustWalletCharge(userID int, delta, charged, dividendCharged money.USD, d
 			}
 		}
 		return user.saveWallet(tx, delta-dividend)
-	})
-	if err != nil {
-		return 0, err
-	}
-	if debits != nil {
+	}()
+	if err == nil {
 		*debits = lots
 	}
-	clearWalletCache(userID)
-	return dividend, nil
+	return dividend, err
 }
