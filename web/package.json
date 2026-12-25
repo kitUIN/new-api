@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "rsbuild dev",
-    "build": "rsbuild build",
-    "build:check": "tsc -b && rsbuild build",
+    "build": "bun run --env-file=.env.build rsbuild build",
+    "build:check": "tsc -b && bun run build",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "preview": "rsbuild preview",

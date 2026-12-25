@@ -1,8 +1,8 @@
 import path from 'path'
-import { fileURLToPath } from 'url'
 import { defineConfig, loadEnv } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
+import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -18,7 +18,7 @@ export default defineConfig(({ envMode }) => {
     (['/api', '/mj', '/pg'] as const).map((key) => [
       key,
       { target: serverUrl, changeOrigin: true },
-    ]),
+    ])
   ) as Record<string, { target: string; changeOrigin: boolean }>
 
   return {
@@ -58,6 +58,10 @@ export default defineConfig(({ envMode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
+        // The production entry bundles every icon. The ESM barrel lets Rspack
+        // resolve only the icons used by the app, including their aliases.
+        '@hugeicons/core-free-icons$':
+          '@hugeicons/core-free-icons/dist/esm/index',
       },
     },
     html: {
@@ -81,9 +85,9 @@ export default defineConfig(({ envMode }) => {
     performance: {
       // Remove console in production
       removeConsole: isProd ? ['log'] : false,
-      // Speed up repeated `rsbuild build` (local + CI when node_modules/.cache is preserved).
-      // @see https://v2.rsbuild.dev/config/performance/build-cache
-      buildCache: {
+      // Persist the module graph only for development. Reading and writing it
+      // increases peak memory and leaves a separate cache for each release.
+      buildCache: !isProd && {
         cacheDigest: [process.env.VITE_REACT_APP_VERSION],
       },
     },
