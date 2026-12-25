@@ -58,6 +58,7 @@ jobs:
           mkdir -p dist
           LDFLAGS="-s -w -X 'github.com/QuantumNous/new-api/common.Version=${VERSION}'"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o "dist/nachoai"
+          bash scripts/check-version.sh "dist/nachoai" "$VERSION"
 
       - name: Generate checksums
         shell: bash
