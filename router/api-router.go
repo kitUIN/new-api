@@ -35,6 +35,7 @@ func SetApiRouter(router *gin.Engine) {
 		upstreamUsage.POST("/:id/refresh", controller.RefreshUpstreamUsage)
 		openAIAccounts := apiRouter.Group("/upstream-accounts/openai", middleware.AdminAuth(), middleware.DisableCache())
 		openAIAccounts.GET("", controller.ListOpenAIAccounts)
+		openAIAccounts.GET("/window-stats", controller.GetOpenAIAccountWindowStats)
 		openAIAccounts.POST("/oauth/start", controller.StartOpenAIAccountOAuth)
 		openAIAccounts.POST("/oauth/complete", controller.CompleteOpenAIAccountOAuth)
 		openAIAccounts.POST("/:id/refresh", controller.RefreshOpenAIAccount)

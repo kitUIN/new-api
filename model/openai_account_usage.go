@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -26,6 +27,23 @@ func (a *OpenAIAccount) usageSnapshot() *UpstreamUsageData {
 		usage.UpdatedAt = time.Unix(a.FetchedAt, 0).UTC().Format(time.RFC3339)
 	}
 	return &usage
+}
+
+// Only read the windows needed to aggregate logs. Channel occupancy, credentials
+// and reset card details belong to the separate inventory request.
+func OpenAIUsageSnapshots(ctx context.Context) (map[int]*UpstreamUsageData, error) {
+	var rows []OpenAIAccount
+	if err := DB.WithContext(ctx).Select("id", "usage_json", "window_id", "fetched_at").
+		Where("usage_json <> ''").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	snapshots := make(map[int]*UpstreamUsageData, len(rows))
+	for i := range rows {
+		if usage := rows[i].usageSnapshot(); usage != nil {
+			snapshots[rows[i].ID] = usage
+		}
+	}
+	return snapshots, nil
 }
 
 func LimitOpenAIAccount(id int, until int64) error {

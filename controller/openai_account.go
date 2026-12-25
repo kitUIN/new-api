@@ -78,12 +78,21 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 }
 
 func ListOpenAIAccounts(c *gin.Context) {
-	accounts, err := service.ListOpenAIAccounts(c.Request.Context())
+	accounts, err := service.ListOpenAIAccounts(c.Request.Context(), c.Query("include_stats") != "false")
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{"accounts": accounts, "codex_models": codex.ModelList})
+}
+
+func GetOpenAIAccountWindowStats(c *gin.Context) {
+	stats, err := service.OpenAIAccountWindowStats(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stats)
 }
 
 func localAccountID(c *gin.Context) int {

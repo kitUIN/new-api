@@ -25,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
 import { OpenAIAccounts } from './openai-accounts'
 import {
+  openAIWindowStatsKey,
   proxiesKey,
   proxyProbeKey,
   type LocalAccount,
@@ -96,9 +97,15 @@ const disabledProxy: UpstreamProxy = {
   accounts: 1,
 }
 
-function render(snapshot?: LocalAccount['usage'], proxy?: UpstreamProxy) {
+function render(
+  snapshot?: LocalAccount['usage'],
+  proxy?: UpstreamProxy,
+  totals?: LocalAccount['usage']
+) {
   const client = new QueryClient()
   if (proxy) client.setQueryData(proxiesKey, [proxy])
+  if (totals)
+    client.setQueryData(openAIWindowStatsKey, { [account.id]: totals })
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
@@ -159,16 +166,21 @@ test('local OAuth cards show both limits and the weekly battery without remote I
   assert.doesNotMatch(html, /上游 ID/)
   assert.match(html, /5h 限额.*aria-valuenow="100".*请求数: —/)
   assert.match(html, /7d 限额.*aria-valuenow="22".*codex-week/)
+  assert.doesNotMatch(html, /本站消费日志|站外使用/)
   assert.match(html, /2026-12-24T07:28:00.000Z/)
   assert.doesNotMatch(html, /2024-01-01T00:00:00.000Z/)
 })
 
 test('OAuth estimates use the local costs and tokens for each window separately', () => {
-  const html = render({
+  const snapshot = {
+    ...usage,
+    five_hour: { ...fiveHour, utilization: 25 },
+    seven_day: { ...usage.seven_day, utilization: 50 },
+  }
+  const html = render(snapshot, undefined, {
     ...usage,
     five_hour: {
       ...fiveHour,
-      utilization: 25,
       window_stats: {
         cost: 109.27,
         tokens: 148800000,
@@ -178,7 +190,6 @@ test('OAuth estimates use the local costs and tokens for each window separately'
     },
     seven_day: {
       ...usage.seven_day,
-      utilization: 50,
       window_stats: {
         cost: 120,
         tokens: 160000000,
@@ -193,7 +204,35 @@ test('OAuth estimates use the local costs and tokens for each window separately'
     /aria-valuenow="75".*109\.27.*148\.8M.*1,002.*437\.08.*595\.2M/
   )
   assert.match(html, /7d 限额.*120\.00.*160\.0M.*1,100.*240\.00.*320\.0M/)
-  assert.match(html, /本站消费日志/)
+  assert.doesNotMatch(html, /本站消费日志|站外使用/)
+})
+
+test('late OAuth totals only apply to the matching period after a reset', () => {
+  const totals = {
+    ...usage,
+    five_hour: {
+      ...fiveHour,
+      window_id: 'short-old',
+      window_stats: { cost: 8, tokens: 50, requests: 3, standard_cost: 8 },
+    },
+    seven_day: {
+      ...usage.seven_day,
+      window_stats: { cost: 12, tokens: 70, requests: 9, standard_cost: 12 },
+    },
+  }
+  const snapshot = {
+    ...usage,
+    five_hour: { ...fiveHour, window_id: 'short-new' },
+  }
+  const html = render(snapshot, undefined, totals)
+  assert.match(html, /5h 限额.*请求数: —.*7d 限额.*请求数: 9/)
+  assert.doesNotMatch(html, /请求数: 3/)
+  const next = render(
+    { ...snapshot, seven_day: { ...usage.seven_day, window_id: 'next-week' } },
+    undefined,
+    totals
+  )
+  assert.doesNotMatch(next, /请求数: [39]/)
 })
 
 test('missing, reset and unknown windows never imply full capacity', () => {

@@ -78,9 +78,12 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 		model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{RelayInfo: info, PromptTokens: 9, CompletionTokens: 3, Quota: quota})
 	}
 	read := func() *UpstreamUsageData {
-		accounts, err := ListOpenAIAccounts(t.Context())
+		accounts, err := ListOpenAIAccounts(t.Context(), true)
 		require.NoError(t, err)
 		require.Len(t, accounts, 1)
+		stats, err := OpenAIAccountWindowStats(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, accounts[0].Usage, stats[a.ID])
 		return accounts[0].Usage
 	}
 	ObserveCodexHeaders(info, http.Header{
@@ -164,12 +167,12 @@ func TestOpenAIShortWindowWithoutWeeklyUsage(t *testing.T) {
 		return saveCodexWindows(a.ID, now, codexObservation{}, codexWindow{minutes: 300, after: after, used: codexPercent("15")})
 	}
 	require.Equal(t, active, observe(1060))
-	accounts, err := ListOpenAIAccounts(t.Context())
+	accounts, err := ListOpenAIAccounts(t.Context(), true)
 	require.NoError(t, err)
 	require.Nil(t, accounts[0].Usage.SevenDay)
 	require.EqualValues(t, 10, accounts[0].Usage.FiveHour.WindowStats.Tokens)
 	require.NotEqual(t, active.FiveHour, observe(17000).FiveHour)
-	accounts, err = ListOpenAIAccounts(t.Context())
+	accounts, err = ListOpenAIAccounts(t.Context(), true)
 	require.NoError(t, err)
 	require.Nil(t, accounts[0].Usage.FiveHour.WindowStats)
 }

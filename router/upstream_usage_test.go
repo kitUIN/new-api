@@ -13,6 +13,7 @@ import (
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
@@ -46,6 +47,8 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/upstream-usage"},
+		{"GET", "/api/upstream-accounts/openai?include_stats=false"},
+		{"GET", "/api/upstream-accounts/openai/window-stats"},
 		{"GET", "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100"},
 		{"GET", "/api/upstream-usage/groups"},
 		{"POST", "/api/upstream-usage"},
@@ -153,8 +156,19 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800, Quota: int(common.QuotaPerUnit * 2)},
 		{Type: model.LogTypeError, UpstreamWindow: current, PromptTokens: 999},
 	}).Error)
-	inventory := request("GET", "/api/upstream-accounts/openai", "", common.RoleAdminUser)
+	const oauthPath = "/api/upstream-accounts/openai"
+	inventory := request("GET", oauthPath, "", common.RoleAdminUser)
 	require.Contains(t, inventory, "local-week")
+	quick := request("GET", oauthPath+"?include_stats=false", "", common.RoleAdminUser)
+	require.Contains(t, quick, "local-short")
+	require.Contains(t, quick, "local-week")
+	require.Contains(t, quick, `"utilization":67`)
+	require.NotContains(t, quick, `"requests"`)
+	totals := request("GET", oauthPath+"/window-stats", "", common.RoleAdminUser)
+	require.JSONEq(t, gjson.Get(inventory, "data.accounts.0.usage").Raw, gjson.Get(totals, "data."+strconv.Itoa(direct.ID)).Raw)
+	for _, private := range []string{"local@example.org", "hidden", "codex_models", "channels", "reset_snapshot_json"} {
+		require.NotContains(t, totals, private)
+	}
 	require.NotContains(t, request("GET", userPath, "", common.RoleCommonUser), "Local")
 	require.NoError(t, model.SetOpenAIUsageGroups(direct.ID, []string{"shared"}))
 	localView := request("GET", userPath, "", common.RoleCommonUser)

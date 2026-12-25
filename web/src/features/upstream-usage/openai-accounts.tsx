@@ -51,7 +51,9 @@ import { AccountGroupsDialog } from './account-groups-dialog'
 import { localAccountUsage, type ResolvedAccountStatus } from './lib'
 import {
   accountUsage,
+  getLocalWindowStats,
   openAIAccountsKey,
+  openAIWindowStatsKey,
   proxiesKey,
   listProxies,
   removeAccount,
@@ -106,6 +108,22 @@ export function OpenAIAccounts(props: {
   const [deleting, setDeleting] = useState<LocalAccount>()
   const [changingProxy, setChangingProxy] = useState<LocalAccount>()
   const proxies = useQuery({ queryKey: proxiesKey, queryFn: listProxies })
+  const stats = useQuery({
+    queryKey: openAIWindowStatsKey,
+    queryFn: getLocalWindowStats,
+    enabled: props.accounts.some(
+      (account) =>
+        Date.parse(account.usage?.five_hour?.resets_at ?? '') > now ||
+        Date.parse(account.usage?.seven_day?.resets_at ?? '') > now
+    ),
+    refetchInterval: 30_000,
+    staleTime: 10_000,
+    retry: false,
+  })
+  const invalidateUsage = () => {
+    void client.invalidateQueries({ queryKey: openAIAccountsKey, exact: true })
+    void client.invalidateQueries({ queryKey: openAIWindowStatsKey })
+  }
   const invalidate = () =>
     client.invalidateQueries({ queryKey: openAIAccountsKey })
   const refresh = useMutation({
@@ -186,7 +204,11 @@ export function OpenAIAccounts(props: {
             const expired = account.expires_at <= nowSec
             const cooling = account.retry_after > nowSec
             const limited = account.limited_until > nowSec
-            const snapshot = localAccountUsage(account.usage, now)
+            const snapshot = localAccountUsage(
+              account.usage,
+              now,
+              stats.data?.[account.id]
+            )
             const linked = Boolean(account.channels?.length)
             const tokenExpiryLabel = dayjs
               .unix(account.expires_at)
@@ -357,12 +379,7 @@ export function OpenAIAccounts(props: {
                   />
 
                   {snapshot ? (
-                    <UsageWindows
-                      usage={snapshot}
-                      now={now}
-                      local
-                      showWindowId
-                    />
+                    <UsageWindows usage={snapshot} now={now} showWindowId />
                   ) : (
                     <p className='text-muted-foreground text-xs'>
                       {t('upstreamUsage.fetchLocalLimits', {
@@ -566,10 +583,7 @@ export function OpenAIAccounts(props: {
           now={now}
           onClose={() => {
             setResetting(undefined)
-            void client.invalidateQueries({
-              queryKey: openAIAccountsKey,
-              exact: true,
-            })
+            invalidateUsage()
           }}
         />
       )}
@@ -606,10 +620,7 @@ export function OpenAIAccounts(props: {
           onOpenChange={(open) => {
             if (!open) {
               setViewing(undefined)
-              void client.invalidateQueries({
-                queryKey: openAIAccountsKey,
-                exact: true,
-              })
+              invalidateUsage()
             }
           }}
           accountName={viewing.name}

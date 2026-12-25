@@ -86,19 +86,28 @@ export function remainingUsage(
 // its last utilization no longer describes the new window.
 export function localAccountUsage(
   usage: UsageAccount['usage'] | undefined,
-  now: number
+  now: number,
+  totals?: UsageAccount['usage']
 ): UsageAccount['usage'] {
   if (!usage) return null
-  const current = (window: UsageWindow | null) => {
+  const current = (kind: 'five_hour' | 'seven_day') => {
+    const window = usage[kind]
     if (!window) return null
     if (window.utilization_unknown || Date.parse(window.resets_at) <= now)
       return { ...window, utilization: null }
-    return window
+    // A reset can occur between the inventory and the slower log query.
+    // Legacy 5h snapshots use their reset timestamp as the window ID.
+    const result = totals?.[kind]
+    if (!result?.window_stats) return window
+    const id = (w: UsageWindow) =>
+      w.window_id || (kind === 'five_hour' ? w.resets_at : undefined)
+    if (!id(window) || id(window) !== id(result)) return window
+    return { ...window, window_stats: result.window_stats }
   }
   return {
     ...usage,
-    five_hour: current(usage.five_hour),
-    seven_day: current(usage.seven_day),
+    five_hour: current('five_hour'),
+    seven_day: current('seven_day'),
   }
 }
 

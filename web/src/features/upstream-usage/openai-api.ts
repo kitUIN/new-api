@@ -26,6 +26,10 @@ import type { UsageAccount } from './types'
 
 const path = '/api/upstream-accounts/openai'
 export const openAIAccountsKey = ['upstream-accounts', 'openai'] as const
+export const openAIWindowStatsKey = [
+  'upstream-accounts',
+  'openai-window-stats',
+] as const
 export type ResetConfig = {
   version: number
   five_hour: number
@@ -100,7 +104,16 @@ function unwrap<T>(res: Result<T>) {
   return res.data
 }
 export async function getLocalAccounts() {
-  return unwrap((await api.get<Result<Inventory>>(path)).data)
+  const response = await api.get<Result<Inventory>>(path, {
+    params: { include_stats: false },
+  })
+  return unwrap(response.data)
+}
+export async function getLocalWindowStats() {
+  const response = await api.get<Result<Record<number, UsageAccount['usage']>>>(
+    path + '/window-stats'
+  )
+  return unwrap(response.data)
 }
 export async function startAuthorization() {
   return unwrap(

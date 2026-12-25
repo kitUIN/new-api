@@ -87,10 +87,10 @@ func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
 	}
 }
 
-func ListOpenAIAccounts(ctx context.Context) ([]model.OpenAIAccount, error) {
+func ListOpenAIAccounts(ctx context.Context, includeStats bool) ([]model.OpenAIAccount, error) {
 	accounts, err := model.ListOpenAIAccounts()
-	if err != nil {
-		return nil, err
+	if err != nil || !includeStats {
+		return accounts, err
 	}
 	var query openAIUsageQuery
 	now := time.Now().Unix()
@@ -99,6 +99,20 @@ func ListOpenAIAccounts(ctx context.Context) ([]model.OpenAIAccount, error) {
 	}
 	query.fill(ctx, false)
 	return accounts, nil
+}
+
+func OpenAIAccountWindowStats(ctx context.Context) (map[int]*UpstreamUsageData, error) {
+	snapshots, err := model.OpenAIUsageSnapshots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var query openAIUsageQuery
+	now := time.Now().Unix()
+	for id, usage := range snapshots {
+		query.add(id, usage, now)
+	}
+	query.fill(ctx, false)
+	return snapshots, nil
 }
 
 func ListGroupUpstreamUsage(ctx context.Context, viewRole int) ([]UpstreamUsageProviderView, error) {
