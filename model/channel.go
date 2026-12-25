@@ -1076,7 +1076,9 @@ func (channel *Channel) SetSetting(setting dto.ChannelSettings) {
 }
 
 func (channel *Channel) GetOtherSettings() dto.ChannelOtherSettings {
-	setting := dto.ChannelOtherSettings{}
+	// Managed accounts created before the tier switch was exposed have no
+	// stored value. Explicit false in settings must still win.
+	setting := dto.ChannelOtherSettings{AllowServiceTier: channel.OpenAIAccountID > 0 && channel.Type == constant.ChannelTypeCodex}
 	if channel.OtherSettings != "" {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, &setting)
 		if err != nil {

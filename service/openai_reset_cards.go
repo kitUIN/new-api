@@ -114,11 +114,10 @@ func parseResetCards(data gjson.Result, now int64) *OpenAIResetCards {
 // All calls use the managed account's current OAuth token and selected proxy.
 // The consume request is deliberately never retried on an ambiguous outcome.
 func resetCardRequest(ctx context.Context, a *model.OpenAIAccount, key *openAICredential, consume bool, cardID string) ([]byte, error) {
-	client, err := getCodexOAuthHTTPClient(key.Proxy)
+	clients, err := GetCodexAccountClients(key.Proxy)
 	if err != nil {
 		return nil, errors.New("无法初始化代理")
 	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	endpoint := constant.ChannelBaseURLs[constant.ChannelTypeCodex] + "/backend-api/wham/rate-limit-reset-credits"
 	method := http.MethodGet
 	var body io.Reader
@@ -146,7 +145,7 @@ func resetCardRequest(ctx context.Context, a *model.OpenAIAccount, key *openAICr
 	if consume {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := client.Do(req)
+	resp, err := clients.Management.Do(req)
 	if err != nil {
 		return nil, err
 	}

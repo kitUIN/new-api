@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/imroc/req/v3"
 	"github.com/samber/hot/pkg/base"
 	"github.com/samber/hot/pkg/lru"
 )
@@ -29,11 +30,16 @@ type codexProxyHealth struct {
 // is shared across accounts using the same HTTP CONNECT proxy.
 var codexPools = struct {
 	sync.Mutex
-	clients *lru.LRUCache[codexPoolKey, *http.Client]
-	health  *lru.LRUCache[[32]byte, codexProxyHealth]
+	clients  *lru.LRUCache[codexPoolKey, *http.Client]
+	accounts *lru.LRUCache[[32]byte, *CodexAccountClients]
+	health   *lru.LRUCache[[32]byte, codexProxyHealth]
 }{
 	clients: lru.NewLRUCacheWithEvictionCallback(2048, func(_ base.EvictionReason, _ codexPoolKey, client *http.Client) {
 		client.CloseIdleConnections()
+	}),
+	accounts: lru.NewLRUCacheWithEvictionCallback(256, func(_ base.EvictionReason, _ [32]byte, c *CodexAccountClients) {
+		c.OAuth.CloseIdleConnections()
+		c.Management.CloseIdleConnections()
 	}),
 	health: lru.NewLRUCache[[32]byte, codexProxyHealth](2048),
 }
@@ -46,6 +52,61 @@ func resetCodexHTTPClients() {
 	}
 	codexPools.clients.Purge()
 	codexPools.health.Purge()
+	for _, c := range codexPools.accounts.Values() {
+		c.OAuth.CloseIdleConnections()
+		c.Management.CloseIdleConnections()
+	}
+	codexPools.accounts.Purge()
+}
+
+// CodexAccountClients separates token exchange from browser-style account
+// operations. Both follow the exact same route as managed inference.
+type CodexAccountClients struct {
+	OAuth      *http.Client
+	Management *http.Client
+}
+
+// GetCodexAccountClients returns shared clients. Callers must not mutate them.
+func GetCodexAccountClients(proxyURL string) (*CodexAccountClients, error) {
+	key := sha256.Sum256([]byte(proxyURL))
+	codexPools.Lock()
+	defer codexPools.Unlock()
+	if c, ok := codexPools.accounts.Get(key); ok {
+		return c, nil
+	}
+	var route *http.Transport
+	if proxyURL == "" {
+		route = newRelayTransport()
+	} else {
+		var err error
+		route, err = newProxyTransport(proxyURL)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Use the Firefox transport directly. No cookie jar, redirect following,
+	// request retries or automatic JSON conversion on account operations.
+	browser := req.C().ImpersonateFirefox().SetProxy(route.Proxy).SetDial(route.DialContext).DisableAutoDecode()
+	browser.Transport.WrapRoundTripFunc(func(next http.RoundTripper) req.HttpRoundTripFunc {
+		return func(r *http.Request) (*http.Response, error) {
+			r = r.Clone(r.Context())
+			for k, values := range browser.Headers {
+				if _, exists := r.Header[k]; !exists {
+					r.Header[k] = append([]string(nil), values...)
+				}
+			}
+			return next.RoundTrip(r)
+		}
+	})
+	client := func(t http.RoundTripper) *http.Client {
+		return &http.Client{
+			Transport: t, Timeout: defaultHTTPTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	clients := &CodexAccountClients{OAuth: client(route), Management: client(browser.Transport)}
+	codexPools.accounts.Set(key, clients)
+	return clients, nil
 }
 
 // GetCodexHTTPClient returns a pooled relay client. Callers must not mutate it.

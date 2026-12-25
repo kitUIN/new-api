@@ -25,29 +25,31 @@ func TestFetchCodexModelsUsesAccountProxyAfterRefresh(t *testing.T) {
 		t.Fatalf("unexpected direct request to %s", r.URL.Host)
 		return nil, nil
 	})}
-	client, err := NewProxyHttpClient(proxy)
+	clients, err := GetCodexAccountClients(proxy)
 	require.NoError(t, err)
 	modelClient, err := GetCodexHTTPClient(account.ID, proxy)
 	require.NoError(t, err)
 	t.Setenv("CODEX_CLIENT_VERSION", "0.178.0")
 	modelCalls, refreshes := 0, 0
-	client.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+	clients.OAuth.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
 		status, body := http.StatusOK, "{}"
 		switch r.URL.Path {
 		case "/oauth/token":
 			refreshes++
 			body = fmt.Sprintf(`{"access_token":%q,"refresh_token":"new","expires_in":3600}`, mockOAuthTokens("user", "new", time.Hour).AccessToken)
-		case "/backend-api/subscriptions", "/backend-api/accounts/check/v4-2023-04-27":
+		case "/backend-api/settings/account_user_setting", "/backend-api/subscriptions", "/backend-api/accounts/check/v4-2023-04-27":
 		default:
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
+	clients.Management.Transport = clients.OAuth.Transport
 	modelClient.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, "/backend-api/codex/models", r.URL.Path)
 		require.Equal(t, "workspace", r.Header.Get("ChatGPT-Account-Id"))
 		require.Equal(t, "0.178.0", r.URL.Query().Get("client_version"))
 		require.Equal(t, "0.178.0", r.Header.Get("Version"))
+		require.Contains(t, r.UserAgent(), "(Ubuntu ")
 		require.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
 		require.Contains(t, r.UserAgent(), "codex_cli_rs/0.178.0 ")
 		modelCalls++
@@ -58,7 +60,9 @@ func TestFetchCodexModelsUsesAccountProxyAfterRefresh(t *testing.T) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-test"}]}`))}, nil
 	})
 	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: account.ID}
-	models, err := FetchCodexChannelModels(ch)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64)")
+	models, err := FetchCodexChannelModelsWithContext(CodexRequestContext(req), ch)
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-test"}, models)
 	require.Equal(t, 2, modelCalls)

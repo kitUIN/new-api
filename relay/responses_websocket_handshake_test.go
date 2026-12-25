@@ -3,6 +3,7 @@ package relay
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,17 @@ import (
 
 func TestManagedCodexNativeHandshake(t *testing.T) {
 	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
+	original := websocket.DefaultDialer
+	testDialer := *original
+	testDialer.Proxy = func(*http.Request) (*url.URL, error) {
+		t.Error("managed WS must not use the environment proxy")
+		return nil, nil
+	}
+	websocket.DefaultDialer = &testDialer
+	t.Cleanup(func() { websocket.DefaultDialer = original })
 	accepted := make(chan http.Header, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{EnableCompression: true}).Upgrade(w, r, nil)
 		if err != nil {
 			t.Error(err)
 			return
@@ -35,6 +44,8 @@ func TestManagedCodexNativeHandshake(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
 	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 55)
 	common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{RequestBodyCompression: "none"})
+	c.Request.Header.Set("User-Agent", "codex_cli_rs/0.180.0 (Mac OS 15.5; arm64) example")
 	c.Request.Header.Set("Session-Id", "root")
 	c.Request.Header.Set("Thread-Id", "root")
 	c.Request.Header.Set("X-Client-Request-Id", "root")
@@ -48,6 +59,9 @@ func TestManagedCodexNativeHandshake(t *testing.T) {
 	require.NotNil(t, info.TargetWs)
 	defer info.TargetWs.Close()
 	h := <-accepted
+	require.Contains(t, h.Get("Sec-WebSocket-Extensions"), "permessage-deflate")
+	require.Contains(t, h.Get("User-Agent"), "(Mac OS ")
+	require.NotContains(t, h.Get("User-Agent"), "example")
 	require.Equal(t, "codex_cli_rs", h.Get("Originator"))
 	require.Equal(t, "0.180.0", h.Get("Version"))
 	require.Equal(t, "model=gpt-4o", h.Get("X-Codex-Routing-Hint"))

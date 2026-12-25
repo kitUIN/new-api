@@ -30,7 +30,8 @@ func TestOpenAIAccountChatViaHTTP(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, gjson.GetBytes(body, "stream").Bool())
 		assert.Equal(t, "false", gjson.GetBytes(body, "store").Raw)
-		assert.Equal(t, "user", gjson.GetBytes(body, "input.0.role").Str)
+		assert.Equal(t, "developer", gjson.GetBytes(body, "input.0.role").Str)
+		assert.Equal(t, "user", gjson.GetBytes(body, "input.1.role").Str)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, `event: response.created
 data: {"type":"response.created","response":{"id":"resp_a","model":"gpt-5"}}
@@ -50,6 +51,7 @@ data: {"type":"response.completed","response":{"id":"resp_a","object":"response"
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
 		common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 5)
+		common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{RequestBodyCompression: "none"})
 		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
 		common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"access","account_id":"account"}`)
 		common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5")
@@ -78,7 +80,7 @@ func TestOpenAIAccountNativeWSFields(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
 	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 4)
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{UseResponsesWebSocket: false})
-	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":"hello","stream_options":{"include_usage":true},"store":true,"parallel_tool_calls":false,"generate":false}`)
+	raw := []byte(`{"type":"response.create","model":"gpt-6.3-astra","input":"hello","stream_options":{"include_usage":true},"store":true,"parallel_tool_calls":false,"generate":false}`)
 	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
 	require.NoError(t, err)
 	_, payload, apiErr := prepareResponsesWebSocketRound(c, info, event, raw, 1)

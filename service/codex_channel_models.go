@@ -13,6 +13,10 @@ import (
 // FetchCodexChannelModels lists models using either a standalone OAuth key or
 // the encrypted credential of a linked OpenAI account channel.
 func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
+	return FetchCodexChannelModelsWithContext(context.Background(), channel)
+}
+
+func FetchCodexChannelModelsWithContext(ctx context.Context, channel *model.Channel) ([]string, error) {
 	if channel == nil || channel.Type != constant.ChannelTypeCodex {
 		return nil, fmt.Errorf("channel type is not Codex")
 	}
@@ -20,7 +24,7 @@ func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
 		return nil, fmt.Errorf("codex channel does not support multi-key model discovery")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	baseURL := channel.GetBaseURL()
 	if channel.OpenAIAccountID > 0 || baseURL == "" {

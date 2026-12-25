@@ -401,7 +401,7 @@ func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocke
 }
 
 type webSocketTarget struct {
-	compress  bool // HTTP bridge only; native WebSocket handshakes stay unchanged.
+	compress  bool
 	url       string
 	header    http.Header
 	turnState string
@@ -436,12 +436,16 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 		targetHeader.Set("Content-Type", "application/json")
 	}
 	c.Set("upstream_request_headers", targetHeader.Clone())
-	return &webSocketTarget{url: fullRequestURL, header: targetHeader}, nil
+	return &webSocketTarget{url: fullRequestURL, header: targetHeader, compress: info.OpenAIAccountID > 0}, nil
 }
 
 func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*websocket.Conn, *http.Response, error) {
 	dialer := *websocket.DefaultDialer
 	dialer.EnableCompression = target.compress
+	if info.OpenAIAccountID > 0 {
+		// Empty managed routes mean direct, including when HTTPS_PROXY is set.
+		dialer.Proxy = nil
+	}
 	if info.ChannelSetting.Proxy != "" {
 		proxyClient, proxyErr := service.NewProxyHttpClient(info.ChannelSetting.Proxy)
 		if proxyErr != nil {

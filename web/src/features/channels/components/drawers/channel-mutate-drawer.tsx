@@ -4083,7 +4083,9 @@ export function ChannelMutateDrawer({
                           />
 
                           <div className='divide-border space-y-0 divide-y border-y'>
-                            {(currentType === 1 || currentType === 14) && (
+                            {(currentType === 1 ||
+                              currentType === 14 ||
+                              (currentType === 57 && !!openAIAccountID)) && (
                               <FormField
                                 control={form.control}
                                 name='allow_service_tier'

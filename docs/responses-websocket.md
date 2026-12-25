@@ -119,7 +119,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - `client_metadata` 随请求转发。匹配 Codex 的 `x-codex-turn-metadata` 时，有明确 `thread_id` 才忽略每回合变化的 `turn_id` 和链路跟踪字段。会话、线程、窗口、`request_kind`、子任务、未知选项和认证头仍需匹配。摘要不修改实际发送的字段。
 - 握手头不能在连接中途更新。若请求体已携带同一份回合元数据，下一帧保留新值。对于只有握手头的客户端，只有上游在握手响应声明 `X-Responses-WebSocket-Turn-Metadata: client_metadata` 时，复用帧才可把本轮获准转发的 `X-Codex-Turn-Metadata` 放入 `client_metadata.x-codex-turn-metadata`。旧上游仍要求实际头值不变。
 - Chat 工具调用按转换器实际生成的空助手占位消息匹配，不忽略其他消息。若本次回放仅缺少上轮推理项，而之前的输入及可见输出均精确匹配，并有线程标识或匹配的 Chat 工具调用 ID，可以只复用连接、完整发送，不添加 `previous_response_id`。变更密文、工具参数或调用 ID 均不能用该路径缩短输入。
-- 渠道未关闭请求压缩时，桥接连接协商 `permessage-deflate`。双方支持时，32 KiB 及以上的 `response.create` 使用无跨帧字典的压缩；小帧或不支持的对端仍用普通 JSON。不把 HTTP 的 zstd/gzip 编码直接写入 WS，不改写图片地址。上游公布的帧大小限制仍以压缩前大小校验，读取也限制解压后大小。原生 WS 和 HTTP 请求压缩不受影响。
+- 托管 OpenAI OAuth 账号的原生及桥接上游 WS 独立协商 `permessage-deflate`。其他渠道未关闭请求压缩时，桥接连接协商 `permessage-deflate`。双方支持时，桥接连接中 32 KiB 及以上的 `response.create` 使用无跨帧字典的压缩；小帧或不支持的对端仍用普通 JSON。不把 HTTP 的 zstd/gzip 编码直接写入 WS，不改写图片地址。上游公布的帧大小限制仍以压缩前大小校验，读取也限制解压后大小。HTTP 请求体压缩单独配置。
 
 ### 诊断与操作
 

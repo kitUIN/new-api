@@ -405,7 +405,7 @@ func (s *responsesWebSocketSession) configureConnection(conn *websocket.Conn) {
 
 func readResponsesWebSocketFrames(conn *websocket.Conn, output chan<- responsesWebSocketFrame, done <-chan struct{}) {
 	for {
-		messageType, data, err := conn.ReadMessage()
+		messageType, data, err := channel.ReadResponsesFrame(conn)
 		if err != nil {
 			select {
 			case output <- responsesWebSocketFrame{err: err}:
@@ -998,6 +998,14 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 	}
 	delete(output, "stream")
 	delete(output, "background")
+	// The managed prompt policy must see generate=false on prewarm frames.
+	if event.Generate != nil {
+		generateBytes, err := common.Marshal(*event.Generate)
+		if err != nil {
+			return nil, err
+		}
+		output["generate"] = generateBytes
+	}
 	if round != nil && round.OpenAIAccountID > 0 {
 		if err := channel.PrepareCodexAccountFields(output, round, true, lite); err != nil {
 			return nil, err
@@ -1013,13 +1021,6 @@ func mergeResponsesWebSocketEnvelope(converted, rawEvent []byte, event *dto.Open
 		return nil, err
 	}
 	output["type"] = typeBytes
-	if event.Generate != nil {
-		generateBytes, err := common.Marshal(*event.Generate)
-		if err != nil {
-			return nil, err
-		}
-		output["generate"] = generateBytes
-	}
 	if event.StreamID != nil {
 		streamIDBytes, err := common.Marshal(*event.StreamID)
 		if err != nil {

@@ -10,7 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-func AuthorizeOpenAIAccount(ctx context.Context, id int, name string, choice OpenAIProxyChoice, code, verifier string, disableTraining *bool) (*model.OpenAIAccount, error) {
+func AuthorizeOpenAIAccount(ctx context.Context, id int, name string, choice OpenAIProxyChoice, code, verifier string) (*model.OpenAIAccount, error) {
 	a := &model.OpenAIAccount{}
 	if id > 0 {
 		existing, err := model.GetOpenAIAccount(id)
@@ -34,9 +34,7 @@ func AuthorizeOpenAIAccount(ctx context.Context, id int, name string, choice Ope
 	a.RefreshFailed = false
 	a.RefreshUntil = 0
 	a.ReauthRequired, a.RetryAfter = false, 0
-	if disableTraining != nil {
-		a.DisableTraining = *disableTraining
-	}
+	a.DisableTraining = true
 	a.PrivacyMode = ""
 	if err = model.SaveOpenAIAccount(a); err != nil {
 		return nil, err

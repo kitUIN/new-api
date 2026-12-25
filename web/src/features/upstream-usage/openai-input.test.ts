@@ -52,12 +52,6 @@ test('OpenAI OAuth requires callback input and validates optional proxies', () =
     proxy: '',
   }
   assert.ok(accountInput.safeParse(input).success)
-  for (const disable_training of [false, true]) {
-    assert.equal(
-      accountInput.parse({ ...input, disable_training }).disable_training,
-      disable_training
-    )
-  }
   assert.ok(
     accountInput.safeParse({ ...input, proxy: 'socks5://localhost:1080' })
       .success

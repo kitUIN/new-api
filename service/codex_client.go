@@ -60,19 +60,53 @@ func syncCodexClientVersion(ctx context.Context) {
 	_, _ = GetLatestCodexClientVersion(ctx, GetHttpClient())
 }
 
-func setCodexAuthHeaders(h http.Header, version string) {
-	h.Set("Originator", codexOriginator)
-	h.Set("User-Agent", codexOriginator+"/"+version+" (Ubuntu 22.4.0; x86_64) xterm-256color")
+const codexDefaultSystem = "(Windows 10.0.26100; x86_64) Windows Terminal"
+
+type codexSystemKey struct{}
+
+// Only use an allowlisted platform. Never copy the client's UA, version,
+// terminal name or other untrusted header text into a managed request.
+func codexSystem(h http.Header) string {
+	platform := strings.ToLower(strings.Trim(h.Get("Sec-CH-UA-Platform"), " \""))
+	if platform == "" {
+		platform = strings.ToLower(h.Get("User-Agent"))
+	}
+	switch {
+	case strings.Contains(platform, "windows"), strings.Contains(platform, "android"), strings.Contains(platform, "iphone"), strings.Contains(platform, "ipad"):
+		return codexDefaultSystem
+	case strings.Contains(platform, "ubuntu"), strings.Contains(platform, "linux"):
+		return "(Ubuntu 22.4.0; x86_64) xterm-256color"
+	case strings.Contains(platform, "macos"), strings.Contains(platform, "mac os"), strings.Contains(platform, "macintosh"), strings.Contains(platform, "darwin"):
+		return "(Mac OS 15.6.0; arm64) xterm-256color"
+	}
+	return codexDefaultSystem
 }
 
-func setCodexClientHeaders(h http.Header, version string) {
-	setCodexAuthHeaders(h, version)
+// CodexRequestContext retains only the platform for interactive account calls.
+func CodexRequestContext(r *http.Request) context.Context {
+	return context.WithValue(r.Context(), codexSystemKey{}, codexSystem(r.Header))
+}
+
+func codexContextSystem(ctx context.Context) string {
+	if system, ok := ctx.Value(codexSystemKey{}).(string); ok {
+		return system
+	}
+	return codexDefaultSystem
+}
+
+func setCodexAuthHeaders(h http.Header, version, system string) {
+	h.Set("Originator", codexOriginator)
+	h.Set("User-Agent", codexOriginator+"/"+version+" "+system)
+}
+
+func setCodexClientHeaders(h http.Header, version, system string) {
+	setCodexAuthHeaders(h, version, system)
 	h.Set("Version", version)
 }
 
 // ApplyCodexClientHeaders finalizes the managed account identity after overrides.
-func ApplyCodexClientHeaders(h http.Header) {
-	setCodexClientHeaders(h, codexClientVersion())
+func ApplyCodexClientHeaders(h, inbound http.Header) {
+	setCodexClientHeaders(h, codexClientVersion(), codexSystem(inbound))
 }
 
 func setCodexQuotaHeaders(h http.Header) {

@@ -24,7 +24,7 @@
     "openaiReset.missed": "Skipped, over 5 minutes late",
     "openaiReset.hold": "Automatic use resumes once usage falls below the thresholds.",
     "openaiReset.groupHint": "Binding makes usage visible in public group monitoring. Configure routing in group management.",
-    "openaiAccount.disableTraining": "Try to turn off training data sharing for this account on authorization and renewal. Turning this switch off will not restore sharing.",
+    "openaiAccount.disableTraining": "We automatically try to turn off training data sharing for this account on authorization and renewal.",
     "openaiAccount.trainingOff": "Training data sharing was disabled at the last update.",
     "openaiAccount.trainingUnconfirmed": "Could not confirm the training opt-out. Check your account settings.",
     "openaiAccount.revoked": "Authorization revoked. Reauthorize this account.",

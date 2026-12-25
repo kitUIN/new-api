@@ -127,7 +127,7 @@ func fetchCodexModels(ctx context.Context, client *http.Client, baseURL string, 
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("ChatGPT-Account-Id", accountID)
 	if managed {
-		setCodexClientHeaders(req.Header, clientVersion)
+		setCodexClientHeaders(req.Header, clientVersion, codexContextSystem(ctx))
 	} else {
 		req.Header.Set("User-Agent", "codex-cli/"+clientVersion)
 	}

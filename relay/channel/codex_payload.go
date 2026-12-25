@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relay/channel/codexprompts"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/tidwall/gjson"
@@ -22,7 +23,15 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 	modelName := gjson.ParseBytes(fields["model"]).Str
 	// Read from the final outbound payload, after model mapping, tier policy and
 	// channel parameter overrides. The original client hint may be stale.
-	info.CodexRoutingHint = codexRoutingHint(modelName, gjson.ParseBytes(fields["service_tier"]).Str)
+	tier := strings.ToLower(strings.TrimSpace(gjson.ParseBytes(fields["service_tier"]).Str))
+	if tier == "fast" {
+		tier = "priority"
+	}
+	switch tier {
+	case "priority", "flex", "ultrafast", "auto", "default", "scale":
+		fields["service_tier"], _ = common.Marshal(tier)
+	}
+	info.CodexRoutingHint = codexRoutingHint(modelName, tier)
 	info.CodexCompactionV2 = (&dto.OpenAIResponsesRequest{Input: fields["input"]}).HasCompactionTrigger()
 	info.CodexSessionID = ""
 	if strings.EqualFold(modelName, "gpt-5.3-codex-spark") {
@@ -101,10 +110,18 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 	hasParent := gjson.ParseBytes(fields["previous_response_id"]).Str != ""
 	previous := !compact && !ws && hasParent
 	instructions := gjson.ParseBytes(fields["instructions"])
-	moveInstructions := !compact && instructions.Type == gjson.String && strings.TrimSpace(instructions.Str) != "" &&
-		!(ws && hasParent) && !gjson.ParseBytes(fields["conversation"]).Exists() &&
+	warmup := ws && gjson.ParseBytes(fields["generate"]).Type == gjson.False
+	standalone := !compact && !warmup && !gjson.ParseBytes(fields["conversation"]).Exists()
+	moveInstructions := standalone && instructions.Type == gjson.String && strings.TrimSpace(instructions.Str) != "" &&
+		!(ws && hasParent) &&
 		!common.UsesTurnScopedResponsesInstructions(modelName)
-	if !previous && !moveInstructions && !bytes.Contains(fields["input"], []byte("system")) && !bytes.Contains(fields["input"], []byte("internal_chat_message_metadata_passthrough")) && !bytes.Contains(fields["input"], []byte(`\u`)) {
+	// A full, unprefixed user request needs the model's base prompt. Do not
+	// synthesize instructions for a warm-up, continuation or a custom policy.
+	base := ""
+	if standalone && !hasParent && (instructions.Type == gjson.Null || (instructions.Type == gjson.String && strings.TrimSpace(instructions.Str) == "")) {
+		base = missingCodexBase(modelName, fields["input"])
+	}
+	if base == "" && !previous && !moveInstructions && !bytes.Contains(fields["input"], []byte("system")) && !bytes.Contains(fields["input"], []byte("internal_chat_message_metadata_passthrough")) && !bytes.Contains(fields["input"], []byte(`\u`)) {
 		return nil
 	}
 	var input []json.RawMessage
@@ -143,7 +160,7 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 		}
 		delete(fields, "previous_response_id")
 	}
-	if moveInstructions {
+	if moveInstructions || base != "" {
 		// Keep leading configuration/tool metadata ahead of developer guidance.
 		at := 0
 		for at < len(input) {
@@ -153,12 +170,16 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 			}
 			at++
 		}
-		msg, err := common.Marshal(map[string]any{"role": "developer", "type": "message", "content": []map[string]string{{"type": "input_text", "text": instructions.Str}}})
+		text := instructions.Str
+		if base != "" {
+			text = base
+		}
+		msg, err := common.Marshal(map[string]any{"role": "developer", "type": "message", "content": []map[string]string{{"type": "input_text", "text": text}}})
 		if err != nil {
 			return err
 		}
 		input = slices.Insert(input, at, json.RawMessage(msg))
-		if info.ChannelMeta != nil && len(info.ResponsesInstructionsEcho) == 0 {
+		if moveInstructions && info.ChannelMeta != nil && len(info.ResponsesInstructionsEcho) == 0 {
 			info.ResponsesInstructionsEcho = fields["instructions"]
 		}
 		delete(fields, "instructions")
@@ -172,6 +193,23 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 		fields["input"] = data
 	}
 	return nil
+}
+
+// Look only at the leading input, so a client-supplied developer policy
+// (including Codex's own base prompt) can pass through without a second copy.
+func missingCodexBase(model string, input []byte) string {
+	var base string
+	gjson.ParseBytes(input).ForEach(func(_, item gjson.Result) bool {
+		switch item.Get("type").Str {
+		case "additional_tools", "configuration_update":
+			return true
+		}
+		if item.Get("role").Str == "user" {
+			base = codexprompts.Base(model)
+		}
+		return false
+	})
+	return base
 }
 
 func normalizeCodexLite(fields map[string]json.RawMessage) error {

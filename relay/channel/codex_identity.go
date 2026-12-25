@@ -131,7 +131,7 @@ func finalizeCodexHeaders(info *relaycommon.RelayInfo, h, inbound http.Header, w
 	if info.OpenAIAccountID <= 0 {
 		return
 	}
-	service.ApplyCodexClientHeaders(h)
+	service.ApplyCodexClientHeaders(h, inbound)
 	h.Del("X-Codex-Routing-Hint")
 	if info.RelayMode == relayconstant.RelayModeAlphaSearch {
 		scopeCodexHeaders(info, h)

@@ -62,6 +62,11 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	var session *http.Cookie
 	call := func(method, route, body string) gjson.Result {
 		t.Helper()
+		if _, mocked := client.Transport.(oauthTransport); mocked {
+			clients, err := service.GetCodexAccountClients("")
+			require.NoError(t, err)
+			clients.OAuth.Transport, clients.Management.Transport = client.Transport, client.Transport
+		}
 		req := httptest.NewRequest(method, route, strings.NewReader(body))
 		req.Header.Set("New-Api-User", "1")
 		req.Header.Set("Content-Type", "application/json")
@@ -173,6 +178,10 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			require.Equal(t, "POST", r.Method)
 			consumed++
 			body = `{"code":"ok","credit":{"id":"private-card"},"windows_reset":2}`
+		case "chatgpt.com/backend-api/settings/account_user_setting":
+			require.Equal(t, http.MethodPatch, r.Method)
+			require.Equal(t, "false", r.URL.Query().Get("value"))
+			body = "{}"
 		case "chatgpt.com/backend-api/accounts/check/v4-2023-04-27":
 			require.Equal(t, "https://chatgpt.com", r.Header.Get("Origin"))
 			require.Equal(t, "https://chatgpt.com/", r.Header.Get("Referer"))
@@ -202,6 +211,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, stored.Credential, "private-")
 	require.Equal(t, "plus", stored.PlanType)
+	require.Equal(t, "training_off", stored.PrivacyMode)
 	require.Equal(t, "2099-01-01T00:00:00Z", stored.SubscriptionExpiresAt)
 	require.False(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":-2}`).Get("success").Bool())
 	require.True(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":2}`).Get("success").Bool())
@@ -253,6 +263,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		require.Equal(t, "gpt-5", ch.Models)
 		require.Equal(t, 0, *ch.ConcurrencyLimit)
 		settings := ch.GetOtherSettings()
+		require.True(t, settings.AllowServiceTier)
 		require.True(t, settings.IsResponsesWebSocketEnabled())
 		require.False(t, settings.UseResponsesWebSocket)
 		require.Equal(t, i == 2, settings.IsResponsesWebSocketReuseEnabled())

@@ -48,7 +48,7 @@ func RefreshCodexOAuthTokenWithProxy(ctx context.Context, refreshToken string, p
 }
 
 func refreshCodexToken(ctx context.Context, refreshToken, proxyURL string, managed bool) (*CodexOAuthTokenResult, error) {
-	client, err := getCodexOAuthHTTPClient(proxyURL)
+	client, err := codexTokenClient(proxyURL, managed)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func ExchangeCodexAuthorizationCodeWithProxy(ctx context.Context, code string, v
 }
 
 func exchangeCodexCode(ctx context.Context, code, verifier, proxyURL string, managed bool) (*CodexOAuthTokenResult, error) {
-	client, err := getCodexOAuthHTTPClient(proxyURL)
+	client, err := codexTokenClient(proxyURL, managed)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func refreshCodexOAuthToken(
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	if managed {
-		setCodexAuthHeaders(req.Header, codexClientVersion())
+		setCodexAuthHeaders(req.Header, codexClientVersion(), codexContextSystem(ctx))
 	}
 
 	resp, err := client.Do(req)
@@ -213,7 +213,7 @@ func exchangeCodexAuthorizationCode(
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	if managed {
-		setCodexAuthHeaders(req.Header, codexClientVersion())
+		setCodexAuthHeaders(req.Header, codexClientVersion(), codexContextSystem(ctx))
 	}
 
 	resp, err := client.Do(req)
@@ -243,6 +243,17 @@ func exchangeCodexAuthorizationCode(
 		RefreshToken: strings.TrimSpace(payload.RefreshToken),
 		ExpiresAt:    time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second),
 	}, nil
+}
+
+func codexTokenClient(proxyURL string, managed bool) (*http.Client, error) {
+	if !managed {
+		return getCodexOAuthHTTPClient(proxyURL)
+	}
+	clients, err := GetCodexAccountClients(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return clients.OAuth, nil
 }
 
 func getCodexOAuthHTTPClient(proxyURL string) (*http.Client, error) {

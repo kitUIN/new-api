@@ -337,6 +337,44 @@ test('client restrictions survive create, edit, channel type change and removal'
   }
 })
 
+test('managed Codex tiers default on and preserve an explicit opt-out', () => {
+  const channel = channelSchema.parse({
+    ...transformFormDataToCreatePayload({
+      ...CHANNEL_FORM_DEFAULT_VALUES,
+      name: 'Codex',
+      models: 'gpt-6.3-astra',
+      other: 'test',
+      remark: 'test',
+      key: 'test-key',
+    }).channel,
+    id: 1,
+    type: 57,
+    openai_account_id: 42,
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+    settings: '{}',
+  })
+  const form = transformChannelToFormDefaults(channel)
+  assert.equal(form.allow_service_tier, true)
+  const update = transformFormDataToUpdatePayload(
+    { ...form, allow_service_tier: false },
+    channel.id
+  )
+  assert.equal(JSON.parse(update.settings!).allow_service_tier, false)
+  assert.equal(
+    transformChannelToFormDefaults({ ...channel, ...update })
+      .allow_service_tier,
+    false
+  )
+  assert.equal(
+    transformChannelToFormDefaults({ ...channel, openai_account_id: 0 })
+      .allow_service_tier,
+    false
+  )
+})
+
 test('legacy Claude Code switch migrates and can be cleared without losing other settings', () => {
   const channel = channelSchema.parse({
     ...transformFormDataToCreatePayload({

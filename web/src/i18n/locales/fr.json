@@ -24,7 +24,7 @@
     "openaiReset.missed": "Ignoré après plus de 5 min de retard",
     "openaiReset.hold": "Reprise automatique une fois sous les seuils.",
     "openaiReset.groupHint": "Les groupes liés affichent publiquement la consommation. Le routage se règle dans la gestion des groupes.",
-    "openaiAccount.disableTraining": "Tenter de désactiver le partage des données d’entraînement à l’autorisation et au renouvellement. Désactiver cette option ne rétablit pas le partage.",
+    "openaiAccount.disableTraining": "Le système tentera automatiquement de désactiver le partage des données d’entraînement lors de l’autorisation et du renouvellement.",
     "openaiAccount.trainingOff": "Partage des données d’entraînement désactivé à la dernière mise à jour.",
     "openaiAccount.trainingUnconfirmed": "Désactivation du partage non confirmée. Vérifiez les paramètres du compte.",
     "openaiAccount.revoked": "Autorisation révoquée. Autorisez à nouveau le compte.",

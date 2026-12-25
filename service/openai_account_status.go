@@ -51,11 +51,10 @@ func RejectOpenAIAccountToken(id int, relayKey, code string) {
 func syncOpenAIAccountDetails(ctx context.Context, a *model.OpenAIAccount, access, proxy string) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	client, err := getCodexOAuthHTTPClient(proxy)
+	clients, err := GetCodexAccountClients(proxy)
 	if err != nil {
 		return
 	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	request := func(method, path string, result any) bool {
 		call, stop := context.WithTimeout(ctx, 4*time.Second)
 		defer stop()
@@ -73,7 +72,7 @@ func syncOpenAIAccountDetails(ctx context.Context, a *model.OpenAIAccount, acces
 			req.Header.Set("Sec-Fetch-Site", "same-origin")
 			req.Header.Set("Sec-Fetch-Dest", "empty")
 		}
-		resp, err := client.Do(req)
+		resp, err := clients.Management.Do(req)
 		if err != nil {
 			return false
 		}
@@ -85,6 +84,12 @@ func syncOpenAIAccountDetails(ctx context.Context, a *model.OpenAIAccount, acces
 			return true
 		}
 		return common.DecodeJson(io.LimitReader(resp.Body, 1<<20), result) == nil
+	}
+	// Try privacy first so slow subscription lookups cannot exhaust its budget.
+	a.DisableTraining = true
+	a.PrivacyMode = "training_set_failed"
+	if request(http.MethodPatch, "settings/account_user_setting?feature=training_allowed&value=false", nil) {
+		a.PrivacyMode = "training_off"
 	}
 	var check struct {
 		Accounts map[string]json.RawMessage `json:"accounts"`
@@ -101,12 +106,6 @@ func syncOpenAIAccountDetails(ctx context.Context, a *model.OpenAIAccount, acces
 			if a.PlanType == "" && len(sub.Plan) <= 128 {
 				a.PlanType = sub.Plan
 			}
-		}
-	}
-	if a.DisableTraining {
-		a.PrivacyMode = "training_set_failed"
-		if request(http.MethodPatch, "settings/account_user_setting?feature=training_allowed&value=false", nil) {
-			a.PrivacyMode = "training_off"
 		}
 	}
 	if model.UpdateOpenAIAccountDetails(a) != nil {

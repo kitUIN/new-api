@@ -836,7 +836,7 @@ export function transformChannelToFormDefaults(
   let azureResponsesVersion = ''
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
-  let allowServiceTier = false
+  let allowServiceTier = channel.type === 57 && !!channel.openai_account_id
   let disableStore = false
   let allowSafetyIdentifier = false
   let allowIncludeObfuscation = false
@@ -870,7 +870,9 @@ export function transformChannelToFormDefaults(
         : ''
     isEnterpriseAccount = parsed.openrouter_enterprise === true
     awsKeyType = parsed.aws_key_type === 'api_key' ? 'api_key' : 'ak_sk'
-    allowServiceTier = parsed.allow_service_tier === true
+    if (typeof parsed.allow_service_tier === 'boolean') {
+      allowServiceTier = parsed.allow_service_tier
+    }
     disableStore = parsed.disable_store === true
     allowSafetyIdentifier = parsed.allow_safety_identifier === true
     allowIncludeObfuscation = parsed.allow_include_obfuscation === true
@@ -1046,9 +1048,9 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   }
 
   // Field passthrough controls:
-  // - OpenAI (type 1) and Anthropic (type 14): allow_service_tier
+  // - OpenAI, Anthropic and Codex: allow_service_tier
   // - OpenAI only: disable_store, allow_safety_identifier
-  if (formData.type === 1 || formData.type === 14) {
+  if (formData.type === 1 || formData.type === 14 || formData.type === 57) {
     settingsObj.allow_service_tier = formData.allow_service_tier === true
   } else if ('allow_service_tier' in settingsObj) {
     delete settingsObj.allow_service_tier

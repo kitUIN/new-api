@@ -110,7 +110,7 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 		}
 	}
-	target.compress = info.ChannelSetting.GetRequestBodyCompression() != "none"
+	target.compress = target.compress || info.ChannelSetting.GetRequestBodyCompression() != "none"
 	wire := common.RequestBodyInfo{Encoding: "identity"}
 	planStart := time.Now()
 	turn, cached, delta := planResponsesContinuation(c, info, target, fields, &wire)
@@ -389,9 +389,9 @@ type wsFrame struct {
 	err  error
 }
 
-// Gorilla's read limit covers the compressed wire payload. Bound the decoded
-// message too, including the first message read by the parked reader.
-func readResponsesFrame(conn *websocket.Conn) (int, []byte, error) {
+// ReadResponsesFrame bounds decoded bytes on both native and bridged sockets.
+// Gorilla's own read limit covers only the compressed wire payload.
+func ReadResponsesFrame(conn *websocket.Conn) (int, []byte, error) {
 	kind, r, err := conn.NextReader()
 	if err != nil {
 		return 0, nil, err
@@ -422,7 +422,7 @@ func (s *idleResponsesSocket) watch(pool *responsesSocketPool) {
 	})
 	_ = s.conn.SetReadDeadline(time.Time{}) // idle timer closes the socket
 	go func() {
-		kind, data, err := readResponsesFrame(s.conn)
+		kind, data, err := ReadResponsesFrame(s.conn)
 		s.conn.SetPongHandler(nil)
 		pool.discard(s) // no-op once the lease has been taken
 		s.first <- wsFrame{kind, data, err}
@@ -462,7 +462,7 @@ func (b *responsesWebSocketBody) readEvent() ([]byte, dto.ResponsesStreamRespons
 		kind, data, err = frame.kind, frame.data, frame.err
 	} else {
 		_ = b.conn.SetReadDeadline(time.Now().Add(b.idleTimeout))
-		kind, data, err = readResponsesFrame(b.conn)
+		kind, data, err = ReadResponsesFrame(b.conn)
 	}
 	if err != nil {
 		return nil, event, fmt.Errorf("upstream Responses WebSocket ended before a terminal event: %w", err)

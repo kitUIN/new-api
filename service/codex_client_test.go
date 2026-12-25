@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,10 +35,61 @@ func TestCodexVersionResolution(t *testing.T) {
 	}
 	t.Setenv("CODEX_CLIENT_VERSION", "0.181.2")
 	headers := http.Header{}
-	ApplyCodexClientHeaders(headers)
+	ApplyCodexClientHeaders(headers, nil)
 	require.Equal(t, "0.181.2", headers.Get("Version"))
-	require.Equal(t, "codex_cli_rs/0.181.2 (Ubuntu 22.4.0; x86_64) xterm-256color", headers.Get("User-Agent"))
+	require.Equal(t, "codex_cli_rs/0.181.2 (Windows 10.0.26100; x86_64) Windows Terminal", headers.Get("User-Agent"))
 	require.Equal(t, "codex_cli_rs", headers.Get("Originator"))
+}
+
+func TestCodexPlatformSelection(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
+	for _, tc := range []struct{ ua, platform, want string }{
+		{"", "", "Windows"}, {"unknown", "", "Windows"}, {"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "", "Windows"},
+		{"codex_cli_rs/0.101.0 (Ubuntu 22.4.0; x86_64) custom-ext", "", "Ubuntu"},
+		{"Mozilla/5.0 (X11; Linux x86_64)", "", "Ubuntu"},
+		{"codex_cli_rs/0.180.0 (Mac OS 15.5; arm64) custom-ext", "", "Mac OS"},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "", "Mac OS"},
+		{"Darwin/25", "", "Mac OS"}, {"Android Linux", "", "Windows"},
+		{"Windows", `"macOS"`, "Mac OS"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("User-Agent", tc.ua)
+		r.Header.Set("Sec-CH-UA-Platform", tc.platform)
+		h := http.Header{}
+		ApplyCodexClientHeaders(h, r.Header)
+		require.Contains(t, h.Get("User-Agent"), "codex_cli_rs/0.180.0 ("+tc.want)
+		require.NotContains(t, h.Get("User-Agent"), "custom-ext")
+		auth := http.Header{}
+		setCodexAuthHeaders(auth, "0.180.0", codexContextSystem(CodexRequestContext(r)))
+		require.Equal(t, h.Get("User-Agent"), auth.Get("User-Agent"))
+		require.Empty(t, auth.Get("Version"))
+	}
+}
+
+func TestCodexDirectManagement(t *testing.T) {
+	t.Cleanup(resetCodexHTTPClients)
+	clients, err := GetCodexAccountClients("")
+	require.NoError(t, err)
+	require.Nil(t, clients.OAuth.Transport.(*http.Transport).Proxy)
+	require.Nil(t, clients.Management.Transport.(*req.Transport).Proxy)
+	require.Nil(t, clients.Management.Jar)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.UserAgent(), "Firefox/") && r.Header.Get("Originator") == "Codex Desktop" && r.Header.Get("Sec-Fetch-Site") == "none" {
+			w.Header().Set("Location", "/unexpected")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	status, _, err := fetchCodexWhamUsage(t.Context(), clients.Management, server.URL, "local-token", "local-id", true)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusFound, status)
+	other, err := GetCodexAccountClients("http://localhost:1080")
+	require.NoError(t, err)
+	require.NotSame(t, clients.Management, other.Management)
+	_, err = GetCodexAccountClients("invalid://localhost")
+	require.Error(t, err)
 }
 
 func TestCodexHTTPPoolIsolation(t *testing.T) {

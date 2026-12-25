@@ -480,7 +480,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	}
 	if channel.OpenAIAccountID > 0 {
 		var err error
-		key, channelSettings.Proxy, err = service.OpenAIChannelKey(c.Request.Context(), channel)
+		key, channelSettings.Proxy, err = service.OpenAIChannelKey(service.CodexRequestContext(c.Request), channel)
 		if err != nil {
 			return types.NewError(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey)
 		}

@@ -214,11 +214,11 @@ func openAIAccountUsage(ctx context.Context, id int, afterReset bool) (int, []by
 		if err != nil {
 			return 0, nil, err
 		}
-		client, err := getCodexOAuthHTTPClient(key.Proxy)
+		clients, err := GetCodexAccountClients(key.Proxy)
 		if err != nil {
 			return 0, nil, errors.New("无法初始化代理")
 		}
-		status, body, err := fetchCodexWhamUsage(ctx, client, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID, true)
+		status, body, err := fetchCodexWhamUsage(ctx, clients.Management, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID, true)
 		if err != nil {
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
 		}

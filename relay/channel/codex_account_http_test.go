@@ -21,6 +21,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gorilla/websocket"
+	reqclient "github.com/imroc/req/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -83,17 +84,26 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 		t.Run(scheme, func(t *testing.T) {
 			var connects atomic.Int32
 			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/management" {
+					assert.Contains(t, r.UserAgent(), "Firefox/")
+					assert.Equal(t, "application/json", r.Header.Get("Accept"))
+					assert.Equal(t, "no-cors", r.Header.Get("Sec-Fetch-Mode"))
+					assert.Empty(t, r.Header.Get("Proxy-Authorization"))
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 				assert.Equal(t, "/backend-api/codex/responses", r.URL.Path)
 				assert.Equal(t, "Bearer codex-token", r.Header.Get("Authorization"))
 				assert.Equal(t, "account-test", r.Header.Get("Chatgpt-Account-Id"))
 				assert.Empty(t, r.Header.Get("Proxy-Authorization"))
 				assert.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
 				assert.Equal(t, "0.180.0", r.Header.Get("Version"))
-				assert.Equal(t, "codex_cli_rs/0.180.0 (Ubuntu 22.4.0; x86_64) xterm-256color", r.UserAgent())
+				assert.Equal(t, "codex_cli_rs/0.180.0 (Windows 10.0.26100; x86_64) Windows Terminal", r.UserAgent())
 				assert.Equal(t, "remote_compaction_v2", r.Header.Get("X-Codex-Beta-Features"))
 				assert.NotEmpty(t, r.Header.Get("X-Codex-Installation-Id"))
 				assert.NotEqual(t, "local-install", r.Header.Get("X-Codex-Installation-Id"))
 				if websocket.IsWebSocketUpgrade(r) {
+					assert.Contains(t, r.Header.Get("Sec-WebSocket-Extensions"), "permessage-deflate")
 					assert.Equal(t, "responses_websockets=2026-02-06", r.Header.Get("OpenAI-Beta"))
 					assert.NotEmpty(t, r.Header.Get("X-Client-Request-Id"))
 					assert.NotEqual(t, "main", r.Header.Get("X-Client-Request-Id"))
@@ -181,6 +191,18 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			defer service.ResetProxyClientCache()
 			client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
 
+			accounts, err := service.GetCodexAccountClients(proxyURL)
+			require.NoError(t, err)
+			accounts.Management.Transport.(*reqclient.Transport).SetTLSClientConfig(&tls.Config{RootCAs: roots})
+			check, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL+"/management", nil)
+			require.NoError(t, err)
+			check.Header.Set("Accept", "application/json")
+			check.Header.Set("Sec-Fetch-Mode", "no-cors")
+			response, err := accounts.Management.Do(check)
+			require.NoError(t, err)
+			response.Body.Close()
+			require.Equal(t, http.StatusNoContent, response.StatusCode)
+			require.Equal(t, int32(1), connects.Load())
 			setHeaders := func(h http.Header) {
 				h.Set("X-Codex-Installation-Id", "local-install")
 				h.Set("Thread-Id", "main")
@@ -194,6 +216,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 					setHeaders(c.Request.Header)
 					info.HeadersOverride = map[string]any{"User-Agent": "ignored", "Originator": "ignored", "Version": "ignored", "X-Codex-Routing-Hint": "ignored"}
 					info.ChannelSetting.Proxy = proxyURL
+					info.ChannelSetting.RequestBodyCompression = "none"
 					info.ChannelOtherSettings.UseResponsesWebSocket = ws
 					reply, err := adaptor.DoRequest(c, info, strings.NewReader(raw))
 					require.NoError(t, err)
@@ -213,6 +236,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			info.OpenAIAccountID = 7
 			setHeaders(c.Request.Header)
 			info.ChannelSetting.Proxy = proxyURL
+			info.ChannelSetting.RequestBodyCompression = "none"
 			info.ChannelOtherSettings.UseResponsesWebSocket = false
 			info.RelayMode = relayconstant.RelayModeResponses
 			conn, err := channel.DoWssRequest(adaptor, c, info, nil)

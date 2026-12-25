@@ -24,7 +24,7 @@
     "openaiReset.missed": "预约已超过 5 分钟，已跳过",
     "openaiReset.hold": "等待用量回落到阈值以下后恢复自动用卡",
     "openaiReset.groupHint": "绑定后，分组监控会公开显示该账号的用量。请求路由仍在分组管理中设置。",
-    "openaiAccount.disableTraining": "授权和续期时，尝试为此账号关闭训练数据共享。关闭此开关不会恢复共享。",
+    "openaiAccount.disableTraining": "授权和续期时，系统会自动尝试关闭此账号的训练数据共享。",
     "openaiAccount.trainingOff": "上次设置成功，已关闭训练数据共享",
     "openaiAccount.trainingUnconfirmed": "未能确认已关闭训练数据共享，请检查账号设置",
     "openaiAccount.revoked": "授权已失效，请重新授权",

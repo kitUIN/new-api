@@ -29,6 +29,11 @@ func setupLocalOpenAI(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.OpenAIAccount{}, &model.Channel{}, &model.ChannelProvider{}))
 	secret, client := common.CryptoSecret, httpClient
 	common.CryptoSecret = "test-local-account"
+	t.Cleanup(resetCodexHTTPClients)
+	clients, err := GetCodexAccountClients("")
+	require.NoError(t, err)
+	route := localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) { return httpClient.Transport.RoundTrip(r) })
+	clients.OAuth.Transport, clients.Management.Transport = route, route
 	t.Cleanup(func() { common.CryptoSecret, httpClient = secret, client })
 }
 
@@ -85,7 +90,7 @@ func TestOpenAIAccountRotatingRefresh(t *testing.T) {
 	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com")}
 	var count atomic.Int32
 	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/backend-api/subscriptions" || r.URL.Path == "/backend-api/accounts/check/v4-2023-04-27" {
+		if r.URL.Path == "/backend-api/settings/account_user_setting" || r.URL.Path == "/backend-api/subscriptions" || r.URL.Path == "/backend-api/accounts/check/v4-2023-04-27" {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 		}
 		n := count.Add(1)
@@ -208,7 +213,7 @@ func TestOpenAIAccountRefreshAfterCooldown(t *testing.T) {
 	require.Equal(t, 1, rotations)
 }
 
-func TestOpenAIAccountPrivacyOptIn(t *testing.T) {
+func TestOpenAIAccountPrivacyAutomatic(t *testing.T) {
 	setupLocalOpenAI(t)
 	a := model.OpenAIAccount{}
 	tokens := mockOAuthTokens("user", "token", time.Hour)
@@ -238,15 +243,12 @@ func TestOpenAIAccountPrivacyOptIn(t *testing.T) {
 		}
 		return resp, nil
 	})}
-	syncOpenAIAccountDetails(t.Context(), &a, tokens.AccessToken, "")
-	require.Zero(t, patches)
-	require.Equal(t, "2027-01-02T03:04:05Z", a.SubscriptionExpiresAt)
-	a.DisableTraining = true
-	require.NoError(t, model.SaveOpenAIAccount(&a))
 	for _, want := range []string{"training_off", "training_set_failed"} {
 		syncOpenAIAccountDetails(t.Context(), &a, tokens.AccessToken, "")
 		stored, err := model.GetOpenAIAccount(a.ID)
 		require.NoError(t, err)
+		require.True(t, stored.DisableTraining)
+		require.Equal(t, "2027-01-02T03:04:05Z", stored.SubscriptionExpiresAt)
 		require.Equal(t, want, stored.PrivacyMode)
 		require.True(t, stored.Available())
 	}
@@ -285,7 +287,7 @@ func TestOpenAIAccountDuplicateAuthorization(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 	})}
-	_, err := AuthorizeOpenAIAccount(t.Context(), 0, "", OpenAIProxyChoice{ProxyID: common.GetPointer(0)}, "code", "verifier", common.GetPointer(false))
+	_, err := AuthorizeOpenAIAccount(t.Context(), 0, "", OpenAIProxyChoice{ProxyID: common.GetPointer(0)}, "code", "verifier")
 	require.ErrorContains(t, err, "已添加")
 	b, err := model.GetOpenAIAccount(a.ID)
 	require.NoError(t, err)

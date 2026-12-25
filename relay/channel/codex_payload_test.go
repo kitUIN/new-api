@@ -15,6 +15,47 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestManagedCodexBasePolicy(t *testing.T) {
+	for _, ws := range []bool{false, true} {
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}
+		normalize := func(raw string) gjson.Result {
+			var fields map[string]json.RawMessage
+			require.NoError(t, common.UnmarshalJsonStr(raw, &fields))
+			fields["model"] = []byte(`"openai/gpt-6.3-astra-2026-12-11"`)
+			require.NoError(t, PrepareCodexAccountFields(fields, info, ws, false))
+			out, err := common.Marshal(fields)
+			require.NoError(t, err)
+			return gjson.ParseBytes(out)
+		}
+		data := normalize(`{"input":"hello","service_tier":"fast"}`)
+		require.Equal(t, "developer", data.Get("input.0.role").Str)
+		require.Equal(t, "user", data.Get("input.1.role").Str)
+		require.Equal(t, 18161, len(data.Get("input.0.content.0.text").Str))
+		require.Empty(t, info.ResponsesInstructionsEcho)
+		require.Equal(t, "priority", data.Get("service_tier").Str)
+		require.Equal(t, "model=openai/gpt-6.3-astra-2026-12-11;tier=priority", info.CodexRoutingHint)
+		require.JSONEq(t, data.Raw, normalize(data.Raw).Raw)
+		prefix := normalize(`{"input":[{"type":"configuration_update"},{"type":"additional_tools","role":"developer","tools":[]},{"role":"user","content":"test"}]}`)
+		require.Equal(t, "additional_tools", prefix.Get("input.1.type").Str)
+		require.Equal(t, "developer", prefix.Get("input.2.role").Str)
+		require.Equal(t, "test", prefix.Get("input.3.content").Str)
+		require.False(t, prefix.Get("service_tier").Exists())
+		require.NotContains(t, info.CodexRoutingHint, "tier=")
+		for _, raw := range []string{
+			`{"input":[{"role":"developer","content":"custom"},{"role":"user","content":"test"}]}`,
+			`{"input":[{"role":"system","content":"custom"},{"role":"user","content":"test"}]}`,
+			`{"instructions":"custom","input":"test"}`,
+			`{"conversation":"conv","input":"test"}`,
+			`{"input":[{"type":"function_call_output","call_id":"a","output":"out"}]}`,
+		} {
+			require.NotContains(t, normalize(raw).Raw, "You are Codex")
+		}
+		if ws {
+			require.NotContains(t, normalize(`{"type":"response.create","input":"hi","generate":false}`).Raw, "You are Codex")
+		}
+	}
+}
+
 func TestManagedCodexIdentityAndReplay(t *testing.T) {
 	build := func(token, account int, ws bool) string {
 		var fields map[string]json.RawMessage

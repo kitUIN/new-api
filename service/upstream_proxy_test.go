@@ -50,17 +50,17 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, p.Secret, "private")
 	require.Equal(t, "socks5h://localhost:1080", p.Endpoint)
-	client, err := NewProxyHttpClient(address)
+	clients, err := GetCodexAccountClients(address)
 	require.NoError(t, err)
 	var requests []string
 	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(*http.Request) (*http.Response, error) {
 		t.Fatal("unexpected direct request")
 		return nil, nil
 	})}
-	client.Transport = localOAuthRoundTrip(func(req *http.Request) (*http.Response, error) {
+	clients.OAuth.Transport = localOAuthRoundTrip(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
-		case "/backend-api/accounts/check/v4-2023-04-27":
+		case "/backend-api/accounts/check/v4-2023-04-27", "/backend-api/settings/account_user_setting":
 			body = `{}`
 		case "/backend-api/subscriptions":
 			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
@@ -79,12 +79,13 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
+	clients.Management.Transport = clients.OAuth.Transport
 	choice := OpenAIProxyChoice{ProxyID: &p.ID}
-	a, err := AuthorizeOpenAIAccount(t.Context(), 0, "Work", choice, "code", "verifier", nil)
+	a, err := AuthorizeOpenAIAccount(t.Context(), 0, "Work", choice, "code", "verifier")
 	require.NoError(t, err)
 	require.True(t, a.HasProxy)
 	require.Equal(t, p.ID, a.ProxyID)
-	a, err = AuthorizeOpenAIAccount(t.Context(), a.ID, "Work", OpenAIProxyChoice{}, "code2", "verifier2", nil)
+	a, err = AuthorizeOpenAIAccount(t.Context(), a.ID, "Work", OpenAIProxyChoice{}, "code2", "verifier2")
 	require.NoError(t, err)
 	a, err = RefreshOpenAIAccount(t.Context(), a.ID)
 	require.NoError(t, err)
@@ -100,7 +101,7 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrUpstreamProxyDisabled)
 	_, err = RefreshOpenAIAccount(t.Context(), a.ID)
 	require.ErrorIs(t, err, model.ErrUpstreamProxyDisabled)
-	_, err = AuthorizeOpenAIAccount(t.Context(), 0, "Other", choice, "code", "verifier", nil)
+	_, err = AuthorizeOpenAIAccount(t.Context(), 0, "Other", choice, "code", "verifier")
 	require.ErrorIs(t, err, model.ErrUpstreamProxyDisabled)
 	require.Len(t, requests, 5)
 	require.ErrorIs(t, model.SetOpenAIAccountProxy(a), model.ErrUpstreamProxyDisabled)

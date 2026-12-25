@@ -24,7 +24,7 @@
     "openaiReset.missed": "5分以上遅れたためスキップしました",
     "openaiReset.hold": "使用率が設定値を下回ると自動使用を再開します",
     "openaiReset.groupHint": "紐付けるとグループ監視で使用量が公開されます。ルーティングはグループ管理で設定します。",
-    "openaiAccount.disableTraining": "認証時と更新時に、このアカウントの学習用データ共有の停止を試みます。この設定をオフにしても共有は再開されません。",
+    "openaiAccount.disableTraining": "認証時と更新時に、このアカウントの学習用データ共有の停止を自動的に試みます。",
     "openaiAccount.trainingOff": "前回の更新時に学習用データ共有を停止しました。",
     "openaiAccount.trainingUnconfirmed": "共有の停止を確認できません。アカウント設定をご確認ください。",
     "openaiAccount.revoked": "認証が無効です。再認証してください。",

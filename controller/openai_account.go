@@ -53,8 +53,7 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 		Input string `json:"input"`
 		Name  string `json:"name"`
 		service.OpenAIProxyChoice
-		AccountID       int   `json:"id"`
-		DisableTraining *bool `json:"disable_training"`
+		AccountID int `json:"id"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	if c.ShouldBindJSON(&req) != nil {
@@ -70,7 +69,7 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	a, err := service.AuthorizeOpenAIAccount(c.Request.Context(), req.AccountID, req.Name, req.OpenAIProxyChoice, code, verifier, req.DisableTraining)
+	a, err := service.AuthorizeOpenAIAccount(service.CodexRequestContext(c.Request), req.AccountID, req.Name, req.OpenAIProxyChoice, code, verifier)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -108,7 +107,7 @@ func DeleteOpenAIAccount(c *gin.Context) {
 
 func RefreshOpenAIAccount(c *gin.Context) {
 	if id := localAccountID(c); id > 0 {
-		if _, err := service.RefreshOpenAIAccount(c.Request.Context(), id); err != nil {
+		if _, err := service.RefreshOpenAIAccount(service.CodexRequestContext(c.Request), id); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -127,7 +126,7 @@ func GetOpenAIAccountModels(c *gin.Context) {
 	if id == 0 {
 		return
 	}
-	models, err := service.FetchCodexChannelModels(&model.Channel{
+	models, err := service.FetchCodexChannelModelsWithContext(service.CodexRequestContext(c.Request), &model.Channel{
 		Type:            constant.ChannelTypeCodex,
 		OpenAIAccountID: id,
 	})
@@ -142,7 +141,7 @@ func GetOpenAIAccountModels(c *gin.Context) {
 }
 
 func openAIUsage(c *gin.Context, id int) {
-	status, body, err := service.OpenAIAccountUsage(c.Request.Context(), id)
+	status, body, err := service.OpenAIAccountUsage(service.CodexRequestContext(c.Request), id)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -200,6 +199,7 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 	}}
 	channels[0].SetSetting(dto.ChannelSettings{RequestBodyCompression: "none"})
 	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
+		AllowServiceTier:           true,
 		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,
 		UseResponsesWebSocket:      req.UseResponsesWebSocket != nil && *req.UseResponsesWebSocket,
 		ReuseResponsesWebSocket:    req.ReuseResponsesWebSocket,

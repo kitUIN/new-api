@@ -82,7 +82,7 @@ func OpenAIAccountBlocked(id int) bool {
 
 func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
 	return DB.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", a.ID, a.Revision).
-		UpdateColumns(map[string]any{"privacy_mode": a.PrivacyMode, "plan_type": a.PlanType, "subscription_expires_at": a.SubscriptionExpiresAt}).Error
+		UpdateColumns(map[string]any{"disable_training": a.DisableTraining, "privacy_mode": a.PrivacyMode, "plan_type": a.PlanType, "subscription_expires_at": a.SubscriptionExpiresAt}).Error
 }
 
 func ListOpenAIAccounts() ([]OpenAIAccount, error) {

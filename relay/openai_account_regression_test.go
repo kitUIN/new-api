@@ -233,6 +233,7 @@ func TestManagedCodexMessagesBridge(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(raw))
 		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
 		common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 1)
+		common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{RequestBodyCompression: "none"})
 		common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
 		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
 		common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5")
@@ -251,7 +252,8 @@ func TestManagedCodexMessagesBridge(t *testing.T) {
 		require.Len(t, sent, 1)
 		body := <-sent
 		require.Contains(t, body, "How are you?")
-		require.Equal(t, "user", gjson.Get(body, "input.0.role").Str)
+		require.Equal(t, "developer", gjson.Get(body, "input.0.role").Str)
+		require.Equal(t, "user", gjson.Get(body, "input.1.role").Str)
 		require.True(t, gjson.Get(body, "stream").Bool())
 	}
 }
