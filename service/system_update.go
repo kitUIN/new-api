@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,7 @@ const (
 	maxUpdateBinaryBytes    = 512 << 20
 	systemUpdateAssetName   = "nachoai"
 	systemdServiceName      = "nachoai.service"
+	systemdRestartUnit      = "nachoai-update-restart"
 	systemdRestartDelay     = 1500 * time.Millisecond
 )
 
@@ -255,12 +258,18 @@ func CheckSystemUpdate(ctx context.Context, repository string) (*SystemUpdateInf
 	return info, err
 }
 
-func downloadUpdateBytes(ctx context.Context, downloadURL string, maxBytes int64) ([]byte, error) {
+type systemUpdateInstaller struct {
+	client        *http.Client
+	targetPath    string
+	systemctlPath string
+}
+
+func (u systemUpdateInstaller) downloadBytes(ctx context.Context, downloadURL string, maxBytes int64) ([]byte, error) {
 	request, err := newGitHubRequest(ctx, downloadURL)
 	if err != nil {
 		return nil, err
 	}
-	response, err := systemUpdateHTTPClient().Do(request)
+	response, err := u.client.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +320,7 @@ func currentExecutablePath() (string, error) {
 	return filepath.Abs(executablePath)
 }
 
-func downloadUpdateBinary(ctx context.Context, asset githubReleaseAsset, targetPath string, expectedChecksum string) (string, error) {
+func (u systemUpdateInstaller) downloadBinary(ctx context.Context, asset githubReleaseAsset, expectedChecksum string) (string, error) {
 	if asset.Size < 0 || asset.Size > maxUpdateBinaryBytes {
 		return "", errors.New("update binary size is invalid")
 	}
@@ -319,7 +328,7 @@ func downloadUpdateBinary(ctx context.Context, asset githubReleaseAsset, targetP
 	if err != nil {
 		return "", err
 	}
-	response, err := systemUpdateHTTPClient().Do(request)
+	response, err := u.client.Do(request)
 	if err != nil {
 		return "", err
 	}
@@ -329,7 +338,7 @@ func downloadUpdateBinary(ctx context.Context, asset githubReleaseAsset, targetP
 	}
 
 	pattern := ".nachoai-update-*"
-	stagedFile, err := os.CreateTemp(filepath.Dir(targetPath), pattern)
+	stagedFile, err := os.CreateTemp(filepath.Dir(u.targetPath), pattern)
 	if err != nil {
 		return "", fmt.Errorf("cannot create update file beside the executable: %w", err)
 	}
@@ -364,7 +373,7 @@ func downloadUpdateBinary(ctx context.Context, asset githubReleaseAsset, targetP
 		return "", err
 	}
 
-	targetInfo, err := os.Stat(targetPath)
+	targetInfo, err := os.Stat(u.targetPath)
 	if err != nil {
 		return "", err
 	}
@@ -460,30 +469,84 @@ func systemctlForUpdate(ctx context.Context) (string, error) {
 	return systemctlPath, nil
 }
 
-func scheduleSystemdRestart(systemctlPath string, targetPath string, backupPath string) {
-	go func() {
-		time.Sleep(systemdRestartDelay)
-		output, err := exec.Command(
-			systemctlPath,
-			"--no-block",
-			"restart",
-			systemdServiceName,
-		).CombinedOutput()
-		if err == nil {
-			return
+func scheduleSystemdRestart(systemctlPath string) error {
+	// A systemctl child of the gateway can be killed by its own restart under
+	// KillMode=control-group. Wait only for systemd to arm a separate timer.
+	// The delay lets the update response flush before that unit stops us.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "systemd-run", "--quiet", "--collect",
+		"--unit="+systemdRestartUnit, "--uid="+strconv.Itoa(os.Geteuid()),
+		fmt.Sprintf("--on-active=%dms", systemdRestartDelay.Milliseconds()),
+		"--timer-property=AccuracySec=100ms",
+		"--", systemctlPath, "restart", systemdServiceName,
+	).CombinedOutput()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == -1 && !restartFailureConfirmed(systemctlPath) {
+			// The timer may already be armed. Let the old process check the
+			// actual unit state if it survives, never roll back on a signal.
+			common.SysError("restart timer acknowledgement interrupted: " + err.Error())
+			return nil
 		}
+		return fmt.Errorf("schedule restart of %s: %w: %s", systemdServiceName, err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
 
-		common.SysError(fmt.Sprintf(
-			"failed to restart %s after update: %v: %s",
-			systemdServiceName,
-			err,
-			strings.TrimSpace(string(output)),
-		))
-		if rollbackErr := rollbackInstalledBinary(targetPath, backupPath); rollbackErr != nil {
-			common.SysError("failed to roll back system update: " + rollbackErr.Error())
+// A timer can be accepted even when systemctl subsequently refuses the restart.
+// Only the still-active original gateway may recover from that failure. A slow
+// shutdown, a pending job or an unavailable manager is not evidence of failure.
+func restartFailureConfirmed(systemctlPath string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, systemctlPath, "show", "--property=ActiveState", "--value",
+		systemdRestartUnit+".timer", systemdRestartUnit+".service").Output()
+	states := strings.Fields(string(out))
+	if err != nil || len(states) != 2 {
+		return false
+	}
+	for _, state := range states {
+		if state != "inactive" && state != "failed" {
+			return false
 		}
-		updatemaint.Resume()
-	}()
+	}
+	out, err = exec.CommandContext(ctx, systemctlPath, "show", "--property=ActiveState",
+		"--property=Job", "--property=MainPID", systemdServiceName).Output()
+	fields := strings.Fields(string(out))
+	return err == nil && slices.Contains(fields, "ActiveState=active") &&
+		slices.Contains(fields, "Job=") && slices.Contains(fields, "MainPID="+strconv.Itoa(os.Getpid()))
+}
+
+func (u systemUpdateInstaller) installAndScheduleRestart(stagedPath string) error {
+	backupPath, err := installStagedBinary(stagedPath, u.targetPath)
+	if err != nil {
+		return err
+	}
+	if err := scheduleSystemdRestart(u.systemctlPath); err != nil {
+		if rollbackErr := rollbackInstalledBinary(u.targetPath, backupPath); rollbackErr != nil {
+			return fmt.Errorf("%w; rollback also failed: %v", err, rollbackErr)
+		}
+		return err
+	}
+	go u.watchRestart(backupPath)
+	return nil
+}
+
+func (u systemUpdateInstaller) watchRestart(backupPath string) {
+	// A successful restart ends this process. While it is still alive, retry
+	// inconclusive checks so a temporary D-Bus error cannot strand maintenance.
+	for {
+		time.Sleep(10 * time.Second)
+		if restartFailureConfirmed(u.systemctlPath) {
+			break
+		}
+	}
+	common.SysError("scheduled restart did not stop " + systemdServiceName + ", restoring previous binary")
+	if err := rollbackInstalledBinary(u.targetPath, backupPath); err != nil {
+		common.SysError("failed to roll back system update: " + err.Error())
+	}
+	updatemaint.Resume()
 }
 
 func ApplySystemUpdate(ctx context.Context, repository string, expectedVersion string) (*SystemUpdateInfo, error) {
@@ -516,14 +579,46 @@ func ApplySystemUpdate(ctx context.Context, repository string, expectedVersion s
 	if err != nil {
 		return nil, err
 	}
+	installer := systemUpdateInstaller{client: systemUpdateHTTPClient(), targetPath: targetPath, systemctlPath: systemctlPath}
+	defer installer.client.CloseIdleConnections()
+	if err := installer.apply(ctx, info, *binaryAsset, *checksumsAsset); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+func (u systemUpdateInstaller) apply(ctx context.Context, info *SystemUpdateInfo, binaryAsset, checksumsAsset githubReleaseAsset) error {
+	// Keep serving traffic until the entire release is ready to install.
+	checksums, err := u.downloadBytes(ctx, checksumsAsset.BrowserDownloadURL, maxChecksumsBytes)
+	if err != nil {
+		return fmt.Errorf("failed to download release checksums: %w", err)
+	}
+	expectedChecksum, err := checksumForAsset(checksums, binaryAsset.Name)
+	if err != nil {
+		return err
+	}
+
+	stagedPath, err := u.downloadBinary(ctx, binaryAsset, expectedChecksum)
+	if err != nil {
+		return fmt.Errorf("failed to download update binary: %w", err)
+	}
+	defer os.Remove(stagedPath)
+
+	supportsHandoff, err := binaryReportsVersion(ctx, stagedPath, info.LatestVersion)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	minutes := common.GetEnvOrDefault("SYSTEM_UPDATE_ESTIMATE_MINUTES", 3)
 	if minutes <= 0 || minutes > int((1<<63-1)/time.Minute) {
 		minutes = 3
 	}
 	deadline := time.Now().Add(time.Duration(minutes) * time.Minute)
-	if err := updatemaint.Start(targetPath, deadline); err != nil {
-		return nil, err
+	if err := updatemaint.Start(u.targetPath, deadline); err != nil {
+		return err
 	}
 	restartScheduled := false
 	defer func() {
@@ -533,44 +628,16 @@ func ApplySystemUpdate(ctx context.Context, repository string, expectedVersion s
 	}()
 	info.EstimatedCompletion = deadline.Unix()
 
-	checksums, err := downloadUpdateBytes(ctx, checksumsAsset.BrowserDownloadURL, maxChecksumsBytes)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download release checksums: %w", err)
-	}
-	expectedChecksum, err := checksumForAsset(checksums, binaryAsset.Name)
-	if err != nil {
-		return nil, err
-	}
-
-	stagedPath, err := downloadUpdateBinary(ctx, *binaryAsset, targetPath, expectedChecksum)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download update binary: %w", err)
-	}
-	removeStaged := true
-	defer func() {
-		if removeStaged {
-			_ = os.Remove(stagedPath)
-		}
-	}()
-
-	supportsHandoff, err := binaryReportsVersion(ctx, stagedPath, info.LatestVersion)
-	if err != nil {
-		return nil, err
-	}
 	// Legacy releases bind the port themselves. The old gateway continues to return
 	// the maintenance notice until systemd stops it.
 	if !supportsHandoff {
 		if err := updatemaint.StopHelper(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	backupPath, err := installStagedBinary(stagedPath, targetPath)
-	if err != nil {
-		return nil, err
+	if err := u.installAndScheduleRestart(stagedPath); err != nil {
+		return err
 	}
-	removeStaged = false
-
-	scheduleSystemdRestart(systemctlPath, targetPath, backupPath)
 	restartScheduled = true
-	return info, nil
+	return nil
 }

@@ -1,13 +1,81 @@
 package service
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+type updateTransport func(*http.Request) (*http.Response, error)
+
+func (f updateTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSystemUpdateChecksReleaseBeforeMaintenance(t *testing.T) {
+	const binary = "#!/bin/sh\necho v1\n"
+	checksum := fmt.Sprintf("%x  nachoai\n", sha256.Sum256([]byte(binary)))
+	for _, tc := range []struct {
+		name, sums, body, wantErr string
+	}{
+		{"invalid checksums", "invalid", binary, "checksum does not contain"},
+		{"truncated binary", checksum, binary[:5], "binary size does not match"},
+		{"wrong checksum", checksum, strings.Replace(binary, "v1", "v2", 1), "checksum verification failed"},
+		{"wrong version", checksum, binary, "reported an unexpected version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "wrong version" && runtime.GOOS != "linux" {
+				t.Skip("the staged test executable requires Linux")
+			}
+			dir := t.TempDir()
+			target := filepath.Join(dir, systemUpdateAssetName)
+			require.NoError(t, os.WriteFile(target, []byte("old"), 0755))
+			client := &http.Client{Transport: updateTransport(func(r *http.Request) (*http.Response, error) {
+				body := tc.body
+				if r.URL.Path == "/checksums.txt" {
+					body = tc.sums
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			installer := systemUpdateInstaller{client: client, targetPath: target}
+			info := &SystemUpdateInfo{LatestVersion: "v2"}
+			// No public listener exists in this test. Entering maintenance too
+			// early would mask the download or validation error.
+			err := installer.apply(t.Context(), info,
+				githubReleaseAsset{Name: "nachoai", Size: int64(len(binary)), BrowserDownloadURL: "https://github.com/nachoai"},
+				githubReleaseAsset{BrowserDownloadURL: "https://github.com/checksums.txt"})
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Zero(t, info.EstimatedCompletion)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			data, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, "old", string(data))
+		})
+	}
+}
+
+func TestSystemUpdateRestoresBinaryWhenTimerCannotStart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir) // No systemd-run executable.
+	installer := systemUpdateInstaller{targetPath: filepath.Join(dir, systemUpdateAssetName)}
+	staged := filepath.Join(dir, "staged")
+	require.NoError(t, os.WriteFile(installer.targetPath, []byte("old"), 0755))
+	require.NoError(t, os.WriteFile(staged, []byte("new"), 0755))
+	require.ErrorContains(t, installer.installAndScheduleRestart(staged), "schedule restart")
+	data, err := os.ReadFile(installer.targetPath)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(data))
+	require.NoFileExists(t, installer.targetPath+".old")
+}
 
 func TestNormalizeGitHubRepository(t *testing.T) {
 	tests := []struct {
