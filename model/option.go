@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"github.com/QuantumNous/new-api/pkg/money"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,8 +25,7 @@ type Option struct {
 	Value string `json:"value"`
 }
 
-var groupRatioOptionUpdateMutex sync.Mutex
-var requestClientOptionUpdateMutex sync.Mutex
+var optionUpdateMutex sync.Mutex
 
 func AllOption() ([]*Option, error) {
 	var options []*Option
@@ -221,8 +221,8 @@ func InitOptionMap() {
 
 func loadOptionsFromDatabase() error {
 	// A reload that read the old schedule must finish before a newer save is applied.
-	groupRatioOptionUpdateMutex.Lock()
-	defer groupRatioOptionUpdateMutex.Unlock()
+	optionUpdateMutex.Lock()
+	defer optionUpdateMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
@@ -269,12 +269,12 @@ func SyncOptions() {
 }
 
 func UpdateOption(key string, value string) error {
+	optionUpdateMutex.Lock()
+	defer optionUpdateMutex.Unlock()
 	if strings.EqualFold(strings.TrimSpace(key), "RequestClientRules") {
 		key = "RequestClientRules"
 	}
 	if key == "RequestClientRules" {
-		requestClientOptionUpdateMutex.Lock()
-		defer requestClientOptionUpdateMutex.Unlock()
 		if err := common.CheckRequestClientRules(value); err != nil {
 			return err
 		}
@@ -311,8 +311,6 @@ func UpdateOption(key string, value string) error {
 			return errors.New("invalid display currency")
 		}
 	case "ModelPricing", ratio_setting.TokenPricesKey, "ModelPrice":
-		groupRatioOptionUpdateMutex.Lock()
-		defer groupRatioOptionUpdateMutex.Unlock()
 		if key == "ModelPricing" {
 			var pair struct {
 				Tokens string `json:"ModelTokenPrices"`
@@ -325,7 +323,7 @@ func UpdateOption(key string, value string) error {
 		}
 		return applyPriceOptions([]Option{{Key: key, Value: value}}, true)
 	case "GroupRatio":
-		return updateGroupRatioOption(value)
+		return commitGroupRatio(value, GroupRatioHistorySourceManual)
 	case "UserUsableGroups":
 		return updateUserUsableGroupsOption(value)
 	case "GroupTypes":
@@ -346,8 +344,6 @@ func UpdateOption(key string, value string) error {
 		if err := ratio_setting.CheckGroupTimedRatios(value); err != nil {
 			return err
 		}
-		groupRatioOptionUpdateMutex.Lock()
-		defer groupRatioOptionUpdateMutex.Unlock()
 		option := Option{Key: key, Value: value}
 		if err := DB.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "key"}},
@@ -364,39 +360,76 @@ func UpdateOption(key string, value string) error {
 		return updateGroupSpecialUsableGroupOption(value)
 	}
 
-	option := Option{
-		Key: key,
+	return commitOption(key, value)
+}
+
+// Validate with isolated values. In particular RWMap.UnmarshalJSON clears
+// its receiver before parsing and must not run on live settings here.
+func validateOptionCandidate(key, value string) error {
+	switch key {
+	case "RetryTimes":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return errors.New("invalid retry count")
+		}
+	case "GroupRatio":
+		return ratio_setting.CheckGroupRatio(value)
+	case "UserUsableGroups":
+		return common.UnmarshalJsonStr(value, new(map[string]string))
+	case "GroupGroupRatio":
+		return common.UnmarshalJsonStr(value, new(map[string]map[string]float64))
+	case "Chats", "PayMethods":
+		return common.UnmarshalJsonStr(value, new([]map[string]string))
+	case "AutoGroups":
+		return common.UnmarshalJsonStr(value, new([]string))
+	case "TopupGroupRatio":
+		return common.UnmarshalJsonStr(value, new(map[string]float64))
+	case "XznPayMethods":
+		return setting.ValidateXznPayMethodsJson(value)
+	case "RelayConcurrency":
+		_, err := setting.ParseRelayConcurrency(value)
+		return err
+	case "AutomaticDisableStatusCodes", "AutomaticRetryStatusCodes":
+		_, err := operation_setting.ParseHTTPStatusCodeRanges(value)
+		return err
+	case "ModelRequestRateLimitGroup":
+		return setting.CheckModelRequestRateLimitGroup(value)
+	case "group_ratio_setting.upstream_group_ratio_bindings":
+		return ratio_setting.CheckUpstreamGroupRatioBindings(value)
+	case operation_setting.ToolPriceOptionKey:
+		return operation_setting.ValidateToolPricesJSON(value)
 	}
-	saveOptionValue(&option, key, value)
+	if section, field, ok := strings.Cut(key, "."); ok {
+		if cfg := config.GlobalConfig.Get(section); cfg != nil {
+			candidate := reflect.New(reflect.TypeOf(cfg).Elem()).Interface()
+			return config.UpdateConfigFromMap(candidate, map[string]string{field: value})
+		}
+	}
+	return nil
+}
+
+func commitOption(key, value string) error {
+	if err := validateOptionCandidate(key, value); err != nil {
+		return err
+	}
+	row := Option{Key: key, Value: value}
+	if err := DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&row).Error; err != nil {
+		return err
+	}
 	return updateOptionMap(key, value)
 }
 
-func saveOptionValue(option *Option, key string, value string) {
-	// https://gorm.io/docs/update.html#Save-All-Fields
-	DB.FirstOrCreate(option, Option{Key: key})
-	option.Value = value
-	// Save is a combination function.
-	// If save value does not contain primary key, it will execute Create,
-	// otherwise it will execute Update (with all fields).
-	DB.Save(option)
-}
-
-func updateGroupRatioOption(value string) error {
-	return UpdateGroupRatioOptionWithSource(value, GroupRatioHistorySourceManual)
-}
-
 func UpdateGroupRatioOptionWithSource(value string, source string) error {
-	groupRatioOptionUpdateMutex.Lock()
-	defer groupRatioOptionUpdateMutex.Unlock()
+	optionUpdateMutex.Lock()
+	defer optionUpdateMutex.Unlock()
 
+	return commitGroupRatio(value, source)
+}
+
+func commitGroupRatio(value, source string) error {
 	previousRatios := ratio_setting.GetGroupRatioCopy()
 
-	option := Option{
-		Key: "GroupRatio",
-	}
-	saveOptionValue(&option, "GroupRatio", value)
-
-	if err := updateOptionMap("GroupRatio", value); err != nil {
+	if err := commitOption("GroupRatio", value); err != nil {
 		return err
 	}
 
@@ -418,12 +451,7 @@ func updateUserUsableGroupsOption(value string) error {
 		common.SysLog("failed to parse previous user usable groups: " + err.Error())
 	}
 
-	option := Option{
-		Key: "UserUsableGroups",
-	}
-	saveOptionValue(&option, "UserUsableGroups", value)
-
-	if err := updateOptionMap("UserUsableGroups", value); err != nil {
+	if err := commitOption("UserUsableGroups", value); err != nil {
 		return err
 	}
 
@@ -444,12 +472,7 @@ func updateGroupTypesOption(value string) error {
 		return err
 	}
 
-	option := Option{
-		Key: "GroupTypes",
-	}
-	saveOptionValue(&option, "GroupTypes", value)
-
-	if err := updateOptionMap("GroupTypes", value); err != nil {
+	if err := commitOption("GroupTypes", value); err != nil {
 		return err
 	}
 
@@ -461,9 +484,7 @@ func updateGroupCombinationsOption(value string) error {
 		return err
 	}
 
-	option := Option{Key: "group_ratio_setting.group_combinations"}
-	saveOptionValue(&option, option.Key, value)
-	if err := updateOptionMap(option.Key, value); err != nil {
+	if err := commitOption("group_ratio_setting.group_combinations", value); err != nil {
 		return err
 	}
 	return nil
@@ -472,12 +493,7 @@ func updateGroupCombinationsOption(value string) error {
 func updateUpstreamGroupRatioBindingsOption(value string) error {
 	previousBindings := ratio_setting.GetUpstreamGroupRatioBindingsCopy()
 
-	option := Option{
-		Key: "group_ratio_setting.upstream_group_ratio_bindings",
-	}
-	saveOptionValue(&option, "group_ratio_setting.upstream_group_ratio_bindings", value)
-
-	if err := updateOptionMap("group_ratio_setting.upstream_group_ratio_bindings", value); err != nil {
+	if err := commitOption("group_ratio_setting.upstream_group_ratio_bindings", value); err != nil {
 		return err
 	}
 
@@ -488,12 +504,7 @@ func updateUpstreamGroupRatioBindingsOption(value string) error {
 }
 
 func updateGroupSpecialUsableGroupOption(value string) error {
-	option := Option{
-		Key: "group_ratio_setting.group_special_usable_group",
-	}
-	saveOptionValue(&option, "group_ratio_setting.group_special_usable_group", value)
-
-	if err := updateOptionMap("group_ratio_setting.group_special_usable_group", value); err != nil {
+	if err := commitOption("group_ratio_setting.group_special_usable_group", value); err != nil {
 		return err
 	}
 
@@ -919,7 +930,7 @@ func handleConfigUpdate(key, value string) (bool, error) {
 	return true, nil // 已处理
 }
 
-// The caller serializes saves and reloads with groupRatioOptionUpdateMutex.
+// The caller serializes saves and reloads with optionUpdateMutex.
 // Validate both maps before writing. One multi-row upsert commits a mode
 // switch atomically, then requests see both maps via the same snapshot.
 func applyPriceOptions(rows []Option, persist bool) error {
