@@ -8,3 +8,11 @@ docs
 .eslintcache
 .gocache
 /web/node_modules
+.cache
+.env
+web/.env
+*.db
+*.exe
+logs
+electron/node_modules
+electron/dist

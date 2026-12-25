@@ -1,0 +1,14 @@
+name: Prepare verified build
+description: Install Go and restore the exact frontend tested in this run
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version-file: .go-version
+    - uses: actions/download-artifact@v4
+      with:
+        name: web-dist
+        path: web/dist
+    - shell: bash
+      run: test -s web/dist/index.html

@@ -75,7 +75,7 @@ web/           — React frontend
 
 ## Verification
 
-From a clean checkout, run `bun install --frozen-lockfile` and `bun run build:check` in `web` before compiling the embedded frontend. From the repository root run the checks relevant to the change.
+From a clean checkout, run `bun install --frozen-lockfile`, `bun run test` and `bun run build:check` in `web` before compiling the embedded frontend. Commit `web/bun.lock` with dependency changes. Keep `.go-version`, `web/.bun-version` and the Docker builders aligned. See [CI and release verification](docs/ci-verification.md) for smoke tests and isolated services. From the repository root run the checks relevant to the change.
 
 ```sh
 python scripts/check-backend-imports.py

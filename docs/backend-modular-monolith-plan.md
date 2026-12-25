@@ -213,7 +213,7 @@ go test -race -count=1 ./internal/... ./controller/... ./service/... ./model/...
 go test ./relay -run '^$' -bench '^BenchmarkResponsesPreparation$' -benchmem -benchtime=500ms -count=3
 ```
 
-基线审查时 Go 全量测试通过，`go vet` 存在锁复制、结构体标签、不可达代码和上下文释放问题。先记录已有诊断并阻止新增，再逐步清零。现有 [PR 检查](../.github/workflows/pr-check.yml) 主要检查提交规范，建议新增独立的 `pull_request` 测试流程，以只读权限运行变更代码。将通过测试的同一提交交给发布流程。
+基线审查时 Go 全量测试通过，`go vet` 的历史诊断已在迁移期间修复。[PR 检查](../.github/workflows/pr-check.yml) 检查提交规范，[自动化验证](../.github/workflows/backend.yml) 在 `pull_request` 事件中以只读权限运行变更代码。发布流程验证目标提交并复用本次构建的前端产物。具体命令、隔离服务和兼容版本见[持续集成与发布验收](ci-verification.md)。
 
 ### 7.2 增量测试矩阵
 

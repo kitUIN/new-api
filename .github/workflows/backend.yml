@@ -2,45 +2,270 @@ name: Backend verification
 on:
   pull_request:
   workflow_call:
+    inputs:
+      sha:
+        type: string
+      version:
+        type: string
+  workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * *'
 permissions:
   contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
 jobs:
-  backend:
+  frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/.bun-version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock', 'web/.bun-version') }}
+      - run: bun install --frozen-lockfile
+      - run: bun run test 2>&1 | tee "$RUNNER_TEMP/web-tests.txt"
+      - name: Check changed frontend files on PRs
+        if: github.event_name == 'pull_request'
+        run: |
+          mapfile -d '' files < <(git diff --relative --name-only --diff-filter=ACMR -z HEAD^1 HEAD -- '*.ts' '*.tsx' '*.js' '*.mjs')
+          if (( ${#files[@]} )); then
+            bun run eslint -- "${files[@]}"
+            bun run prettier --check -- "${files[@]}"
+          fi
+      - name: Report existing frontend style issues
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          status=0
+          bun run lint || status=1
+          bun run format:check || status=1
+          exit "$status"
+      - run: bun run build:check
+        env:
+          VITE_REACT_APP_VERSION: ${{ inputs.version || github.ref_name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist/
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-tests
+          path: ${{ runner.temp }}/web-tests.txt
+          overwrite: true
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 -shellcheck= -pyflakes=
+      - run: go test -count=1 ./internal/...
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+      - run: |
+          go test -race -count=1 ./internal/... ./controller/... ./service/... ./model/... ./relay/... ./middleware/... ./pkg/updatemaint 2>&1 | tee race.txt
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: race
+          path: race.txt
+          overwrite: true
+
+  static:
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/verified-build
+      - run: python3 scripts/check-backend-imports.py
+      - run: go vet ./...
+      - run: go build ./...
+
+  tests:
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       redis:
         image: redis:7-alpine
         ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
       mysql:
         image: mysql:5.7
         env:
           MYSQL_DATABASE: plan_test
           MYSQL_ROOT_PASSWORD: isolated_test
         ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pisolated_test" --health-interval 3s --health-timeout 5s --health-retries 30
       postgres:
         image: postgres:12-alpine
         env:
           POSTGRES_DB: plan_test
           POSTGRES_PASSWORD: isolated_test
         ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres -d plan_test" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/verified-build
+      - name: Test all packages with isolated services
+        env:
+          RELAY_TEST_REDIS_ADDR: 127.0.0.1:6379
+          PLAN_TEST_MYSQL: root:isolated_test@tcp(127.0.0.1:3306)/plan_test?parseTime=true
+          PLAN_TEST_POSTGRES: postgres://postgres:isolated_test@127.0.0.1:5432/plan_test?sslmode=disable
+        run: |
+          : "${PLAN_TEST_MYSQL:?}" "${PLAN_TEST_POSTGRES:?}" "${RELAY_TEST_REDIS_ADDR:?}"
+          go test -count=1 -coverpkg=./internal/... -coverprofile=coverage.out -json ./... > tests.jsonl || { tail -n 100 tests.jsonl; exit 1; }
+          go tool cover -func=coverage.out > coverage.txt
+          python3 scripts/ci-report.py tests tests.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: go-tests
+          path: |
+            tests.jsonl
+            coverage.*
+          overwrite: true
+          retention-days: 7
+
+  lifecycle:
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/verified-build
+      - name: Verify the native binary
+        run: |
+          go build -o "$RUNNER_TEMP/new-api" -ldflags "-X github.com/QuantumNous/new-api/common.Version=v0.0.0-${GITHUB_SHA}" .
+          bash scripts/check-version.sh "$RUNNER_TEMP/new-api" "v0.0.0-${GITHUB_SHA}"
+      - if: github.event_name == 'pull_request'
+        run: python3 scripts/gateway-smoke.py "$RUNNER_TEMP/new-api"
+      - name: Check out the compatible schema baseline
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: e3c8e9f7da40845abf2eca3266a6d562f12086b0
+          path: .compat
+          persist-credentials: false
+      - name: Upgrade, roll back and exercise two gateways
+        if: github.event_name != 'pull_request'
+        env:
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+          SOAK_SECONDS: ${{ github.event_name == 'schedule' && '600' || '0' }}
+        run: |
+          cp -r web/dist .compat/web/
+          (cd .compat && go build -o "$RUNNER_TEMP/compat" .)
+          python3 scripts/gateway-smoke.py "$RUNNER_TEMP/new-api" --compat "$RUNNER_TEMP/compat" --redis-container "$REDIS_CONTAINER" --soak "$SOAK_SECONDS" 2>&1 | tee lifecycle.txt
+          tail -n 5 lifecycle.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: lifecycle
+          path: lifecycle.txt
+          overwrite: true
+
+  performance:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-      - working-directory: web
-        run: bun install --frozen-lockfile && bun run build:check
-      - run: python3 scripts/check-backend-imports.py
-      - run: go vet ./...
-      - run: go test -count=1 ./...
+          go-version-file: .go-version
+      - uses: actions/cache/restore@v4
+        with:
+          path: baseline.json
+          key: relay-perf-v1-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: relay-perf-v1-${{ runner.arch }}-
+      - name: Record performance and repeat recovery scenarios
+        run: |
+          go test ./relay -run '^$' -bench '^BenchmarkResponsesPreparation$' -benchmem -benchtime=500ms -count=3 > bench.txt
+          go test ./controller -run '^$' -bench '^BenchmarkRelayRound$' -benchmem -benchtime=1000x -count=3 >> bench.txt
+          python3 scripts/ci-report.py bench bench.txt >> "$GITHUB_STEP_SUMMARY"
+          go test -count=5 -shuffle=on ./internal/task ./model ./relay ./relay/channel ./controller ./service \
+            -run '^Test(WorkerRecovery|DrawingDispatchRecovery|SoraSubmissionRecovery|LocalDrawingWorkerEndToEnd|AttemptTerminalGuards|ResponsesWebSocketHTTPBridgeCancellation|ResponsesWebSocketSteeringFailuresDoNotRefundActiveRound|RedisRelayMixedPageAndReclaim|RedisRelayCleanupAfterUnconfirmedRebind|RedisRelayExpiredThenLateSettlement)$' 2>&1 | tee recovery.txt
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'schedule'
+        with:
+          path: baseline.json
+          key: relay-perf-v1-${{ runner.arch }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: |
+            bench.txt
+            baseline.json
+            recovery.txt
+          overwrite: true
+          retention-days: 30
+
+  backend:
+    needs: [frontend, workflows, race, static, tests, lifecycle, performance]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all applicable checks
         env:
-          RELAY_TEST_REDIS_ADDR: localhost:6379
-          PLAN_TEST_MYSQL: root:isolated_test@tcp(127.0.0.1:3306)/plan_test?parseTime=true
-          PLAN_TEST_POSTGRES: postgres://postgres:isolated_test@localhost:5432/plan_test?sslmode=disable
-      - run: go test -race -count=1 ./internal/... ./controller/... ./service/... ./model/... ./relay/... ./middleware/...
-      - run: |
-          go build -o "$RUNNER_TEMP/new-api" -ldflags "-X github.com/QuantumNous/new-api/common.Version=v0.0.0-${GITHUB_SHA}" .
-          bash scripts/check-version.sh "$RUNNER_TEMP/new-api" "v0.0.0-${GITHUB_SHA}"
+          REQUIRED: ${{ needs.frontend.result }},${{ needs.workflows.result }},${{ needs.race.result }},${{ needs.static.result }},${{ needs.tests.result }},${{ needs.lifecycle.result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+        run: |
+          [[ "$REQUIRED" == success,success,success,success,success,success ]]
+          [[ "$PERFORMANCE" == success || "$PERFORMANCE" == skipped ]]

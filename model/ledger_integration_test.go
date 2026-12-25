@@ -32,22 +32,34 @@ func TestLedgerDialects(t *testing.T) {
 				}
 				driver = postgres.Open(os.Getenv("PLAN_TEST_POSTGRES"))
 			}
-			orig := DB
+			orig, origLog := DB, LOG_DB
 			oldLite, oldMy, oldPG := common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL
 			defer func() {
-				DB = orig
+				DB, LOG_DB = orig, origLog
 				common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL = oldLite, oldMy, oldPG
 				initCol()
 			}()
 			db, err := gorm.Open(driver, &gorm.Config{})
 			require.NoError(t, err)
-			DB = db
+			DB, LOG_DB = db, db
 			common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL = name == "sqlite", name == "mysql", name == "postgres"
 			initCol()
 			sqlDB, err := db.DB()
 			require.NoError(t, err)
 			defer sqlDB.Close()
-			sqlDB.SetMaxOpenConns(1)
+			// SQLite :memory: is per connection. Server databases must exercise
+			// overlapping transactions rather than serialize at the pool.
+			if name == "sqlite" {
+				sqlDB.SetMaxOpenConns(1)
+			} else {
+				sqlDB.SetMaxOpenConns(2)
+				first, err := sqlDB.Conn(t.Context())
+				require.NoError(t, err)
+				second, err := sqlDB.Conn(t.Context())
+				require.NoError(t, first.Close())
+				require.NoError(t, err)
+				require.NoError(t, second.Close())
+			}
 			var version string
 			query := "SELECT version()"
 			if name == "sqlite" {
@@ -86,10 +98,15 @@ func TestLedgerDialects(t *testing.T) {
 			won, err := QueueTaskSettlement(ctx, saved, TaskStatusSubmitted, 0, "failed")
 			require.NoError(t, err)
 			require.True(t, won)
-			for range 2 {
-				_, _, err = ApplyTaskSettlement(ctx, saved.ID)
-				require.NoError(t, err)
-			}
+			applied := [2]bool{}
+			results := contend(func(i int) error {
+				task, _, err := ApplyTaskSettlement(ctx, saved.ID)
+				applied[i] = task != nil
+				return err
+			})
+			require.NoError(t, results[0])
+			require.NoError(t, results[1])
+			require.NotEqual(t, applied[0], applied[1])
 			require.NoError(t, db.First(&u, u.Id).Error)
 			require.EqualValues(t, 4000000000, u.Quota)
 			require.EqualValues(t, 100000000, u.DividendQuota)
@@ -114,9 +131,13 @@ func TestLedgerDialects(t *testing.T) {
 			drawing := Task{TaskID: GenerateTaskID(), UserId: u.Id, Platform: constant.TaskPlatformImage, Status: TaskStatusSubmitted}
 			msg := DrawingMessage{UserId: u.Id, TaskID: drawing.TaskID, Status: "pending"}
 			require.NoError(t, CreateDrawingTask(ctx, &msg, &drawing))
-			require.NoError(t, ClaimDrawing(ctx, drawing.TaskID, "node"))
-			require.NoError(t, StartDrawing(ctx, drawing.TaskID, "node"))
-			require.NoError(t, StageDrawing(ctx, drawing.TaskID, "node", []byte(`[{"url":"result"}]`), ""))
+			owners := [2]string{"first", "second"}
+			winner := singleWinner(t, contend(func(i int) error {
+				return ClaimDrawing(ctx, drawing.TaskID, owners[i])
+			}), ErrSubmissionState)
+			require.ErrorIs(t, StartDrawing(ctx, drawing.TaskID, owners[1-winner]), ErrSubmissionState)
+			require.NoError(t, StartDrawing(ctx, drawing.TaskID, owners[winner]))
+			require.NoError(t, StageDrawing(ctx, drawing.TaskID, owners[winner], []byte(`[{"url":"result"}]`), ""))
 			require.NoError(t, FinishDrawing(ctx, drawing.TaskID))
 			require.NoError(t, db.First(&msg, msg.ID).Error)
 			require.Contains(t, string(msg.ResultData), "result")
@@ -127,6 +148,8 @@ func TestLedgerDialects(t *testing.T) {
 			require.NoError(t, SaveProviderQuery(ctx, &q, ProviderGroups, dto.ChannelProviderSettings{GroupQuery: dto.GroupQuery{LastCheckTime: 100}}))
 			require.EqualValues(t, 2, q.Balance)
 			require.NotNil(t, q.GetOtherSettings().BalanceQuery.LastResult)
+			t.Run("funding", testConcurrentFunding)
+			t.Run("payment", testConcurrentPayment)
 		})
 	}
 }

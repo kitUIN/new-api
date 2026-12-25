@@ -8,6 +8,7 @@
     "build": "bun run --env-file=.env.build rsbuild build",
     "build:check": "tsc -b && bun run build",
     "typecheck": "tsc -b",
+    "test": "bun test ./src",
     "lint": "eslint .",
     "preview": "rsbuild preview",
     "format:check": "prettier --check .",
