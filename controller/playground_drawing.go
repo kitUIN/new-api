@@ -380,11 +380,6 @@ func SubmitDrawingTask(c *gin.Context) {
 		TaskID:    taskId,
 		Status:    "pending",
 	}
-	if err := model.CreateDrawingMessage(msg); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-
 	now := time.Now().Unix()
 	task := &model.Task{
 		TaskID:     taskId,
@@ -403,7 +398,7 @@ func SubmitDrawingTask(c *gin.Context) {
 	if len(req.Images) > 0 {
 		task.Action = "edit"
 	}
-	if err := task.Insert(); err != nil {
+	if err := model.CreateDrawingTask(c.Request.Context(), msg, task); err != nil {
 		common.ApiError(c, err)
 		return
 	}

@@ -226,7 +226,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		UseTime:          useTimeSeconds,
 		IsStream:         isStream,
 		Group:            group,
-		Ip:               c.ClientIP(),
+		Ip:               relayClientIP(c),
 		RequestId:        requestId,
 		Other:            otherStr,
 	}
@@ -347,7 +347,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UseTime:             params.UseTimeSeconds,
 		IsStream:            params.IsStream,
 		Group:               params.Group,
-		Ip:                  c.ClientIP(),
+		Ip:                  relayClientIP(c),
 		RequestId:           requestId,
 		Other:               otherStr,
 	}

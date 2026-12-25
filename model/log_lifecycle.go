@@ -161,7 +161,7 @@ func requestLog(c *gin.Context, info *relaycommon.RelayInfo, group string, other
 		TokenId: info.TokenId, TokenName: c.GetString("token_name"),
 		ModelName: info.OriginModelName, Group: group,
 		CreatedAt: now, HeartbeatAt: now, Type: LogTypePending, Status: "in_progress",
-		RequestId: info.RequestId, IsStream: info.IsStream, Ip: c.ClientIP(),
+		RequestId: info.RequestId, IsStream: info.IsStream, Ip: relayClientIP(c),
 		Other: common.MapToJsonStr(appendRequestLogInfo(c, other)),
 	}
 	if !info.StartTime.IsZero() {
@@ -478,4 +478,12 @@ func StartUsageLogMaintenance(jobs *common.Scheduler) {
 		}
 	})
 	startUsageLogNotifications(jobs)
+}
+
+// Background image transports have no inbound network peer.
+func relayClientIP(c *gin.Context) string {
+	if c.Request == nil || c.Request.RemoteAddr == "" {
+		return ""
+	}
+	return c.ClientIP()
 }

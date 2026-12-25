@@ -310,8 +310,7 @@ func startGatewayJobs(jobs *common.Scheduler) {
 
 	if common.IsMasterNode {
 		jobs.Every(30*time.Second, true, model.RunTemporaryQuotaMaintenance)
-		service.ProcessImageTaskFunc = controller.ProcessImageTask
-		service.StartImageTaskWorker(jobs)
+		service.StartImageTaskWorker(jobs, controller.ProcessImageTask)
 	}
 }
 

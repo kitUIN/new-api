@@ -178,11 +178,6 @@ func UpdateDrawingSessionTitle(sessionId string, userId int, title string) error
 	}).Error
 }
 
-func CreateDrawingMessage(msg *DrawingMessage) error {
-	msg.CreatedAt = time.Now().Unix()
-	return DB.Create(msg).Error
-}
-
 func GetDrawingMessagesBySessionId(sessionId string, userId int) ([]*DrawingMessage, error) {
 	var messages []*DrawingMessage
 	err := DB.Where("session_id = ? AND user_id = ?", sessionId, userId).Order("id ASC").Find(&messages).Error

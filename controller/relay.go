@@ -152,6 +152,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	newAPIError = executeRelay(c, relayInfo, request, decodeStart, decodeEnd)
+}
+
+// executeRelay accepts an already validated request. The HTTP and drawing
+// transports own decoding and consuming the result.
+func executeRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo, request dto.Request, decodeStart, decodeEnd time.Time) (newAPIError *types.NewAPIError) {
+	relayFormat := relayInfo.RelayFormat
+	var err error
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	attempted := false
 	defer func() { newAPIError = service.FinishHTTPRelay(c, relayInfo, newAPIError, attempted) }()
@@ -279,6 +287,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryLogStr := fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
 		logger.LogInfo(c, retryLogStr)
 	}
+	return newAPIError
 }
 
 var upgrader = websocket.Upgrader{
