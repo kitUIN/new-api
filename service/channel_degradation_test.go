@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
@@ -43,7 +45,52 @@ func TestDetectChannelDegradation(t *testing.T) {
 			raw, err := common.Marshal(result)
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), "private")
-			require.NotContains(t, string(raw), "Hello")
+			require.NotContains(t, string(raw), "大狗叫 Ciallo")
+			require.NotContains(t, string(raw), `"truncated"`)
+			for i, check := range result.Checks {
+				require.False(t, check.Truncated)
+				if check.Status == "request_error" {
+					require.Empty(t, check.Reply)
+				} else {
+					require.Equal(t, []string{tc.first, tc.second}[i], check.Reply)
+				}
+			}
 		})
+	}
+}
+
+func TestDetectChannelDegradationReplyLimit(t *testing.T) {
+	prefix := strings.Repeat("猫", maxDegradationReplyRunes)
+	result := DetectChannelDegradation(t.Context(), func(_ context.Context, prompt string) (string, error) {
+		if prompt == "ciallo" {
+			return prefix + "Ciallo", nil
+		}
+		return prefix, nil
+	})
+	require.Equal(t, "mismatch", result.Checks[0].Status)
+	require.False(t, result.Checks[0].Truncated)
+	require.Equal(t, "passed", result.Checks[1].Status)
+	require.True(t, result.Checks[1].Truncated)
+	for _, check := range result.Checks {
+		require.True(t, utf8.ValidString(check.Reply))
+		require.Equal(t, prefix, check.Reply)
+	}
+	raw, err := common.Marshal(result)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"truncated":true`)
+	require.Contains(t, string(raw), `"reply":"`+prefix+`"`)
+}
+
+func TestDetectChannelDegradationCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := DetectChannelDegradation(ctx, func(context.Context, string) (string, error) {
+		cancel()
+		return "partial 大狗叫", nil
+	})
+	for _, check := range result.Checks {
+		require.Equal(t, "request_error", check.Status)
+		require.Empty(t, check.Reply)
+		require.False(t, check.Truncated)
 	}
 }

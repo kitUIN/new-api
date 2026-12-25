@@ -26,11 +26,13 @@ type DegradationResult struct {
 	Checks   []DegradationCheck `json:"checks,omitempty"`
 }
 
-// Store only the fixed challenge and its outcome, never the upstream reply.
+// DegradationCheck stores bounded text from completed replies, never upstream errors.
 type DegradationCheck struct {
-	Prompt   string `json:"prompt"`
-	Expected string `json:"expected"`
-	Status   string `json:"status"`
+	Prompt    string `json:"prompt"`
+	Expected  string `json:"expected"`
+	Status    string `json:"status"`
+	Reply     string `json:"reply,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 func (r DegradationResult) Value() (driver.Value, error) {

@@ -8,6 +8,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
+const maxDegradationReplyRunes = 1000
+
 // Each prompt is a separate conversation. Do not send the expected answer.
 func DetectChannelDegradation(ctx context.Context, sample ChannelSample) model.DegradationResult {
 	result := model.DegradationResult{
@@ -19,7 +21,7 @@ func DetectChannelDegradation(ctx context.Context, sample ChannelSample) model.D
 	}
 	for i := range result.Checks {
 		check := &result.Checks[i]
-		check.Status = checkDegradationReply(ctx, sample, *check)
+		checkDegradationReply(ctx, sample, check)
 		// A confirmed mismatch counts even when the other request failed.
 		switch check.Status {
 		case "mismatch":
@@ -33,18 +35,30 @@ func DetectChannelDegradation(ctx context.Context, sample ChannelSample) model.D
 	return result
 }
 
-func checkDegradationReply(ctx context.Context, sample ChannelSample, check model.DegradationCheck) string {
+func checkDegradationReply(ctx context.Context, sample ChannelSample, check *model.DegradationCheck) {
+	check.Status = "request_error"
 	if ctx.Err() != nil {
-		return "request_error"
+		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	text, err := sample(ctx, check.Prompt)
-	if err != nil || strings.TrimSpace(text) == "" {
-		return "request_error"
+	if ctx.Err() != nil || err != nil || strings.TrimSpace(text) == "" {
+		return
 	}
 	if strings.Contains(text, check.Expected) {
-		return "passed"
+		check.Status = "passed"
+	} else {
+		check.Status = "mismatch"
 	}
-	return "mismatch"
+	runes := 0
+	for i := range text {
+		if runes == maxDegradationReplyRunes {
+			check.Reply = strings.Clone(text[:i])
+			check.Truncated = true
+			return
+		}
+		runes++
+	}
+	check.Reply = text
 }

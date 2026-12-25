@@ -42,7 +42,7 @@ func TestChannelDegradationAPI(t *testing.T) {
 		if !*req.Stream {
 			answer := "大狗叫！"
 			if prompt == "ciallo" {
-				answer = "ciallo"
+				answer = "private reply: ciallo"
 			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"%s","reasoning_content":"Ciallo"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`, answer)
@@ -101,6 +101,8 @@ func TestChannelDegradationAPI(t *testing.T) {
 	require.Equal(t, plan.NextCheckAt, manual.NextCheckAt)
 	require.Equal(t, "mismatch", manual.ManualResult.Decision)
 	require.Equal(t, "other", manual.ManualResult.Model)
+	require.Len(t, manual.ManualResult.Checks, 2)
+	require.Equal(t, "private reply: ciallo", manual.ManualResult.Checks[1].Reply)
 	require.Nil(t, manual.ScheduledResult)
 	require.Empty(t, degradationAlert(ch, false, *manual.ManualResult))
 	alert := degradationAlert(ch, true, *manual.ManualResult)
@@ -108,6 +110,8 @@ func TestChannelDegradationAPI(t *testing.T) {
 	require.Contains(t, alert, "ciallo")
 	require.NotContains(t, alert, "叮咚鸡")
 	require.NotContains(t, alert, "active")
+	require.NotContains(t, alert, "private reply")
+	require.NotContains(t, alert, "大狗叫")
 	runDue := func() {
 		require.NoError(t, model.DB.Table("channels").Where("id = ?", ch.Id).Update("degradation_next_run_at", 1).Error)
 		degradationDetector.testDue()

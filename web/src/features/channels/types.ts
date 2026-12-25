@@ -67,6 +67,8 @@ const degradationResultSchema = detectorResultSchema.extend({
         prompt: z.string(),
         expected: z.string(),
         status: z.enum(['passed', 'mismatch', 'request_error']),
+        reply: z.string().optional(),
+        truncated: z.boolean().optional(),
       })
     )
     .optional(),

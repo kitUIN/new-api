@@ -43,7 +43,7 @@ func TestChannelDegradationScheduleAndResults(t *testing.T) {
 	require.Equal(t, []int{ch.Id}, due(at))
 	require.True(t, claim(first, true, at))
 	require.False(t, claim(load(), false, at))
-	scheduled := DegradationResult{Model: "a", TestedAt: at, Decision: "mismatch", Checks: []DegradationCheck{{Prompt: "ciallo", Expected: "Ciallo", Status: "mismatch"}}}
+	scheduled := DegradationResult{Model: "a", TestedAt: at, Decision: "mismatch", Checks: []DegradationCheck{{Prompt: "ciallo", Expected: "Ciallo", Status: "mismatch", Reply: "未命中", Truncated: true}}}
 	require.NoError(t, first.FinishDegradation(true, scheduled))
 	require.False(t, claim(first, true, at+1))
 	manual := load()

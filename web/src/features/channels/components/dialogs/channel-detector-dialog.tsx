@@ -22,9 +22,11 @@ import dayjs from 'dayjs'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, Fingerprint, Loader2 } from 'lucide-react'
+import { AlertTriangle, Brain, Fingerprint, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Combobox,
@@ -38,6 +40,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -67,6 +70,14 @@ const schema = z.object({
   stream: z.boolean(),
 })
 
+const INTERVAL_PRESETS = [
+  { minutes: 15, unit: 'm' as const, count: 15 },
+  { minutes: 30, unit: 'm' as const, count: 30 },
+  { minutes: 60, unit: 'h' as const, count: 1 },
+  { minutes: 360, unit: 'h' as const, count: 6 },
+  { minutes: 1440, unit: 'h' as const, count: 24 },
+]
+
 function running(kind: ChannelDetector, channel?: Channel) {
   return (channel?.[kind]?.running_until ?? 0) > dayjs().unix()
 }
@@ -90,38 +101,51 @@ export function ChannelDetectorDialog(props: Props) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
+      <DialogContent className='max-h-[90dvh] overflow-hidden sm:max-w-xl'>
         <DialogHeader className='pr-6'>
           <DialogTitle className='flex min-w-0 items-center gap-2'>
-            <Icon className='size-5 shrink-0' />
-            {degradation
-              ? t('channels.degradation.title')
-              : t('channels.fingerprint.title')}
+            <Icon className='size-4 shrink-0' />
+            <span>
+              {degradation
+                ? t('channels.degradation.title')
+                : t('channels.fingerprint.title')}
+            </span>
             <span className='text-muted-foreground truncate text-sm font-normal'>
               {props.channel.name}
             </span>
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className='text-xs leading-relaxed'>
             {degradation
               ? t('channels.degradation.hint')
               : t('channels.fingerprint.hint')}
           </DialogDescription>
         </DialogHeader>
-        {detail.isLoading && (
-          <Loader2 className='mx-auto size-5 animate-spin' />
-        )}
-        {channel && (
-          <DetectorForm
-            kind={props.kind}
-            key={JSON.stringify([
-              props.kind,
-              state?.model,
-              state?.interval_minutes,
-              state?.stream,
-            ])}
-            channel={channel}
-          />
-        )}
+
+        <div className='max-h-[68dvh] space-y-4 overflow-y-auto py-1 pr-1'>
+          {detail.isLoading && (
+            <div className='flex items-center justify-center py-8'>
+              <Loader2 className='text-muted-foreground size-5 animate-spin' />
+            </div>
+          )}
+          {channel && (
+            <DetectorForm
+              kind={props.kind}
+              key={JSON.stringify([
+                props.kind,
+                state?.model,
+                state?.interval_minutes,
+                state?.stream,
+              ])}
+              channel={channel}
+            />
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant='outline' onClick={props.onClose}>
+            {t('Close')}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -142,6 +166,7 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
       new Set([...parseModelsList(channel.models), ...targets])
     ).filter((name) => !name.endsWith('-openai-compact'))
   }, [channel.models, channel.model_mapping])
+
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -155,12 +180,16 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
       stream: state?.stream !== false,
     },
   })
-  const [name, enabled] = useWatch({
+
+  const [name, enabled, minutes] = useWatch({
     control: form.control,
-    name: ['model', 'enabled'],
+    name: ['model', 'enabled', 'minutes'],
   })
+  const { isDirty } = form.formState
+
   const refresh = () =>
     client.invalidateQueries({ queryKey: channelsQueryKeys.detail(channel.id) })
+
   const test = useMutation({
     mutationFn: () =>
       runChannelDetector(
@@ -169,8 +198,12 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
         name,
         form.getValues('stream')
       ),
+    onSuccess: (res) => {
+      if (res.success) toast.success(t('channels.detector.started'))
+    },
     onSettled: refresh,
   })
+
   const save = useMutation({
     mutationFn: (data: z.infer<typeof schema>) =>
       updateChannelDetectorSchedule(
@@ -185,11 +218,34 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
     },
     onSettled: refresh,
   })
-  const busy = test.isPending || running(props.kind, channel)
+
+  const channelEnabled = isChannelEnabled(channel)
+  const isRunning = running(props.kind, channel)
+  const busy = test.isPending || isRunning
   const valid = models.includes(name)
+  const hasSchedule = Boolean(state?.next_run_at && state.interval_minutes > 0)
+
   return (
     <>
-      <div className='grid min-w-0 gap-2'>
+      {!channelEnabled && (
+        <Alert className='bg-muted/40 border-border'>
+          <AlertTriangle className='text-warning size-4' />
+          <AlertDescription className='text-xs'>
+            {t('channels.fingerprint.paused')}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {isRunning && (
+        <Alert className='bg-muted/40 border-border'>
+          <Loader2 className='text-muted-foreground size-4 animate-spin' />
+          <AlertDescription className='text-xs'>
+            {t('channels.detector.running')}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className='space-y-2'>
         <Label htmlFor='detector-model'>{t('Model')}</Label>
         <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2'>
           <Controller
@@ -201,13 +257,19 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
                 value={field.value || null}
                 onValueChange={(value) => field.onChange(value ?? '')}
               >
-                <ComboboxInput id='detector-model' placeholder={t('Model')} />
+                <ComboboxInput
+                  id='detector-model'
+                  placeholder={t('Model')}
+                  className='w-full'
+                />
                 <ComboboxContent>
                   <ComboboxEmpty>{t('No models found')}</ComboboxEmpty>
                   <ComboboxList>
                     {(item: string) => (
                       <ComboboxItem key={item} value={item}>
-                        <span className='truncate'>{item}</span>
+                        <span className='truncate font-mono text-xs'>
+                          {item}
+                        </span>
                       </ComboboxItem>
                     )}
                   </ComboboxList>
@@ -216,31 +278,28 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
             )}
           />
           <Button
-            disabled={!isChannelEnabled(channel) || busy || !valid}
+            className='px-4'
+            disabled={!channelEnabled || busy || !valid}
             onClick={() => test.mutate()}
           >
             {busy && <Loader2 className='size-4 animate-spin' />}
             {busy ? t('Testing...') : t('channels.fingerprint.run')}
           </Button>
         </div>
-        {!isChannelEnabled(channel) && (
-          <p className='text-muted-foreground text-xs'>
-            {t('channels.fingerprint.paused')}
-          </p>
-        )}
         {!valid && (
           <p className='text-destructive text-xs'>
             {t('channels.fingerprint.invalidModel')}
           </p>
         )}
       </div>
+
       <form
-        className='grid min-w-0 gap-3 rounded-lg border p-3'
+        className='divide-border divide-y overflow-hidden rounded-lg border'
         onSubmit={form.handleSubmit((data) => save.mutate(data))}
       >
-        <div className='flex items-center justify-between gap-3 rounded-lg border p-3'>
-          <div className='space-y-0.5'>
-            <Label htmlFor='detector-stream'>
+        <div className='flex items-center justify-between gap-4 px-4 py-3'>
+          <div className='min-w-0 space-y-0.5'>
+            <Label htmlFor='detector-stream' className='cursor-pointer'>
               {t('channels.fingerprint.stream')}
             </Label>
             <p className='text-muted-foreground text-xs'>
@@ -259,10 +318,16 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
             )}
           />
         </div>
-        <div className='flex items-center justify-between'>
-          <Label htmlFor='detector-enabled'>
-            {t('channels.fingerprint.schedule')}
-          </Label>
+
+        <div className='flex items-center justify-between gap-4 px-4 py-3'>
+          <div className='min-w-0 space-y-0.5'>
+            <Label htmlFor='detector-enabled' className='cursor-pointer'>
+              {t('channels.fingerprint.schedule')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {enabled ? t('channels.detector.offset') : t('Disabled')}
+            </p>
+          </div>
           <Controller
             control={form.control}
             name='enabled'
@@ -278,52 +343,102 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
             )}
           />
         </div>
+
         {enabled && (
-          <div className='flex items-center justify-between gap-2'>
-            <div className='space-y-0.5'>
-              <Label htmlFor='detector-minutes'>
+          <div className='bg-muted/20 space-y-2.5 px-4 py-3'>
+            <div className='flex items-center justify-between gap-3'>
+              <Label htmlFor='detector-minutes' className='text-sm'>
                 {t('channels.fingerprint.interval')}
               </Label>
-              <p className='text-muted-foreground text-xs'>
-                {t('channels.detector.offset')}
-              </p>
+              <Input
+                id='detector-minutes'
+                type='number'
+                min={1}
+                max={10080}
+                required
+                className='w-24 text-right tabular-nums'
+                {...form.register('minutes', { valueAsNumber: true })}
+              />
             </div>
-            <Input
-              id='detector-minutes'
-              type='number'
-              min={1}
-              max={10080}
-              required
-              className='w-24'
-              {...form.register('minutes', { valueAsNumber: true })}
-            />
+            <div className='flex flex-wrap items-center gap-1.5'>
+              {INTERVAL_PRESETS.map((preset) => {
+                const active = minutes === preset.minutes
+                const label =
+                  preset.unit === 'm'
+                    ? t('channels.detector.minutesShort', {
+                        count: preset.count,
+                      })
+                    : t('channels.detector.hoursShort', { count: preset.count })
+                return (
+                  <Button
+                    key={preset.minutes}
+                    type='button'
+                    size='xs'
+                    variant={active ? 'secondary' : 'outline'}
+                    className={cn(
+                      'tabular-nums',
+                      active && 'border-foreground/20 font-medium'
+                    )}
+                    onClick={() =>
+                      form.setValue('minutes', preset.minutes, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
+                  >
+                    {label}
+                  </Button>
+                )
+              })}
+            </div>
           </div>
         )}
-        <div className='flex items-center justify-between gap-2'>
-          <span className='text-muted-foreground text-xs wrap-anywhere'>
-            {state?.next_run_at && isChannelEnabled(channel)
-              ? t('channels.fingerprint.next', {
-                  model: state.model,
-                  time: dayjs.unix(state.next_run_at).format('MM-DD HH:mm'),
-                })
-              : t('Disabled')}
+
+        <div className='bg-muted/35 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5'>
+          <span className='text-muted-foreground flex min-w-0 items-center gap-2 text-xs tabular-nums'>
+            <span
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                hasSchedule && channelEnabled
+                  ? 'bg-success'
+                  : hasSchedule
+                    ? 'bg-warning'
+                    : 'bg-muted-foreground/40'
+              )}
+            />
+            <span className='truncate'>
+              {hasSchedule && channelEnabled && state?.next_run_at
+                ? t('channels.fingerprint.next', {
+                    model: state.model,
+                    time: dayjs.unix(state.next_run_at).format('MM-DD HH:mm'),
+                  })
+                : isDirty
+                  ? t('channels.detector.unsaved')
+                  : t('Disabled')}
+            </span>
           </span>
           <Button
             type='submit'
-            variant='outline'
+            variant={isDirty ? 'default' : 'outline'}
             size='sm'
             disabled={save.isPending || (enabled && !valid)}
           >
-            {save.isPending && <Loader2 className='size-4 animate-spin' />}
+            {save.isPending && <Loader2 className='size-3.5 animate-spin' />}
             {t('channels.fingerprint.save')}
           </Button>
         </div>
       </form>
-      {props.kind === 'degradation' ? (
-        <DegradationResults state={channel.degradation} />
-      ) : (
-        <FingerprintResults state={channel.fingerprint} />
-      )}
+
+      <div className='space-y-2.5'>
+        <div className='text-sm font-medium'>
+          {t('channels.detector.results')}
+        </div>
+        {props.kind === 'degradation' ? (
+          <DegradationResults state={channel.degradation} />
+        ) : (
+          <FingerprintResults state={channel.fingerprint} />
+        )}
+      </div>
     </>
   )
 }
