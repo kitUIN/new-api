@@ -3,7 +3,8 @@ package helper
 import (
 	"errors"
 	"fmt"
-	"github.com/QuantumNous/new-api/pkg/money"
+	"github.com/QuantumNous/new-api/internal/pricing"
+
 	"strings"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
+
 	"github.com/tidwall/gjson"
 )
 
@@ -73,26 +74,22 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	}
 
 	priceData := types.PriceData{ModelPrice: modelPrice, UsePrice: usePrice, GroupRatioInfo: groupRatioInfo}
-	var amount decimal.Decimal
 	free := false
 	if usePrice {
 		if meta.ImagePriceRatio != 0 {
 			priceData.ModelPrice *= meta.ImagePriceRatio
 		}
-		amount = decimal.NewFromFloat(priceData.ModelPrice)
-		free = amount.IsZero()
+		free = priceData.ModelPrice == 0
 	} else {
 		prices, ok := book.TokenPrice(info.OriginModelName)
 		if !ok && !info.UserSetting.AcceptUnsetRatioModel {
 			return types.PriceData{}, modelPriceNotConfiguredError(info.OriginModelName, info.UserId)
 		}
 		priceData.TokenPrices = &prices
-		audio := min(promptTokens, meta.EstimatedAudioTokens)
-		amount = prices.CostUSD(types.TokenUsage{Input: max(promptTokens, common.PreConsumedQuota) - audio, AudioInput: audio, Output: meta.MaxTokens})
 		free = prices.IsFree()
 	}
-	amount = amount.Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)).Mul(decimal.NewFromFloat(info.GetServiceTierBillingMultiplier()))
-	estimated, err := money.FromDecimal(amount)
+	quote := pricing.Quote{Price: priceData, Tier: info.GetServiceTierBillingMultiplier()}
+	estimated, err := quote.Estimate(promptTokens, common.PreConsumedQuota, meta.EstimatedAudioTokens, meta.MaxTokens)
 	if err != nil {
 		return types.PriceData{}, err
 	}
@@ -115,16 +112,14 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 	modelPrice, usePrice := book.FixedPrice(info.OriginModelName)
 	prices, found := book.TokenPrice(info.OriginModelName)
 	priceData := types.PriceData{GroupRatioInfo: groupRatioInfo, UsePrice: usePrice, ModelPrice: modelPrice}
-	estimate := decimal.NewFromFloat(modelPrice)
 	if !usePrice {
 		if !found && !info.UserSetting.AcceptUnsetRatioModel {
 			return types.PriceData{}, modelPriceNotConfiguredError(info.OriginModelName, info.UserId)
 		}
 		priceData.TokenPrices = &prices
 		// Preserve the task reservation of 250k input tokens.
-		estimate = prices.CostUSD(types.TokenUsage{Input: 250000})
 	}
-	amount, err := money.FromDecimal(estimate.Mul(decimal.NewFromFloat(billingRatio)))
+	amount, err := (pricing.Quote{Price: priceData, Tier: 1}).Estimate(250000, 0, 0, 0)
 	if err != nil {
 		return types.PriceData{}, err
 	}

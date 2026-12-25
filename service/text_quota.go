@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/pricing"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 	"sort"
@@ -327,31 +328,20 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		dImageGenerationCallQuota = decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(dGroupRatio)
 	}
 
-	amount := decimal.Zero
-	if relayInfo.PriceData.UsePrice {
-		amount = decimal.NewFromFloat(summary.ModelPrice)
-	} else if relayInfo.TieredBillingSnapshot == nil && relayInfo.PriceData.TokenPrices != nil {
-		prices := *relayInfo.PriceData.TokenPrices
-		write := cacheWriteTokensTotal(summary)
-		base := summary.PromptTokens
-		if !summary.IsClaudeUsageSemantic && !legacyClaudeDerived {
-			base -= summary.CacheTokens + write
-		}
-		base = max(0, base-summary.ImageTokens)
-		audio := min(base, summary.AudioTokens)
-		outputAudio := min(usage.CompletionTokenDetails.AudioTokens, summary.CompletionTokens)
-		amount = prices.CostUSD(types.TokenUsage{
-			Input: base - audio, Output: summary.CompletionTokens - outputAudio,
-			CacheRead: summary.CacheTokens, CacheWrite: write - summary.CacheCreationTokens1h, CacheWrite1h: summary.CacheCreationTokens1h,
-			Image: summary.ImageTokens, AudioInput: audio, AudioOutput: outputAudio,
-		})
+	quote := pricing.Quote{Price: relayInfo.PriceData, Tier: relayInfo.GetServiceTierBillingMultiplier()}
+	quote.Price.ModelPrice = summary.ModelPrice
+	quote.Price.GroupRatioInfo.GroupRatio = summary.GroupRatio
+	if relayInfo.TieredBillingSnapshot != nil {
+		quote.Price.TokenPrices = nil
 	}
-	amount = amount.Mul(dGroupRatio).Mul(decimal.NewFromFloat(relayInfo.GetServiceTierBillingMultiplier()))
-	amount = amount.Add(dWebSearchQuota).Add(dClaudeWebSearchQuota).Add(dFileSearchQuota).Add(dImageGenerationCallQuota)
-	for _, multiplier := range relayInfo.PriceData.OtherRatios {
-		amount = amount.Mul(decimal.NewFromFloat(multiplier))
-	}
-	summary.Quota = money.Round(amount.Add(summary.ToolCallSurchargeQuota))
+	summary.Quota = quote.Actual(pricing.Usage{
+		Prompt: summary.PromptTokens, Completion: summary.CompletionTokens,
+		CacheRead: summary.CacheTokens, CacheWrite: cacheWriteTokensTotal(summary), WriteHour: summary.CacheCreationTokens1h,
+		Image: summary.ImageTokens, AudioInput: summary.AudioTokens, AudioOutput: usage.CompletionTokenDetails.AudioTokens,
+		SeparateCache: summary.IsClaudeUsageSemantic || legacyClaudeDerived,
+		Hosted:        dWebSearchQuota.Add(dClaudeWebSearchQuota).Add(dFileSearchQuota).Add(dImageGenerationCallQuota),
+		Custom:        summary.ToolCallSurchargeQuota,
+	})
 
 	if relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 {
 		// Completed hosted calls can be the only billable product of the round.
