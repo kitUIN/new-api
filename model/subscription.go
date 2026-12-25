@@ -808,6 +808,7 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (string, error) {
 }
 
 type SubscriptionPreConsumeResult struct {
+	Reused             bool
 	UserSubscriptionId int
 	PreConsumed        money.USD
 	AmountTotal        money.USD
@@ -998,6 +999,7 @@ func reserveSubscription(db *gorm.DB, requestId string, userId int, amount money
 				return err
 			}
 			returnValue.UserSubscriptionId = sub.Id
+			returnValue.Reused = true
 			returnValue.PreConsumed = existing.PreConsumed
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = sub.AmountUsed
@@ -1039,18 +1041,6 @@ func reserveSubscription(db *gorm.DB, requestId string, userId int, amount money
 				Status:             "consumed",
 			}
 			if err := tx.Create(record).Error; err != nil {
-				var dup SubscriptionPreConsumeRecord
-				if err2 := tx.Where("request_id = ?", requestId).First(&dup).Error; err2 == nil {
-					if dup.Status == "refunded" {
-						return errors.New("subscription pre-consume already refunded")
-					}
-					returnValue.UserSubscriptionId = sub.Id
-					returnValue.PreConsumed = dup.PreConsumed
-					returnValue.AmountTotal = sub.AmountTotal
-					returnValue.AmountUsedBefore = sub.AmountUsed
-					returnValue.AmountUsedAfter = sub.AmountUsed
-					return nil
-				}
 				return err
 			}
 			sub.AmountUsed += amount

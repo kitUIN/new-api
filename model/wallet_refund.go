@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/payment"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 
@@ -83,15 +84,7 @@ func allocateWalletRefund(topUps []TopUp, quota money.USD, requested int64) ([]W
 		if available <= 0 || quota <= 0 {
 			continue
 		}
-		low, high := int64(0), available
-		for low < high {
-			mid := low + (high-low+1)/2
-			if refundQuotaForCents(topUp, mid) <= quota {
-				low = mid
-			} else {
-				high = mid - 1
-			}
-		}
+		low := payment.RefundableCents(available, quota, func(n int64) money.USD { return refundQuotaForCents(topUp, n) })
 		cost := refundQuotaForCents(topUp, low)
 		if low <= 0 || cost <= 0 {
 			continue

@@ -41,39 +41,7 @@ func (s TaskSubmission) task() (*Task, error) {
 }
 
 func invalidateTaskBalances(t *Task) {
-	if t.PrivateData.SubscriptionId == 0 {
-		clearWalletCache(t.UserId)
-	}
-	if common.RedisEnabled && t.PrivateData.TokenId > 0 {
-		var token Token
-		if err := DB.Unscoped().Select(commonKeyCol).First(&token, t.PrivateData.TokenId).Error; err == nil {
-			if err = cacheDeleteToken(token.Key); err != nil {
-				common.SysError(err.Error())
-			}
-		}
-	}
-}
-
-// All three ledgers use the caller's transaction. There is no intermediate
-// state in which funding committed and the token still needs to be adjusted.
-func adjustTaskToken(tx *gorm.DB, t *Task, delta money.USD, reserve bool) error {
-	if delta == 0 || t.PrivateData.TokenId == 0 {
-		return nil
-	}
-	q := tx.Model(&Token{}).Where("id = ? AND user_id = ?", t.PrivateData.TokenId, t.UserId)
-	if reserve {
-		q = q.Where("(unlimited_quota = ? OR remain_quota >= ?)", true, delta)
-	} else {
-		q = q.Unscoped()
-	}
-	result := q.Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota - ?", delta), "used_quota": gorm.Expr("used_quota + ?", delta), "accessed_time": common.GetTimestamp()})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrTaskTokenQuota
-	}
-	return nil
+	invalidateBalances(t.UserId, t.PrivateData.TokenId, t.PrivateData.SubscriptionId)
 }
 
 func adjustTaskBalance(tx *gorm.DB, t *Task, old, amount money.USD) error {
@@ -93,7 +61,7 @@ func adjustTaskBalance(tx *gorm.DB, t *Task, old, amount money.USD) error {
 		}
 		p.DividendCharged += change
 	}
-	return adjustTaskToken(tx, t, delta, false)
+	return adjustTokenInTx(tx, t.UserId, t.PrivateData.TokenId, delta, false)
 }
 
 func ReserveTask(ctx context.Context, t *Task, preference string, free bool) (*SubscriptionPreConsumeResult, error) {
@@ -134,7 +102,7 @@ func ReserveTask(ctx context.Context, t *Task, preference string, free bool) (*S
 			if err != nil {
 				return err
 			}
-			if err = adjustTaskToken(tx, t, t.Quota, true); err != nil {
+			if err = adjustTokenInTx(tx, t.UserId, t.PrivateData.TokenId, t.Quota, true); err != nil {
 				return err
 			}
 		}

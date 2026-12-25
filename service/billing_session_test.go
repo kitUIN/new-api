@@ -158,3 +158,25 @@ func TestDividendWalletSettleAndRefund(t *testing.T) {
 	RefundTaskQuota(t.Context(), task, "failed")
 	check(13, 8)
 }
+
+func TestAtomicSessionTokenFailure(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, 100)
+	seedToken(t, 1, 1, "atomic", 100)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{UserId: 1, TokenId: 1, TokenKey: "atomic", ForcePreConsume: true, UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}}
+	s, apiErr := NewBillingSession(c, info, 10)
+	require.Nil(t, apiErr)
+	require.NoError(t, model.DB.Exec("CREATE TRIGGER fail_session_token BEFORE UPDATE ON tokens BEGIN SELECT RAISE(ABORT,'token'); END").Error)
+	t.Cleanup(func() { model.DB.Exec("DROP TRIGGER IF EXISTS fail_session_token") })
+	require.Error(t, s.Settle(15))
+	require.Equal(t, 90, getUserQuota(t, 1))
+	require.Equal(t, 90, getTokenRemainQuota(t, 1))
+	require.NoError(t, model.DB.Exec("DROP TRIGGER fail_session_token").Error)
+	for range 2 {
+		require.NoError(t, s.Settle(15))
+		s.Refund(c)
+	}
+	require.Equal(t, 85, getUserQuota(t, 1))
+	require.Equal(t, 85, getTokenRemainQuota(t, 1))
+}

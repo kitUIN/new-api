@@ -6,7 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/internal/billing"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
-	"strings"
+
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
@@ -28,84 +28,49 @@ type BillingSession struct {
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
 	preConsumedQuota money.USD // 实际预扣额度（信任用户可能为 0）
-	tokenConsumed    money.USD // 令牌额度实际扣减量
-	fundingSettled   bool      // funding.Settle 已成功，资金来源已提交
-	settled          bool      // Settle 全部完成（资金 + 令牌）
-	refunded         bool      // Refund 已调用
-	mu               sync.Mutex
+
+	charge   model.RelayCharge
+	settled  bool // Settle 全部完成（资金 + 令牌）
+	refunded bool // Refund 已调用
+	mu       sync.Mutex
 }
 
-// Settle 根据实际消耗额度进行结算。
-// 资金来源和令牌额度分两步提交：若资金来源已提交但令牌调整失败，
-// 会标记 fundingSettled 防止 Refund 对已提交的资金来源执行退款。
-func (s *BillingSession) Settle(actualQuota money.USD) error {
+// Settle commits funding and token deltas together. Retry a failed transaction
+// with the same receipt, without exposing a partially applied funding split.
+func (s *BillingSession) Settle(actual money.USD) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settled || s.refunded {
 		return nil
 	}
-	delta := actualQuota - s.preConsumedQuota
-	if delta == 0 {
-		s.settled = true
-		return nil
-	}
-	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
-	if !s.fundingSettled {
-		if err := s.funding.Settle(delta); err != nil {
-			return err
-		}
-		if wallet, ok := s.funding.(*WalletFunding); ok {
-			s.relayInfo.DividendCharged = wallet.dividend
-			s.relayInfo.TemporaryDebits = wallet.debits
-		}
-		s.fundingSettled = true
-	}
-	// 2) 调整令牌额度
-	var tokenErr error
-	if !s.relayInfo.IsPlayground {
-		if delta > 0 {
-			tokenErr = model.DecreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta)
-		} else {
-			tokenErr = model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
-		}
-		if tokenErr != nil {
-			// 资金来源已提交，令牌调整失败只能记录日志；标记 settled 防止 Refund 误退资金
-			common.SysLog(fmt.Sprintf("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=$%s): %s",
-				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
-		}
-	}
-	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
-	if s.funding.Source() == BillingSourceSubscription {
-		s.relayInfo.SubscriptionPostDelta += delta
+	delta := actual - s.preConsumedQuota
+	if err := s.charge.Apply(delta, false, false); err != nil {
+		return err
 	}
 	s.settled = true
-	return tokenErr
+	s.syncCharge(delta)
+	return nil
+}
+func (s *BillingSession) syncCharge(delta money.USD) {
+	if w, ok := s.funding.(*WalletFunding); ok {
+		w.dividend, w.debits, w.consumed = s.charge.Dividend, s.charge.Lots, s.charge.Charged
+		s.relayInfo.DividendCharged, s.relayInfo.TemporaryDebits = w.dividend, w.debits
+	} else {
+		s.relayInfo.SubscriptionPostDelta += delta
+	}
 }
 
-// Refund completes before request teardown so shutdown cannot close DB midway.
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
-	if s.settled || s.refunded || !s.needsRefundLocked() {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if !s.needsRefundLocked() {
+		return
+	}
+	if err := s.charge.Apply(-s.charge.Charged, false, true); err != nil {
+		logger.LogError(c, fmt.Sprintf("refund %s failed: %v", s.relayInfo.RequestId, err))
 		return
 	}
 	s.refunded = true
-	s.mu.Unlock()
-
-	logger.LogInfo(c, fmt.Sprintf("用户 %d 请求失败, 返还预扣费（token_quota=%s, funding=%s）",
-		s.relayInfo.UserId,
-		logger.FormatQuota(s.tokenConsumed),
-		s.funding.Source(),
-	))
-
-	if err := s.funding.Refund(); err != nil {
-		common.SysError("error refunding billing source: " + err.Error())
-	}
-	if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
-		if err := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); err != nil {
-			common.SysError("error refunding token quota: " + err.Error())
-		}
-	}
 }
 
 // NeedsRefund 返回是否存在需要退还的预扣状态。
@@ -116,18 +81,7 @@ func (s *BillingSession) NeedsRefund() bool {
 }
 
 func (s *BillingSession) needsRefundLocked() bool {
-	if s.settled || s.refunded || s.fundingSettled {
-		// fundingSettled 时资金来源已提交结算，不能再退预扣费
-		return false
-	}
-	if s.tokenConsumed > 0 {
-		return true
-	}
-	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
-	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
-		return true
-	}
-	return false
+	return !s.settled && !s.refunded && s.charge.Charged > 0
 }
 
 // GetPreConsumedQuota 返回实际预扣的额度。
@@ -152,30 +106,33 @@ func (s *BillingSession) preConsume(c *gin.Context, quota money.USD) *types.NewA
 		logger.LogInfo(c, fmt.Sprintf("用户 %d 需要预扣费 %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
 	}
 
-	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 {
-		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
-			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
-		}
-		s.tokenConsumed = effectiveQuota
+	s.charge = model.RelayCharge{UserID: s.relayInfo.UserId, RequestID: s.relayInfo.RequestId}
+	if !s.relayInfo.IsPlayground {
+		s.charge.TokenID = s.relayInfo.TokenId
 	}
-
-	// ---- 2) 预扣资金来源 ----
-	if err := s.funding.PreConsume(effectiveQuota); err != nil {
-		// 预扣费失败，回滚令牌额度
-		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
-			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
-				common.SysLog(fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=$%s, fundingErr=%s): %s",
-					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
-			}
-			s.tokenConsumed = 0
+	var err error
+	if sub, ok := s.funding.(*SubscriptionFunding); ok {
+		var res *model.SubscriptionPreConsumeResult
+		res, err = s.charge.ReserveSubscription(effectiveQuota)
+		if err == nil {
+			sub.load(res)
+			effectiveQuota = res.PreConsumed
+		}
+	} else {
+		err = s.charge.Apply(effectiveQuota, true, false)
+		if err == nil {
+			s.syncCharge(0)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, model.ErrTaskTokenQuota) {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
 		if errors.Is(err, model.ErrInsufficientWalletQuota) {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		// TODO: model 层应定义哨兵错误（如 ErrNoActiveSubscription），用 errors.Is 替代字符串匹配
-		errMsg := err.Error()
-		if strings.Contains(errMsg, "no active subscription") || strings.Contains(errMsg, "subscription quota insufficient") {
+		if errors.Is(err, model.ErrNoSubscription) || errors.Is(err, model.ErrSubscriptionQuota) {
+			errMsg := err.Error()
 			return types.NewErrorWithStatusCode(fmt.Errorf("订阅额度不足或未配置订阅: %s", errMsg), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
 		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
@@ -344,30 +301,11 @@ func (s *BillingSession) reserveRealtime(total money.USD) error {
 	if delta <= 0 || s.settled || s.refunded {
 		return nil
 	}
-	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {
-		return err
-	}
-	var err error
-	if wallet, ok := s.funding.(*WalletFunding); ok {
-		err = wallet.PreConsume(delta)
-	} else {
-		err = s.funding.Settle(delta)
-		if err == nil {
-			s.relayInfo.SubscriptionPostDelta += delta
-		}
-	}
-	if err != nil {
-		if !s.relayInfo.IsPlayground {
-			return errors.Join(err, model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta))
-		}
+	if err := s.charge.Apply(delta, true, false); err != nil {
 		return err
 	}
 	s.preConsumedQuota = total
-	s.tokenConsumed += delta
 	s.relayInfo.FinalPreConsumedQuota = total
-	if wallet, ok := s.funding.(*WalletFunding); ok {
-		s.relayInfo.DividendCharged = wallet.dividend
-		s.relayInfo.TemporaryDebits = wallet.debits
-	}
+	s.syncCharge(delta)
 	return nil
 }

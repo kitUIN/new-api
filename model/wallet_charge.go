@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/internal/wallet"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"slices"
 
@@ -82,42 +83,18 @@ func adjustWalletInTx(tx *gorm.DB, userID int, delta, charged, dividendCharged m
 			if precharge && !user.canPreConsume(user.Quota+user.DividendQuota, delta) {
 				return ErrInsufficientWalletQuota
 			}
-			dividend = min(delta, user.DividendQuota)
-			for left := dividend; left > 0 && len(user.TemporaryLots) > 0; {
-				lot := user.TemporaryLots[0]
-				lot.Quota = min(left, lot.Quota)
-				lots = append(lots, lot)
-				left -= lot.Quota
-				user.TemporaryLots[0].Quota -= lot.Quota
-				if user.TemporaryLots[0].Quota == 0 {
-					user.TemporaryLots = user.TemporaryLots[1:]
-				}
-			}
+			dividend, user.TemporaryLots, lots = wallet.Debit(delta, user.DividendQuota, user.TemporaryLots, lots)
 			user.DividendQuota -= dividend
 		} else {
-			if -delta > charged || dividendCharged < 0 || dividendCharged > charged {
-				return errors.New("invalid wallet refund")
+			var returned types.TemporaryLots
+			dividend, lots, returned, err = wallet.Refund(-delta, charged, dividendCharged, lots)
+			if err != nil {
+				return err
 			}
-			dividend = -max(0, -delta-(charged-dividendCharged))
 			user.DividendQuota -= dividend
-			// Preserve the earliest expiring credits in the final charge. Any
-			// dated portion returned after expiry lapses in this transaction.
-			keep := dividendCharged + dividend
-			remaining := lots[:0]
-			for _, lot := range lots {
-				used := min(keep, lot.Quota)
-				if used > 0 {
-					part := lot
-					part.Quota = used
-					remaining = append(remaining, part)
-					keep -= used
-				}
-				lot.Quota -= used
-				if lot.Quota > 0 {
-					user.addLot(lot)
-				}
+			for _, lot := range returned {
+				user.addLot(lot)
 			}
-			lots = remaining
 			if err := user.expireLots(tx, now); err != nil {
 				return err
 			}
