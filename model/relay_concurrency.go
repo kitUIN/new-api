@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/admission"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -228,23 +229,8 @@ func (l relayLease) tryLocal(limits relayLimits, previous *relayLease, skipQueue
 	return 1
 }
 
-type relayQueueInterval struct {
-	StartAt time.Time `json:"start_at"`
-	EndAt   time.Time `json:"end_at,omitzero"`
-}
-
 func (p *pendingUsageLog) addQueueTiming(log *Log) {
-	intervals, elapsed := p.queueIntervals, p.waited
-	if !p.queuedAt.IsZero() {
-		// Redis publishes this candidate snapshot only if admission succeeds.
-		// A local queued snapshot, by contrast, has no end time yet.
-		interval := relayQueueInterval{StartAt: p.queuedAt}
-		if log.Status != "queued" {
-			interval.EndAt = time.Now()
-			elapsed += interval.EndAt.Sub(interval.StartAt)
-		}
-		intervals = append(intervals, interval)
-	}
+	intervals, elapsed := p.Snapshot(time.Now(), log.Status == "queued")
 	if elapsed > 0 {
 		log.Other, _ = sjson.Set(log.Other, "concurrency_queue_ms", max(int64(1), elapsed.Milliseconds()))
 	}
@@ -310,7 +296,7 @@ func openAIAccountLimit(id int) (int, error) {
 }
 
 func (p *pendingUsageLog) limits(c *gin.Context, channelLimit *int) (relayLimits, *types.NewAPIError) {
-	l := p.lease
+	l := p.Lease
 	gl, ul, cl, queue := setting.RelayAdmissionLimits(l.group, p.log.UserId, l.channelID)
 	userLimit, _ := common.GetContextKeyType[*int](c, constant.ContextKeyUserConcurrency)
 	ul = resolveConcurrencyLimit(ul, userLimit)
@@ -338,10 +324,10 @@ func concurrencyError(result int, group string, limits relayLimits) *types.NewAP
 func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, previous *relayLease, skipQueue bool) (int, *types.NewAPIError) {
 	relayAdmission.RLock()
 	defer relayAdmission.RUnlock()
-	l := p.lease
+	l := p.Lease
 	if ctx.Err() != nil || relayAdmission.stopping {
 		if previous != nil {
-			p.lease = *previous // The rebind never ran; release the old lease on exit.
+			p.Lease = *previous // The rebind never ran; release the old lease on exit.
 		}
 		if relayAdmission.stopping {
 			return 0, types.NewErrorWithStatusCode(errRelayShutdown, types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
@@ -370,7 +356,7 @@ func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, 
 			// Either route may own the slot if the response was lost.
 			// Both normal completion and shutdown must release both routes.
 			l.uncertainOld = previous
-			p.lease = l
+			p.Lease = l
 			runningRelays.Store(l.id, l)
 			common.SysError("relay admission: " + err.Error())
 			if ctx.Err() != nil {
@@ -378,7 +364,7 @@ func (p *pendingUsageLog) tryAdmission(ctx context.Context, limits relayLimits, 
 			}
 			return 0, types.NewErrorWithStatusCode(errors.New("relay admission unavailable"), types.ErrorCodeRelayConcurrency, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
-		if code >= 0 && p.queuedAt.IsZero() {
+		if code >= 0 && p.QueuedAt.IsZero() {
 			// Include reservations and waiters, including a retry on a new route.
 			runningRelays.Store(l.id, l)
 		}
@@ -399,21 +385,21 @@ type RelayReservation struct {
 
 func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string, channelID int, limit *int, skipQueue bool, accountID ...int) (RelayReservation, *types.NewAPIError) {
 	p := pendingLog(c)
-	if p == nil || p.finished {
-		p = &pendingUsageLog{lease: newRelayLease(info.UserId), reserved: true, log: Log{UserId: info.UserId, RequestId: info.RequestId}}
+	if p == nil || p.Finished() {
+		p = &pendingUsageLog{Session: admission.Session[relayLease]{Lease: newRelayLease(info.UserId), Reserved: true}, log: Log{UserId: info.UserId, RequestId: info.RequestId}}
 		c.Set(pendingLogContextKey, p)
-	} else if !p.reserved || p.lease.tracked {
+	} else if !p.Reserved || p.Lease.tracked {
 		return RelayReservation{}, types.NewError(errors.New("relay route already reserved"), types.ErrorCodeRelayConcurrency, types.ErrOptionWithSkipRetry())
 	}
 	// Register before the command: a lost Redis response must still be cleaned up.
-	p.lease.group, p.lease.channelID, p.lease.tracked = group, channelID, true
-	p.lease.accountID = 0
+	p.Lease.group, p.Lease.channelID, p.Lease.tracked = group, channelID, true
+	p.Lease.accountID = 0
 	if len(accountID) > 0 {
-		p.lease.accountID = accountID[0]
+		p.Lease.accountID = accountID[0]
 	}
 	limits, apiErr := p.limits(c, limit)
 	if apiErr != nil {
-		p.lease.tracked = false
+		p.Lease.tracked = false
 		return RelayReservation{}, apiErr
 	}
 	result, err := p.tryAdmission(c.Request.Context(), limits, nil, skipQueue)
@@ -421,7 +407,7 @@ func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string
 		return RelayReservation{}, err
 	}
 	if result < 0 {
-		p.lease.tracked = false
+		p.Lease.tracked = false
 		if result <= -5 {
 			return RelayReservation{QueueDepth: -5 - result}, nil
 		}
@@ -435,13 +421,13 @@ func ReserveRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, group string
 
 func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *relayLease, accountID int) (apiErr *types.NewAPIError) {
 	ctx := c.Request.Context()
-	l := p.lease
+	l := p.Lease
 	l.group, l.channelID, l.accountID = p.log.Group, p.log.ChannelId, accountID
-	p.lease = l
+	p.Lease = l
 	limits, apiErr := p.limits(c, channelLimit)
 	if apiErr != nil {
 		if previous != nil {
-			p.lease = *previous
+			p.Lease = *previous
 		}
 		return apiErr
 	}
@@ -449,16 +435,9 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 		return nil
 	}
 	l.tracked = true
-	p.lease = l
+	p.Lease = l
 	defer func() {
-		if !p.queuedAt.IsZero() {
-			end := time.Now()
-			p.waited += end.Sub(p.queuedAt)
-			if p.record {
-				p.queueIntervals = append(p.queueIntervals, relayQueueInterval{StartAt: p.queuedAt, EndAt: end})
-			}
-			p.queuedAt = time.Time{}
-		}
+		p.EndWait(time.Now(), p.record)
 		if apiErr == nil {
 			p.saveLocalSnapshot("in_progress")
 		}
@@ -477,8 +456,8 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 		case -1, -2, -3, accountQueueFull:
 			return concurrencyError(result, l.group, limits)
 		}
-		if p.queuedAt.IsZero() {
-			p.queuedAt = time.Now()
+		if p.QueuedAt.IsZero() {
+			p.QueuedAt = time.Now()
 			p.saveLocalSnapshot("queued")
 		}
 		if wake == nil {
@@ -507,10 +486,10 @@ func resolvedLogGroup(c *gin.Context, info *relaycommon.RelayInfo) string {
 // A retry can change the channel even when the routed group stays the same.
 func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Channel) *types.NewAPIError {
 	p := pendingLog(c)
-	if p == nil || p.finished || (p.lease.group == info.UsingGroup && p.lease.channelID == channel.Id) {
+	if p == nil || p.Finished() || (p.Lease.group == info.UsingGroup && p.Lease.channelID == channel.Id && p.Lease.accountID == channel.OpenAIAccountID) {
 		return nil
 	}
-	old := p.lease
+	old := p.Lease
 	p.log.Group, p.log.ChannelId = info.UsingGroup, channel.Id
 	if p.record {
 		p.log.refreshRouteTrace(c)
@@ -519,7 +498,7 @@ func RebindRelayRoute(c *gin.Context, info *relaycommon.RelayInfo, channel *Chan
 }
 
 func (p *pendingUsageLog) release(log *Log) error {
-	l := p.lease
+	l := p.Lease
 	if !l.tracked && !p.record {
 		return nil
 	}

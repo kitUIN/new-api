@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/internal/admission"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ func TestReleaseNotifiesQueueHead(t *testing.T) {
 	second := newRelayLease(42)
 	first.group, second.group = "g", "g"
 	first.tracked, second.tracked = true, true
-	a, b := pendingUsageLog{lease: first}, pendingUsageLog{lease: second}
+	a, b := pendingUsageLog{Session: admission.Session[relayLease]{Lease: first}}, pendingUsageLog{Session: admission.Session[relayLease]{Lease: second}}
 	limits := relayLimits{caps: [4]int{0, 1, 0, 0}, queue: 1}
 	code, apiErr := a.tryAdmission(ctx, limits, nil, false)
 	require.Nil(t, apiErr)

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"github.com/QuantumNous/new-api/internal/admission"
 	"net/http"
 	"strconv"
 	"strings"
@@ -133,17 +134,13 @@ func (log *Log) AfterFind(_ *gorm.DB) error {
 
 // Each request (or WebSocket round) owns one lease, even with logging disabled.
 type pendingUsageLog struct {
-	lease          relayLease
-	reserved       bool
-	record         bool
-	waited         time.Duration
-	queuedAt       time.Time
-	queueIntervals []relayQueueInterval
-	log            Log
-	accounted      bool
-	finished       bool
-	attempts       []map[string]interface{}
-	lastError      *Log
+	admission.Session[relayLease]
+	record    bool
+	log       Log
+	accounted bool
+
+	attempts  []map[string]interface{}
+	lastError *Log
 }
 
 var activeUsageLogs sync.Map // log ID -> user ID; only IDs are retained for leases
@@ -189,32 +186,32 @@ func BeginRequestLog(c *gin.Context, info *relaycommon.RelayInfo, other map[stri
 	accountID := common.GetContextKeyInt(c, constant.ContextKeyChannelOpenAIAccountID)
 	// The first WebSocket round adopts the placeholder created before dialing
 	// the upstream. Later rounds create their own rows after the previous one ends.
-	if pending := pendingLog(c); pending != nil && !pending.finished {
-		reserved := pending.reserved
+	if pending := pendingLog(c); pending != nil && !pending.Finished() {
+		reserved := pending.Reserved
 		if reserved {
-			pending.reserved = false
+			pending.Reserved = false
 			pending.record = record
 		} else {
 			log.Id, log.CreatedAt = pending.log.Id, pending.log.CreatedAt
 		}
 		pending.log = log
-		if pending.lease.group != group || pending.lease.channelID != log.ChannelId {
-			old := pending.lease
+		if pending.Lease.group != group || pending.Lease.channelID != log.ChannelId || pending.Lease.accountID != accountID {
+			old := pending.Lease
 			return pending.admit(c, channelLimit, &old, accountID)
 		}
-		if reserved || pending.lease.distributed {
+		if reserved || pending.Lease.distributed {
 			return pending.admit(c, channelLimit, nil, accountID)
 		}
 		pending.saveLocalSnapshot("in_progress")
 		return nil
 	}
-	p := &pendingUsageLog{log: log, record: record, lease: newRelayLease(info.UserId)}
+	p := &pendingUsageLog{log: log, record: record, Session: admission.Session[relayLease]{Lease: newRelayLease(info.UserId)}}
 	c.Set(pendingLogContextKey, p)
 	return p.admit(c, channelLimit, nil, accountID)
 }
 
 func (p *pendingUsageLog) saveLocalSnapshot(status string) {
-	if !p.record || p.lease.distributed {
+	if !p.record || p.Lease.distributed {
 		return
 	}
 	relayAdmission.RLock()
@@ -243,7 +240,7 @@ func (p *pendingUsageLog) saveLocalSnapshot(status string) {
 // the first failed channel. Bound retained errors for long failover chains.
 func recordPendingLogAttempt(c *gin.Context, log *Log) bool {
 	pending := pendingLog(c)
-	if pending == nil || !pending.record || pending.finished || pending.log.UserId != log.UserId {
+	if pending == nil || !pending.record || pending.Finished() || pending.log.UserId != log.UserId {
 		return false
 	}
 	pending.lastError = log
@@ -282,7 +279,7 @@ func completePendingLog(c *gin.Context, log *Log) (bool, error) {
 	if pending == nil || pending.log.UserId != log.UserId || pending.log.RequestId != log.RequestId {
 		return false, nil
 	}
-	if pending.finished {
+	if !pending.Finish() {
 		return true, nil
 	}
 	log.Id = pending.log.Id
@@ -294,11 +291,10 @@ func completePendingLog(c *gin.Context, log *Log) (bool, error) {
 	}
 	appendPendingAttempts(pending, log)
 	pending.addQueueTiming(log)
-	pending.finished = true
 	if err := pending.release(log); err != nil {
 		return true, err
 	}
-	if pending.lease.distributed || !pending.record {
+	if pending.Lease.distributed || !pending.record {
 		return true, nil
 	}
 	if log.Id == 0 {
@@ -316,14 +312,14 @@ func completePendingLog(c *gin.Context, log *Log) (bool, error) {
 // panics. Normal consumption already replaced the placeholder during settlement.
 func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
 	pending := pendingLog(c)
-	if pending == nil || pending.finished || info == nil || pending.log.RequestId != info.RequestId {
+	if pending == nil || pending.Finished() || info == nil || pending.log.RequestId != info.RequestId {
 		return
 	}
 	// A failed initial reservation has no live snapshot. Preserve the terminal
 	// rejection just like a normal admission failure, without logging each probe.
-	if pending.reserved && apiErr != nil && common.LogConsumeEnabled && LOG_DB != nil {
+	if pending.Reserved && apiErr != nil && common.LogConsumeEnabled && LOG_DB != nil {
 		pending.record = true
-		pending.log = requestLog(c, info, pending.lease.group, nil)
+		pending.log = requestLog(c, info, pending.Lease.group, nil)
 	}
 	log := pending.log
 	if pending.lastError != nil {
@@ -358,19 +354,19 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 			log.Content = "Upstream stream disconnected before completion"
 		}
 	}
-	if pending.lease.channelID > 0 {
+	if pending.Lease.channelID > 0 {
 		// On a rejected retry ChannelMeta still points at the preceding attempt.
-		log.ChannelId = pending.lease.channelID
+		log.ChannelId = pending.Lease.channelID
 	} else if info.ChannelMeta != nil {
 		log.ChannelId = info.ChannelId
 	}
 	log.setUpstreamAccount(info)
-	log.Group = pending.lease.group
+	log.Group = pending.Lease.group
 	log.refreshRouteTrace(c)
 	log.UseTime = int(time.Since(info.StartTime).Seconds())
 	if _, err := completePendingLog(c, &log); err != nil {
 		common.SysError("failed to finish usage log: " + err.Error())
-	} else if !pending.lease.distributed && pending.record {
+	} else if !pending.Lease.distributed && pending.record {
 		NotifyUsageLogChanged(log.UserId)
 	}
 }
@@ -379,14 +375,16 @@ func FinishRequestLog(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types
 // RecordConsumeLog. Remove their temporary row instead of reporting a failure.
 func DiscardRequestLog(c *gin.Context, info *relaycommon.RelayInfo) {
 	pending := pendingLog(c)
-	if pending == nil || pending.finished || info == nil || pending.log.RequestId != info.RequestId {
+	if pending == nil || pending.Finished() || info == nil || pending.log.RequestId != info.RequestId {
 		return
 	}
-	pending.finished = true
+	if !pending.Finish() {
+		return
+	}
 	if err := pending.release(nil); err != nil {
 		common.SysError("failed to release relay: " + err.Error())
 	}
-	if pending.lease.distributed || !pending.record {
+	if pending.Lease.distributed || !pending.record {
 		return
 	}
 	if err := LOG_DB.Where("id = ? AND user_id = ? AND type = ?", pending.log.Id, pending.log.UserId, LogTypePending).

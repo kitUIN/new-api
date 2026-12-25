@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"github.com/QuantumNous/new-api/internal/admission"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"os"
@@ -164,10 +165,10 @@ func TestRedisRelayRerouteAndCancelWithoutLogs(t *testing.T) {
 	c, info := relayRequest(42, "combo")
 	common.SetContextKey(c, constant.ContextKeyAutoGroup, "first")
 	require.Nil(t, BeginRequestLog(c, info, nil))
-	old := pendingLog(c).lease.scopes()
+	old := pendingLog(c).Lease.scopes()
 	info.UsingGroup = "final"
 	require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 2}))
-	keys := pendingLog(c).lease.scopes()
+	keys := pendingLog(c).Lease.scopes()
 	ctx := context.Background()
 	require.Zero(t, common.RDB.ZCard(ctx, old[0]+":run").Val())
 	require.EqualValues(t, 1, common.RDB.ZCard(ctx, keys[0]+":run").Val())
@@ -280,7 +281,7 @@ func TestRedisRelaySameGroupChannelRebind(t *testing.T) {
 	FinishRequestLog(first, a, nil)
 	<-done
 	require.Nil(t, apiErr)
-	require.Positive(t, pendingLog(retry).waited)
+	require.Positive(t, pendingLog(retry).Waited)
 	require.Equal(t, 8, pendingLog(retry).log.ChannelId)
 	require.EqualValues(t, 1, count("channel:8:run"))
 	FinishRequestLog(retry, b, nil)
@@ -295,7 +296,7 @@ func TestRedisRelayTracksUnlimitedChannelForHealth(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyChannelId, 2)
 	require.Nil(t, BeginRequestLog(c, info, nil))
 	defer FinishRequestLog(c, info, nil)
-	lease := pendingLog(c).lease
+	lease := pendingLog(c).Lease
 	_, registered := runningRelays.Load(lease.id)
 	require.True(t, registered)
 	require.EqualValues(t, 1, common.RDB.ZCard(context.Background(), relayChannelScope(2)+":run").Val())
@@ -315,7 +316,7 @@ func TestRedisRelayExpiredThenLateSettlement(t *testing.T) {
 	require.Nil(t, BeginRequestLog(c, info, nil))
 	server.SetTime(now.Add(90 * time.Second))
 	require.NoError(t, maintainRelayLeases(ctx))
-	runningRelays.Delete(pendingLog(c).lease.id)
+	runningRelays.Delete(pendingLog(c).Lease.id)
 	server.SetTime(now.Add(125 * time.Second))
 	require.NoError(t, maintainRelayLeases(ctx))
 	require.EqualValues(t, 1, common.RDB.ZCard(ctx, relayAll).Val())
@@ -350,7 +351,7 @@ func TestRedisRelayCleanupAfterUnconfirmedRebind(t *testing.T) {
 			c, info := relayRequest(42, "old")
 			common.SetContextKey(c, constant.ContextKeyChannelId, 7)
 			require.Nil(t, BeginRequestLog(c, info, nil))
-			old := pendingLog(c).lease
+			old := pendingLog(c).Lease
 			server.SetError("ERR rebind unavailable")
 			info.UsingGroup = "new"
 			apiErr := RebindRelayRoute(c, info, &Channel{Id: 8})
@@ -384,7 +385,7 @@ func TestRedisRelayShutdownReleasesOnlyOwnedSlots(t *testing.T) {
 			}
 			peer, other := request()
 			require.Nil(t, BeginRequestLog(peer, other, nil))
-			peerLease := pendingLog(peer).lease
+			peerLease := pendingLog(peer).Lease
 			runningRelays.Delete(peerLease.id) // A different worker owns this request.
 			current, info := request()
 			require.Nil(t, BeginRequestLog(current, info, nil))
@@ -421,11 +422,11 @@ func TestRedisRelayShutdownReleasesOnlyOwnedSlots(t *testing.T) {
 			for _, scope := range peerLease.scopes() {
 				require.Equal(t, []string{peerLease.id}, common.RDB.ZRange(ctx, scope+":run", 0, -1).Val())
 			}
-			for _, scope := range pendingLog(waiter).lease.scopes() {
+			for _, scope := range pendingLog(waiter).Lease.scopes() {
 				require.Zero(t, common.RDB.ZCard(ctx, scope+":wait").Val())
 				require.Zero(t, common.RDB.ZCard(ctx, scope+":order").Val())
 			}
-			for _, scope := range pendingLog(reserved).lease.scopes() {
+			for _, scope := range pendingLog(reserved).Lease.scopes() {
 				require.Zero(t, common.RDB.ZCard(ctx, scope+":run").Val())
 			}
 			counts := map[int]int64{7: 0, 8: 0, 9: 0}
@@ -626,8 +627,8 @@ func TestRelaySharedQueuePositions(t *testing.T) {
 			setupRelayRedis(t, `{"group_default":1,"user_default":1,"channel_default":1,"queue_limit":2}`)
 			common.RedisEnabled, common.LogConsumeEnabled = distributed, false
 			newRequest := func(user int, group string, channel int) *pendingUsageLog {
-				p := &pendingUsageLog{lease: newRelayLease(user), log: Log{UserId: user}}
-				p.lease.group, p.lease.channelID, p.lease.tracked = group, channel, true
+				p := &pendingUsageLog{Session: admission.Session[relayLease]{Lease: newRelayLease(user)}, log: Log{UserId: user}}
+				p.Lease.group, p.Lease.channelID, p.Lease.tracked = group, channel, true
 				t.Cleanup(func() { require.NoError(t, p.release(nil)) })
 				return p
 			}
@@ -722,4 +723,34 @@ func TestOpenAIAccountConcurrencyAcrossChannels(t *testing.T) {
 			FinishRequestLog(third, last, nil)
 		})
 	}
+}
+
+func TestRedisIndependentAdmissionClients(t *testing.T) {
+	server := setupRelayRedis(t, `{"group_default":1,"user_default":1}`)
+	addr := os.Getenv("RELAY_TEST_REDIS_ADDR")
+	if addr == "" {
+		addr = server.Addr()
+	}
+	one := redis.NewClient(&redis.Options{Addr: addr, DB: 2})
+	two := redis.NewClient(&redis.Options{Addr: addr, DB: 2})
+	defer one.Close()
+	defer two.Close()
+	ctx := t.Context()
+	require.Zero(t, one.DBSize(ctx).Val())
+	a, b := newRelayLease(601), newRelayLease(602)
+	a.group, b.group = "shared", "shared"
+	admit := func(client *redis.Client, l relayLease) int {
+		args := append(l.args("admit", ""), 1, 1, 0, "", "", time.Now().UnixMilli(), time.Now().Unix(), false, 0, 0, "")
+		n, err := admissionScript.Run(ctx, client, l.keys(), args...).Int()
+		require.NoError(t, err)
+		return n
+	}
+	require.Equal(t, 1, admit(one, a))
+	require.Negative(t, admit(two, b))
+	require.NoError(t, one.Close())
+	require.Negative(t, admit(two, b))
+	require.NoError(t, admissionScript.Run(ctx, two, a.keys(), a.args("finish", "")...).Err())
+	require.Equal(t, 1, admit(two, b))
+	require.NoError(t, admissionScript.Run(ctx, two, b.keys(), b.args("finish", "")...).Err())
+	require.Zero(t, two.ZCard(ctx, relayGroupScope("shared")+":run").Val())
 }
