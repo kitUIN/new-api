@@ -150,9 +150,9 @@ func TestTrafficFeeTaskRepriceAndRefund(t *testing.T) {
 	task := makeTask(1, 1, int(money.Dollar*7/1000), 0, BillingSourceWallet, 0)
 	task.PrivateData.BillingContext.TrafficFeeQuota = info.TrafficFeeQuota()
 	require.NoError(t, SettleBilling(c, info, task.Quota))
-	RecalculateTaskQuota(t.Context(), task, money.Dollar*14/10000, "adjusted")
+	repriceTestTask(t, t.Context(), task, money.Dollar*14/10000, "adjusted")
 	require.EqualValues(t, 0.0064, task.Quota.Float64())
 	require.Equal(t, int(money.Dollar*9936/10000), getUserQuota(t, 1))
-	RefundTaskQuota(t.Context(), task, "failed")
+	refundTestTask(t, t.Context(), task, "failed")
 	require.Equal(t, int(money.Dollar), getUserQuota(t, 1))
 }

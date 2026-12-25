@@ -100,16 +100,16 @@ func TestWalletPrechargeRechecksBalanceAndRollsBackToken(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, allowed)
 	}
-	first := &WalletFunding{userId: 1}
-	require.ErrorIs(t, first.PreConsume(11), model.ErrInsufficientWalletQuota)
-	require.NoError(t, first.PreConsume(10))
-	require.Equal(t, lots, first.debits)
+	first := &model.RelayCharge{UserID: 1}
+	require.ErrorIs(t, first.Apply(11, true, false), model.ErrInsufficientWalletQuota)
+	require.NoError(t, first.Apply(10, true, false))
+	require.Equal(t, lots, first.Lots)
 	require.Equal(t, -5, getUserQuota(t, 1))
 
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	second := &BillingSession{
 		relayInfo: &relaycommon.RelayInfo{UserId: 1, TokenId: 1, TokenKey: "precharge", ForcePreConsume: true},
-		funding:   &WalletFunding{userId: 1},
+		funding:   &WalletFunding{},
 	}
 	apiErr := second.preConsume(ctx, 10)
 	require.NotNil(t, apiErr)
@@ -117,7 +117,7 @@ func TestWalletPrechargeRechecksBalanceAndRollsBackToken(t *testing.T) {
 	require.Equal(t, 50, getTokenRemainQuota(t, 1))
 	require.Zero(t, getTokenUsedQuota(t, 1))
 	require.Equal(t, -5, getUserQuota(t, 1))
-	require.NoError(t, first.Refund())
+	require.NoError(t, first.Apply(-first.Charged, false, true))
 	var restored model.User
 	require.NoError(t, model.DB.First(&restored, 1).Error)
 	require.EqualValues(t, 2, restored.Quota)
@@ -133,29 +133,31 @@ func TestDividendWalletSettleAndRefund(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Equal(t, money.USD(18), balance)
-	wallet := &WalletFunding{userId: 1}
+	wallet := &model.RelayCharge{UserID: 1}
 	check := func(ordinary, dividend int) {
 		var u model.User
 		require.NoError(t, model.DB.First(&u, 1).Error)
 		require.EqualValues(t, ordinary, u.Quota)
 		require.EqualValues(t, dividend, u.DividendQuota)
 	}
-	require.NoError(t, wallet.PreConsume(12))
+	require.NoError(t, wallet.Apply(12, true, false))
 	check(6, 0)
-	require.NoError(t, wallet.Settle(-6))
+	require.NoError(t, wallet.Apply(-6, false, false))
 	check(10, 2)
-	require.NoError(t, wallet.Settle(5))
+	require.NoError(t, wallet.Apply(5, false, false))
 	check(7, 0)
-	require.NoError(t, wallet.Refund())
-	require.NoError(t, wallet.Refund())
+	require.NoError(t, wallet.Apply(-wallet.Charged, false, true))
+	require.NoError(t, wallet.Apply(-wallet.Charged, false, true))
 	check(10, 8)
 	// A delayed task refund uses its persisted split, even after an unrelated top-up.
 	task := makeTask(1, 0, 0, 0, BillingSourceWallet, 0)
-	require.NoError(t, taskAdjustFunding(task, 11))
+	change, err := model.AdjustWalletCharge(task.UserId, 11, 0, 0, &task.PrivateData.TemporaryDebits)
+	require.NoError(t, err)
+	task.PrivateData.DividendCharged = change
 	task.Quota = 11
 	require.Equal(t, money.USD(8), task.PrivateData.DividendCharged)
 	require.NoError(t, model.IncreaseUserQuota(1, 3, true))
-	RefundTaskQuota(t.Context(), task, "failed")
+	refundTestTask(t, t.Context(), task, "failed")
 	check(13, 8)
 }
 

@@ -33,7 +33,8 @@ func TestTaskTimedRatioSnapshotSurvivesExpiry(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, common.Unmarshal(encoded, &task.PrivateData))
 	expected := 120000 // 100 tokens at $4/M x 0.25 x 1.2
-	RecalculateTaskQuotaByTokens(context.Background(), task, 100)
+	amount, reason := taskTokenCost(task, 100)
+	repriceTestTask(t, context.Background(), task, amount, reason)
 	require.EqualValues(t, expected, task.Quota)
 	require.Equal(t, 10000000+5000-expected, getUserQuota(t, userID))
 	other := taskBillingOther(task)
@@ -65,7 +66,8 @@ func TestTaskRecalculationUsesRoundedGroupOnlyOnce(t *testing.T) {
 	require.NoError(t, err)
 	task.PrivateData.BillingContext = nil
 	require.NoError(t, common.Unmarshal(encoded, &task.PrivateData))
-	RecalculateTaskQuotaByTokens(context.Background(), task, 10000)
+	amount, reason := taskTokenCost(task, 10000)
+	repriceTestTask(t, context.Background(), task, amount, reason)
 	require.EqualValues(t, 4080000, task.Quota)
 	require.Equal(t, 10000000+5000-4080000, getUserQuota(t, userID))
 	other := taskBillingOther(task)

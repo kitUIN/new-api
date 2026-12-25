@@ -70,7 +70,7 @@ func ApplyTaskSettlement(ctx context.Context, id int64) (*Task, TaskSettlement, 
 		if task.Status == TaskStatusFailure {
 			return nil
 		}
-		return tx.Model(&task).Updates(map[string]any{"quota": op.Amount, "private_data": task.PrivateData}).Error
+		return tx.Model(&Task{}).Where("id = ?", task.ID).Updates(map[string]any{"quota": op.Amount, "private_data": task.PrivateData}).Error
 	})
 	if errors.Is(err, ErrSubmissionState) {
 		return nil, op, nil
