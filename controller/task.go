@@ -19,6 +19,15 @@ func UpdateTaskBulk(jobs *common.Scheduler) {
 	service.TaskPollingLoop(jobs)
 }
 
+func PendingTaskSubmissions(c *gin.Context) {
+	rows, err := model.PendingSubmissions(c.Request.Context(), c.Query("after"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
+
 func GetAllTask(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 
