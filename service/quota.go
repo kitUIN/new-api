@@ -155,105 +155,98 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota money.USD, preCons
 }
 
 func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota money.USD, preConsumedQuota money.USD) {
-	gopool.Go(func() {
-		userSetting := relayInfo.UserSetting
-		threshold := common.QuotaRemindThreshold
-		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = money.Round(decimal.NewFromFloat(userSetting.QuotaWarningThreshold))
-		}
 
-		//noMoreQuota := userCache.Quota-(quota+preConsumedQuota) <= 0
-		quotaTooLow := false
-		consumeQuota := quota + preConsumedQuota
-		if relayInfo.UserQuota-consumeQuota < threshold {
-			quotaTooLow = true
-		}
-		if quotaTooLow {
-			if !shouldSendQuotaWarning(relayInfo.UserId, userSetting, "wallet") {
-				return
-			}
-			prompt := "您的额度即将用尽"
-			topUpLink := fmt.Sprintf("%s/console/topup", system_setting.ServerAddress)
+	userSetting := relayInfo.UserSetting
+	threshold := common.QuotaRemindThreshold
+	if userSetting.QuotaWarningThreshold != 0 {
+		threshold = money.Round(decimal.NewFromFloat(userSetting.QuotaWarningThreshold))
+	}
 
-			// 根据通知方式生成不同的内容格式
-			var content string
-			var values []interface{}
-
-			notifyType := userSetting.NotifyType
-			if notifyType == "" {
-				notifyType = dto.NotifyTypeEmail
-			}
-
-			if notifyType == dto.NotifyTypeBark {
-				// Bark推送使用简短文本，不支持HTML
-				content = "{{value}}，剩余额度：{{value}}，请及时充值"
-				values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota)}
-			} else if notifyType == dto.NotifyTypeGotify {
-				content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
-				values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota)}
-			} else {
-				// 默认内容格式，适用于Email和Webhook（支持HTML）
-				content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
-				values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota), topUpLink, topUpLink}
-			}
-
-			err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
-			if err != nil {
-				common.SysError(fmt.Sprintf("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
-			}
-		}
-	})
-}
-
-func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
-	gopool.Go(func() {
-		if relayInfo == nil {
+	//noMoreQuota := userCache.Quota-(quota+preConsumedQuota) <= 0
+	quotaTooLow := false
+	consumeQuota := quota + preConsumedQuota
+	if relayInfo.UserQuota-consumeQuota < threshold {
+		quotaTooLow = true
+	}
+	if quotaTooLow {
+		if !shouldSendQuotaWarning(relayInfo.UserId, userSetting, "wallet") {
 			return
 		}
-		if relayInfo.SubscriptionId == 0 || relayInfo.SubscriptionAmountTotal <= 0 {
-			return
-		}
-
-		userSetting := relayInfo.UserSetting
-		threshold := common.QuotaRemindThreshold
-		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = money.Round(decimal.NewFromFloat(userSetting.QuotaWarningThreshold))
-		}
-
-		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
-		remaining := relayInfo.SubscriptionAmountTotal - usedAfter
-		if remaining >= threshold {
-			return
-		}
-
-		if !shouldSendQuotaWarning(relayInfo.UserId, userSetting, "subscription") {
-			return
-		}
-		prompt := "您的订阅额度即将用尽"
+		prompt := "您的额度即将用尽"
 		topUpLink := fmt.Sprintf("%s/console/topup", system_setting.ServerAddress)
 
+		// 根据通知方式生成不同的内容格式
 		var content string
 		var values []interface{}
+
 		notifyType := userSetting.NotifyType
 		if notifyType == "" {
 			notifyType = dto.NotifyTypeEmail
 		}
 
 		if notifyType == dto.NotifyTypeBark {
+			// Bark推送使用简短文本，不支持HTML
 			content = "{{value}}，剩余额度：{{value}}，请及时充值"
-			values = []interface{}{prompt, logger.FormatQuota(remaining)}
+			values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota)}
 		} else if notifyType == dto.NotifyTypeGotify {
 			content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
-			values = []interface{}{prompt, logger.FormatQuota(remaining)}
+			values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota)}
 		} else {
+			// 默认内容格式，适用于Email和Webhook（支持HTML）
 			content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
-			values = []interface{}{prompt, logger.FormatQuota(remaining), topUpLink, topUpLink}
+			values = []interface{}{prompt, logger.FormatQuota(relayInfo.UserQuota), topUpLink, topUpLink}
 		}
 
-		if err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {
-			common.SysError(fmt.Sprintf("failed to send subscription quota notify to user %d: %s", relayInfo.UserId, err.Error()))
-		}
-	})
+		queueQuotaNotification(relayInfo.UserId, relayInfo.UserEmail, userSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
+	}
+}
+
+func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
+
+	if relayInfo == nil {
+		return
+	}
+	if relayInfo.SubscriptionId == 0 || relayInfo.SubscriptionAmountTotal <= 0 {
+		return
+	}
+
+	userSetting := relayInfo.UserSetting
+	threshold := common.QuotaRemindThreshold
+	if userSetting.QuotaWarningThreshold != 0 {
+		threshold = money.Round(decimal.NewFromFloat(userSetting.QuotaWarningThreshold))
+	}
+
+	usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
+	remaining := relayInfo.SubscriptionAmountTotal - usedAfter
+	if remaining >= threshold {
+		return
+	}
+
+	if !shouldSendQuotaWarning(relayInfo.UserId, userSetting, "subscription") {
+		return
+	}
+	prompt := "您的订阅额度即将用尽"
+	topUpLink := fmt.Sprintf("%s/console/topup", system_setting.ServerAddress)
+
+	var content string
+	var values []interface{}
+	notifyType := userSetting.NotifyType
+	if notifyType == "" {
+		notifyType = dto.NotifyTypeEmail
+	}
+
+	if notifyType == dto.NotifyTypeBark {
+		content = "{{value}}，剩余额度：{{value}}，请及时充值"
+		values = []interface{}{prompt, logger.FormatQuota(remaining)}
+	} else if notifyType == dto.NotifyTypeGotify {
+		content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
+		values = []interface{}{prompt, logger.FormatQuota(remaining)}
+	} else {
+		content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
+		values = []interface{}{prompt, logger.FormatQuota(remaining), topUpLink, topUpLink}
+	}
+
+	queueQuotaNotification(relayInfo.UserId, relayInfo.UserEmail, userSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
 }
 
 func shouldSendQuotaWarning(userId int, userSetting dto.UserSetting, scope string) bool {
@@ -285,4 +278,15 @@ func shouldSendQuotaWarning(userId int, userSetting dto.UserSetting, scope strin
 	}
 	quotaWarningCooldownStore.Store(key, limitCount{Count: 1, Timestamp: now})
 	return true
+}
+
+func queueQuotaNotification(id int, email string, settings dto.UserSetting, data dto.Notify) {
+	if (settings.NotifyType == "" || settings.NotifyType == dto.NotifyTypeEmail) && email == "" && settings.NotificationEmail == "" {
+		return
+	}
+	gopool.Go(func() {
+		if err := NotifyUser(id, email, settings, data); err != nil {
+			common.SysError(fmt.Sprintf("failed to send quota notify to user %d: %s", id, err))
+		}
+	})
 }

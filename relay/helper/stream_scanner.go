@@ -60,7 +60,8 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 	}
 
 	var (
-		stopChan   = make(chan bool, 3) // 增加缓冲区避免阻塞
+		stopChan   = make(chan struct{})
+		stop       = sync.OnceFunc(func() { close(stopChan) })
 		scanner    = bufio.NewScanner(resp.Body)
 		ticker     = time.NewTicker(streamingTimeout)
 		pingTicker *time.Ticker
@@ -88,10 +89,18 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 		println("ping interval seconds:", int64(pingInterval.Seconds()))
 	}
 
+	// Read the final counters after the scanner and data handler have joined.
+	defer func() {
+		if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
+			logger.LogInfo(c, fmt.Sprintf("stream ended: %s", info.StreamStatus.Summary()))
+		} else {
+			logger.LogError(c, fmt.Sprintf("stream ended: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))
+		}
+	}()
 	// 改进资源清理，确保所有 goroutine 正确退出
 	defer func() {
 		// 通知所有 goroutine 停止
-		common.SafeSendBool(stopChan, true)
+		stop()
 
 		ticker.Stop()
 		if pingTicker != nil {
@@ -125,7 +134,6 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 			logger.LogError(c, "timeout waiting for goroutines to exit")
 		}
 
-		close(stopChan)
 	}()
 
 	scanner.Buffer(make([]byte, InitialScannerBufferSize), StreamScannerBufferSize())
@@ -135,18 +143,16 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	ctx = context.WithValue(ctx, "stop_chan", stopChan)
-
 	// Handle ping data sending with improved error handling
 	if pingEnabled && pingTicker != nil {
 		wg.Add(1)
 		gopool.Go(func() {
+			defer wg.Done()
 			defer func() {
-				wg.Done()
 				if r := recover(); r != nil {
 					logger.LogError(c, fmt.Sprintf("ping goroutine panic: %v", r))
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("ping panic: %v", r))
-					common.SafeSendBool(stopChan, true)
+					stop()
 				}
 				if common.DebugEnabled {
 					println("ping goroutine exited")
@@ -163,7 +169,9 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 				case <-pingTicker.C:
 					// 使用超时机制防止写操作阻塞
 					done := make(chan error, 1)
+					wg.Add(1)
 					gopool.Go(func() {
+						defer wg.Done()
 						writeMutex.Lock()
 						defer writeMutex.Unlock()
 						done <- PingData(c)
@@ -207,20 +215,18 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 
 	wg.Add(1)
 	gopool.Go(func() {
+		defer wg.Done()
 		defer func() {
-			wg.Done()
 			if r := recover(); r != nil {
 				logger.LogError(c, fmt.Sprintf("data handler goroutine panic: %v", r))
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("handler panic: %v", r))
 			}
-			common.SafeSendBool(stopChan, true)
+			stop()
 		}()
 		sr := newStreamResult(info.StreamStatus)
 		for data := range dataChan {
 			sr.reset()
-			writeMutex.Lock()
-			dataHandler(data, sr)
-			writeMutex.Unlock()
+			func() { writeMutex.Lock(); defer writeMutex.Unlock(); dataHandler(data, sr) }()
 			if sr.IsStopped() {
 				return
 			}
@@ -230,17 +236,17 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 	// Scanner goroutine with improved error handling
 	wg.Add(1)
 	common.RelayCtxGo(ctx, func() {
+		defer wg.Done()
 		defer func() {
 			// [DONE] can end an SSE stream without an HTTP EOF. Record receipt
 			// completion before waiting for the downstream handler to drain.
 			info.MarkUpstreamRequestEnd()
 			close(dataChan)
-			wg.Done()
 			if r := recover(); r != nil {
 				logger.LogError(c, fmt.Sprintf("scanner goroutine panic: %v", r))
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("scanner panic: %v", r))
 			}
-			common.SafeSendBool(stopChan, true)
+			stop()
 			if common.DebugEnabled {
 				println("scanner goroutine exited")
 			}
@@ -322,12 +328,6 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 		// EndReason already set by the goroutine that triggered stopChan
 	case <-c.Request.Context().Done():
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
-	}
-
-	if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
-		logger.LogInfo(c, fmt.Sprintf("stream ended: %s", info.StreamStatus.Summary()))
-	} else {
-		logger.LogError(c, fmt.Sprintf("stream ended: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))
 	}
 
 }
