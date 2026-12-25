@@ -73,9 +73,7 @@ export function useUpstreamRatioSyncColumns(
                     </TooltipTrigger>
                     <TooltipContent>
                       <p>
-                        {t(
-                          'This model has both fixed price and ratio billing conflicts'
-                        )}
+                        {t('This model has both per-request and token prices.')}
                       </p>
                     </TooltipContent>
                   </Tooltip>

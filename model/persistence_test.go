@@ -60,7 +60,7 @@ func TestBufferedCountersRetryButTokenQuotaIsImmediate(t *testing.T) {
 	require.NoError(t, DecreaseTokenQuota(12, "test-counter", 5))
 	var token Token
 	require.NoError(t, DB.First(&token, 12).Error)
-	require.Equal(t, 45, token.RemainQuota)
+	require.EqualValues(t, 45, token.RemainQuota)
 	UpdateUserUsedQuotaAndRequestCount(12, 5)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -69,6 +69,6 @@ func TestBufferedCountersRetryButTokenQuotaIsImmediate(t *testing.T) {
 	require.NoError(t, FlushCounters(t.Context()))
 	var user User
 	require.NoError(t, DB.First(&user, 12).Error)
-	require.Equal(t, 8, user.UsedQuota)
+	require.EqualValues(t, 8, user.UsedQuota)
 	require.Equal(t, 2, user.RequestCount)
 }

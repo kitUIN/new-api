@@ -105,14 +105,14 @@ func TestResponsesWebSocketTrafficFeeIsPerClientRound(t *testing.T) {
 	for i, raw := range []string{request + strings.Repeat(" ", 1<<17), request} {
 		require.Nil(t, s.handleClientFrame(websocket.TextMessage, []byte(raw)))
 		_ = readSteeringFrame(t, provider)
-		require.Equal(t, 65*(1-i), s.round.TrafficFeeQuota())
+		require.Equal(t, 0.00013*float64(1-i), s.round.TrafficFeeQuota().Float64())
 		sendSteeringUpstreamEvent(t, s, client, `{"type":"response.completed","response":{"id":"resp_test","usage":{"input_tokens":20,"output_tokens":3,"total_tokens":23}}}`)
 	}
 	assertSteeringBilling(t, db, []int{20, 20}, []int{3, 3})
 	var logs []model.Log
 	require.NoError(t, db.Order("id").Find(&logs).Error)
-	require.Equal(t, 65, logs[0].Quota-logs[1].Quota)
+	require.Equal(t, "0.00013", (logs[0].Quota - logs[1].Quota).String())
 	require.Equal(t, 0.13, gjson.Get(logs[0].Other, "traffic_fee.billable_mib").Float())
-	require.EqualValues(t, 65, gjson.Get(logs[0].Other, "traffic_fee.quota").Int())
+	require.EqualValues(t, 0.00013, gjson.Get(logs[0].Other, "traffic_fee.quota").Float())
 	require.False(t, gjson.Get(logs[1].Other, "traffic_fee").Exists())
 }

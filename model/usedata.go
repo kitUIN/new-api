@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"sort"
 
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -8,22 +9,22 @@ import (
 
 // QuotaData 柱状图数据
 type QuotaData struct {
-	Id               int    `json:"id"`
-	UserID           int    `json:"user_id" gorm:"index"`
-	Username         string `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
-	DisplayName      string `json:"display_name,omitempty" gorm:"-"`
-	QQId             string `json:"qq_id,omitempty" gorm:"-"`
-	ModelName        string `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
-	Group            string `json:"group" gorm:"column:group;index;size:64;default:''"`
-	CreatedAt        int64  `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2"`
-	TokenUsed        int    `json:"token_used" gorm:"default:0"`
-	PromptTokens     int    `json:"prompt_tokens" gorm:"default:0"`
-	CompletionTokens int    `json:"completion_tokens" gorm:"default:0"`
-	CacheReadTokens  int    `json:"cache_read_tokens" gorm:"default:0"`
-	CacheWriteTokens int    `json:"cache_write_tokens" gorm:"default:0"`
-	Count            int    `json:"count" gorm:"default:0"`
-	Quota            int    `json:"quota" gorm:"default:0"`
-	DividendQuota    int    `json:"dividend_quota,omitempty" gorm:"not null;default:0"`
+	Id               int       `json:"id"`
+	UserID           int       `json:"user_id" gorm:"index"`
+	Username         string    `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
+	DisplayName      string    `json:"display_name,omitempty" gorm:"-"`
+	QQId             string    `json:"qq_id,omitempty" gorm:"-"`
+	ModelName        string    `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
+	Group            string    `json:"group" gorm:"column:group;index;size:64;default:''"`
+	CreatedAt        int64     `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2"`
+	TokenUsed        int       `json:"token_used" gorm:"default:0"`
+	PromptTokens     int       `json:"prompt_tokens" gorm:"default:0"`
+	CompletionTokens int       `json:"completion_tokens" gorm:"default:0"`
+	CacheReadTokens  int       `json:"cache_read_tokens" gorm:"default:0"`
+	CacheWriteTokens int       `json:"cache_write_tokens" gorm:"default:0"`
+	Count            int       `json:"count" gorm:"default:0"`
+	Quota            money.USD `json:"quota" gorm:"default:0"`
+	DividendQuota    money.USD `json:"dividend_quota,omitempty" gorm:"not null;default:0"`
 
 	IsCombinationGroup bool     `json:"is_combination_group,omitempty" gorm:"-"`
 	MemberGroups       []string `json:"member_groups,omitempty" gorm:"-"`
@@ -41,11 +42,11 @@ type QuotaData struct {
 }
 
 type QuotaDataUser struct {
-	UserID      int    `json:"user_id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name,omitempty"`
-	QQId        string `json:"qq_id,omitempty"`
-	Quota       int    `json:"quota"`
+	UserID      int       `json:"user_id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name,omitempty"`
+	QQId        string    `json:"qq_id,omitempty"`
+	Quota       money.USD `json:"quota"`
 }
 
 type quotaDataUserProfile struct {
@@ -124,7 +125,7 @@ func attachQuotaDataUserProfiles(rows []*QuotaDataUser) error {
 	return nil
 }
 
-func LogQuotaData(userId int, username string, modelName string, group string, quota int, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
+func LogQuotaData(userId int, username string, modelName string, group string, quota money.USD, createdAt int64, tokenUsed int, promptTokens int, completionTokens int, cacheReadTokens int, cacheWriteTokens int) {
 	recordQuotaData(QuotaData{
 		UserID: userId, Username: username, ModelName: modelName, Group: group, Quota: quota, CreatedAt: createdAt,
 		TokenUsed: tokenUsed, PromptTokens: promptTokens, CompletionTokens: completionTokens, CacheReadTokens: cacheReadTokens, CacheWriteTokens: cacheWriteTokens,

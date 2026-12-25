@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"slices"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,7 +14,7 @@ var ErrInsufficientWalletQuota = errors.New("insufficient wallet quota")
 
 // PreConsumeWalletQuota rechecks the available credit in the debit transaction.
 // Settlement must still charge actual usage even when it exceeds the estimate.
-func PreConsumeWalletQuota(userID, amount int, debits *types.TemporaryLots) (int, error) {
+func PreConsumeWalletQuota(userID int, amount money.USD, debits *types.TemporaryLots) (money.USD, error) {
 	if amount < 0 {
 		return 0, errors.New("invalid wallet precharge")
 	}
@@ -23,15 +24,15 @@ func PreConsumeWalletQuota(userID, amount int, debits *types.TemporaryLots) (int
 // AdjustWalletCharge returns the signed change to the dividend-funded portion
 // of this charge. A partial refund unwinds the ordinary portion first, so the
 // final charge uses the same split as a direct debit of the final amount.
-func AdjustWalletCharge(userID, delta, charged, dividendCharged int, debits *types.TemporaryLots) (int, error) {
+func AdjustWalletCharge(userID int, delta, charged, dividendCharged money.USD, debits *types.TemporaryLots) (money.USD, error) {
 	return adjustWalletCharge(userID, delta, charged, dividendCharged, debits, false)
 }
 
-func adjustWalletCharge(userID, delta, charged, dividendCharged int, debits *types.TemporaryLots, precharge bool) (int, error) {
+func adjustWalletCharge(userID int, delta, charged, dividendCharged money.USD, debits *types.TemporaryLots, precharge bool) (money.USD, error) {
 	if delta == 0 {
 		return 0, nil
 	}
-	dividend := 0
+	var dividend money.USD
 	var lots types.TemporaryLots
 	if debits != nil {
 		lots = slices.Clone(*debits)

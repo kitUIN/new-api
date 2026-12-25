@@ -19,7 +19,7 @@ func TestRefreshLogsScopesIDsAndUpdatesPendingRows(t *testing.T) {
 	require.Len(t, logs, 1)
 	require.Equal(t, id, logs[0].Id)
 	require.Equal(t, "completed", logs[0].Status)
-	require.Equal(t, 30, logs[0].Quota)
+	require.EqualValues(t, 30, logs[0].Quota)
 	require.Equal(t, 12, logs[0].CompletionTokens)
 	logs, err = GetLogsByIDs(123, []int{id, other.Id})
 	require.NoError(t, err)

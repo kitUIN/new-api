@@ -3,6 +3,7 @@ package controller
 import (
 	"crypto/subtle"
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"strings"
 
@@ -14,21 +15,21 @@ import (
 )
 
 type qqOpenTokenResponse struct {
-	Id                 int    `json:"id"`
-	Name               string `json:"name"`
-	Key                string `json:"key"`
-	Status             int    `json:"status"`
-	CreatedTime        int64  `json:"created_time"`
-	AccessedTime       int64  `json:"accessed_time"`
-	ExpiredTime        int64  `json:"expired_time"`
-	RemainQuota        int    `json:"remain_quota"`
-	UsedQuota          int    `json:"used_quota"`
-	UnlimitedQuota     bool   `json:"unlimited_quota"`
-	ModelLimitsEnabled bool   `json:"model_limits_enabled"`
-	ModelLimits        string `json:"model_limits"`
-	Group              string `json:"group"`
-	CrossGroupRetry    bool   `json:"cross_group_retry"`
-	AutoGroupMode      string `json:"auto_group_mode"`
+	Id                 int       `json:"id"`
+	Name               string    `json:"name"`
+	Key                string    `json:"key"`
+	Status             int       `json:"status"`
+	CreatedTime        int64     `json:"created_time"`
+	AccessedTime       int64     `json:"accessed_time"`
+	ExpiredTime        int64     `json:"expired_time"`
+	RemainQuota        money.USD `json:"remain_quota"`
+	UsedQuota          money.USD `json:"used_quota"`
+	UnlimitedQuota     bool      `json:"unlimited_quota"`
+	ModelLimitsEnabled bool      `json:"model_limits_enabled"`
+	ModelLimits        string    `json:"model_limits"`
+	Group              string    `json:"group"`
+	CrossGroupRetry    bool      `json:"cross_group_retry"`
+	AutoGroupMode      string    `json:"auto_group_mode"`
 }
 
 type qqOpenUpdateTokenGroupRequest struct {

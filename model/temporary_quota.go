@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
-	"github.com/shopspring/decimal"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,7 +26,7 @@ type TemporaryQuotaOutbox struct {
 }
 
 func temporaryQuotaLog(user *User, lot types.TemporaryLot, now int64, actor int, requestID string) Log {
-	amount := decimal.NewFromInt(int64(lot.Quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit))
+	amount := lot.Quota.Decimal()
 	content := fmt.Sprintf("%s：临时额度 +%s USD", lot.Description, amount)
 	if lot.Quota < 0 {
 		content = fmt.Sprintf("%s：临时额度过期 %s USD", lot.Description, amount)
@@ -103,9 +104,6 @@ func (user *User) addLot(lot types.TemporaryLot) {
 }
 
 func (user *User) expireLots(tx *gorm.DB, now int64) error {
-	if common.QuotaPerUnit <= 0 && user.quotaDue(now) {
-		return errors.New("invalid quota per unit")
-	}
 	for len(user.TemporaryLots) > 0 && user.TemporaryLots[0].ExpiresAt <= now {
 		lot := user.TemporaryLots[0]
 		user.TemporaryLots = user.TemporaryLots[1:]
@@ -118,7 +116,7 @@ func (user *User) expireLots(tx *gorm.DB, now int64) error {
 	return nil
 }
 
-func (user *User) saveWallet(tx *gorm.DB, ordinaryCharge int) error {
+func (user *User) saveWallet(tx *gorm.DB, ordinaryCharge money.USD) error {
 	user.NextQuotaExpiry = 0
 	if len(user.TemporaryLots) > 0 {
 		user.NextQuotaExpiry = user.TemporaryLots[0].ExpiresAt
@@ -163,7 +161,7 @@ func clearWalletCache(id int) {
 }
 
 func validateTemporaryQuota(description string, days int) error {
-	if common.QuotaPerUnit <= 0 || strings.TrimSpace(description) == "" || utf8.RuneCountInString(description) > 120 || days < 0 || days > 36500 {
+	if strings.TrimSpace(description) == "" || utf8.RuneCountInString(description) > 120 || days < 0 || days > 36500 {
 		return errors.New("额度说明须为 1 至 120 个字符，有效期须为 0 至 36500 天")
 	}
 	return nil
@@ -188,7 +186,7 @@ func addTemporaryQuota(tx *gorm.DB, user *User, lot types.TemporaryLot, now int6
 	if err := user.expireLots(tx, now); err != nil {
 		return err
 	}
-	if lot.Quota <= 0 || user.DividendQuota > math.MaxInt-lot.Quota || common.QuotaPerUnit <= 0 {
+	if lot.Quota <= 0 || user.DividendQuota > math.MaxInt-lot.Quota {
 		return errors.New("临时额度无效")
 	}
 	user.DividendQuota += lot.Quota
@@ -196,7 +194,7 @@ func addTemporaryQuota(tx *gorm.DB, user *User, lot types.TemporaryLot, now int6
 	return user.saveWallet(tx, 0)
 }
 
-func GrantTemporaryQuota(id, amount int, description string, days, actor int) error {
+func GrantTemporaryQuota(id int, amount money.USD, description string, days, actor int) error {
 	description = strings.TrimSpace(description)
 	if err := validateTemporaryQuota(description, days); err != nil {
 		return err

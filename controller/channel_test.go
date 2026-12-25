@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -359,22 +361,34 @@ func TestNextAlignedChannelTestTimeSkipsCurrentBucketBoundary(t *testing.T) {
 	}
 }
 
+func calculateChannelTestQuota(usage *dto.Usage, price types.PriceData) money.USD {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	return service.ChannelTestCost(ctx, &relaycommon.RelayInfo{PriceData: price}, usage)
+}
+
+func TestChannelTestReflectsCachedAndAudioPrices(t *testing.T) {
+	usage := &dto.Usage{PromptTokens: 100, CompletionTokens: 10, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 30, AudioTokens: 20}}
+	prices := types.PriceData{TokenPrices: &types.TokenPrices{Input: 2, Output: 0, CacheRead: common.GetPointer(0.0), AudioInput: common.GetPointer(7.0)}, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.5}}
+	if got := calculateChannelTestQuota(usage, prices); got.String() != "0.00012" {
+		t.Fatalf("expected $0.00012, got $%s", got)
+	}
+}
+
 func TestCalculateChannelTestQuotaAppliesGroupRatio(t *testing.T) {
 	usage := &dto.Usage{
 		PromptTokens:     100,
 		CompletionTokens: 50,
 	}
 	priceData := types.PriceData{
-		ModelRatio:      2,
-		CompletionRatio: 3,
+		TokenPrices: &types.TokenPrices{Input: 4, Output: 12},
 		GroupRatioInfo: types.GroupRatioInfo{
 			GroupRatio: 0.5,
 		},
 	}
 
 	got := calculateChannelTestQuota(usage, priceData)
-	if got != 250 {
-		t.Fatalf("calculateChannelTestQuota() = %d, want 250", got)
+	if got.String() != "0.0005" {
+		t.Fatalf("calculateChannelTestQuota() = %s, want 0.0005", got)
 	}
 }
 
@@ -388,7 +402,7 @@ func TestCalculateChannelTestQuotaAppliesGroupRatioForFixedPrice(t *testing.T) {
 	}
 
 	got := calculateChannelTestQuota(&dto.Usage{TotalTokens: 1}, priceData)
-	want := int(0.01 * common.QuotaPerUnit * 2)
+	want := money.Dollar / 50
 	if got != want {
 		t.Fatalf("calculateChannelTestQuota() = %d, want %d", got, want)
 	}
@@ -400,8 +414,7 @@ func TestCalculateChannelTestQuotaZeroGroupRatioIsFree(t *testing.T) {
 		CompletionTokens: 0,
 	}
 	priceData := types.PriceData{
-		ModelRatio:      1,
-		CompletionRatio: 1,
+		TokenPrices: &types.TokenPrices{Input: 2, Output: 2},
 		GroupRatioInfo: types.GroupRatioInfo{
 			GroupRatio: 0,
 		},

@@ -39,7 +39,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getUserGroupsWithModels } from '@/lib/api'
-import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { getCurrencyLabel } from '@/lib/currency'
 import {
   getRuleAutoGroupLabel,
   isRuleAutoGroupName,
@@ -523,13 +523,11 @@ export function ApiKeysMutateDrawer({
     form.setValue('expired_time', now)
   }
 
-  const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
-  const tokensOnly = currencyMeta.kind === 'tokens'
   const quotaLabel = t('Quota ({{currency}})', { currency: currencyLabel })
-  const quotaPlaceholder = tokensOnly
-    ? t('Enter quota in tokens')
-    : t('Enter quota in {{currency}}', { currency: currencyLabel })
+  const quotaPlaceholder = t('Enter quota in {{currency}}', {
+    currency: currencyLabel,
+  })
   const selectedGroup = form.watch('group')
   const groupMode = form.watch('group_mode') || 'single'
   const selectedGroupOption = groups.find(
@@ -1740,7 +1738,7 @@ export function ApiKeysMutateDrawer({
                         <Input
                           {...field}
                           type='number'
-                          step={tokensOnly ? 1 : 0.01}
+                          step='any'
                           placeholder={quotaPlaceholder}
                           onChange={(e) =>
                             field.onChange(parseFloat(e.target.value) || 0)
@@ -1748,11 +1746,9 @@ export function ApiKeysMutateDrawer({
                         />
                       </FormControl>
                       <FormDescription>
-                        {tokensOnly
-                          ? t('Enter the quota amount in tokens')
-                          : t('Enter the quota amount in {{currency}}', {
-                              currency: currencyLabel,
-                            })}
+                        {t('Enter the quota amount in {{currency}}', {
+                          currency: currencyLabel,
+                        })}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

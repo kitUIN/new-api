@@ -6,7 +6,6 @@ import "github.com/QuantumNous/new-api/setting/config"
 const (
 	QuotaDisplayTypeUSD    = "USD"
 	QuotaDisplayTypeCNY    = "CNY"
-	QuotaDisplayTypeTokens = "TOKENS"
 	QuotaDisplayTypeCustom = "CUSTOM"
 )
 
@@ -14,7 +13,7 @@ type GeneralSetting struct {
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`
-	// 当前站点额度展示类型：USD / CNY / TOKENS
+	// 当前站点额度展示类型：USD / CNY / CUSTOM
 	QuotaDisplayType string `json:"quota_display_type"`
 	// 自定义货币符号，用于 CUSTOM 展示类型
 	CustomCurrencySymbol string `json:"custom_currency_symbol"`
@@ -43,7 +42,7 @@ func GetGeneralSetting() *GeneralSetting {
 
 // IsCurrencyDisplay 是否以货币形式展示（美元或人民币）
 func IsCurrencyDisplay() bool {
-	return generalSetting.QuotaDisplayType != QuotaDisplayTypeTokens
+	return true
 }
 
 // IsCNYDisplay 是否以人民币展示
@@ -73,7 +72,7 @@ func GetCurrencySymbol() string {
 	}
 }
 
-// GetUsdToCurrencyRate 返回 1 USD = X <currency> 的 X（TOKENS 不适用）
+// GetUsdToCurrencyRate 返回 1 USD = X <currency> 的 X
 func GetUsdToCurrencyRate(usdToCny float64) float64 {
 	switch generalSetting.QuotaDisplayType {
 	case QuotaDisplayTypeUSD:

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,16 +53,16 @@ func TestUsageLogFilterScopes(t *testing.T) {
 				Success bool `json:"success"`
 				Data    struct {
 					Items []model.Log `json:"items"`
-					Quota int         `json:"quota"`
+					Quota money.USD   `json:"quota"`
 				} `json:"data"`
 			}
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			require.True(t, result.Success)
 			if result.Data.Items != nil {
 				require.Len(t, result.Data.Items, 1)
-				require.Equal(t, tc.want, result.Data.Items[0].Quota)
+				require.Equal(t, money.USD(tc.want), result.Data.Items[0].Quota)
 			} else {
-				require.Equal(t, tc.want, result.Data.Quota)
+				require.Equal(t, money.USD(tc.want), result.Data.Quota)
 			}
 		})
 	}
@@ -97,13 +98,16 @@ func TestCompactionLogFilterScopes(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
 		tc.handler(c)
 		var result struct {
-			Success bool                       `json:"success"`
-			Data    struct{ Total, Quota int } `json:"data"`
+			Success bool `json:"success"`
+			Data    struct {
+				Total int
+				Quota money.USD
+			} `json:"data"`
 		}
 		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
 		require.True(t, result.Success, tc.query)
 		require.Equal(t, tc.total, result.Data.Total, tc.query)
-		require.Equal(t, tc.quota, result.Data.Quota, tc.query)
+		require.Equal(t, money.USD(tc.quota), result.Data.Quota, tc.query)
 	}
 }
 
@@ -142,15 +146,15 @@ func TestUsageLogStatConcurrencyScopes(t *testing.T) {
 			var result struct {
 				Success bool `json:"success"`
 				Data    struct {
-					Concurrency *int `json:"concurrency"`
-					Quota       int  `json:"quota"`
+					Concurrency *int      `json:"concurrency"`
+					Quota       money.USD `json:"quota"`
 				} `json:"data"`
 			}
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			require.True(t, result.Success)
 			require.NotNil(t, result.Data.Concurrency)
 			require.Equal(t, tc.want, *result.Data.Concurrency)
-			require.Equal(t, tc.quota, result.Data.Quota)
+			require.Equal(t, money.USD(tc.quota), result.Data.Quota)
 		})
 	}
 

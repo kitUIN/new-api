@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -15,17 +16,17 @@ import (
 const PaymentProviderXznPay = "xzn_pay"
 
 type PaymentEvent struct {
-	Id              int    `json:"id"`
-	Provider        string `json:"provider" gorm:"type:varchar(50);uniqueIndex:idx_payment_event_provider_key"`
-	EventKey        string `json:"event_key" gorm:"type:varchar(128);uniqueIndex:idx_payment_event_provider_key"`
-	TradeNo         string `json:"trade_no" gorm:"type:varchar(255);index"`
-	ProviderTradeNo string `json:"provider_trade_no" gorm:"type:varchar(255);index"`
-	Status          string `json:"status" gorm:"type:varchar(50)"`
-	AmountCents     int64  `json:"amount_cents"`
-	QuotaDelta      int64  `json:"quota_delta"`
-	EventTime       int64  `json:"event_time"`
-	Payload         string `json:"payload" gorm:"type:text"`
-	CreateTime      int64  `json:"create_time"`
+	Id              int       `json:"id"`
+	Provider        string    `json:"provider" gorm:"type:varchar(50);uniqueIndex:idx_payment_event_provider_key"`
+	EventKey        string    `json:"event_key" gorm:"type:varchar(128);uniqueIndex:idx_payment_event_provider_key"`
+	TradeNo         string    `json:"trade_no" gorm:"type:varchar(255);index"`
+	ProviderTradeNo string    `json:"provider_trade_no" gorm:"type:varchar(255);index"`
+	Status          string    `json:"status" gorm:"type:varchar(50)"`
+	AmountCents     int64     `json:"amount_cents"`
+	QuotaDelta      money.USD `json:"quota_delta"`
+	EventTime       int64     `json:"event_time"`
+	Payload         string    `json:"payload" gorm:"type:text"`
+	CreateTime      int64     `json:"create_time"`
 }
 
 type XznPayEventInput struct {
@@ -41,7 +42,7 @@ type XznPayEventInput struct {
 type XznPayEventResult struct {
 	Duplicate  bool
 	UserID     int
-	QuotaDelta int64
+	QuotaDelta money.USD
 	Status     string
 }
 
@@ -120,16 +121,16 @@ func ApplyXznPayEvent(input XznPayEventInput, callerIP string) (*XznPayEventResu
 		_ = InvalidateUserCache(result.UserID)
 	}
 	if !result.Duplicate {
-		message := fmt.Sprintf("XznPay 状态更新: %s，额度变动: %s", input.ProviderStatus, logger.FormatQuota(int(result.QuotaDelta)))
+		message := fmt.Sprintf("XznPay 状态更新: %s，额度变动: %s", input.ProviderStatus, logger.FormatQuota(result.QuotaDelta))
 		if input.ProviderStatus == "TRADE_SUCCESS" {
-			message = fmt.Sprintf("自助充值，额度变动: +%s", logger.FormatQuota(int(result.QuotaDelta)))
+			message = fmt.Sprintf("自助充值，额度变动: +%s", logger.FormatQuota(result.QuotaDelta))
 		}
 		RecordTopupLog(result.UserID, message, callerIP, PaymentMethodXznPay, PaymentMethodXznPay)
 	}
 	return result, nil
 }
 
-func applyXznPayState(topUp *TopUp, input XznPayEventInput) (int64, error) {
+func applyXznPayState(topUp *TopUp, input XznPayEventInput) (money.USD, error) {
 	if input.ProviderTradeNo != "" {
 		if topUp.ProviderTradeNo != "" && topUp.ProviderTradeNo != input.ProviderTradeNo {
 			return 0, errors.New("XznPay 平台订单号不匹配")
@@ -137,14 +138,14 @@ func applyXznPayState(topUp *TopUp, input XznPayEventInput) (int64, error) {
 		topUp.ProviderTradeNo = input.ProviderTradeNo
 	}
 	topUp.ProviderStatus = input.ProviderStatus
-	balanceDelta := int64(0)
+	var balanceDelta money.USD
 
 	switch input.ProviderStatus {
 	case "WAIT_BUYER_PAY":
 		// 保持本地待支付状态。
 	case "TRADE_SUCCESS":
 		if topUp.CreditedQuota == 0 {
-			creditedQuota := decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
+			creditedQuota := topUp.Amount
 			if creditedQuota <= 0 {
 				return 0, errors.New("无效的充值额度")
 			}
@@ -212,7 +213,7 @@ func applyXznPayState(topUp *TopUp, input XznPayEventInput) (int64, error) {
 	return balanceDelta, nil
 }
 
-func calculateXznPayRefundedQuota(topUp *TopUp) int64 {
+func calculateXznPayRefundedQuota(topUp *TopUp) money.USD {
 	if topUp.CreditedQuota <= 0 || topUp.ProviderRefundedAmount <= 0 {
 		return 0
 	}
@@ -223,10 +224,10 @@ func calculateXznPayRefundedQuota(topUp *TopUp) int64 {
 	if topUp.ProviderRefundedAmount >= paidCents {
 		return topUp.CreditedQuota
 	}
-	return decimal.NewFromInt(topUp.CreditedQuota).
+	return money.USD(decimal.NewFromInt(int64(topUp.CreditedQuota)).
 		Mul(decimal.NewFromInt(topUp.ProviderRefundedAmount)).
 		Div(decimal.NewFromInt(paidCents)).
-		Floor().IntPart()
+		Floor().IntPart())
 }
 
 func deriveXznPayTopUpStatus(topUp *TopUp) string {

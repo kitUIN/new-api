@@ -53,6 +53,8 @@ web/           — React frontend
 
 ## Rules
 
+Use independent USD prices per million tokens in `ModelTokenPrices` and USD per request in `ModelPrice`. Keep amounts in USD across database and API boundaries. Legacy units and output factors are import-only. See `docs/usd-pricing.md`.
+
 Wallet charges consume `User.DividendQuota` (temporary credits) first, earliest expiry first. Preserve dated lots and the funding split through settlement and refunds. Only ordinary balance is cash-refundable. Temporary grants, monthly dividend allocation and billing audit consumption share the rules in `docs/billing-dividends.md`.
 
 For group timed pricing, use `ratio_setting.ResolveGroupRatioAt` for effective billing and routing ratios and preserve the matched window in billing/log snapshots. Keep base ratio getters for configuration and upstream synchronization. See `docs/group-timed-ratios.md` for scheduling and precedence rules.

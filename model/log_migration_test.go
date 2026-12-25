@@ -41,7 +41,7 @@ func TestLogMigrationLeavesExistingWindowIndexesAlone(t *testing.T) {
 	require.True(t, m.HasIndex(&Log{}, indexes[0]))
 	var stored Log
 	require.NoError(t, db.First(&stored, row.Id).Error)
-	require.Equal(t, row.Quota, stored.Quota)
+	require.EqualValues(t, row.Quota, stored.Quota)
 	require.Equal(t, row.UpstreamWindow, stored.UpstreamWindow)
 }
 
@@ -70,5 +70,5 @@ func TestLogMigrationAddsMissingColumnsAndRequiredIndexes(t *testing.T) {
 	require.True(t, m.HasIndex(&Log{}, "idx_logs_pending"))
 	var stored Log
 	require.NoError(t, db.First(&stored, legacy.Id).Error)
-	require.Equal(t, legacy.Quota, stored.Quota)
+	require.EqualValues(t, legacy.Quota, stored.Quota.Float64())
 }

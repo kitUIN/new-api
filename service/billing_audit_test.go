@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"testing"
 	"time"
 
@@ -31,23 +32,23 @@ func TestBillingAuditSummarySeparatesEstimatedAndActual(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	oldDB, oldLogDB, oldUnit := model.DB, model.LOG_DB, common.QuotaPerUnit
-	model.DB, common.QuotaPerUnit = db, 500000
+	oldDB, oldLogDB := model.DB, model.LOG_DB
+	model.DB = db
 	model.LOG_DB = db
-	t.Cleanup(func() { model.DB, model.LOG_DB, common.QuotaPerUnit = oldDB, oldLogDB, oldUnit; _ = sqlDB.Close() })
+	t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB; _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.TopUp{}, &model.QuotaData{}, &model.BillingCost{}, &model.BillingCostVersion{}, &model.BillingCostException{}, &model.BillingAuditPreference{}))
 	_, start, end, err := BillingAuditMonth("2026-09")
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&[]model.QuotaData{
-		{Group: "a", CreatedAt: start, Quota: 30000000}, {Group: "b", CreatedAt: end - 3600, Quota: 20000000},
-		{Group: "a", CreatedAt: start - 3600, Quota: 99999999}, {Group: "b", CreatedAt: end, Quota: 99999999},
+		{Group: "a", CreatedAt: start, Quota: 30000000 * money.Dollar / 500000}, {Group: "b", CreatedAt: end - 3600, Quota: 20000000 * money.Dollar / 500000},
+		{Group: "a", CreatedAt: start - 3600, Quota: 99999999 * money.Dollar / 500000}, {Group: "b", CreatedAt: end, Quota: 99999999 * money.Dollar / 500000},
 	}).Error)
 	require.NoError(t, model.CreateBillingCost("2026-09", "Single", "", 2000, false, 1))
 	require.NoError(t, model.CreateBillingCost("2026-09", "Recurring", "", 3000, true, 1))
 	require.NoError(t, db.Create(&[]model.User{
-		{Username: "active", AffCode: "audit-active", Quota: 10000000},
-		{Username: "disabled", AffCode: "audit-disabled", Quota: -500000, Status: common.UserStatusDisabled},
-		{Username: "deleted", AffCode: "audit-deleted", Quota: 99999999, DeletedAt: gorm.DeletedAt{Time: time.Now(), Valid: true}},
+		{Username: "active", AffCode: "audit-active", Quota: 10000000 * money.Dollar / 500000},
+		{Username: "disabled", AffCode: "audit-disabled", Quota: -500000 * money.Dollar / 500000, Status: common.UserStatusDisabled},
+		{Username: "deleted", AffCode: "audit-deleted", Quota: 99999999 * money.Dollar / 500000, DeletedAt: gorm.DeletedAt{Time: time.Now(), Valid: true}},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.TopUp{
 		{TradeNo: "success", Money: 100, PaymentMethod: model.PaymentMethodXznPay, CompleteTime: start, Status: common.TopUpStatusSuccess},

@@ -335,7 +335,7 @@ export function ChannelSelectorDialog({
         <DialogHeader>
           <DialogTitle>{t('Select Sync Channels')}</DialogTitle>
           <DialogDescription>
-            {t('Choose channels to sync upstream ratio configurations from')}
+            {t('Choose channels to sync USD prices from')}
           </DialogDescription>
         </DialogHeader>
 

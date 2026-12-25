@@ -9,13 +9,14 @@ import {
 test('copies each stored price and fallback without rewriting the source or its expression', () => {
   const maps: PricingMaps = {
     ModelPrice: { source: 0, other: 2 },
-    ModelRatio: { source: 0.123456789 },
-    CacheRatio: { source: 0 },
-    CreateCacheRatio: { source: 1.25 },
-    CompletionRatio: { source: 3 },
-    ImageRatio: { source: 1 },
-    AudioRatio: { source: 1.5 },
-    AudioCompletionRatio: { source: 2.5 },
+    InputPrice: { source: 0.123456789 },
+    CacheReadPrice: { source: 0 },
+    CacheWritePrice: { source: 1.25 },
+    CacheWrite1hPrice: { source: 2 },
+    OutputPrice: { source: 3 },
+    ImagePrice: { source: 1 },
+    AudioInputPrice: { source: 1.5 },
+    AudioOutputPrice: { source: 2.5 },
     'billing_setting.billing_mode': { source: 'tiered_expr' },
     'billing_setting.billing_expr': { source: '  tier("base", p)\n  * 2  ' },
   }
@@ -28,7 +29,7 @@ test('copies each stored price and fallback without rewriting the source or its 
 })
 
 test('only adds the new model to maps where the source has an entry', () => {
-  const maps = { ModelPrice: { source: 0 }, ModelRatio: { other: 3 } }
+  const maps = { ModelPrice: { source: 0 }, InputPrice: { other: 3 } }
   const updates = copyModelPricing(maps, 'source', 'copy')
   assert.deepEqual(Object.keys(updates), ['ModelPrice'])
   assert.deepEqual(JSON.parse(updates.ModelPrice), { source: 0, copy: 0 })

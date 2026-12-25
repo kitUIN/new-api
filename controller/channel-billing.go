@@ -551,7 +551,7 @@ func buildBalanceQueryConfig(channel *model.Channel, config dto.BalanceQuery) dt
 		config.Extractor.Unit = "USD"
 	}
 	if config.Extractor.Divisor == 0 {
-		config.Extractor.Divisor = 500000
+		config.Extractor.Divisor = 1
 	}
 	if strings.TrimSpace(config.Extractor.SuccessPath) == "" {
 		config.Extractor.SuccessPath = "success"

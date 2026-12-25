@@ -109,9 +109,8 @@ function getVChartDefaultColors(domainLength: number, themeKey?: string) {
 }
 
 function renderQuotaCompat(rawQuota: number, digits = 4): string {
-  const { config, meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens') return rawQuota.toLocaleString()
-  const usd = rawQuota / config.quotaPerUnit
+  const { meta } = getCurrencyDisplay()
+  const usd = rawQuota
   const rate = 'exchangeRate' in meta ? meta.exchangeRate : 1
   const symbol = 'symbol' in meta ? meta.symbol : '$'
   const value = usd * rate

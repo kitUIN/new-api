@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"sort"
 	"time"
 
@@ -317,8 +318,8 @@ func GetBillingTopUps(start, end int64, page, size int) ([]BillingTopUpRow, int6
 }
 
 type BillingGroupQuota struct {
-	Group string `json:"group"`
-	Quota int64  `json:"quota"`
+	Group string    `json:"group"`
+	Quota money.USD `json:"quota"`
 }
 
 func GetBillingGroupQuotas(start, end int64) ([]BillingGroupQuota, error) {
@@ -389,11 +390,11 @@ func billingReceivedAmount(amount decimal.Decimal, paymentMethod string) decimal
 	return amount
 }
 
-func GetBillingBalanceQuota() (int64, error) {
+func GetBillingBalanceQuota() (money.USD, error) {
 	if err := expireTemporaryQuotas(); err != nil {
 		return 0, err
 	}
-	var result struct{ Quota int64 }
+	var result struct{ Quota money.USD }
 	err := DB.Model(&User{}).Select("COALESCE(SUM(quota + dividend_quota), 0) AS quota").Scan(&result).Error
 	return result.Quota, err
 }

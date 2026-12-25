@@ -34,12 +34,12 @@ func cacheSetToken(token Token) error {
 	for field, value := range common.RedisHashFields(&token) {
 		args = append(args, field, value)
 	}
-	return cacheTokenScript.Run(context.Background(), common.RDB, []string{"token:" + key}, args...).Err()
+	return cacheTokenScript.Run(context.Background(), common.RDB, []string{"usd:token:" + key}, args...).Err()
 }
 
 func cacheDeleteToken(key string) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisDelKey(fmt.Sprintf("token:%s", key))
+	err := common.RedisDelKey(fmt.Sprintf("usd:token:%s", key))
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func cacheDeleteToken(key string) error {
 
 func cacheIncrTokenQuota(key string, increment int64) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisHIncrBy(fmt.Sprintf("token:%s", key), constant.TokenFiledRemainQuota, increment)
+	err := common.RedisHIncrBy(fmt.Sprintf("usd:token:%s", key), constant.TokenFiledRemainQuota, increment)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func cacheDecrTokenQuota(key string, decrement int64) error {
 
 func cacheSetTokenField(key string, field string, value string) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisHSetField(fmt.Sprintf("token:%s", key), field, value)
+	err := common.RedisHSetField(fmt.Sprintf("usd:token:%s", key), field, value)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func cacheGetTokenByKey(key string) (*Token, error) {
 		return nil, fmt.Errorf("redis is not enabled")
 	}
 	var token Token
-	err := common.RedisHGetObj(fmt.Sprintf("token:%s", hmacKey), &token)
+	err := common.RedisHGetObj(fmt.Sprintf("usd:token:%s", hmacKey), &token)
 	if err != nil {
 		return nil, err
 	}

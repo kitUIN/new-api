@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func TestWalletNegativeBalanceLimitUsesActualSettlement(t *testing.T) {
 	seedUser(t, 1, 5)
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
 		"allow_negative_balance": true,
-		"negative_balance_limit": 5,
+		"negative_balance_limit": money.USD(5),
 	}).Error)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	info := &relaycommon.RelayInfo{
@@ -65,7 +66,7 @@ func TestWalletPrechargeRespectsNegativeLimit(t *testing.T) {
 	truncate(t)
 	seedUser(t, 1, -4)
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
-		"allow_negative_balance": true, "negative_balance_limit": 5,
+		"allow_negative_balance": true, "negative_balance_limit": money.USD(5),
 	}).Error)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	info := &relaycommon.RelayInfo{
@@ -90,8 +91,8 @@ func TestWalletPrechargeRechecksBalanceAndRollsBackToken(t *testing.T) {
 	seedToken(t, 1, 1, "precharge", 50)
 	lots := types.TemporaryLots{{Quota: 3, ExpiresAt: time.Now().Unix() + 3600, Description: "grant"}}
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Updates(map[string]any{
-		"allow_negative_balance": true, "negative_balance_limit": 5,
-		"dividend_quota": 3, "temporary_lots": lots, "next_quota_expiry": lots[0].ExpiresAt,
+		"allow_negative_balance": true, "negative_balance_limit": money.USD(5),
+		"dividend_quota": money.USD(3), "temporary_lots": lots, "next_quota_expiry": lots[0].ExpiresAt,
 	}).Error)
 	// Both requests can pass preflight before the first takes the last credit.
 	for range 2 {
@@ -119,25 +120,25 @@ func TestWalletPrechargeRechecksBalanceAndRollsBackToken(t *testing.T) {
 	require.NoError(t, first.Refund())
 	var restored model.User
 	require.NoError(t, model.DB.First(&restored, 1).Error)
-	require.Equal(t, 2, restored.Quota)
-	require.Equal(t, 3, restored.DividendQuota)
+	require.EqualValues(t, 2, restored.Quota)
+	require.EqualValues(t, 3, restored.DividendQuota)
 	require.Equal(t, lots, restored.TemporaryLots)
 }
 
 func TestDividendWalletSettleAndRefund(t *testing.T) {
 	truncate(t)
 	seedUser(t, 1, 10)
-	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", 8).Error)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", money.USD(8)).Error)
 	balance, allowed, err := model.CheckWalletQuota(1, 18)
 	require.NoError(t, err)
 	require.True(t, allowed)
-	require.Equal(t, 18, balance)
+	require.Equal(t, money.USD(18), balance)
 	wallet := &WalletFunding{userId: 1}
 	check := func(ordinary, dividend int) {
 		var u model.User
 		require.NoError(t, model.DB.First(&u, 1).Error)
-		require.Equal(t, ordinary, u.Quota)
-		require.Equal(t, dividend, u.DividendQuota)
+		require.EqualValues(t, ordinary, u.Quota)
+		require.EqualValues(t, dividend, u.DividendQuota)
 	}
 	require.NoError(t, wallet.PreConsume(12))
 	check(6, 0)
@@ -152,7 +153,7 @@ func TestDividendWalletSettleAndRefund(t *testing.T) {
 	task := makeTask(1, 0, 0, 0, BillingSourceWallet, 0)
 	require.NoError(t, taskAdjustFunding(task, 11))
 	task.Quota = 11
-	require.Equal(t, 8, task.PrivateData.DividendCharged)
+	require.Equal(t, money.USD(8), task.PrivateData.DividendCharged)
 	require.NoError(t, model.IncreaseUserQuota(1, 3, true))
 	RefundTaskQuota(t.Context(), task, "failed")
 	check(13, 8)

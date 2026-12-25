@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"io"
 	"math"
 	"net/http"
@@ -449,9 +450,8 @@ func testChannelWithOptions(channel *model.Channel, testModel string, endpointTy
 		}
 	}
 
-	var priceData types.PriceData
 	if !options.skipPricing {
-		priceData, err = helper.ModelPriceHelper(c, info, 0, request.GetTokenCountMeta())
+		_, err = helper.ModelPriceHelper(c, info, 0, request.GetTokenCountMeta())
 		if err != nil {
 			return testResult{
 				context:     c,
@@ -655,12 +655,14 @@ func testChannelWithOptions(channel *model.Channel, testModel string, endpointTy
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 	perfCompletionTokens = int64(usage.CompletionTokens)
 
-	quota := calculateChannelTestQuota(usage, priceData)
+	var quota money.USD
+	if !options.skipPricing {
+		quota = service.ChannelTestCost(c, info, usage)
+	}
 	tok := time.Now()
 	milliseconds := tok.Sub(tik).Milliseconds()
 	consumedTime := float64(milliseconds) / 1000.0
-	other := service.GenerateTextOtherInfo(c, info, priceData.ModelRatio, priceData.GroupRatioInfo.GroupRatio, priceData.CompletionRatio,
-		usage.PromptTokensDetails.CachedTokens, priceData.CacheRatio, priceData.ModelPrice, priceData.GroupRatioInfo.GroupSpecialRatio)
+	other := service.GenerateTextOtherInfo(c, info, usage.PromptTokensDetails.CachedTokens)
 	usageLogLabel := options.usageLogLabel
 	if usageLogLabel == "" {
 		usageLogLabel = "模型测试"
@@ -697,23 +699,6 @@ func normalizeChannelTestRequestPath(requestPath, endpointType string, isStream 
 		return strings.Replace(requestPath, ":generateContent", ":streamGenerateContent", 1)
 	}
 	return requestPath
-}
-
-func calculateChannelTestQuota(usage *dto.Usage, priceData types.PriceData) int {
-	if usage == nil {
-		return 0
-	}
-	groupRatio := priceData.GroupRatioInfo.GroupRatio
-	if !priceData.UsePrice {
-		quota := usage.PromptTokens + int(math.Round(float64(usage.CompletionTokens)*priceData.CompletionRatio))
-		ratio := priceData.ModelRatio * groupRatio
-		quota = int(math.Round(float64(quota) * ratio))
-		if ratio != 0 && quota <= 0 {
-			quota = 1
-		}
-		return quota
-	}
-	return int(math.Round(priceData.ModelPrice * common.QuotaPerUnit * groupRatio))
 }
 
 func coerceTestUsage(usageAny any, isStream bool, estimatePromptTokens int) (*dto.Usage, error) {

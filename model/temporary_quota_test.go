@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,9 +14,9 @@ import (
 func setupTemporaryQuota(t *testing.T) {
 	t.Helper()
 	setupBillingCostTest(t)
-	oldLogs, oldUnit, oldGift := LOG_DB, common.QuotaPerUnit, common.QuotaForNewUser
-	LOG_DB, common.QuotaPerUnit, common.QuotaForNewUser = DB, 100, 0
-	t.Cleanup(func() { LOG_DB, common.QuotaPerUnit, common.QuotaForNewUser = oldLogs, oldUnit, oldGift })
+	oldLogs, oldGift := LOG_DB, common.QuotaForNewUser
+	LOG_DB, common.QuotaForNewUser = DB, 0
+	t.Cleanup(func() { LOG_DB, common.QuotaForNewUser = oldLogs, oldGift })
 	require.NoError(t, DB.AutoMigrate(&User{}, &QuotaData{}, &Log{}, &TemporaryDistribution{}, &TemporaryQuotaOutbox{}))
 	require.NoError(t, DB.Create(&User{Id: 1, Username: "one", Quota: 25, DividendQuota: 10, AffCode: "one"}).Error)
 }
@@ -27,29 +28,29 @@ func TestTemporaryQuotaChargeAndRefund(t *testing.T) {
 	var lots types.TemporaryLots
 	change, err := AdjustWalletCharge(1, 120, 0, 0, &lots)
 	require.NoError(t, err)
-	require.Equal(t, 110, change)
+	require.Equal(t, money.USD(110), change)
 	require.Len(t, lots, 2)
 	require.Equal(t, "first", lots[0].Description)
 	later := lots[1].ExpiresAt
 	change, err = AdjustWalletCharge(1, -75, 120, 110, &lots)
 	require.NoError(t, err)
-	require.Equal(t, -65, change)
+	require.Equal(t, money.USD(-65), change)
 	u, err := GetUserById(1, false)
 	require.NoError(t, err)
-	require.Equal(t, 25, u.Quota)
-	require.Equal(t, 65, u.DividendQuota)
+	require.EqualValues(t, 25, u.Quota)
+	require.EqualValues(t, 65, u.DividendQuota)
 	require.Equal(t, types.TemporaryLots{{Quota: 55, Description: "later", ExpiresAt: later}}, u.TemporaryLots)
 	require.Equal(t, later, u.NextQuotaExpiry)
 	lots[0].ExpiresAt = common.GetTimestamp()
 	change, err = AdjustWalletCharge(1, -45, 45, 45, &lots)
 	require.NoError(t, err)
-	require.Equal(t, -45, change)
+	require.Equal(t, money.USD(-45), change)
 	require.Empty(t, lots)
 	quota, err := GetUserQuota(1, true)
 	require.NoError(t, err)
-	require.Equal(t, 105, quota)
+	require.Equal(t, money.USD(105), quota)
 	var log Log
-	require.NoError(t, DB.Where("quota = ?", -30).First(&log).Error)
+	require.NoError(t, DB.Where("quota = ?", money.USD(-30)).First(&log).Error)
 	require.Contains(t, log.Content, "first")
 	require.Contains(t, log.Content, "过期")
 }
@@ -69,17 +70,17 @@ func TestTemporaryQuotaExpiration(t *testing.T) {
 			case "debit":
 				charged, err := AdjustWalletCharge(1, 5, 0, 0, nil)
 				require.NoError(t, err)
-				require.Equal(t, 1, charged)
+				require.Equal(t, money.USD(1), charged)
 				want -= 5
 			}
 			quota, err := GetUserQuota(1, true)
 			require.NoError(t, err)
-			require.Equal(t, want, quota)
+			require.Equal(t, money.USD(want), quota)
 			require.NoError(t, expireTemporaryQuotas())
 			var logs []Log
 			require.NoError(t, DB.Find(&logs).Error)
 			require.Len(t, logs, 1)
-			require.Equal(t, -9, logs[0].Quota)
+			require.EqualValues(t, -9, logs[0].Quota)
 			require.Equal(t, LogTypeTemporaryQuota, logs[0].Type)
 		})
 	}
@@ -100,7 +101,7 @@ func TestTemporaryQuotaSignup(t *testing.T) {
 		got, err := GetUserById(user.Id, false)
 		require.NoError(t, err)
 		require.Zero(t, got.Quota)
-		require.Equal(t, 800, got.DividendQuota)
+		require.EqualValues(t, 800, got.DividendQuota)
 		require.Len(t, got.TemporaryLots, 1)
 		require.GreaterOrEqual(t, got.NextQuotaExpiry, start+7*86400)
 		require.LessOrEqual(t, got.NextQuotaExpiry, common.GetTimestamp()+7*86400)
@@ -121,7 +122,7 @@ func TestTemporaryQuotaInvitedSignup(t *testing.T) {
 	u, err := GetUserById(user.Id, false)
 	require.NoError(t, err)
 	require.Zero(t, u.Quota)
-	require.Equal(t, 100, u.DividendQuota)
+	require.EqualValues(t, 100, u.DividendQuota)
 	require.Len(t, u.TemporaryLots, 2)
 	require.Equal(t, u.TemporaryLots[0].ExpiresAt, u.TemporaryLots[1].ExpiresAt)
 }
@@ -139,9 +140,9 @@ func TestTemporaryQuotaDistribution(t *testing.T) {
 	require.Error(t, err)
 	p, err := DistributeTemporaryQuota("", 100, 200, f, "", 3)
 	require.NoError(t, err)
-	require.Equal(t, int64(150), p.Eligible)
-	require.Equal(t, int64(100), p.Users[0].Dividend)
-	require.Equal(t, int64(200), p.Users[1].Dividend)
+	require.EqualValues(t, int64(150), p.Eligible)
+	require.Equal(t, money.Dollar, p.Users[0].Dividend)
+	require.Equal(t, 2*money.Dollar, p.Users[1].Dividend)
 	require.Equal(t, []string{"a", "b"}, p.Models)
 	f.ValidDays++
 	_, err = DistributeTemporaryQuota("", 100, 200, f, p.PreviewID, 3)
@@ -153,7 +154,7 @@ func TestTemporaryQuotaDistribution(t *testing.T) {
 		require.Positive(t, paid.PaidAt)
 		user, err := GetUserById(1, false)
 		require.NoError(t, err)
-		require.Equal(t, 110, user.DividendQuota)
+		require.EqualValues(t, money.Dollar+10, user.DividendQuota)
 		require.Equal(t, paid.PaidAt+4*86400, user.NextQuotaExpiry)
 	}
 	var logs []Log
@@ -181,5 +182,5 @@ func TestTemporaryQuotaLogRetry(t *testing.T) {
 	var logs []Log
 	require.NoError(t, LOG_DB.Find(&logs).Error)
 	require.Len(t, logs, 1)
-	require.Equal(t, 42, logs[0].Quota)
+	require.EqualValues(t, 42, logs[0].Quota)
 }

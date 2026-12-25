@@ -57,56 +57,26 @@ export function stripTrailingZeros(formatted: string): string {
   return `${symbol}${result}${suffix}`
 }
 
-/**
- * Calculate token price in USD.
- *
- * Returns NaN when the required ratio field is missing/null so callers can
- * skip rendering that price type.
- */
+// Prices are USD per million tokens. Missing optional prices have no separate row.
 export function calculateTokenPrice(
   model: PricingModel,
   type: PriceType,
   ratio: number
 ): number {
-  const quotaPerUnit =
-    model.quota_per_unit && model.quota_per_unit > 0
-      ? model.quota_per_unit
-      : 500_000
-  const base = (model.model_ratio * 1_000_000 * ratio) / quotaPerUnit
-
-  switch (type) {
-    case 'input':
-      return base
-    case 'output':
-      return base * model.completion_ratio
-    case 'cache':
-      return hasRatio(model.cache_ratio)
-        ? base * Number(model.cache_ratio)
-        : NaN
-    case 'create_cache':
-      return hasRatio(model.create_cache_ratio)
-        ? base * Number(model.create_cache_ratio)
-        : NaN
-    case 'image':
-      return hasRatio(model.image_ratio)
-        ? base * Number(model.image_ratio)
-        : NaN
-    case 'audio_input':
-      return hasRatio(model.audio_ratio)
-        ? base * Number(model.audio_ratio)
-        : NaN
-    case 'audio_output':
-      return hasRatio(model.audio_ratio) &&
-        hasRatio(model.audio_completion_ratio)
-        ? base *
-            Number(model.audio_ratio) *
-            Number(model.audio_completion_ratio)
-        : NaN
-  }
-}
-
-function hasRatio(value: number | null | undefined): boolean {
-  return value !== undefined && value !== null && Number.isFinite(Number(value))
+  const prices = model.token_prices
+  if (!prices) return NaN
+  const field = {
+    input: 'input',
+    output: 'output',
+    cache: 'cache_read',
+    create_cache: 'cache_write',
+    create_cache_1h: 'cache_write_1h',
+    image: 'image',
+    audio_input: 'audio_input',
+    audio_output: 'audio_output',
+  } as const
+  const value = prices[field[type]]
+  return value == null ? NaN : value * ratio
 }
 
 /**

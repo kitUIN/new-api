@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,15 +21,15 @@ type RankingQuotaBucket struct {
 }
 
 type RankingUserTotal struct {
-	UserID      int   `json:"user_id" gorm:"column:user_id"`
-	TotalTokens int64 `json:"total_tokens" gorm:"column:total_tokens"`
-	TotalQuota  int64 `json:"total_quota" gorm:"column:total_quota"`
+	UserID      int       `json:"user_id" gorm:"column:user_id"`
+	TotalTokens int64     `json:"total_tokens" gorm:"column:total_tokens"`
+	TotalQuota  money.USD `json:"total_quota" gorm:"column:total_quota"`
 }
 
 type RankingGroupTotal struct {
-	Group       string `json:"group" gorm:"column:group_name"`
-	TotalTokens int64  `json:"total_tokens" gorm:"column:total_tokens"`
-	TotalQuota  int64  `json:"total_quota" gorm:"column:total_quota"`
+	Group       string    `json:"group" gorm:"column:group_name"`
+	TotalTokens int64     `json:"total_tokens" gorm:"column:total_tokens"`
+	TotalQuota  money.USD `json:"total_quota" gorm:"column:total_quota"`
 }
 
 const (
@@ -110,11 +111,15 @@ func GetRankingUserRankByMetric(userID int, totalMetric int64, startTime int64, 
 	}
 	metric = normalizeRankingUserMetric(metric)
 	metricColumn := rankingUserMetricColumn(metric)
+	var bound any = totalMetric
+	if metricColumn == "total_quota" {
+		bound = money.USD(totalMetric).Float64()
+	}
 	subQuery := rankingUserTotalsQuery(startTime, endTime).
 		Having(rankingUserMetricHaving(metric))
 	var count int64
 	err := DB.Table("(?) AS ranked", subQuery).
-		Where(fmt.Sprintf("ranked.%s > ? OR (ranked.%s = ? AND ranked.user_id < ?)", metricColumn, metricColumn), totalMetric, totalMetric, userID).
+		Where(fmt.Sprintf("ranked.%s > ? OR (ranked.%s = ? AND ranked.user_id < ?)", metricColumn, metricColumn), bound, bound, userID).
 		Count(&count).Error
 	if err != nil {
 		return 0, err

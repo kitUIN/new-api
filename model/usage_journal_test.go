@@ -29,8 +29,8 @@ func TestMigrateDuplicateQuotaBuckets(t *testing.T) {
 	var rows []QuotaData
 	require.NoError(t, db.Find(&rows).Error)
 	require.Len(t, rows, 1)
-	require.Equal(t, 60, rows[0].Quota)
-	require.Equal(t, 12, rows[0].DividendQuota)
+	require.EqualValues(t, 60, rows[0].Quota)
+	require.EqualValues(t, 12, rows[0].DividendQuota)
 	require.Equal(t, 9, rows[0].CacheWriteTokens)
 	require.Equal(t, 3, rows[0].Count)
 }
@@ -91,7 +91,7 @@ func TestUsageAppendFailureRetries(t *testing.T) {
 	require.NoError(t, FlushUsage(t.Context()))
 	var row QuotaData
 	require.NoError(t, DB.First(&row).Error)
-	require.Equal(t, 11, row.Quota)
+	require.EqualValues(t, 11, row.Quota)
 }
 
 func TestChannelReloadKeepsLastSnapshot(t *testing.T) {

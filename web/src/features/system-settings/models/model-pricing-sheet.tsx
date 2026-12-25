@@ -70,20 +70,20 @@ import {
   SettingsControlGroup,
   SettingsSwitchField,
 } from '../components/settings-form-layout'
-import { formatPricingNumber } from './pricing-format'
 import { TieredPricingEditor } from './tiered-pricing-editor'
 
 const createModelPricingSchema = (t: (key: string) => string) =>
   z.object({
-    name: z.string().min(1, t('Model name is required')),
+    name: z.string().trim().min(1, t('Model name is required')),
     price: z.string().optional(),
-    ratio: z.string().optional(),
-    cacheRatio: z.string().optional(),
-    createCacheRatio: z.string().optional(),
-    completionRatio: z.string().optional(),
-    imageRatio: z.string().optional(),
-    audioRatio: z.string().optional(),
-    audioCompletionRatio: z.string().optional(),
+    inputPrice: z.string().optional(),
+    cacheReadPrice: z.string().optional(),
+    cacheWritePrice: z.string().optional(),
+    outputPrice: z.string().optional(),
+    cacheWrite1hPrice: z.string().optional(),
+    imagePrice: z.string().optional(),
+    audioInputPrice: z.string().optional(),
+    audioOutputPrice: z.string().optional(),
   })
 
 type ModelPricingFormValues = z.infer<
@@ -95,6 +95,7 @@ type LaneKey =
   | 'completion'
   | 'cache'
   | 'createCache'
+  | 'cacheWrite1h'
   | 'image'
   | 'audioInput'
   | 'audioOutput'
@@ -102,13 +103,14 @@ type LaneKey =
 export type ModelRatioData = {
   name: string
   price?: string
-  ratio?: string
-  cacheRatio?: string
-  createCacheRatio?: string
-  completionRatio?: string
-  imageRatio?: string
-  audioRatio?: string
-  audioCompletionRatio?: string
+  inputPrice?: string
+  cacheReadPrice?: string
+  cacheWritePrice?: string
+  outputPrice?: string
+  cacheWrite1hPrice?: string
+  imagePrice?: string
+  audioInputPrice?: string
+  audioOutputPrice?: string
   billingMode?: PricingMode
   billingExpr?: string
   requestRuleExpr?: string
@@ -145,27 +147,30 @@ const EMPTY_LANE_PRICES: Record<LaneKey, string> = {
   completion: '',
   cache: '',
   createCache: '',
+  cacheWrite1h: '',
   image: '',
   audioInput: '',
   audioOutput: '',
 }
 
 const EMPTY_LANE_ENABLED: Record<LaneKey, boolean> = {
-  completion: false,
+  completion: true,
   cache: false,
   createCache: false,
+  cacheWrite1h: false,
   image: false,
   audioInput: false,
   audioOutput: false,
 }
 
-const ratioFieldByLane: Record<LaneKey, keyof ModelPricingFormValues> = {
-  completion: 'completionRatio',
-  cache: 'cacheRatio',
-  createCache: 'createCacheRatio',
-  image: 'imageRatio',
-  audioInput: 'audioRatio',
-  audioOutput: 'audioCompletionRatio',
+const priceFieldByLane: Record<LaneKey, keyof ModelPricingFormValues> = {
+  completion: 'outputPrice',
+  cache: 'cacheReadPrice',
+  createCache: 'cacheWritePrice',
+  cacheWrite1h: 'cacheWrite1hPrice',
+  image: 'imagePrice',
+  audioInput: 'audioInputPrice',
+  audioOutput: 'audioOutputPrice',
 }
 
 const laneConfigs: Array<{
@@ -174,12 +179,6 @@ const laneConfigs: Array<{
   descriptionKey: string
   placeholder: string
 }> = [
-  {
-    key: 'completion',
-    titleKey: 'Completion price',
-    descriptionKey: 'Output token price for generated tokens.',
-    placeholder: '15',
-  },
   {
     key: 'cache',
     titleKey: 'Cache read price',
@@ -191,6 +190,12 @@ const laneConfigs: Array<{
     titleKey: 'Cache write price',
     descriptionKey: 'Token price for creating cache entries.',
     placeholder: '3.75',
+  },
+  {
+    key: 'cacheWrite1h',
+    titleKey: 'Cache write price (1h)',
+    descriptionKey: 'USD per 1M tokens',
+    placeholder: '6',
   },
   {
     key: 'image',
@@ -224,23 +229,6 @@ function toNumberOrNull(value: unknown): number | null {
   return Number.isFinite(num) ? num : null
 }
 
-function ratioToBasePrice(ratio: unknown): string {
-  const num = toNumberOrNull(ratio)
-  if (num === null) return ''
-  return formatPricingNumber(num * 2)
-}
-
-function deriveLanePrice(
-  ratio: unknown,
-  denominator: unknown,
-  fallback = ''
-): string {
-  const ratioNumber = toNumberOrNull(ratio)
-  const denominatorNumber = toNumberOrNull(denominator)
-  if (ratioNumber === null || denominatorNumber === null) return fallback
-  return formatPricingNumber(ratioNumber * denominatorNumber)
-}
-
 function createInitialLaneState(data?: ModelRatioData | null) {
   if (!data) {
     return {
@@ -250,27 +238,28 @@ function createInitialLaneState(data?: ModelRatioData | null) {
     }
   }
 
-  const promptPrice = ratioToBasePrice(data.ratio)
-  const audioInputPrice = deriveLanePrice(data.audioRatio, promptPrice)
+  const promptPrice = data.inputPrice ?? ''
   const prices: Record<LaneKey, string> = {
-    completion: deriveLanePrice(data.completionRatio, promptPrice),
-    cache: deriveLanePrice(data.cacheRatio, promptPrice),
-    createCache: deriveLanePrice(data.createCacheRatio, promptPrice),
-    image: deriveLanePrice(data.imageRatio, promptPrice),
-    audioInput: audioInputPrice,
-    audioOutput: deriveLanePrice(data.audioCompletionRatio, audioInputPrice),
+    completion: data.outputPrice ?? '',
+    cache: data.cacheReadPrice ?? '',
+    createCache: data.cacheWritePrice ?? '',
+    cacheWrite1h: data.cacheWrite1hPrice ?? '',
+    image: data.imagePrice ?? '',
+    audioInput: data.audioInputPrice ?? '',
+    audioOutput: data.audioOutputPrice ?? '',
   }
 
   return {
     promptPrice,
     prices,
     enabled: {
-      completion: hasValue(data.completionRatio),
-      cache: hasValue(data.cacheRatio),
-      createCache: hasValue(data.createCacheRatio),
-      image: hasValue(data.imageRatio),
-      audioInput: hasValue(data.audioRatio),
-      audioOutput: hasValue(data.audioCompletionRatio),
+      completion: true,
+      cache: hasValue(data.cacheReadPrice),
+      createCache: hasValue(data.cacheWritePrice),
+      cacheWrite1h: hasValue(data.cacheWrite1hPrice),
+      image: hasValue(data.imagePrice),
+      audioInput: hasValue(data.audioInputPrice),
+      audioOutput: hasValue(data.audioOutputPrice),
     },
   }
 }
@@ -330,11 +319,8 @@ function buildPreviewRows(
     },
     {
       key: 'completion',
-      label: t('Completion price'),
-      value:
-        laneEnabled.completion && lanePrices.completion
-          ? `$${lanePrices.completion}`
-          : t('Empty'),
+      label: t('Output price'),
+      value: lanePrices.completion ? `$${lanePrices.completion}` : t('Empty'),
     },
     {
       key: 'cache',
@@ -351,6 +337,13 @@ function buildPreviewRows(
         laneEnabled.createCache && lanePrices.createCache
           ? `$${lanePrices.createCache}`
           : t('Empty'),
+    },
+    {
+      key: 'cacheWrite1h',
+      label: t('Cache write price (1h)'),
+      value: lanePrices.cacheWrite1h
+        ? '$' + lanePrices.cacheWrite1h
+        : t('Empty'),
     },
     {
       key: 'image',
@@ -448,13 +441,14 @@ export function ModelPricingEditorPanel({
     defaultValues: {
       name: '',
       price: '',
-      ratio: '',
-      cacheRatio: '',
-      createCacheRatio: '',
-      completionRatio: '',
-      imageRatio: '',
-      audioRatio: '',
-      audioCompletionRatio: '',
+      inputPrice: '',
+      cacheReadPrice: '',
+      cacheWritePrice: '',
+      outputPrice: '',
+      cacheWrite1hPrice: '',
+      imagePrice: '',
+      audioInputPrice: '',
+      audioOutputPrice: '',
     },
   })
 
@@ -465,13 +459,14 @@ export function ModelPricingEditorPanel({
       form.reset({
         name: editData.name,
         price: editData.price || '',
-        ratio: editData.ratio || '',
-        cacheRatio: editData.cacheRatio || '',
-        createCacheRatio: editData.createCacheRatio || '',
-        completionRatio: editData.completionRatio || '',
-        imageRatio: editData.imageRatio || '',
-        audioRatio: editData.audioRatio || '',
-        audioCompletionRatio: editData.audioCompletionRatio || '',
+        inputPrice: editData.inputPrice || '',
+        cacheReadPrice: editData.cacheReadPrice || '',
+        cacheWritePrice: editData.cacheWritePrice || '',
+        outputPrice: editData.outputPrice || '',
+        cacheWrite1hPrice: editData.cacheWrite1hPrice || '',
+        imagePrice: editData.imagePrice || '',
+        audioInputPrice: editData.audioInputPrice || '',
+        audioOutputPrice: editData.audioOutputPrice || '',
       })
       setPricingMode(
         editData.billingMode === 'tiered_expr'
@@ -486,13 +481,14 @@ export function ModelPricingEditorPanel({
       form.reset({
         name: '',
         price: '',
-        ratio: '',
-        cacheRatio: '',
-        createCacheRatio: '',
-        completionRatio: '',
-        imageRatio: '',
-        audioRatio: '',
-        audioCompletionRatio: '',
+        inputPrice: '',
+        cacheReadPrice: '',
+        cacheWritePrice: '',
+        outputPrice: '',
+        cacheWrite1hPrice: '',
+        imagePrice: '',
+        audioInputPrice: '',
+        audioOutputPrice: '',
       })
       setPricingMode('per-token')
       setBillingExpr('')
@@ -512,109 +508,23 @@ export function ModelPricingEditorPanel({
     })
   }
 
-  const deriveLaneRatio = (
-    lane: LaneKey,
-    price: string,
-    nextPromptPrice = promptPrice,
-    nextLanePrices = lanePrices
-  ) => {
-    const priceNumber = toNumberOrNull(price)
-    if (priceNumber === null) return ''
-
-    if (lane === 'audioOutput') {
-      const audioInputPrice = toNumberOrNull(nextLanePrices.audioInput)
-      if (audioInputPrice === null || audioInputPrice === 0) return ''
-      return formatPricingNumber(priceNumber / audioInputPrice)
-    }
-
-    const inputPrice = toNumberOrNull(nextPromptPrice)
-    if (inputPrice === null || inputPrice === 0) return ''
-    return formatPricingNumber(priceNumber / inputPrice)
-  }
-
-  const syncLaneRatios = (
-    nextPromptPrice = promptPrice,
-    nextLanePrices = lanePrices,
-    nextLaneEnabled = laneEnabled
-  ) => {
-    const inputPrice = toNumberOrNull(nextPromptPrice)
-    setFormValue(
-      'ratio',
-      inputPrice !== null ? formatPricingNumber(inputPrice / 2) : ''
-    )
-
-    laneConfigs.forEach(({ key }) => {
-      const ratioField = ratioFieldByLane[key]
-      if (!nextLaneEnabled[key]) {
-        setFormValue(ratioField, '')
-        return
-      }
-      setFormValue(
-        ratioField,
-        deriveLaneRatio(
-          key,
-          nextLanePrices[key],
-          nextPromptPrice,
-          nextLanePrices
-        )
-      )
-    })
-  }
-
   const handlePromptPriceChange = (value: string) => {
     if (!numericDraftRegex.test(value)) return
+    form.clearErrors('inputPrice')
     setPromptPrice(value)
-    syncLaneRatios(value, lanePrices, laneEnabled)
+    setFormValue('inputPrice', value)
   }
 
   const handleLanePriceChange = (lane: LaneKey, value: string) => {
     if (!numericDraftRegex.test(value)) return
-    const nextLanePrices = { ...lanePrices, [lane]: value }
-    setLanePrices(nextLanePrices)
-
-    if (laneEnabled[lane]) {
-      setFormValue(
-        ratioFieldByLane[lane],
-        deriveLaneRatio(lane, value, promptPrice, nextLanePrices)
-      )
-    }
-
-    if (lane === 'audioInput' && laneEnabled.audioOutput) {
-      setFormValue(
-        'audioCompletionRatio',
-        deriveLaneRatio(
-          'audioOutput',
-          nextLanePrices.audioOutput,
-          promptPrice,
-          nextLanePrices
-        )
-      )
-    }
+    form.clearErrors('inputPrice')
+    setLanePrices((old) => ({ ...old, [lane]: value }))
+    setFormValue(priceFieldByLane[lane], value)
   }
 
   const handleLaneToggle = (lane: LaneKey, checked: boolean) => {
-    const nextEnabled = { ...laneEnabled, [lane]: checked }
-    let nextPrices = lanePrices
-
-    if (!checked) {
-      nextPrices = { ...nextPrices, [lane]: '' }
-      setFormValue(ratioFieldByLane[lane], '')
-      if (lane === 'audioInput') {
-        nextEnabled.audioOutput = false
-        nextPrices.audioOutput = ''
-        setFormValue('audioCompletionRatio', '')
-      }
-    }
-
-    setLaneEnabled(nextEnabled)
-    setLanePrices(nextPrices)
-
-    if (checked) {
-      setFormValue(
-        ratioFieldByLane[lane],
-        deriveLaneRatio(lane, nextPrices[lane], promptPrice, nextPrices)
-      )
-    }
+    setLaneEnabled((old) => ({ ...old, [lane]: checked }))
+    if (!checked) handleLanePriceChange(lane, '')
   }
 
   const handleModeChange = (value: string) => {
@@ -655,13 +565,14 @@ export function ModelPricingEditorPanel({
     const hasConflict =
       !!editData?.price &&
       [
-        editData.ratio,
-        editData.completionRatio,
-        editData.cacheRatio,
-        editData.createCacheRatio,
-        editData.imageRatio,
-        editData.audioRatio,
-        editData.audioCompletionRatio,
+        editData.inputPrice,
+        editData.outputPrice,
+        editData.cacheReadPrice,
+        editData.cacheWritePrice,
+        editData.cacheWrite1hPrice,
+        editData.imagePrice,
+        editData.audioInputPrice,
+        editData.audioOutputPrice,
       ].some(hasValue)
 
     if (hasConflict) {
@@ -672,65 +583,48 @@ export function ModelPricingEditorPanel({
       )
     }
 
-    if (
-      pricingMode === 'per-token' &&
-      toNumberOrNull(promptPrice) === null &&
-      laneConfigs.some(
-        ({ key }) => laneEnabled[key] && hasValue(lanePrices[key])
-      )
-    ) {
-      nextWarnings.push(
-        t('Input price is required before saving dependent prices.')
-      )
-    }
-
-    if (
-      pricingMode === 'per-token' &&
-      laneEnabled.audioOutput &&
-      !hasValue(lanePrices.audioInput)
-    ) {
-      nextWarnings.push(t('Audio output price requires an audio input price.'))
-    }
-
     return nextWarnings
-  }, [editData, laneEnabled, lanePrices, pricingMode, promptPrice, t])
+  }, [editData, t])
 
   const handleSubmit = (values: ModelPricingFormValues) => {
-    if (
-      pricingMode === 'per-token' &&
-      toNumberOrNull(promptPrice) === null &&
-      laneConfigs.some(
-        ({ key }) => laneEnabled[key] && hasValue(lanePrices[key])
-      )
-    ) {
-      form.setError('ratio', {
-        message: t('Input price is required before saving dependent prices.'),
-      })
-      return
+    if (pricingMode === 'per-token') {
+      if (!promptPrice || !lanePrices.completion) {
+        form.setError('inputPrice', {
+          message: t(
+            'Input and output prices are required. Enter 0 for free usage.'
+          ),
+        })
+        return
+      }
+      if (
+        [promptPrice, ...Object.values(lanePrices)].some(
+          (v) => v !== '' && (toNumberOrNull(v) == null || Number(v) < 0)
+        )
+      ) {
+        form.setError('inputPrice', { message: t('Invalid USD price') })
+        return
+      }
     }
-
     if (
-      pricingMode === 'per-token' &&
-      laneEnabled.audioOutput &&
-      !hasValue(lanePrices.audioInput)
+      pricingMode === 'per-request' &&
+      (toNumberOrNull(values.price) == null || Number(values.price) < 0)
     ) {
-      form.setError('audioRatio', {
-        message: t('Audio output price requires an audio input price.'),
-      })
+      form.setError('price', { message: t('Invalid USD price') })
       return
     }
 
     const data: ModelRatioData = {
       name: values.name.trim(),
       billingMode: pricingMode,
-      price: values.price || '',
-      ratio: values.ratio || '',
-      cacheRatio: values.cacheRatio || '',
-      createCacheRatio: values.createCacheRatio || '',
-      completionRatio: values.completionRatio || '',
-      imageRatio: values.imageRatio || '',
-      audioRatio: values.audioRatio || '',
-      audioCompletionRatio: values.audioCompletionRatio || '',
+      price: pricingMode === 'per-token' ? '' : values.price,
+      inputPrice: values.inputPrice || '',
+      cacheReadPrice: values.cacheReadPrice || '',
+      cacheWritePrice: values.cacheWritePrice || '',
+      outputPrice: values.outputPrice || '',
+      cacheWrite1hPrice: values.cacheWrite1hPrice || '',
+      imagePrice: values.imagePrice || '',
+      audioInputPrice: values.audioInputPrice || '',
+      audioOutputPrice: values.audioOutputPrice || '',
     }
 
     if (pricingMode === 'tiered_expr') {
@@ -848,12 +742,26 @@ export function ModelPricingEditorPanel({
                       </FieldDescription>
                     </Field>
 
+                    <Field>
+                      <FieldLabel>{t('Output price')}</FieldLabel>
+                      <PriceInput
+                        value={lanePrices.completion}
+                        placeholder='15'
+                        onChange={(value) =>
+                          handleLanePriceChange('completion', value)
+                        }
+                      />
+                      <FieldDescription>
+                        {t('USD price per 1M output tokens.')}
+                      </FieldDescription>
+                    </Field>
+                    {form.formState.errors.inputPrice && (
+                      <p role='alert' className='text-destructive text-sm'>
+                        {form.formState.errors.inputPrice.message}
+                      </p>
+                    )}
                     <div className='grid gap-3 sm:grid-cols-2'>
                       {laneConfigs.map((lane) => {
-                        const disabled =
-                          lane.key === 'audioOutput' &&
-                          (!laneEnabled.audioInput ||
-                            !hasValue(lanePrices.audioInput))
                         return (
                           <PriceLane
                             key={lane.key}
@@ -862,7 +770,7 @@ export function ModelPricingEditorPanel({
                             placeholder={lane.placeholder}
                             value={lanePrices[lane.key]}
                             enabled={laneEnabled[lane.key]}
-                            disabled={disabled}
+                            disabled={false}
                             onEnabledChange={(checked) =>
                               handleLaneToggle(lane.key, checked)
                             }
@@ -922,25 +830,30 @@ export function ModelPricingEditorPanel({
                 >
                   <TieredPricingEditor
                     tokenPrices={
-                      promptPrice === ''
+                      promptPrice === '' || lanePrices.completion === ''
                         ? undefined
                         : {
                             input_unit_cost: Number(promptPrice),
-                            output_unit_cost: Number(
-                              lanePrices.completion || promptPrice
+                            output_unit_cost: Number(lanePrices.completion),
+                            cache_read_unit_cost: Number(
+                              lanePrices.cache || promptPrice
                             ),
-                            cache_read_unit_cost: Number(lanePrices.cache),
                             cache_create_unit_cost: Number(
-                              lanePrices.createCache
+                              lanePrices.createCache || promptPrice
                             ),
-                            cache_create_1h_unit_cost:
-                              Number(lanePrices.createCache) * 1.6,
-                            image_unit_cost: Number(lanePrices.image),
+                            cache_create_1h_unit_cost: Number(
+                              lanePrices.cacheWrite1h ||
+                                lanePrices.createCache ||
+                                promptPrice
+                            ),
+                            image_unit_cost: Number(
+                              lanePrices.image || promptPrice
+                            ),
                             audio_input_unit_cost: Number(
-                              lanePrices.audioInput
+                              lanePrices.audioInput || promptPrice
                             ),
                             audio_output_unit_cost: Number(
-                              lanePrices.audioOutput
+                              lanePrices.audioOutput || lanePrices.completion
                             ),
                           }
                     }

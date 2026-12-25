@@ -107,7 +107,7 @@ func TestResponsesCompactionLogMarker(t *testing.T) {
 			AppendRelayTransportInfo(info, pending)
 			info.ChannelMeta = &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI}
 			info.UpstreamTransport = types.RelayTransportWebSocket
-			settled := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+			settled := GenerateTextOtherInfo(c, info, 0)
 			for _, other := range []map[string]any{pending, settled} {
 				if tc.want {
 					require.Equal(t, true, other["native_compaction_v2"])

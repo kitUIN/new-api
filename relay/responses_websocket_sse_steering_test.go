@@ -192,7 +192,7 @@ func TestResponsesWebSocketSSESteeringAutomatic(t *testing.T) {
 	require.NoError(t, h.db.First(&user, 1).Error)
 	require.NoError(t, h.db.First(&token, 1).Error)
 	require.Equal(t, steeringTestQuota-logs[0].Quota-logs[1].Quota, user.Quota)
-	require.Equal(t, user.Quota, token.RemainQuota)
+	require.EqualValues(t, user.Quota, token.RemainQuota)
 }
 
 func TestResponsesWebSocketSSESteeringToolInput(t *testing.T) {

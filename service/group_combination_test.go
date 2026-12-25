@@ -152,7 +152,7 @@ func TestResolveGroupCombinationChannel(t *testing.T) {
 	require.Zero(t, GetUserGroupRatio("", "cheap"))
 	snapshot := info.PriceData.GroupRatioInfo.TimedRatio
 	info.ChannelMeta = &relaycommon.ChannelMeta{}
-	other := GenerateTextOtherInfo(ctx, info, 1, 0, 1, 0, 1, -1, -1)
+	other := GenerateTextOtherInfo(ctx, info, 0)
 	require.Equal(t, snapshot, other["timed_group_ratio"])
 	require.NoError(t, common.Unmarshal([]byte(`{}`), timedConfig))
 	require.Equal(t, "member promotion", snapshot.Remark)

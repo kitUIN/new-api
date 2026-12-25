@@ -112,7 +112,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       cache: t('Cached'),
     }
     for (const type of ['input', 'output', 'cache'] as const) {
-      if (type === 'cache' && props.model.cache_ratio == null) continue
+      if (type === 'cache' && props.model.token_prices?.cache_read == null)
+        continue
       prices.push({
         label: labels[type],
         value: formatCompactPrice(

@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"log"
 	"os"
 	"strings"
@@ -82,7 +83,7 @@ func createRootAccountIfNeed() error {
 			Status:      common.UserStatusEnabled,
 			DisplayName: "Root User",
 			AccessToken: nil,
-			Quota:       100000000,
+			Quota:       200 * money.Dollar,
 			CreatedTime: common.GetTimestamp(),
 		}
 		DB.Create(&rootUser)
@@ -281,6 +282,12 @@ func InitLogDB() (err error) {
 }
 
 func migrateDB() error {
+	if err := migrateUSD(DB, false); err != nil {
+		return err
+	}
+	if err := migrateUSD(DB, true); err != nil {
+		return err
+	}
 	// Migrate price_amount column from float/double to decimal for existing tables
 	migrateSubscriptionPlanPriceAmount()
 	// Migrate model_limits column from varchar to text for existing tables
@@ -377,6 +384,12 @@ func migrateDB() error {
 }
 
 func migrateDBFast() error {
+	if err := migrateUSD(DB, false); err != nil {
+		return err
+	}
+	if err := migrateUSD(DB, true); err != nil {
+		return err
+	}
 	// These related tables must migrate together before parallel migrations.
 	if err := DB.AutoMigrate(&UpstreamUsageProvider{}, &UpstreamUsageAccount{}, &UpstreamWindowSnapshot{}); err != nil {
 		return err
@@ -538,6 +551,9 @@ func migrateLogTable(db *gorm.DB) error {
 }
 
 func migrateLOGDB() error {
+	if err := migrateUSD(LOG_DB, true); err != nil {
+		return err
+	}
 	var err error
 	if err = migratePerfMetricBucketTestRequestCount(); err != nil {
 		return err
@@ -623,7 +639,7 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`creem_product_id`" + ` varchar(128) DEFAULT '',
 ` + "`max_purchase_per_user`" + ` integer DEFAULT 0,
 ` + "`upgrade_group`" + ` varchar(64) DEFAULT '',
-` + "`total_amount`" + ` bigint NOT NULL DEFAULT 0,
+` + "`total_amount`" + ` numeric NOT NULL DEFAULT 0,
 ` + "`quota_reset_period`" + ` varchar(16) DEFAULT 'never',
 ` + "`quota_reset_custom_seconds`" + ` bigint DEFAULT 0,
 ` + "`created_at`" + ` bigint,
@@ -656,7 +672,7 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "creem_product_id", DDL: "`creem_product_id` varchar(128) DEFAULT ''"},
 		{Name: "max_purchase_per_user", DDL: "`max_purchase_per_user` integer DEFAULT 0"},
 		{Name: "upgrade_group", DDL: "`upgrade_group` varchar(64) DEFAULT ''"},
-		{Name: "total_amount", DDL: "`total_amount` bigint NOT NULL DEFAULT 0"},
+		{Name: "total_amount", DDL: "`total_amount` numeric NOT NULL DEFAULT 0"},
 		{Name: "quota_reset_period", DDL: "`quota_reset_period` varchar(16) DEFAULT 'never'"},
 		{Name: "quota_reset_custom_seconds", DDL: "`quota_reset_custom_seconds` bigint DEFAULT 0"},
 		{Name: "created_at", DDL: "`created_at` bigint"},

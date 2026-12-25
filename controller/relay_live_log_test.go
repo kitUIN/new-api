@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,17 +35,17 @@ func TestRelayUsageLogVisibleWhileUpstreamIsStillRunning(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.UsageJournal{}, &model.Log{}, &model.User{}, &model.Channel{}, &model.PerfMetricBucket{}))
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldCount, oldConsume, oldRetry := constant.CountToken, common.LogConsumeEnabled, common.RetryTimes
-	oldRatios := ratio_setting.ModelRatio2JSONString()
+	oldRatios := ratio_setting.TokenPricesSnapshot()
 	oldFree := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
 	model.DB, model.LOG_DB = db, db
 	constant.CountToken, common.LogConsumeEnabled, common.RetryTimes = false, true, 0
 	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"live-log-test":0}`))
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"live-log-test": {Input: 0, Output: 0}})
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = oldDB, oldLogDB
 		constant.CountToken, common.LogConsumeEnabled, common.RetryTimes = oldCount, oldConsume, oldRetry
 		operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = oldFree
-		_ = ratio_setting.UpdateModelRatioByJSONString(oldRatios)
+		ratio_setting.PublishTokenPrices(oldRatios)
 		_ = sqlDB.Close()
 	})
 	if service.GetHttpClient() == nil {
@@ -143,16 +144,16 @@ func testManagedCodexSettlement(t *testing.T, wire, expected string, totalOnly, 
 	})
 	oldDB, oldLogs := model.DB, model.LOG_DB
 	oldCount, oldConsume, oldRetry := constant.CountToken, common.LogConsumeEnabled, common.RetryTimes
-	oldRatios := ratio_setting.ModelRatio2JSONString()
+	oldRatios := ratio_setting.TokenPricesSnapshot()
 	model.DB, model.LOG_DB = db, db
 	constant.CountToken, common.LogConsumeEnabled, common.RetryTimes = false, true, 2
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = oldDB, oldLogs
 		constant.CountToken, common.LogConsumeEnabled, common.RetryTimes = oldCount, oldConsume, oldRetry
-		_ = ratio_setting.UpdateModelRatioByJSONString(oldRatios)
+		ratio_setting.PublishTokenPrices(oldRatios)
 		_ = sqlDB.Close()
 	})
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"codex-cancel-test":1}`))
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"codex-cancel-test": {Input: 2, Output: 2}})
 	require.NoError(t, db.Create(&model.User{Id: 42, Username: "cancel", Quota: 1000000, DividendQuota: 50}).Error)
 	require.NoError(t, db.Create(&model.OpenAIAccount{ID: 1, Identity: "mock", Name: "local"}).Error)
 	if service.GetHttpClient() == nil {
@@ -200,12 +201,12 @@ func testManagedCodexSettlement(t *testing.T, wire, expected string, totalOnly, 
 		require.Equal(t, 100, entry.PromptTokens)
 		require.Equal(t, 10, entry.CompletionTokens)
 	}
-	require.Greater(t, entry.Quota, 50)
+	require.Greater(t, entry.Quota, money.USD(50))
 	var other struct {
-		Temporary int `json:"temporary_quota_used"`
+		Temporary money.USD `json:"temporary_quota_used"`
 	}
 	require.NoError(t, common.UnmarshalJsonStr(entry.Other, &other))
-	require.Equal(t, 50, other.Temporary)
+	require.Equal(t, money.USD(50), other.Temporary)
 	require.NotNil(t, entry.UpstreamWindow)
 	require.Equal(t, model.LocalOpenAIProvider, entry.UpstreamWindow.BaseURL)
 	require.NotEmpty(t, entry.UpstreamWindow.WindowKey)

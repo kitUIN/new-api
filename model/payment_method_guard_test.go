@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func insertUserForPaymentGuardTest(t *testing.T, id int, quota int) {
 		Id:       id,
 		Username: "payment_guard_user",
 		Status:   common.UserStatusEnabled,
-		Quota:    quota,
+		Quota:    money.USD(quota) * money.Dollar / 100,
 	}
 	require.NoError(t, DB.Create(user).Error)
 }
@@ -82,7 +83,7 @@ func getUserQuotaForPaymentGuardTest(t *testing.T, userID int) int {
 	t.Helper()
 	var user User
 	require.NoError(t, DB.Select("quota").Where("id = ?", userID).First(&user).Error)
-	return user.Quota
+	return int(user.Quota / (money.Dollar / 100))
 }
 
 func TestRechargeWaffoPancake_RejectsMismatchedPaymentMethod(t *testing.T) {

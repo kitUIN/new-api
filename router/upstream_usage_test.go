@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -83,7 +84,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.Contains(t, adminView, "private@example.com")
 	require.Contains(t, adminView, "private-window")
 	window := model.NewUpstreamWindow(providers[0].BaseURL, 11, "private-window")
-	require.NoError(t, model.LOG_DB.Create(&model.Log{Type: model.LogTypeConsume, UpstreamWindow: window, CreatedAt: 30, Quota: 123}).Error)
+	require.NoError(t, model.LOG_DB.Create(&model.Log{Type: model.LogTypeConsume, UpstreamWindow: window, CreatedAt: 30, Quota: 123 * money.Dollar}).Error)
 	stats := request("GET", "/api/data/seven_day_windows?start_timestamp=0&end_timestamp=100", "", common.RoleAdminUser)
 	for _, value := range []string{"private-window", `"account_name":"Aurora"`, `"status":"current"`, `"quota":123`, "pr***@example.com", `"requests":3998`} {
 		require.Contains(t, stats, value)
@@ -152,8 +153,8 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	current := model.LocalOpenAIWindow(direct.ID, "local-week")
 	current.FiveHourKey = model.LocalOpenAIFiveHourKey(direct.ID, "local-short")
 	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
-		{Type: model.LogTypeConsume, UpstreamWindow: current, PromptTokens: 120, CompletionTokens: 5, Quota: int(common.QuotaPerUnit)},
-		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800, Quota: int(common.QuotaPerUnit * 2)},
+		{Type: model.LogTypeConsume, UpstreamWindow: current, PromptTokens: 120, CompletionTokens: 5, Quota: money.Dollar},
+		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800, Quota: money.Dollar * 2},
 		{Type: model.LogTypeError, UpstreamWindow: current, PromptTokens: 999},
 	}).Error)
 	const oauthPath = "/api/upstream-accounts/openai"

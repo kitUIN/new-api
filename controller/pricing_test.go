@@ -166,7 +166,7 @@ func TestFilterPricingByUsableGroups(t *testing.T) {
 			original := model.Pricing{
 				ModelName:   "shared-model",
 				Description: "model description",
-				ModelRatio:  2,
+				TokenPrices: &types.TokenPrices{Input: 4, Output: 8},
 				EnableGroup: tt.groups,
 			}
 			pricing := []model.Pricing{original}

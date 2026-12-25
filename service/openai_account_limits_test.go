@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,7 +76,7 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	record := func(quota int) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
-		model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{RelayInfo: info, PromptTokens: 9, CompletionTokens: 3, Quota: quota})
+		model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{RelayInfo: info, PromptTokens: 9, CompletionTokens: 3, Quota: money.USD(quota)})
 	}
 	read := func() *UpstreamUsageData {
 		accounts, err := ListOpenAIAccounts(t.Context(), true)
@@ -96,7 +97,7 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	require.NotEmpty(t, initial.FiveHour)
 	require.NotEmpty(t, initial.SevenDay)
 	require.Nil(t, read().FiveHour.WindowStats)
-	record(int(common.QuotaPerUnit))
+	record(int(money.Dollar))
 	ObserveCodexRateEvent(info, []byte(`{"rate_limits":{"secondary":{"window_minutes":300,"used_percent":22,"reset_after_seconds":1005}}}`))
 	require.Equal(t, initial, info.UpstreamWindows())
 	groups, err := ListGroupUpstreamUsage(t.Context(), common.RoleGuestUser)
@@ -107,7 +108,7 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	reset := captureCodexUsage(a.ID, []byte(`{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"reset_after_seconds":1000,"used_percent":0}}}`), false)
 	require.NotEqual(t, initial.FiveHour, reset.FiveHour)
 	require.Equal(t, initial.SevenDay, reset.SevenDay)
-	record(int(common.QuotaPerUnit * 2))
+	record(int(money.Dollar * 2))
 	usage := read()
 	require.Nil(t, usage.FiveHour.WindowStats)
 	require.EqualValues(t, 2, *usage.SevenDay.WindowStats.Requests)

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"testing"
 	"time"
 
@@ -115,7 +116,7 @@ func TestResponsesWebSocketExpiredConnectionRequestsReconnect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, client, provider, db := newSteeringTestSession(t)
 			// Exercise refunds with both dividend and ordinary wallet funding.
-			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", 100).Error)
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", money.USD(100)).Error)
 			result := runResponsesWebSocketLifetimeTest(t, s, nil, nil)
 			readSteeringFrame(t, provider)
 			relayLifetimeEvent(t, provider, client, `{"type":"response.created","response":{"id":"resp_1"}}`)
@@ -217,7 +218,7 @@ func TestResponsesWebSocketRenewalPreservesSteeringAndToolResults(t *testing.T) 
 
 func TestResponsesWebSocketHardLifetimeRefundsActiveRound(t *testing.T) {
 	s, client, provider, db := newSteeringTestSession(t)
-	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", 100).Error)
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", money.USD(100)).Error)
 	lifetime := make(chan time.Time)
 	result := runResponsesWebSocketLifetimeTest(t, s, nil, lifetime)
 	readSteeringFrame(t, provider)

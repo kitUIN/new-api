@@ -35,8 +35,7 @@ const model = {
   id: 1,
   model_name: 'test-model',
   quota_type: 0,
-  model_ratio: 1,
-  completion_ratio: 1,
+  token_prices: { input: 2, output: 2 },
   enable_groups: ['0.1', '0.2'],
   group_ratio: {
     '0.1': 0.1,
@@ -98,8 +97,7 @@ test('rounds up the subscription-adjusted group before quoting prices', () => {
 
 const combined = {
   ...model,
-  completion_ratio: 3,
-  cache_ratio: 0.1,
+  token_prices: { input: 2, output: 6, cache_read: 0.2 },
   enable_groups: ['normal', 'combo'],
   group_ratio: { normal: 2, combo: 99 },
   subscription_model_ratios: { normal: 0.5, combo: 99 },
@@ -222,9 +220,21 @@ test('group conditions are matched before comparing tier prices for a combinatio
   )
 })
 
-test('token unit cost respects the configured quota per USD', () => {
+test('an independent output price works with zero input price', () => {
   assert.equal(
-    formatPrice({ ...model, quota_per_unit: 1_000_000 }, 'input', 'M'),
+    formatPrice(
+      { ...model, token_prices: { input: 0, output: 1 } },
+      'output',
+      'M'
+    ),
     '$0.1'
+  )
+})
+
+test('one-hour cache write is independent of default writes and can be free', () => {
+  const prices = { input: 3, output: 15, cache_write: 3.75, cache_write_1h: 0 }
+  assert.equal(
+    formatPrice({ ...model, token_prices: prices }, 'create_cache_1h', 'M'),
+    '$0'
   )
 })

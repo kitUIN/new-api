@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"os"
 	"strconv"
@@ -82,7 +83,7 @@ func TestRedisRelayLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, live[0].Id, rows[0].Id)
-	require.Equal(t, 33, rows[0].Quota)
+	require.EqualValues(t, 33, rows[0].Quota)
 }
 
 func TestRedisRelayQueueBoundaries(t *testing.T) {
@@ -330,7 +331,7 @@ func TestRedisRelayExpiredThenLateSettlement(t *testing.T) {
 	var rows []Log
 	require.NoError(t, LOG_DB.Find(&rows).Error)
 	require.Len(t, rows, 1)
-	require.Equal(t, 25, rows[0].Quota)
+	require.EqualValues(t, 25, rows[0].Quota)
 }
 
 func resetRelayShutdown() {
@@ -453,7 +454,7 @@ func TestRedisRelayShutdownReleasesOnlyOwnedSlots(t *testing.T) {
 			var settled Log
 			require.NoError(t, LOG_DB.Where("user_id = ?", info.UserId).First(&settled).Error)
 			require.Equal(t, LogTypeConsume, settled.Type)
-			require.Equal(t, 23, settled.Quota)
+			require.EqualValues(t, 23, settled.Quota)
 		})
 	}
 }
@@ -558,7 +559,7 @@ func TestRedisRelayMixedPageAndReclaim(t *testing.T) {
 	server.SetTime(now.Add(31 * time.Second))
 	require.NoError(t, flushRelayEvents(ctx, true))
 	var n int64
-	require.NoError(t, LOG_DB.Model(&Log{}).Where("quota = ?", 31).Count(&n).Error)
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("quota = ?", money.USD(31)).Count(&n).Error)
 	require.EqualValues(t, 1, n)
 }
 

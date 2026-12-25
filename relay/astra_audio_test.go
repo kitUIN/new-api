@@ -107,7 +107,7 @@ func TestAstraAudioSub2APIRelay(t *testing.T) {
 				require.NoError(t, common.UnmarshalBodyReusable(c, &req))
 				info = relaycommon.GenRelayInfoResponses(c, &req)
 			}
-			info.PriceData = types.PriceData{ModelRatio: 1, CompletionRatio: 2, CacheRatio: 0.5, AudioRatio: 1, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}}
+			info.PriceData = types.PriceData{TokenPrices: &types.TokenPrices{Input: 2, Output: 4, CacheRead: common.GetPointer(float64(1)), AudioInput: common.GetPointer(float64(2))}, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}}
 			require.Nil(t, service.PreConsumeBilling(c, 500, info))
 			require.Nil(t, relay(c, info))
 			require.Equal(t, http.StatusOK, c.Writer.Status())
@@ -129,7 +129,7 @@ func TestAstraAudioSub2APIRelay(t *testing.T) {
 			require.Len(t, logs, 1)
 			log := logs[0]
 			require.Equal(t, 120, log.PromptTokens)
-			require.Equal(t, 124, log.Quota) // (120 - 20) + 20 * .5 + 7 * 2; no extra audio charge
+			require.EqualValues(t, "0.000248", log.Quota.String()) // (120 - 20) + 20 * .5 + 7 * 2; no extra audio charge
 			require.True(t, gjson.Get(log.Other, "audio").Bool())
 			require.EqualValues(t, 80, gjson.Get(log.Other, "audio_input").Int())
 			require.EqualValues(t, 80, gjson.Get(log.Other, "audio_input_token_count").Int())

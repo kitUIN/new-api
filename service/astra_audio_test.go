@@ -20,12 +20,12 @@ func TestAstraAudioTieredCachedPrefix(t *testing.T) {
 	const expr = `tier("standard", p * 2 + cr + ai * 4)`
 	info := &relaycommon.RelayInfo{OriginModelName: "gpt-6.3-astra", TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 		BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr),
-		GroupRatio: 1, QuotaPerUnit: 1_000_000, ExprVersion: billingexpr.ExprVersion(expr),
+		GroupRatio: 1, ExprVersion: billingexpr.ExprVersion(expr),
 	}}
 	usage := &dto.Usage{PromptTokens: 120, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 60, AudioTokens: 100}}
 	summary := textQuotaSummary{}
 	require.NotNil(t, applyTieredTextQuota(info, &summary, usage))
-	require.Equal(t, 60+60*4, summary.Quota)
+	require.Equal(t, "0.0003", summary.Quota.String())
 }
 
 func TestAstraAudioEstimate(t *testing.T) {
@@ -77,7 +77,7 @@ func TestAstraAudioEstimate(t *testing.T) {
 
 func TestAstraAudioSettlementUsesOnlyReportedDetails(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	info := &relaycommon.RelayInfo{OriginModelName: "alias", ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-6.3-astra"}, PriceData: types.PriceData{ModelRatio: 1, CompletionRatio: 2, CacheRatio: 0.5, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}}}
+	info := &relaycommon.RelayInfo{OriginModelName: "alias", ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-6.3-astra"}, PriceData: types.PriceData{TokenPrices: &types.TokenPrices{Input: 2, Output: 4, CacheRead: common.GetPointer(float64(1))}, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}}}
 	info.SetEstimatePromptTokens(2000)
 	for _, tc := range []struct {
 		ratio       float64
@@ -85,10 +85,10 @@ func TestAstraAudioSettlementUsesOnlyReportedDetails(t *testing.T) {
 	}{
 		{1, 80, 124}, {2, 80, 204}, {2, 0, 124}, {2, 120, 224}, {0, 80, 44},
 	} {
-		info.PriceData.AudioRatio = tc.ratio
+		info.PriceData.TokenPrices.AudioInput = common.GetPointer(2 * tc.ratio)
 		usage := &dto.Usage{PromptTokens: 120, CompletionTokens: 7, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 20, AudioTokens: tc.audio}}
 		summary := calculateTextQuotaSummary(c, info, usage)
-		require.Equal(t, tc.want, summary.Quota)
+		require.Equal(t, billingexpr.QuotaRound(float64(tc.want)*2e-6), summary.Quota)
 		require.Equal(t, 120, summary.PromptTokens)
 	}
 }

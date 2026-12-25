@@ -1,10 +1,9 @@
 package billingexpr
 
-import "math"
+import (
+	"github.com/QuantumNous/new-api/pkg/money"
+	"github.com/shopspring/decimal"
+)
 
-// QuotaRound converts a float64 quota value to int using half-away-from-zero
-// rounding. Every tiered billing path (pre-consume, settlement, breakdown
-// validation, log fields) MUST use this function to avoid +-1 discrepancies.
-func QuotaRound(f float64) int {
-	return int(math.Round(f))
-}
+// QuotaRound converts a computed dollar amount to a ledger amount.
+func QuotaRound(usd float64) money.USD { return money.Round(decimal.NewFromFloat(usd)) }

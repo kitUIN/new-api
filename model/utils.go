@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,7 +13,10 @@ import (
 
 // Only derived counters are buffered. Wallet and token balances must be
 // committed before their callers see a successful settlement or refund.
-type usageCounter struct{ quota, requests int }
+type usageCounter struct {
+	quota    money.USD
+	requests int
+}
 type counterKey struct {
 	channel bool
 	id      int

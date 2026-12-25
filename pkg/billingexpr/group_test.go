@@ -28,12 +28,12 @@ func TestRunExpr_GroupCondition(t *testing.T) {
 func TestComputeTieredQuota_UsesSnapshotGroupFallback(t *testing.T) {
 	exprStr := `group == "vip" ? tier("vip", p * 1) : tier("base", p * 2)`
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   1,
-		QuotaPerUnit: 500000,
-		Group:        "vip",
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  1,
+
+		Group: "vip",
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 1000})
@@ -43,7 +43,7 @@ func TestComputeTieredQuota_UsesSnapshotGroupFallback(t *testing.T) {
 	if result.MatchedTier != "vip" {
 		t.Fatalf("matched tier = %q, want vip", result.MatchedTier)
 	}
-	if result.ActualQuotaAfterGroup != 500 {
-		t.Fatalf("quota = %d, want 500", result.ActualQuotaAfterGroup)
+	if result.ActualQuotaAfterGroup != billingexpr.QuotaRound(0.001) {
+		t.Fatalf("quota = %d, want $0.001", result.ActualQuotaAfterGroup)
 	}
 }

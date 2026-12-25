@@ -21,11 +21,6 @@ For commercial licensing, please contact support@quantumnous.com
 // ============================================================================
 
 /**
- * Quota unit conversion (500,000 = $1)
- */
-export const QUOTA_UNITS_PER_USD = 500000
-
-/**
  * Default quota warning threshold in USD
  */
 export const DEFAULT_QUOTA_WARNING_THRESHOLD_USD = 1

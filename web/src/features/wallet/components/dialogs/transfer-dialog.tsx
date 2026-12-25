@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { QUOTA_PER_DOLLAR } from '../../constants'
+import { MIN_TRANSFER_USD } from '../../constants'
 
 interface TransferDialogProps {
   open: boolean
@@ -49,12 +49,12 @@ export function TransferDialog({
   transferring,
 }: TransferDialogProps) {
   const { t } = useTranslation()
-  const [amount, setAmount] = useState(QUOTA_PER_DOLLAR)
+  const [amount, setAmount] = useState(MIN_TRANSFER_USD)
 
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAmount(QUOTA_PER_DOLLAR)
+      setAmount(MIN_TRANSFER_USD)
     }
   }, [open])
 
@@ -92,20 +92,20 @@ export function TransferDialog({
               htmlFor='transfer-amount'
               className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
             >
-              {t('Transfer Amount')}
+              {t('Transfer Amount')} · USD
             </Label>
             <Input
               id='transfer-amount'
               type='number'
               value={amount}
               onChange={(e) => setAmount(Number(e.target.value))}
-              min={QUOTA_PER_DOLLAR}
+              min={MIN_TRANSFER_USD}
               max={availableQuota}
-              step={QUOTA_PER_DOLLAR}
+              step='any'
               className='font-mono text-lg'
             />
             <p className='text-muted-foreground text-xs'>
-              {t('Minimum:')} {formatQuota(QUOTA_PER_DOLLAR)}
+              {t('Minimum:')} {formatQuota(MIN_TRANSFER_USD)}
             </p>
           </div>
         </div>

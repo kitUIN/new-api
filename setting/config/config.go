@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"reflect"
 	"strconv"
 	"strings"
@@ -126,7 +127,11 @@ func configToMap(config interface{}) (map[string]string, error) {
 		case reflect.Bool:
 			strValue = strconv.FormatBool(field.Bool())
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			strValue = strconv.FormatInt(field.Int(), 10)
+			if usd, ok := field.Interface().(money.USD); ok {
+				strValue = usd.String()
+			} else {
+				strValue = strconv.FormatInt(field.Int(), 10)
+			}
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 			strValue = strconv.FormatUint(field.Uint(), 10)
 		case reflect.Float32, reflect.Float64:
@@ -210,6 +215,14 @@ func updateConfigFromMap(config interface{}, configMap map[string]string) error 
 			}
 			field.SetBool(boolValue)
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			if field.Type() == reflect.TypeOf(money.USD(0)) {
+				v, err := money.Parse(strValue)
+				if err != nil || v < 0 {
+					return fmt.Errorf("invalid USD setting %s", key)
+				}
+				field.SetInt(int64(v))
+				continue
+			}
 			intValue, err := strconv.ParseInt(strValue, 10, 64)
 			if err != nil {
 				// 兼容 float 格式的字符串（如 "2.000000"）

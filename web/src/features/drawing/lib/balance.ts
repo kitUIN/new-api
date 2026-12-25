@@ -23,7 +23,6 @@ import type { DrawingBalanceInfo } from '../types'
 
 type BalanceInput = {
   userQuota?: number
-  quotaPerUnit?: number
   model?: PricingModel | null
   modelName: string
   combination?: boolean
@@ -34,7 +33,7 @@ type BalanceInput = {
 export function buildDrawingBalanceInfo(
   input: BalanceInput
 ): DrawingBalanceInfo {
-  const balanceUSD = quotaToUsdAmount(input.userQuota, input.quotaPerUnit)
+  const balanceUSD = Number(input.userQuota || 0)
   const tone = getBalanceTone(balanceUSD)
   const usedGroup = DRAWING_GROUP
   const unitPriceUSD = input.combination
@@ -63,12 +62,6 @@ export function buildDrawingBalanceInfo(
     tone,
     usedGroup,
   }
-}
-
-function quotaToUsdAmount(quota = 0, quotaPerUnit = 1): number {
-  const safeQuotaPerUnit =
-    Number.isFinite(quotaPerUnit) && quotaPerUnit > 0 ? quotaPerUnit : 1
-  return Number(quota || 0) / safeQuotaPerUnit
 }
 
 function getBalanceTone(balanceUSD: number): DrawingBalanceInfo['tone'] {

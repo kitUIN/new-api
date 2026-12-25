@@ -323,7 +323,7 @@ export function usePricingColumns(
 
         const isTokenBased = isTokenBasedModel(model)
 
-        if (!isTokenBased || model.cache_ratio == null) {
+        if (!isTokenBased || model.token_prices?.cache_read == null) {
           return <span className='text-muted-foreground/30 text-xs'>—</span>
         }
 

@@ -63,7 +63,7 @@ func TestResponsesReasoningEffortPayloadAndUsageLog(t *testing.T) {
 			require.Equal(t, wantSummary, upstream.Reasoning.Summary)
 			require.Equal(t, request.Stream, upstream.Stream)
 
-			other := service.GenerateTextOtherInfo(ctx, info, 1, 1, 1, 0, 1, 0, 1)
+			other := service.GenerateTextOtherInfo(ctx, info, 0)
 			require.Equal(t, tc.wantEffort, other["reasoning_effort"])
 			if tc.wantAuto {
 				require.Equal(t, true, other["reasoning_effort_auto"])
@@ -123,7 +123,7 @@ func TestChatReasoningEffortPayloadAndUsageLog(t *testing.T) {
 			var upstream map[string]any
 			require.NoError(t, common.Unmarshal(payload, &upstream))
 			require.Equal(t, tc.wantModel, upstream["model"])
-			other := service.GenerateTextOtherInfo(ctx, info, 1, 1, 1, 0, 1, 0, 1)
+			other := service.GenerateTextOtherInfo(ctx, info, 0)
 			if tc.wantEffort == "" {
 				require.NotContains(t, upstream, "reasoning_effort")
 				require.NotContains(t, other, "reasoning_effort")

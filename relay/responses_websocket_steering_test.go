@@ -2,6 +2,7 @@ package relay
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,10 +49,9 @@ func responsesWebSocketPair(t *testing.T) (*websocket.Conn, *websocket.Conn) {
 
 func newSteeringTestSession(t *testing.T) (*responsesWebSocketSession, *websocket.Conn, *websocket.Conn, *gorm.DB) {
 	t.Helper()
-	oldRatios, err := common.Marshal(ratio_setting.GetModelRatioCopy())
-	require.NoError(t, err)
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))
-	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(string(oldRatios))) })
+	oldRatios := ratio_setting.TokenPricesSnapshot()
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-4o": {Input: 2, Output: 8}})
+	t.Cleanup(func() { ratio_setting.PublishTokenPrices(oldRatios) })
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldRedis, oldBatch, oldLog := common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled
 	oldSQLite, oldMySQL, oldPG := common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL
@@ -134,7 +134,7 @@ func assertSteeringBilling(t *testing.T, db *gorm.DB, prompts, completions []int
 	var logs []model.Log
 	require.NoError(t, db.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
 	require.Len(t, logs, len(prompts))
-	total := 0
+	var total money.USD
 	var previousEnd time.Time
 	for i, log := range logs {
 		require.Equal(t, fmt.Sprintf("request-test-%d", i+1), log.RequestId)
@@ -170,14 +170,14 @@ func assertSteeringBilling(t *testing.T, db *gorm.DB, prompts, completions []int
 	require.NoError(t, db.First(&token, 1).Error)
 	require.Equal(t, steeringTestQuota-total, user.Quota)
 	require.Equal(t, steeringTestQuota-total, token.RemainQuota)
-	require.Equal(t, total, user.UsedQuota)
-	require.Equal(t, total, token.UsedQuota)
+	require.EqualValues(t, total, user.UsedQuota)
+	require.EqualValues(t, total, token.UsedQuota)
 }
 
 func TestResponsesWebSocketWalletNegativeBalance(t *testing.T) {
 	s, client, provider, db := newSteeringTestSession(t)
 	user := db.Model(&model.User{}).Where("id = ?", 1)
-	require.NoError(t, user.Update("quota", 1).Error)
+	require.NoError(t, user.Update("quota", money.USD(1)).Error)
 
 	create := []byte(`{"type":"response.create","model":"gpt-4o","input":"Hello"}`)
 	apiErr := s.handleClientFrame(websocket.TextMessage, create)
@@ -349,7 +349,7 @@ func TestResponsesWebSocketCancellationRefundsAndAllowsNextRound(t *testing.T) {
 	require.NoError(t, db.First(&token, 1).Error)
 	require.Positive(t, user.UsedQuota)
 	require.Equal(t, steeringTestQuota-user.UsedQuota, user.Quota)
-	require.Equal(t, user.Quota, token.RemainQuota)
+	require.EqualValues(t, user.Quota, token.RemainQuota)
 }
 
 func TestResponsesWebSocketSteeringRunClosesOnSuccessorQuotaFailure(t *testing.T) {

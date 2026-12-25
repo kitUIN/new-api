@@ -45,7 +45,7 @@ type WalletHistoryRecord struct {
 
 func walletHistoryQuery(userID int, filter WalletHistoryFilter) (*gorm.DB, error) {
 	topUps := DB.Model(&TopUp{}).Select("id, user_id, amount, money, trade_no, payment_method, provider_pay_type, provider_trade_no, provider_status, create_time, complete_time, status, 'topup' AS record_type, '' AS original_trade_no, '' AS review_reason, '' AS last_error, 0 AS reviewer_id, 0 AS review_time, 0 AS requested_by_admin_id")
-	refunds := DB.Model(&WalletRefund{}).Select("id, user_id, quota * 1.0 / ? AS amount, amount_cents / 100.0 AS money, trade_no, payment_method, provider_pay_type, '' AS provider_trade_no, '' AS provider_status, create_time, complete_time, status, 'refund' AS record_type, original_trade_no, review_reason, last_error, reviewer_id, review_time, requested_by_admin_id", common.QuotaPerUnit)
+	refunds := DB.Model(&WalletRefund{}).Select("id, user_id, quota AS amount, amount_cents / 100.0 AS money, trade_no, payment_method, provider_pay_type, '' AS provider_trade_no, '' AS provider_status, create_time, complete_time, status, 'refund' AS record_type, original_trade_no, review_reason, last_error, reviewer_id, review_time, requested_by_admin_id")
 	if userID > 0 {
 		topUps, refunds = topUps.Where("user_id = ?", userID), refunds.Where("user_id = ?", userID)
 	}

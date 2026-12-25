@@ -40,15 +40,27 @@ import {
 import { SettingsPageActionsPortal } from '../components/settings-page-context'
 import { ModelRatioVisualEditor } from './model-ratio-visual-editor'
 
+const priceColumns = [
+  ['InputPrice', 'Input price'],
+  ['OutputPrice', 'Output price'],
+  ['CacheReadPrice', 'Cache read price'],
+  ['CacheWritePrice', 'Cache write price'],
+  ['CacheWrite1hPrice', 'Cache write price (1h)'],
+  ['ImagePrice', 'Image input price'],
+  ['AudioInputPrice', 'Audio input price'],
+  ['AudioOutputPrice', 'Audio output price'],
+] as const
+
 type ModelFormValues = {
   ModelPrice: string
-  ModelRatio: string
-  CacheRatio: string
-  CreateCacheRatio: string
-  CompletionRatio: string
-  ImageRatio: string
-  AudioRatio: string
-  AudioCompletionRatio: string
+  InputPrice: string
+  CacheReadPrice: string
+  CacheWritePrice: string
+  OutputPrice: string
+  CacheWrite1hPrice: string
+  ImagePrice: string
+  AudioInputPrice: string
+  AudioOutputPrice: string
   ExposeRatioEnabled: boolean
   BillingMode: string
   BillingExpr: string
@@ -132,13 +144,14 @@ export const ModelRatioForm = memo(function ModelRatioForm({
           <div className='space-y-6'>
             <ModelRatioVisualEditor
               modelPrice={form.watch('ModelPrice')}
-              modelRatio={form.watch('ModelRatio')}
-              cacheRatio={form.watch('CacheRatio')}
-              createCacheRatio={form.watch('CreateCacheRatio')}
-              completionRatio={form.watch('CompletionRatio')}
-              imageRatio={form.watch('ImageRatio')}
-              audioRatio={form.watch('AudioRatio')}
-              audioCompletionRatio={form.watch('AudioCompletionRatio')}
+              inputPrice={form.watch('InputPrice')}
+              cacheReadPrice={form.watch('CacheReadPrice')}
+              cacheWritePrice={form.watch('CacheWritePrice')}
+              outputPrice={form.watch('OutputPrice')}
+              cacheWrite1hPrice={form.watch('CacheWrite1hPrice')}
+              imagePrice={form.watch('ImagePrice')}
+              audioInputPrice={form.watch('AudioInputPrice')}
+              audioOutputPrice={form.watch('AudioOutputPrice')}
               billingMode={form.watch('BillingMode')}
               billingExpr={form.watch('BillingExpr')}
               groupRatio={groupRatio}
@@ -160,10 +173,10 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               render={({ field }) => (
                 <SettingsSwitchItem>
                   <SettingsSwitchContent>
-                    <FormLabel>{t('Expose ratio API')}</FormLabel>
+                    <FormLabel>{t('Expose price API')}</FormLabel>
                     <FormDescription>
                       {t(
-                        'Allow clients to query configured ratios via `/api/ratio`.'
+                        'Allow clients to query USD prices via /api/ratio_config.'
                       )}
                     </FormDescription>
                   </SettingsSwitchContent>
@@ -189,145 +202,29 @@ export const ModelRatioForm = memo(function ModelRatioForm({
                     <Textarea rows={8} {...field} />
                   </FormControl>
                   <FormDescription>
-                    {t(
-                      'JSON map of model → USD cost per request. Takes precedence over ratio based billing.'
-                    )}
+                    {t('JSON map of model names to USD prices per request.')}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
 
-            <FormField
-              control={form.control}
-              name='ModelRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Model ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={8} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'JSON map of model → multiplier applied to quota billing.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='CacheRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Prompt cache ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={8} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t('Optional ratio used when upstream cache hits occur.')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='CreateCacheRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Create cache ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={8} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Ratio applied when creating cache entries for supported models.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='CompletionRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Completion ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={8} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Applies to custom completion endpoints. JSON map of model → ratio.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='ImageRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Image ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={6} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Configure per-model ratio for image inputs or outputs.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='AudioRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Audio ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={6} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Ratio applied to audio inputs where supported by the upstream model.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='AudioCompletionRatio'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Audio completion ratio')}</FormLabel>
-                  <FormControl>
-                    <Textarea rows={6} {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Ratio applied to audio completions for streaming models.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {priceColumns.map(([name, label]) => (
+              <FormField
+                key={name}
+                control={form.control}
+                name={name}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t(label)} · USD / 1M</FormLabel>
+                    <FormControl>
+                      <Textarea rows={6} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ))}
 
             <FormField
               control={form.control}
@@ -335,10 +232,10 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               render={({ field }) => (
                 <SettingsSwitchItem>
                   <SettingsSwitchContent>
-                    <FormLabel>{t('Expose ratio API')}</FormLabel>
+                    <FormLabel>{t('Expose price API')}</FormLabel>
                     <FormDescription>
                       {t(
-                        'Allow clients to query configured ratios via `/api/ratio`.'
+                        'Allow clients to query USD prices via /api/ratio_config.'
                       )}
                     </FormDescription>
                   </SettingsSwitchContent>

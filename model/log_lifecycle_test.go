@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -55,14 +56,14 @@ func TestUsageLogVisibleBeforeSettlementAndUpdatedInPlace(t *testing.T) {
 	require.Equal(t, created, completed[0].CreatedAt)
 	require.Equal(t, LogTypeConsume, completed[0].Type)
 	require.Equal(t, "completed", completed[0].Status)
-	require.Equal(t, 30, completed[0].Quota)
-	require.EqualValues(t, 12, gjson.Get(completed[0].Other, "temporary_quota_used").Int())
+	require.EqualValues(t, 30, completed[0].Quota)
+	require.EqualValues(t, money.USD(12).Float64(), gjson.Get(completed[0].Other, "temporary_quota_used").Float())
 	require.Equal(t, 20, completed[0].CompletionTokens)
 	require.Positive(t, completed[0].FinishedAt)
 	stat, err = SumUsedQuota(0, 0, 0, "", "", 0, "", UsageLogFilter{Username: "test"})
 	require.NoError(t, err)
 	require.Equal(t, 1, stat.Rpm)
-	require.Equal(t, 30, stat.Quota)
+	require.EqualValues(t, 30, stat.Quota)
 }
 
 func TestConsumeLogTemporaryQuotaUsed(t *testing.T) {
@@ -81,17 +82,17 @@ func TestConsumeLogTemporaryQuotaUsed(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
 			RecordConsumeLog(c, 42, RecordConsumeLogParams{
-				Quota: tc.quota, DividendQuota: tc.temporary,
+				Quota: money.USD(tc.quota), DividendQuota: money.USD(tc.temporary),
 				Other: map[string]any{"temporary_quota_used": 999, "service_tier": "fast"},
 			})
 			logs, _, err := GetUserLogs(42, LogTypeConsume, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
 			require.NoError(t, err)
 			require.Len(t, logs, 1)
-			require.Equal(t, tc.quota, logs[0].Quota)
+			require.EqualValues(t, tc.quota, logs[0].Quota)
 			require.Equal(t, "fast", gjson.Get(logs[0].Other, "service_tier").String())
 			used := gjson.Get(logs[0].Other, "temporary_quota_used")
 			require.Equal(t, tc.want > 0, used.Exists())
-			require.EqualValues(t, tc.want, used.Int())
+			require.EqualValues(t, money.USD(tc.want).Float64(), used.Float())
 		})
 	}
 }
@@ -155,7 +156,7 @@ func TestUsageLogFailureDisconnectAndStreamInterruption(t *testing.T) {
 			require.Equal(t, tc.want, log.Status)
 			if tc.endReason != "" {
 				require.Equal(t, LogTypeConsume, log.Type)
-				require.Equal(t, 3, log.Quota)
+				require.EqualValues(t, 3, log.Quota)
 			} else {
 				if tc.want == "failed" {
 					require.Equal(t, LogTypeError, log.Type)
@@ -279,7 +280,7 @@ func TestLocalRelayShutdownInterruptsOnlyOwnedPendingLogs(t *testing.T) {
 	require.Equal(t, LogTypePending, remote.Type)
 	require.NoError(t, LOG_DB.First(&settled, settled.Id).Error)
 	require.Equal(t, LogTypeConsume, settled.Type)
-	require.Equal(t, 11, settled.Quota)
+	require.EqualValues(t, 11, settled.Quota)
 	stat, err := SumUsedQuota(0, 0, 0, "", "", 0, "", UsageLogFilter{})
 	require.NoError(t, err)
 	require.Equal(t, 1, stat.Concurrency)
@@ -288,7 +289,7 @@ func TestLocalRelayShutdownInterruptsOnlyOwnedPendingLogs(t *testing.T) {
 	RecordConsumeLog(c, info.UserId, RecordConsumeLogParams{Quota: 19})
 	require.NoError(t, LOG_DB.First(&row, id).Error)
 	require.Equal(t, LogTypeConsume, row.Type)
-	require.Equal(t, 19, row.Quota)
+	require.EqualValues(t, 19, row.Quota)
 }
 
 func TestUsageLogNotificationsAreScopedAndCoalesced(t *testing.T) {
@@ -321,8 +322,8 @@ func TestUsageLogRequestIDCollisionAndWebSocketAdoption(t *testing.T) {
 	require.Len(t, logs, 2)
 	require.Equal(t, firstID, logs[0].Id)
 	require.Equal(t, secondID, logs[1].Id)
-	require.Equal(t, 5, logs[0].Quota)
-	require.Equal(t, 9, logs[1].Quota)
+	require.EqualValues(t, 5, logs[0].Quota)
+	require.EqualValues(t, 9, logs[1].Quota)
 }
 
 func TestUsageLogDisabledAndWarmupDoNotCreatePlaceholders(t *testing.T) {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strings"
 	"time"
 
@@ -44,10 +45,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["traffic_fee"] = info.TrafficFee
 	}
 	other["request_path"] = c.Request.URL.Path
-	other["model_price"] = info.PriceData.ModelPrice
-	if info.PriceData.ModelRatio > 0 {
-		other["model_ratio"] = info.PriceData.ModelRatio
-	}
+	appendBillingInfo(info, other)
 	other["group_ratio"] = info.PriceData.GroupRatioInfo.GroupRatio
 	appendGroupPricingSnapshot(other, info.PriceData.GroupRatioInfo)
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
@@ -94,9 +92,9 @@ func taskIsSubscription(task *model.Task) bool {
 }
 
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+func taskAdjustFunding(task *model.Task, delta money.USD) error {
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, delta)
 	}
 	change, err := model.AdjustWalletCharge(task.UserId, delta, task.Quota, task.PrivateData.DividendCharged, &task.PrivateData.TemporaryDebits)
 	if err == nil {
@@ -107,7 +105,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
 // 需要通过 resolveTokenKey 运行时获取 key（不从 PrivateData 中读取）。
-func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
+func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta money.USD) {
 	if task.PrivateData.TokenId <= 0 || delta == 0 {
 		return
 	}
@@ -122,7 +120,7 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 		err = model.IncreaseTokenQuota(task.PrivateData.TokenId, tokenKey, -delta)
 	}
 	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("调整令牌额度失败 (delta=%d, task=%s): %s", delta, task.TaskID, err.Error()))
+		logger.LogWarn(ctx, fmt.Sprintf("调整令牌额度失败 (delta=$%s, task=%s): %s", delta, task.TaskID, err.Error()))
 	}
 }
 
@@ -130,9 +128,11 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 func taskBillingOther(task *model.Task) map[string]interface{} {
 	other := make(map[string]interface{})
 	if bc := task.PrivateData.BillingContext; bc != nil {
-		other["model_price"] = bc.ModelPrice
-		if bc.ModelRatio > 0 {
-			other["model_ratio"] = bc.ModelRatio
+		other["currency"] = "USD"
+		if bc.TokenPrices != nil {
+			other["token_prices"] = bc.TokenPrices
+		} else {
+			other["model_price"] = bc.ModelPrice
 		}
 		other["group_ratio"] = bc.GroupRatio
 		appendGroupPricingSnapshot(other, types.GroupRatioInfo{
@@ -199,7 +199,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 // RecalculateTaskQuota 通用的异步差额结算。
 // actualQuota 是任务完成后的实际应扣额度，与预扣额度 (task.Quota) 做差额结算。
 // reason 用于日志记录（例如 "token重算" 或 "adaptor调整"）。
-func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason string) {
+func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota money.USD, reason string) {
 	if actualQuota <= 0 {
 		return
 	}
@@ -237,7 +237,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	task.Quota = actualQuota
 
 	var logType int
-	var logQuota int
+	var logQuota money.USD
 	if quotaDelta > 0 {
 		logType = model.LogTypeConsume
 		logQuota = quotaDelta
@@ -266,7 +266,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 }
 
 // RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
-// 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
+// 当任务成功且返回了 totalTokens 时，根据提交时的输入单价和分组倍率重新计算实际扣费额度，
 // 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
 func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) {
 	if totalTokens <= 0 {
@@ -277,9 +277,14 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	// Use submission-time prices for queued tasks; older records may lack a snapshot.
 	bc := task.PrivateData.BillingContext
-	var modelRatio, finalGroupRatio float64
+	var inputUSD, finalGroupRatio float64
 	if bc != nil {
-		modelRatio = bc.ModelRatio
+		if bc.PerCallBilling {
+			return
+		}
+		if bc.TokenPrices != nil {
+			inputUSD = bc.TokenPrices.Input
+		}
 		finalGroupRatio = bc.GroupRatio
 	} else {
 		group := task.Group
@@ -292,16 +297,16 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		}
 		finalGroupRatio = ratio_setting.ResolveGroupRatioAt(group, group, time.Now()).GroupRatio
 	}
-	if modelRatio <= 0 {
-		var ok bool
-		modelRatio, ok, _ = ratio_setting.GetModelRatio(modelName)
-		if !ok || modelRatio <= 0 {
+	if bc == nil || bc.TokenPrices == nil {
+		prices, ok := ratio_setting.GetTokenPrices(modelName)
+		if !ok {
 			return
 		}
+		inputUSD = prices.Input
 	}
 	// Legacy tasks were submitted with an unadjusted group and a scaled model price.
 	if bc != nil && bc.OriginalGroupRatio == nil && bc.SubscriptionModelRatio != nil {
-		modelRatio *= *bc.SubscriptionModelRatio
+		inputUSD *= *bc.SubscriptionModelRatio
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
@@ -314,11 +319,11 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		}
 	}
 
-	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier
-	actualQuota := int(decimal.NewFromInt(int64(totalTokens)).
-		Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(finalGroupRatio)).
-		Mul(otherMultiplier).IntPart())
+	// 计算实际应扣费额度: totalTokens * inputUSD * groupRatio * otherMultiplier
+	actualQuota := money.Round(decimal.NewFromInt(int64(totalTokens)).Shift(-6).
+		Mul(decimal.NewFromFloat(inputUSD)).Mul(decimal.NewFromFloat(finalGroupRatio)).
+		Mul(otherMultiplier))
 
-	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%g, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier.InexactFloat64())
+	reason := fmt.Sprintf("token重算：tokens=%d, inputUSD=%.2f, groupRatio=%g, otherMultiplier=%.4f", totalTokens, inputUSD, finalGroupRatio, otherMultiplier.InexactFloat64())
 	RecalculateTaskQuota(ctx, task, actualQuota, reason)
 }

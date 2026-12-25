@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"sync"
 	"testing"
 
@@ -24,7 +25,7 @@ func setupWalletRefundTest(t *testing.T, quota int) {
 	operation_setting.USDExchangeRate = 7.2
 	t.Cleanup(func() { operation_setting.USDExchangeRate = rate })
 	applyXznPayTestEvent(t, "paid", "TRADE_SUCCESS", 0)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", 901).Updates(map[string]any{"quota": quota, "dividend_quota": 800}).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 901).Updates(map[string]any{"quota": money.USD(quota) * money.Dollar / 100, "dividend_quota": 8 * money.Dollar}).Error)
 }
 
 func TestWalletRefundAllOrdinaryBalanceOnly(t *testing.T) {
@@ -48,7 +49,7 @@ func TestWalletRefundAllOrdinaryBalanceOnly(t *testing.T) {
 			}
 			var user User
 			require.NoError(t, DB.First(&user, 901).Error)
-			require.Equal(t, 800, user.DividendQuota)
+			require.Equal(t, 8*money.Dollar, user.DividendQuota)
 		})
 	}
 }
@@ -132,14 +133,14 @@ func TestWalletRefundProviderFreezeAndReject(t *testing.T) {
 
 func TestWalletRefundSplitsOrdersAtOriginalRate(t *testing.T) {
 	setupWalletRefundTest(t, 1500)
-	second := TopUp{UserId: 901, Amount: 10, Money: 20, CreditedQuota: 1000, TradeNo: "XZN-SECOND", PaymentMethod: PaymentMethodXznPay, Status: common.TopUpStatusSuccess}
+	second := TopUp{UserId: 901, Amount: 10, Money: 20, CreditedQuota: 10 * money.Dollar, TradeNo: "XZN-SECOND", PaymentMethod: PaymentMethodXznPay, Status: common.TopUpStatusSuccess}
 	require.NoError(t, DB.Create(&second).Error)
 	parts, err := CreateWalletRefund(901, 1800, "test-refund-split-orders")
 	require.NoError(t, err)
 	require.Len(t, parts, 2)
 	require.EqualValues(t, 1000, parts[0].AmountCents)
 	require.EqualValues(t, 800, parts[1].AmountCents)
-	require.EqualValues(t, 400, parts[1].Quota)
+	require.EqualValues(t, 4*money.Dollar, parts[1].Quota)
 	require.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 901))
 }
 
@@ -148,7 +149,7 @@ func TestWalletRefundNewestEligiblePaymentFirst(t *testing.T) {
 	require.NoError(t, DB.Model(&TopUp{}).Where("user_id = ?", 901).
 		Updates(map[string]any{"complete_time": 10, "provider_pay_type": "wxpay"}).Error)
 	add := func(trade string, paidAt int64, frozen bool, reservation int) TopUp {
-		order := TopUp{UserId: 901, Money: 10, CreditedQuota: 500, TradeNo: trade,
+		order := TopUp{UserId: 901, Money: 10, CreditedQuota: 5 * money.Dollar, TradeNo: trade,
 			PaymentMethod: PaymentMethodXznPay, ProviderPayType: "alipay", Status: common.TopUpStatusSuccess,
 			CompleteTime: paidAt, ProviderFrozen: frozen, WalletRefundID: reservation}
 		require.NoError(t, DB.Create(&order).Error)

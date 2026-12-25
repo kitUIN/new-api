@@ -29,19 +29,19 @@ func TestRelayReturnsUpstreamUsageExhaustedMessage(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.OpenAIAccount{}, &model.Channel{}, &model.Ability{}))
 	oldDB, oldRetry, oldCache := model.DB, common.RetryTimes, common.MemoryCacheEnabled
 	oldCount, oldLogs := constant.CountToken, constant.ErrorLogEnabled
-	oldRatios := ratio_setting.ModelRatio2JSONString()
+	oldRatios := ratio_setting.TokenPricesSnapshot()
 	oldFreePreConsume := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
 	t.Cleanup(func() {
 		model.DB, common.RetryTimes, common.MemoryCacheEnabled = oldDB, oldRetry, oldCache
 		constant.CountToken, constant.ErrorLogEnabled = oldCount, oldLogs
 		operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = oldFreePreConsume
-		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+		ratio_setting.PublishTokenPrices(oldRatios)
 		_ = sqlDB.Close()
 	})
 	model.DB, common.MemoryCacheEnabled = db, false
 	constant.CountToken, constant.ErrorLogEnabled = false, false
 	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"usage-test":0}`))
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"usage-test": {Input: 0, Output: 0}})
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
 	}

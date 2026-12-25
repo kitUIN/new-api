@@ -133,7 +133,6 @@ export interface DividendUser {
 
 export interface DividendPlan extends DistributionInput {
   month: string
-  quota_per_unit: string
   profit_usd: string
   excluded_groups: string[]
   excluded_models: string[]

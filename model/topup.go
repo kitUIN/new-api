@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -12,25 +13,25 @@ import (
 )
 
 type TopUp struct {
-	Id                     int     `json:"id"`
-	UserId                 int     `json:"user_id" gorm:"index"`
-	Amount                 int64   `json:"amount"`
-	Money                  float64 `json:"money"`
-	TradeNo                string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod          string  `json:"payment_method" gorm:"type:varchar(50)"`
-	CreateTime             int64   `json:"create_time"`
-	CompleteTime           int64   `json:"complete_time"`
-	Status                 string  `json:"status"`
-	ProviderTradeNo        string  `json:"provider_trade_no,omitempty" gorm:"type:varchar(255);index"`
-	ProviderPayType        string  `json:"provider_pay_type,omitempty" gorm:"type:varchar(50)"`
-	ProviderStatus         string  `json:"provider_status,omitempty" gorm:"type:varchar(50)"`
-	CreditedQuota          int64   `json:"-"`
-	RefundedQuota          int64   `json:"-"`
-	FrozenQuota            int64   `json:"-"`
-	ProviderRefundedAmount int64   `json:"-"`
-	ProviderFrozen         bool    `json:"-"`
-	WalletRefundID         int     `json:"-" gorm:"not null;default:0"`
-	WalletRefundQuota      int64   `json:"-" gorm:"not null;default:0"`
+	Id                     int       `json:"id"`
+	UserId                 int       `json:"user_id" gorm:"index"`
+	Amount                 money.USD `json:"amount"`
+	Money                  float64   `json:"money"`
+	TradeNo                string    `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	PaymentMethod          string    `json:"payment_method" gorm:"type:varchar(50)"`
+	CreateTime             int64     `json:"create_time"`
+	CompleteTime           int64     `json:"complete_time"`
+	Status                 string    `json:"status"`
+	ProviderTradeNo        string    `json:"provider_trade_no,omitempty" gorm:"type:varchar(255);index"`
+	ProviderPayType        string    `json:"provider_pay_type,omitempty" gorm:"type:varchar(50)"`
+	ProviderStatus         string    `json:"provider_status,omitempty" gorm:"type:varchar(50)"`
+	CreditedQuota          money.USD `json:"-"`
+	RefundedQuota          money.USD `json:"-"`
+	FrozenQuota            money.USD `json:"-"`
+	ProviderRefundedAmount int64     `json:"-"`
+	ProviderFrozen         bool      `json:"-"`
+	WalletRefundID         int       `json:"-" gorm:"not null;default:0"`
+	WalletRefundQuota      money.USD `json:"-" gorm:"not null;default:0"`
 }
 
 const (
@@ -127,7 +128,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 		return errors.New("未提供支付单号")
 	}
 
-	var quota float64
+	var quota money.USD
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -156,7 +157,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return err
 		}
 
-		quota = topUp.Money * common.QuotaPerUnit
+		quota = money.Round(decimal.NewFromFloat(topUp.Money))
 		err = tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(map[string]interface{}{"stripe_customer": customerId, "quota": gorm.Expr("quota + ?", quota)}).Error
 		if err != nil {
 			return err
@@ -170,7 +171,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 		return errors.New("充值失败，请稍后重试")
 	}
 
-	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%d", logger.FormatQuota(int(quota)), topUp.Amount), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
+	RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%s", logger.FormatQuota(quota), topUp.Amount), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
 	return nil
 }
@@ -344,7 +345,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 	}
 
 	var userId int
-	var quotaToAdd int
+	var quotaToAdd money.USD
 	var payMoney float64
 	var paymentMethod string
 
@@ -365,21 +366,17 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 
 		// 计算应充值额度：
-		// - Stripe 订单：Money 代表经分组倍率换算后的美元数量，直接 * QuotaPerUnit
-		// - 其他订单（如易支付）：Amount 为美元数量，* QuotaPerUnit
+
 		if topUp.PaymentMethod == PaymentMethodStripe {
-			dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-			quotaToAdd = int(decimal.NewFromFloat(topUp.Money).Mul(dQuotaPerUnit).IntPart())
+			quotaToAdd = money.Round(decimal.NewFromFloat(topUp.Money))
 		} else {
-			dAmount := decimal.NewFromInt(topUp.Amount)
-			dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-			quotaToAdd = int(dAmount.Mul(dQuotaPerUnit).IntPart())
+			quotaToAdd = topUp.Amount
 		}
 		if quotaToAdd <= 0 {
 			return errors.New("无效的充值额度")
 		}
 		if topUp.PaymentMethod == PaymentMethodXznPay {
-			topUp.CreditedQuota = int64(quotaToAdd)
+			topUp.CreditedQuota = quotaToAdd
 		}
 
 		// 标记完成
@@ -413,7 +410,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		return errors.New("未提供支付单号")
 	}
 
-	var quota int64
+	var quota money.USD
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -442,7 +439,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			return err
 		}
 
-		// Creem 直接使用 Amount 作为充值额度（整数）
+		// Creem 直接使用 Amount 作为美元充值金额
 		quota = topUp.Amount
 
 		// 构建更新字段，优先使用邮箱，如果邮箱为空则使用用户名
@@ -488,7 +485,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 		return errors.New("未提供支付单号")
 	}
 
-	var quotaToAdd int
+	var quotaToAdd money.USD
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -513,10 +510,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 		if topUp.Status != common.TopUpStatusPending {
 			return errors.New("充值订单状态错误")
 		}
-
-		dAmount := decimal.NewFromInt(topUp.Amount)
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		quotaToAdd = int(dAmount.Mul(dQuotaPerUnit).IntPart())
+		quotaToAdd = topUp.Amount
 		if quotaToAdd <= 0 {
 			return errors.New("无效的充值额度")
 		}
@@ -551,7 +545,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 		return errors.New("未提供支付单号")
 	}
 
-	var quotaToAdd int
+	var quotaToAdd money.USD
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -577,7 +571,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return errors.New("充值订单状态错误")
 		}
 
-		quotaToAdd = int(decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
+		quotaToAdd = topUp.Amount
 		if quotaToAdd <= 0 {
 			return errors.New("无效的充值额度")
 		}

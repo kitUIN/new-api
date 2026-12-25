@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/url"
 	"sort"
 	"strings"
@@ -49,7 +50,7 @@ type ChannelProviderTree struct {
 	Settings           string     `json:"settings"`
 	Balance            float64    `json:"balance"`
 	BalanceUpdatedTime int64      `json:"balance_updated_time"`
-	UsedQuota          int64      `json:"used_quota"`
+	UsedQuota          money.USD  `json:"used_quota"`
 	ResponseTime       int        `json:"response_time"`
 	Priority           any        `json:"priority"`
 	Weight             any        `json:"weight"`

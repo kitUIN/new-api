@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 	"net/url"
 	"sort"
@@ -71,13 +72,13 @@ type RankedVendor struct {
 }
 
 type RankedUser struct {
-	Rank          int    `json:"rank"`
-	UserID        int    `json:"user_id"`
-	DisplayName   string `json:"display_name"`
-	AvatarURL     string `json:"avatar_url,omitempty"`
-	TotalTokens   int64  `json:"total_tokens"`
-	TotalQuota    int64  `json:"total_quota"`
-	RankingPublic bool   `json:"ranking_public,omitempty"`
+	Rank          int       `json:"rank"`
+	UserID        int       `json:"user_id"`
+	DisplayName   string    `json:"display_name"`
+	AvatarURL     string    `json:"avatar_url,omitempty"`
+	TotalTokens   int64     `json:"total_tokens"`
+	TotalQuota    money.USD `json:"total_quota"`
+	RankingPublic bool      `json:"ranking_public,omitempty"`
 }
 
 type RankedGroup struct {
@@ -404,7 +405,7 @@ func buildRankedSelfUser(userID int, config rankingPeriodConfig, profile ranking
 	}
 	rankTotal := total.TotalTokens
 	if userMetric == RankingUserMetricQuota {
-		rankTotal = total.TotalQuota
+		rankTotal = int64(total.TotalQuota)
 	}
 	rank, err := model.GetRankingUserRankByMetric(userID, rankTotal, config.startTime, config.endTime, string(userMetric))
 	if err != nil {
@@ -795,7 +796,7 @@ func rankingAnonymousDisplayName(rank int) string {
 	return "匿名用户"
 }
 
-func rankingUserRow(rank int, userID int, totalTokens int64, totalQuota int64, profile rankingUserProfile, forcePublic bool) RankedUser {
+func rankingUserRow(rank int, userID int, totalTokens int64, totalQuota money.USD, profile rankingUserProfile, forcePublic bool) RankedUser {
 	isPublic := forcePublic || profile.rankingPublic
 	displayName := rankingAnonymousDisplayName(rank)
 	avatarURL := ""

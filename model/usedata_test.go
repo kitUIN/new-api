@@ -31,10 +31,10 @@ func TestGetQuotaDataGroupByUserIncludesProfiles(t *testing.T) {
 		require.Equal(t, "Alice Nickname", row.DisplayName)
 		require.Equal(t, "12345", row.QQId)
 		if row.CreatedAt == 100 {
-			require.Equal(t, 60, row.Quota)
+			require.EqualValues(t, 60, row.Quota)
 			require.Equal(t, 80, row.TokenUsed)
 		} else {
-			require.Equal(t, 10, row.Quota)
+			require.EqualValues(t, 10, row.Quota)
 		}
 	}
 }
@@ -52,7 +52,7 @@ func TestLogQuotaDataPersistsTokenBreakdown(t *testing.T) {
 	require.NoError(t, DB.Table("quota_data").Where("user_id = ? AND model_name = ?", 1, "gpt-test").First(&quotaData).Error)
 	require.Equal(t, "default", quotaData.Group)
 	require.Equal(t, 2, quotaData.Count)
-	require.Equal(t, 500, quotaData.Quota)
+	require.EqualValues(t, 500, quotaData.Quota)
 	require.Equal(t, 425, quotaData.TokenUsed)
 	require.Equal(t, 250, quotaData.PromptTokens)
 	require.Equal(t, 100, quotaData.CompletionTokens)
@@ -86,7 +86,7 @@ func TestSaveQuotaDataCacheIncrementsExistingTokenBreakdown(t *testing.T) {
 	require.NoError(t, DB.Table("quota_data").Where("user_id = ? AND model_name = ?", 2, "gpt-test").First(&quotaData).Error)
 	require.Equal(t, "vip", quotaData.Group)
 	require.Equal(t, 2, quotaData.Count)
-	require.Equal(t, 250, quotaData.Quota)
+	require.EqualValues(t, 250, quotaData.Quota)
 	require.Equal(t, 200, quotaData.TokenUsed)
 	require.Equal(t, 120, quotaData.PromptTokens)
 	require.Equal(t, 50, quotaData.CompletionTokens)
@@ -107,10 +107,10 @@ func TestLogQuotaDataSeparatesGroups(t *testing.T) {
 	require.NoError(t, DB.Table("quota_data").Where("user_id = ? AND model_name = ?", 4, "gpt-test").Order(commonGroupCol).Find(&rows).Error)
 	require.Len(t, rows, 2)
 	require.Equal(t, "default", rows[0].Group)
-	require.Equal(t, 100, rows[0].Quota)
+	require.EqualValues(t, 100, rows[0].Quota)
 	require.Equal(t, 70, rows[0].TokenUsed)
 	require.Equal(t, "vip", rows[1].Group)
-	require.Equal(t, 200, rows[1].Quota)
+	require.EqualValues(t, 200, rows[1].Quota)
 	require.Equal(t, 140, rows[1].TokenUsed)
 }
 
@@ -172,7 +172,7 @@ func TestGetQuotaDataGroupByGroupModel(t *testing.T) {
 	defaultModel := byKey["default|gpt-a"]
 	require.NotNil(t, defaultModel)
 	require.Equal(t, 3, defaultModel.Count)
-	require.Equal(t, 400, defaultModel.Quota)
+	require.EqualValues(t, 400, defaultModel.Quota)
 	require.Equal(t, 320, defaultModel.TokenUsed)
 	require.Equal(t, 200, defaultModel.PromptTokens)
 	require.Equal(t, 80, defaultModel.CompletionTokens)
@@ -182,7 +182,7 @@ func TestGetQuotaDataGroupByGroupModel(t *testing.T) {
 	vipModel := byKey["vip|gpt-b"]
 	require.NotNil(t, vipModel)
 	require.Equal(t, 1, vipModel.Count)
-	require.Equal(t, 500, vipModel.Quota)
+	require.EqualValues(t, 500, vipModel.Quota)
 	require.Equal(t, 400, vipModel.TokenUsed)
 }
 
@@ -258,7 +258,7 @@ func TestGetQuotaDataGroupByUserGroupModel(t *testing.T) {
 	defaultModel := byKey["default|gpt-a"]
 	require.NotNil(t, defaultModel)
 	require.Equal(t, 3, defaultModel.Count)
-	require.Equal(t, 400, defaultModel.Quota)
+	require.EqualValues(t, 400, defaultModel.Quota)
 	require.Equal(t, 320, defaultModel.TokenUsed)
 	require.Equal(t, 200, defaultModel.PromptTokens)
 	require.Equal(t, 80, defaultModel.CompletionTokens)
@@ -268,7 +268,7 @@ func TestGetQuotaDataGroupByUserGroupModel(t *testing.T) {
 	vipModel := byKey["vip|gpt-b"]
 	require.NotNil(t, vipModel)
 	require.Equal(t, 1, vipModel.Count)
-	require.Equal(t, 500, vipModel.Quota)
+	require.EqualValues(t, 500, vipModel.Quota)
 	require.Equal(t, 400, vipModel.TokenUsed)
 }
 
@@ -367,7 +367,7 @@ func TestGetQuotaDataGroupByGroupUser(t *testing.T) {
 	require.NotNil(t, aliceDefault)
 	require.Equal(t, 10, aliceDefault.UserID)
 	require.Equal(t, 3, aliceDefault.Count)
-	require.Equal(t, 400, aliceDefault.Quota)
+	require.EqualValues(t, 400, aliceDefault.Quota)
 	require.Equal(t, 320, aliceDefault.TokenUsed)
 	require.Equal(t, 200, aliceDefault.PromptTokens)
 	require.Equal(t, 80, aliceDefault.CompletionTokens)
@@ -455,11 +455,11 @@ func TestGetQuotaDataUsers(t *testing.T) {
 	require.Equal(t, "carol", byID[12].Username)
 	require.Equal(t, "Carol Nickname", byID[12].DisplayName)
 	require.Equal(t, "10012", byID[12].QQId)
-	require.Equal(t, 400, byID[12].Quota)
+	require.EqualValues(t, 400, byID[12].Quota)
 	require.Equal(t, "dave", byID[13].Username)
 	require.Equal(t, "Dave Nickname", byID[13].DisplayName)
 	require.Equal(t, "10013", byID[13].QQId)
-	require.Equal(t, 500, byID[13].Quota)
+	require.EqualValues(t, 500, byID[13].Quota)
 }
 
 func TestGetAllQuotaDatesReturnsZeroBreakdownForLegacyRows(t *testing.T) {
@@ -522,7 +522,7 @@ func TestGroupQuotaDataIncludesCombinationMemberTotals(t *testing.T) {
 				require.True(t, row.IsCombinationGroup)
 				require.Equal(t, []string{"first", "second"}, row.MemberGroups)
 				count += row.Count
-				quota += row.Quota
+				quota += int(row.Quota)
 				tokens += row.TokenUsed
 				prompt += row.PromptTokens
 				completion += row.CompletionTokens

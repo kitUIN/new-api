@@ -51,7 +51,7 @@ func TestChannelQuotaData(t *testing.T) {
 		LatencyCount: 2, TotalLatencyMs: 1450, TTFTCount: 2, TotalTTFTMs: 300, PerfCompletionTokens: 7, TotalTPSLatencyMs: 1450,
 	}, byChannel[1])
 	require.Equal(t, "shared", byChannel[2].ChannelName)
-	require.Equal(t, 5, byChannel[2].Quota)
+	require.EqualValues(t, 5, byChannel[2].Quota)
 	require.Empty(t, byChannel[3].ChannelName)
 	require.EqualValues(t, 1, byChannel[3].Count)
 	require.Zero(t, byChannel[3].LatencyCount)
@@ -59,7 +59,7 @@ func TestChannelQuotaData(t *testing.T) {
 	rows, err = GetChannelQuotaData(t.Context(), 10, 20, 8, "model", true)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.Equal(t, 10, rows[0].Quota)
+	require.EqualValues(t, 10, rows[0].Quota)
 	require.Zero(t, rows[0].LatencyCount)
 
 	rows, err = GetChannelQuotaData(t.Context(), 10, 20, 7, "user", false)
@@ -70,7 +70,7 @@ func TestChannelQuotaData(t *testing.T) {
 		require.Equal(t, "Alice", row.DisplayName)
 		require.Equal(t, "123", row.QQId)
 		if row.ChannelID == 1 {
-			require.Equal(t, 23, row.Quota)
+			require.EqualValues(t, 23, row.Quota)
 			require.EqualValues(t, 2, row.Count)
 		}
 	}

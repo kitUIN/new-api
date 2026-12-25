@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import {
   Bell,
   ExternalLink,
@@ -50,7 +50,6 @@ import {
   DEFAULT_QUOTA_WARNING_REPEAT_MINUTES,
   DEFAULT_QUOTA_WARNING_THRESHOLD_USD,
   NOTIFICATION_METHODS,
-  QUOTA_UNITS_PER_USD,
 } from '../../constants'
 import { parseUserSettings } from '../../lib'
 import type { UserProfile, UserSettings, NotifyType } from '../../types'
@@ -72,65 +71,50 @@ interface NotificationTabProps {
   onUpdate: () => void
 }
 
-export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
+export function NotificationTab(props: NotificationTabProps) {
+  return <NotificationForm key={props.profile?.id} {...props} />
+}
+function NotificationForm({ profile, onUpdate }: NotificationTabProps) {
   const { t } = useTranslation()
   const { status } = useStatus()
   const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
   const [loading, setLoading] = useState(false)
   const [qqFriendDialogOpen, setQQFriendDialogOpen] = useState(false)
-  const [settings, setSettings] = useState<UserSettings>({
-    notify_type: 'qq',
-    quota_warning_threshold:
-      DEFAULT_QUOTA_WARNING_THRESHOLD_USD * QUOTA_UNITS_PER_USD,
-    quota_warning_repeat_minutes: DEFAULT_QUOTA_WARNING_REPEAT_MINUTES,
-    notification_email: '',
-    webhook_url: '',
-    webhook_secret: '',
-    bark_url: '',
-    gotify_url: '',
-    gotify_token: '',
-    gotify_priority: 5,
-    accept_unset_model_ratio_model: false,
-    upstream_model_update_notify_enabled: false,
-  })
-  const quotaWarningThresholdUsd =
-    (settings.quota_warning_threshold ?? 0) / QUOTA_UNITS_PER_USD
+  const [draft, setDraft] = useState<UserSettings>({})
+  const settings = useMemo<UserSettings>(() => {
+    const parsed = parseUserSettings(profile?.setting)
+    return {
+      notify_type: parsed.notify_type || 'qq',
+      quota_warning_threshold:
+        parsed.quota_warning_threshold ?? DEFAULT_QUOTA_WARNING_THRESHOLD_USD,
+      quota_warning_repeat_minutes:
+        parsed.quota_warning_repeat_minutes &&
+        parsed.quota_warning_repeat_minutes > 0
+          ? parsed.quota_warning_repeat_minutes
+          : DEFAULT_QUOTA_WARNING_REPEAT_MINUTES,
+      notification_email: parsed.notification_email ?? '',
+      webhook_url: parsed.webhook_url ?? '',
+      webhook_secret: parsed.webhook_secret ?? '',
+      bark_url: parsed.bark_url ?? '',
+      gotify_url: parsed.gotify_url ?? '',
+      gotify_token: parsed.gotify_token ?? '',
+      gotify_priority: parsed.gotify_priority ?? 5,
+      accept_unset_model_ratio_model:
+        parsed.accept_unset_model_ratio_model || false,
+      upstream_model_update_notify_enabled:
+        parsed.upstream_model_update_notify_enabled || false,
+      ...draft,
+    }
+  }, [draft, profile?.setting])
+  const quotaWarningThresholdUsd = settings.quota_warning_threshold ?? 0
 
   // Update form field helper
   const updateField = useCallback(
     <K extends keyof UserSettings>(field: K, value: UserSettings[K]) => {
-      setSettings((prev) => ({ ...prev, [field]: value }))
+      setDraft((prev) => ({ ...prev, [field]: value }))
     },
     []
   )
-
-  useEffect(() => {
-    if (profile?.setting) {
-      const parsed = parseUserSettings(profile.setting)
-      setSettings({
-        notify_type: parsed.notify_type || 'qq',
-        quota_warning_threshold:
-          parsed.quota_warning_threshold ??
-          DEFAULT_QUOTA_WARNING_THRESHOLD_USD * QUOTA_UNITS_PER_USD,
-        quota_warning_repeat_minutes:
-          parsed.quota_warning_repeat_minutes &&
-          parsed.quota_warning_repeat_minutes > 0
-            ? parsed.quota_warning_repeat_minutes
-            : DEFAULT_QUOTA_WARNING_REPEAT_MINUTES,
-        notification_email: parsed.notification_email ?? '',
-        webhook_url: parsed.webhook_url ?? '',
-        webhook_secret: parsed.webhook_secret ?? '',
-        bark_url: parsed.bark_url ?? '',
-        gotify_url: parsed.gotify_url ?? '',
-        gotify_token: parsed.gotify_token ?? '',
-        gotify_priority: parsed.gotify_priority ?? 5,
-        accept_unset_model_ratio_model:
-          parsed.accept_unset_model_ratio_model || false,
-        upstream_model_update_notify_enabled:
-          parsed.upstream_model_update_notify_enabled || false,
-      })
-    }
-  }, [profile])
 
   const qqFriendLink =
     (status?.qq_friend_link as string | undefined) ||
@@ -154,6 +138,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
 
       if (response.success) {
         toast.success(t('Settings updated successfully'))
+        setDraft({})
         onUpdate()
       } else {
         const message = response.message || t('Failed to update settings')
@@ -225,13 +210,10 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
             type='number'
             className='h-9'
             min='0'
-            step='0.01'
+            step='any'
             value={quotaWarningThresholdUsd}
             onChange={(e) =>
-              updateField(
-                'quota_warning_threshold',
-                Number(e.target.value) * QUOTA_UNITS_PER_USD
-              )
+              updateField('quota_warning_threshold', Number(e.target.value))
             }
             placeholder={t('Enter USD amount')}
           />

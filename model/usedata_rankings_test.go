@@ -47,7 +47,7 @@ func TestRankingUserTotalsAndSelfRank(t *testing.T) {
 	rank, err := GetRankingUserRank(2, self.TotalTokens, base-1, base+1)
 	require.NoError(t, err)
 	require.Equal(t, 2, rank)
-	quotaRank, err := GetRankingUserRankByMetric(2, self.TotalQuota, base-1, base+1, RankingUserMetricQuota)
+	quotaRank, err := GetRankingUserRankByMetric(2, int64(self.TotalQuota), base-1, base+1, RankingUserMetricQuota)
 	require.NoError(t, err)
 	require.Equal(t, 1, quotaRank)
 

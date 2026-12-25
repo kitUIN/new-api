@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckSquare, RefreshCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -54,6 +54,7 @@ import {
   type ResolutionsMap,
 } from './upstream-ratio-sync-helpers'
 import { UpstreamRatioSyncTable } from './upstream-ratio-sync-table'
+import { pricingUpdates } from './usd-prices'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -62,13 +63,14 @@ import { UpstreamRatioSyncTable } from './upstream-ratio-sync-table'
 type UpstreamRatioSyncProps = {
   modelRatios: {
     ModelPrice: string
-    ModelRatio: string
-    CompletionRatio: string
-    CacheRatio: string
-    CreateCacheRatio: string
-    ImageRatio: string
-    AudioRatio: string
-    AudioCompletionRatio: string
+    InputPrice: string
+    OutputPrice: string
+    CacheReadPrice: string
+    CacheWritePrice: string
+    CacheWrite1hPrice: string
+    ImagePrice: string
+    AudioInputPrice: string
+    AudioOutputPrice: string
     'billing_setting.billing_mode': string
     'billing_setting.billing_expr': string
   }
@@ -145,7 +147,7 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
   const [channelDialogOpen, setChannelDialogOpen] = useState(false)
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false)
   const [selectedChannelIds, setSelectedChannelIds] = useState<number[]>([])
-  const [channelEndpoints, setChannelEndpoints] = useState<
+  const [customEndpoints, setChannelEndpoints] = useState<
     Record<number, string>
   >({})
   const [differences, setDifferences] = useState<DifferencesMap>({})
@@ -159,25 +161,17 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
     enabled: channelDialogOpen,
   })
 
-  // Memoize the channels list so the effect below only re-runs when the query
-  // data actually changes, instead of on every render (the `|| []` fallback
-  // would otherwise produce a new array reference each render).
   const channels = useMemo(() => channelsData?.data ?? [], [channelsData?.data])
-
-  useEffect(() => {
-    if (channels.length === 0) return
-    setChannelEndpoints((prev) => {
-      let mutated = false
-      const next = { ...prev }
-      for (const channel of channels) {
-        if (!next[channel.id]) {
-          next[channel.id] = getDefaultEndpointForChannel(channel)
-          mutated = true
-        }
-      }
-      return mutated ? next : prev
-    })
-  }, [channels])
+  const channelEndpoints = useMemo(
+    () =>
+      Object.fromEntries(
+        channels.map((channel) => [
+          channel.id,
+          customEndpoints[channel.id] || getDefaultEndpointForChannel(channel),
+        ])
+      ),
+    [channels, customEndpoints]
+  )
 
   const fetchMutation = useMutation({
     mutationFn: fetchUpstreamRatios,
@@ -214,12 +208,15 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
   const { mutate: syncMutate, isPending: isSyncPending } = useMutation({
     mutationFn: async (updates: Array<{ key: string; value: string }>) => {
       for (const update of updates) {
-        await updateSystemOption(update)
+        const result = await updateSystemOption(update)
+        if (!result.success)
+          throw new Error(result.message || t('Failed to sync prices'))
       }
     },
     onSuccess: () => {
       toast.success(t('Prices synced successfully'))
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      queryClient.invalidateQueries({ queryKey: ['pricing'] })
 
       setDifferences((prevDiffs) => {
         const newDiffs = { ...prevDiffs }
@@ -334,15 +331,14 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
 
   const parsedRatios = useMemo(() => {
     return {
-      ModelRatio: parseJsonRecord<number>(modelRatios.ModelRatio),
-      CompletionRatio: parseJsonRecord<number>(modelRatios.CompletionRatio),
-      CacheRatio: parseJsonRecord<number>(modelRatios.CacheRatio),
-      CreateCacheRatio: parseJsonRecord<number>(modelRatios.CreateCacheRatio),
-      ImageRatio: parseJsonRecord<number>(modelRatios.ImageRatio),
-      AudioRatio: parseJsonRecord<number>(modelRatios.AudioRatio),
-      AudioCompletionRatio: parseJsonRecord<number>(
-        modelRatios.AudioCompletionRatio
-      ),
+      InputPrice: parseJsonRecord<number>(modelRatios.InputPrice),
+      OutputPrice: parseJsonRecord<number>(modelRatios.OutputPrice),
+      CacheReadPrice: parseJsonRecord<number>(modelRatios.CacheReadPrice),
+      CacheWritePrice: parseJsonRecord<number>(modelRatios.CacheWritePrice),
+      CacheWrite1hPrice: parseJsonRecord<number>(modelRatios.CacheWrite1hPrice),
+      ImagePrice: parseJsonRecord<number>(modelRatios.ImagePrice),
+      AudioInputPrice: parseJsonRecord<number>(modelRatios.AudioInputPrice),
+      AudioOutputPrice: parseJsonRecord<number>(modelRatios.AudioOutputPrice),
       ModelPrice: parseJsonRecord<number>(modelRatios.ModelPrice),
       'billing_setting.billing_mode': parseJsonRecord<string>(
         modelRatios['billing_setting.billing_mode']
@@ -361,13 +357,14 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
   ): 'price' | 'ratio' | null => {
     if (currentRatios.ModelPrice[model] !== undefined) return 'price'
     if (
-      currentRatios.ModelRatio[model] !== undefined ||
-      currentRatios.CompletionRatio[model] !== undefined ||
-      currentRatios.CacheRatio[model] !== undefined ||
-      currentRatios.CreateCacheRatio[model] !== undefined ||
-      currentRatios.ImageRatio[model] !== undefined ||
-      currentRatios.AudioRatio[model] !== undefined ||
-      currentRatios.AudioCompletionRatio[model] !== undefined
+      currentRatios.InputPrice[model] !== undefined ||
+      currentRatios.OutputPrice[model] !== undefined ||
+      currentRatios.CacheReadPrice[model] !== undefined ||
+      currentRatios.CacheWritePrice[model] !== undefined ||
+      currentRatios.CacheWrite1hPrice[model] !== undefined ||
+      currentRatios.ImagePrice[model] !== undefined ||
+      currentRatios.AudioInputPrice[model] !== undefined ||
+      currentRatios.AudioOutputPrice[model] !== undefined
     )
       return 'ratio'
     return null
@@ -376,13 +373,14 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
   const performSync = useCallback(
     async (currentRatios: ParsedRatios): Promise<boolean> => {
       const finalRatios: Record<string, Record<string, number | string>> = {
-        ModelRatio: { ...currentRatios.ModelRatio },
-        CompletionRatio: { ...currentRatios.CompletionRatio },
-        CacheRatio: { ...currentRatios.CacheRatio },
-        CreateCacheRatio: { ...currentRatios.CreateCacheRatio },
-        ImageRatio: { ...currentRatios.ImageRatio },
-        AudioRatio: { ...currentRatios.AudioRatio },
-        AudioCompletionRatio: { ...currentRatios.AudioCompletionRatio },
+        InputPrice: { ...currentRatios.InputPrice },
+        OutputPrice: { ...currentRatios.OutputPrice },
+        CacheReadPrice: { ...currentRatios.CacheReadPrice },
+        CacheWritePrice: { ...currentRatios.CacheWritePrice },
+        CacheWrite1hPrice: { ...currentRatios.CacheWrite1hPrice },
+        ImagePrice: { ...currentRatios.ImagePrice },
+        AudioInputPrice: { ...currentRatios.AudioInputPrice },
+        AudioOutputPrice: { ...currentRatios.AudioOutputPrice },
         ModelPrice: { ...currentRatios.ModelPrice },
         'billing_setting.billing_mode': {
           ...currentRatios['billing_setting.billing_mode'],
@@ -400,13 +398,14 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
         )
 
         if (hasPrice) {
-          delete finalRatios.ModelRatio[model]
-          delete finalRatios.CompletionRatio[model]
-          delete finalRatios.CacheRatio[model]
-          delete finalRatios.CreateCacheRatio[model]
-          delete finalRatios.ImageRatio[model]
-          delete finalRatios.AudioRatio[model]
-          delete finalRatios.AudioCompletionRatio[model]
+          delete finalRatios.InputPrice[model]
+          delete finalRatios.OutputPrice[model]
+          delete finalRatios.CacheReadPrice[model]
+          delete finalRatios.CacheWritePrice[model]
+          delete finalRatios.CacheWrite1hPrice[model]
+          delete finalRatios.ImagePrice[model]
+          delete finalRatios.AudioInputPrice[model]
+          delete finalRatios.AudioOutputPrice[model]
         }
         if (hasRatio) {
           delete finalRatios.ModelPrice[model]
@@ -420,10 +419,20 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
         })
       })
 
-      const updates = Object.entries(finalRatios).map(([key, value]) => ({
-        key,
-        value: JSON.stringify(value, null, 2),
-      }))
+      let updates
+      try {
+        updates = pricingUpdates(
+          Object.fromEntries(
+            Object.entries(finalRatios).map(([key, value]) => [
+              key,
+              JSON.stringify(value),
+            ])
+          )
+        )
+      } catch (err) {
+        toast.error(t((err as Error).message))
+        return false
+      }
 
       return new Promise<boolean>((resolve) => {
         syncMutate(updates, {
@@ -432,7 +441,7 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
         })
       })
     },
-    [resolutions, syncMutate]
+    [resolutions, syncMutate, t]
   )
 
   const findSourceChannel = (
@@ -451,8 +460,8 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
     const conflicts: ConflictItem[] = []
 
     const fixedPriceLabel = t('Fixed price')
-    const modelRatioLabel = t('Model ratio')
-    const completionRatioLabel = t('Completion ratio')
+    const inputPriceLabel = t('Input price')
+    const outputPriceLabel = t('Output price')
 
     Object.entries(resolutions).forEach(([model, ratios]) => {
       const localCat = getLocalBillingCategory(model, currentRatios)
@@ -470,12 +479,12 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
         const currentDesc =
           localCat === 'price'
             ? `${fixedPriceLabel}: ${currentRatios.ModelPrice[model]}`
-            : `${modelRatioLabel}: ${currentRatios.ModelRatio[model] ?? '-'}\n${completionRatioLabel}: ${currentRatios.CompletionRatio[model] ?? '-'}`
+            : `${inputPriceLabel}: ${currentRatios.InputPrice[model] ?? '-'}\n${outputPriceLabel}: ${currentRatios.OutputPrice[model] ?? '-'}`
 
         const newDesc =
           newCat === 'price'
             ? `${fixedPriceLabel}: ${ratios.model_price}`
-            : `${modelRatioLabel}: ${ratios.model_ratio ?? '-'}\n${completionRatioLabel}: ${ratios.completion_ratio ?? '-'}`
+            : `${inputPriceLabel}: ${ratios.input_price ?? '-'}\n${outputPriceLabel}: ${ratios.output_price ?? '-'}`
 
         const channelNames = selectedTypes
           .map((rt) => findSourceChannel(model, rt as RatioType, ratios[rt]))

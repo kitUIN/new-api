@@ -45,7 +45,7 @@ func TestPersistentReasoningResponsesHTTP(t *testing.T) {
 		require.NotNil(t, apiErr)
 		require.Contains(t, apiErr.Error(), "test upstream")
 		payload := <-received
-		other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+		other := service.GenerateTextOtherInfo(c, info, 0)
 		require.Equal(t, "persistent", other["reasoning_effort"])
 		require.NotContains(t, other, "reasoning_effort_auto")
 		if passthrough {

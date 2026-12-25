@@ -699,16 +699,17 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
+			TokenPrices:            relayInfo.PriceData.TokenPrices,
 			TrafficFeeQuota:        relayInfo.TrafficFeeQuota(),
 			OriginalGroupRatio:     relayInfo.PriceData.GroupRatioInfo.OriginalGroupRatio,
 			SubscriptionModelRatio: relayInfo.PriceData.GroupRatioInfo.SubscriptionModelRatio,
 			TimedRatio:             relayInfo.PriceData.GroupRatioInfo.TimedRatio,
 			ModelPrice:             relayInfo.PriceData.ModelPrice,
 			GroupRatio:             relayInfo.PriceData.GroupRatioInfo.GroupRatio,
-			ModelRatio:             relayInfo.PriceData.ModelRatio,
-			OtherRatios:            relayInfo.PriceData.OtherRatios,
-			OriginModelName:        relayInfo.OriginModelName,
-			PerCallBilling:         common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+
+			OtherRatios:     relayInfo.PriceData.OtherRatios,
+			OriginModelName: relayInfo.OriginModelName,
+			PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
 		}
 		task.Quota = result.Quota
 		task.Data = result.TaskData

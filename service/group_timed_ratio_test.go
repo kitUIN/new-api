@@ -14,11 +14,11 @@ import (
 
 func TestTaskTimedRatioSnapshotSurvivesExpiry(t *testing.T) {
 	truncate(t)
-	originalModelRatios := ratio_setting.ModelRatio2JSONString()
-	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(originalModelRatios)) })
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4":2}`))
+	originalModelRatios := ratio_setting.TokenPricesSnapshot()
+	t.Cleanup(func() { ratio_setting.PublishTokenPrices(originalModelRatios) })
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-4": {Input: 4, Output: 8}})
 	const userID = 9241
-	seedUser(t, userID, 10000)
+	seedUser(t, userID, 10000000)
 	task := makeTask(userID, 0, 5000, 0, BillingSourceWallet, 0)
 	bc := task.PrivateData.BillingContext
 	bc.OriginModelName = "gpt-4"
@@ -32,12 +32,10 @@ func TestTaskTimedRatioSnapshotSurvivesExpiry(t *testing.T) {
 	encoded, err := common.Marshal(task.PrivateData)
 	require.NoError(t, err)
 	require.NoError(t, common.Unmarshal(encoded, &task.PrivateData))
-	modelRatio, exists, _ := ratio_setting.GetModelRatio("gpt-4")
-	require.True(t, exists)
-	expected := int(100 * modelRatio * 0.25 * ratio)
+	expected := 120000 // 100 tokens at $4/M x 0.25 x 1.2
 	RecalculateTaskQuotaByTokens(context.Background(), task, 100)
-	require.Equal(t, expected, task.Quota)
-	require.Equal(t, 10000+5000-expected, getUserQuota(t, userID))
+	require.EqualValues(t, expected, task.Quota)
+	require.Equal(t, 10000000+5000-expected, getUserQuota(t, userID))
 	other := taskBillingOther(task)
 	require.Equal(t, 0.25, other["group_ratio"])
 	require.Equal(t, bc.TimedRatio, other["timed_group_ratio"])
@@ -55,11 +53,11 @@ func TestTaskTimedRatioSnapshotSurvivesExpiry(t *testing.T) {
 func TestTaskRecalculationUsesRoundedGroupOnlyOnce(t *testing.T) {
 	truncate(t)
 	const userID = 9242
-	seedUser(t, userID, 10000)
+	seedUser(t, userID, 10000000)
 	task := makeTask(userID, 0, 5000, 0, BillingSourceWallet, 0)
 	original, subscription := 0.22, 0.462
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
-		OriginModelName: "test-model", ModelRatio: 2,
+		OriginModelName: "test-model", TokenPrices: &types.TokenPrices{Input: 4, Output: 4},
 		OriginalGroupRatio: &original, SubscriptionModelRatio: &subscription, GroupRatio: 0.102,
 		TimedRatio: &types.GroupTimedRatioSnapshot{OriginalRatio: 2, Ratio: original, End: 1},
 	}
@@ -68,11 +66,11 @@ func TestTaskRecalculationUsesRoundedGroupOnlyOnce(t *testing.T) {
 	task.PrivateData.BillingContext = nil
 	require.NoError(t, common.Unmarshal(encoded, &task.PrivateData))
 	RecalculateTaskQuotaByTokens(context.Background(), task, 10000)
-	require.Equal(t, 2040, task.Quota)
-	require.Equal(t, 10000+5000-2040, getUserQuota(t, userID))
+	require.EqualValues(t, 4080000, task.Quota)
+	require.Equal(t, 10000000+5000-4080000, getUserQuota(t, userID))
 	other := taskBillingOther(task)
 	require.Equal(t, original, other["original_group_ratio"])
 	require.Equal(t, subscription, other["subscription_model_ratio"])
 	require.Equal(t, 0.102, other["group_ratio"])
-	require.Equal(t, 2.0, other["model_ratio"])
+	require.Equal(t, 4.0, other["token_prices"].(*types.TokenPrices).Input)
 }

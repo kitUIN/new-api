@@ -30,7 +30,6 @@ const STATUS_RELATED_KEYS = [
   'SidebarModulesAdmin',
   'Notice',
   'LogConsumeEnabled',
-  'QuotaPerUnit',
   'USDExchangeRate',
   'DisplayInCurrencyEnabled',
   'DisplayTokenStatEnabled',
@@ -56,6 +55,11 @@ export function useUpdateOption() {
         if (
           variables.key.startsWith('group_ratio_setting.') ||
           [
+            'ModelPricing',
+            'ModelTokenPrices',
+            'ModelPrice',
+            'billing_setting.billing_mode',
+            'billing_setting.billing_expr',
             'GroupRatio',
             'GroupGroupRatio',
             'GroupTypes',

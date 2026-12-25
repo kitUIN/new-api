@@ -2,12 +2,13 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
-func applyXznPayWalletEvent(tx *gorm.DB, topUp *TopUp, input XznPayEventInput) (int64, error) {
+func applyXznPayWalletEvent(tx *gorm.DB, topUp *TopUp, input XznPayEventInput) (money.USD, error) {
 	if input.ProviderTradeNo != "" && topUp.ProviderTradeNo != "" && input.ProviderTradeNo != topUp.ProviderTradeNo {
 		return 0, errors.New("XznPay 平台订单号不匹配")
 	}
@@ -23,7 +24,7 @@ func applyXznPayWalletEvent(tx *gorm.DB, topUp *TopUp, input XznPayEventInput) (
 	}
 	// A provider-side refund changed the original order independently. Release
 	// the local reservation before applying it, so it cannot be debited twice.
-	var released int64
+	var released money.USD
 	if refund.Status != RefundSuccess {
 		if topUp.ProviderFrozen {
 			topUp.FrozenQuota += refund.Quota

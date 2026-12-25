@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math/rand"
 	"slices"
 	"strings"
@@ -21,34 +22,34 @@ import (
 )
 
 type Channel struct {
-	Id                 int     `json:"id"`
-	ProviderID         int     `json:"provider_id" gorm:"index;default:0"`
-	OpenAIAccountID    int     `json:"openai_account_id,omitempty" gorm:"column:openai_account_id;index;default:0;<-:create"`
-	Type               int     `json:"type" gorm:"default:0"`
-	Key                string  `json:"key" gorm:"not null"`
-	OpenAIOrganization *string `json:"openai_organization"`
-	TestModel          *string `json:"test_model"`
-	Status             int     `json:"status" gorm:"default:1"`
-	Name               string  `json:"name" gorm:"index"`
-	Weight             *uint   `json:"weight" gorm:"default:0"`
-	ConcurrencyLimit   *int    `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
-	CreatedTime        int64   `json:"created_time" gorm:"bigint"`
-	TestTime           int64   `json:"test_time" gorm:"bigint"`
-	ResponseTime       int     `json:"response_time"` // in milliseconds
-	Juice              string  `json:"juice" gorm:"type:varchar(255);default:''"`
-	JuiceUpdatedTime   int64   `json:"juice_updated_time" gorm:"bigint"`
-	JuiceTestTime      int64   `json:"juice_test_time" gorm:"bigint"`
-	JuiceTestError     string  `json:"juice_test_error" gorm:"type:text"`
-	JuiceTestEligible  bool    `json:"juice_test_eligible" gorm:"-"`
-	JuiceTestEnabled   bool    `json:"juice_test_enabled" gorm:"-"`
-	BaseURL            *string `json:"base_url" gorm:"column:base_url;default:''"`
-	Other              string  `json:"other"`
-	Balance            float64 `json:"balance"` // in USD
-	BalanceUpdatedTime int64   `json:"balance_updated_time" gorm:"bigint"`
-	Models             string  `json:"models"`
-	Group              string  `json:"group" gorm:"type:text"` // Comma-separated memberships, assigned from the group page.
-	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
-	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
+	Id                 int       `json:"id"`
+	ProviderID         int       `json:"provider_id" gorm:"index;default:0"`
+	OpenAIAccountID    int       `json:"openai_account_id,omitempty" gorm:"column:openai_account_id;index;default:0;<-:create"`
+	Type               int       `json:"type" gorm:"default:0"`
+	Key                string    `json:"key" gorm:"not null"`
+	OpenAIOrganization *string   `json:"openai_organization"`
+	TestModel          *string   `json:"test_model"`
+	Status             int       `json:"status" gorm:"default:1"`
+	Name               string    `json:"name" gorm:"index"`
+	Weight             *uint     `json:"weight" gorm:"default:0"`
+	ConcurrencyLimit   *int      `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
+	CreatedTime        int64     `json:"created_time" gorm:"bigint"`
+	TestTime           int64     `json:"test_time" gorm:"bigint"`
+	ResponseTime       int       `json:"response_time"` // in milliseconds
+	Juice              string    `json:"juice" gorm:"type:varchar(255);default:''"`
+	JuiceUpdatedTime   int64     `json:"juice_updated_time" gorm:"bigint"`
+	JuiceTestTime      int64     `json:"juice_test_time" gorm:"bigint"`
+	JuiceTestError     string    `json:"juice_test_error" gorm:"type:text"`
+	JuiceTestEligible  bool      `json:"juice_test_eligible" gorm:"-"`
+	JuiceTestEnabled   bool      `json:"juice_test_enabled" gorm:"-"`
+	BaseURL            *string   `json:"base_url" gorm:"column:base_url;default:''"`
+	Other              string    `json:"other"`
+	Balance            float64   `json:"balance"` // in USD
+	BalanceUpdatedTime int64     `json:"balance_updated_time" gorm:"bigint"`
+	Models             string    `json:"models"`
+	Group              string    `json:"group" gorm:"type:text"` // Comma-separated memberships, assigned from the group page.
+	UsedQuota          money.USD `json:"used_quota" gorm:"default:0"`
+	ModelMapping       *string   `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
 	Priority          *int64  `json:"priority" gorm:"bigint;default:0"`
@@ -940,7 +941,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 	return nil
 }
 
-func UpdateChannelUsedQuota(id int, quota int) {
+func UpdateChannelUsedQuota(id int, quota money.USD) {
 	if common.BatchUpdateEnabled {
 		addCounter(counterKey{channel: true, id: id}, usageCounter{quota: quota})
 		return
@@ -948,10 +949,10 @@ func UpdateChannelUsedQuota(id int, quota int) {
 	updateChannelUsedQuota(id, quota)
 }
 
-func updateChannelUsedQuota(id int, quota int) {
+func updateChannelUsedQuota(id int, quota money.USD) {
 	err := DB.Model(&Channel{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error
 	if err != nil {
-		common.SysLog(fmt.Sprintf("failed to update channel used quota: channel_id=%d, delta_quota=%d, error=%v", id, quota, err))
+		common.SysLog(fmt.Sprintf("failed to update channel used quota: channel_id=%d, delta_quota=$%s, error=%v", id, quota, err))
 	}
 }
 

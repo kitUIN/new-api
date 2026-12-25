@@ -1,7 +1,6 @@
 package model
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -23,21 +22,17 @@ type PricingMember struct {
 }
 
 type Pricing struct {
-	ModelName               string                     `json:"model_name"`
-	Description             string                     `json:"description,omitempty"`
-	Icon                    string                     `json:"icon,omitempty"`
-	Tags                    string                     `json:"tags,omitempty"`
-	VendorID                int                        `json:"vendor_id,omitempty"`
-	QuotaType               int                        `json:"quota_type"`
-	ModelRatio              float64                    `json:"model_ratio"`
-	ModelPrice              float64                    `json:"model_price"`
-	OwnerBy                 string                     `json:"owner_by"`
-	CompletionRatio         float64                    `json:"completion_ratio"`
-	CacheRatio              *float64                   `json:"cache_ratio,omitempty"`
-	CreateCacheRatio        *float64                   `json:"create_cache_ratio,omitempty"`
-	ImageRatio              *float64                   `json:"image_ratio,omitempty"`
-	AudioRatio              *float64                   `json:"audio_ratio,omitempty"`
-	AudioCompletionRatio    *float64                   `json:"audio_completion_ratio,omitempty"`
+	TokenPrices *types.TokenPrices `json:"token_prices,omitempty"`
+	ModelName   string             `json:"model_name"`
+	Description string             `json:"description,omitempty"`
+	Icon        string             `json:"icon,omitempty"`
+	Tags        string             `json:"tags,omitempty"`
+	VendorID    int                `json:"vendor_id,omitempty"`
+	QuotaType   int                `json:"quota_type"`
+
+	ModelPrice float64 `json:"model_price"`
+	OwnerBy    string  `json:"owner_by"`
+
 	BillingMode             string                     `json:"billing_mode,omitempty"`
 	BillingExpr             string                     `json:"billing_expr,omitempty"`
 	SubscriptionModelRatios map[string]float64         `json:"subscription_model_ratios,omitempty"`
@@ -74,15 +69,12 @@ var (
 )
 
 func GetPricing() []Pricing {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		updatePricingLock.Lock()
-		defer updatePricingLock.Unlock()
-		// Double check after acquiring the lock
-		if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-			modelSupportEndpointsLock.Lock()
-			defer modelSupportEndpointsLock.Unlock()
-			updatePricing()
-		}
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
+	if time.Since(lastGetPricingTime) > time.Minute || len(pricingMap) == 0 {
+		modelSupportEndpointsLock.Lock()
+		defer modelSupportEndpointsLock.Unlock()
+		updatePricing()
 	}
 	return pricingMap
 }
@@ -95,10 +87,9 @@ func InvalidatePricingCache() {
 
 // GetVendors 返回当前定价接口使用到的供应商信息
 func GetVendors() []PricingVendor {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		// 保证先刷新一次
-		GetPricing()
-	}
+	GetPricing()
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
 	return vendorsList
 }
 
@@ -115,7 +106,7 @@ func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 }
 
 func updatePricing() {
-	//modelRatios := common.GetModelRatios()
+	book := ratio_setting.CurrentPrices()
 	enableAbilities, err := GetAllEnableAbilityWithChannels()
 	if err != nil {
 		common.SysLog(fmt.Sprintf("GetAllEnableAbilityWithChannels error: %v", err))
@@ -235,7 +226,7 @@ func updatePricing() {
 			continue
 		}
 		var raw map[string]interface{}
-		if err := json.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
+		if err := common.UnmarshalJsonStr(meta.Endpoints, &raw); err == nil {
 			endpoints := make([]string, 0, len(raw))
 			for k, v := range raw {
 				switch v.(type) {
@@ -279,7 +270,7 @@ func updatePricing() {
 			continue
 		}
 		var raw map[string]interface{}
-		if err := json.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
+		if err := common.UnmarshalJsonStr(meta.Endpoints, &raw); err == nil {
 			for k, v := range raw {
 				switch val := v.(type) {
 				case string:
@@ -338,32 +329,15 @@ func updatePricing() {
 			pricing.Tags = meta.Tags
 			pricing.VendorID = meta.VendorID
 		}
-		modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
+		modelPrice, findPrice := book.FixedPrice(model)
 		if findPrice {
 			pricing.ModelPrice = modelPrice
 			pricing.QuotaType = 1
 		} else {
-			modelRatio, _, _ := ratio_setting.GetModelRatio(model)
-			pricing.ModelRatio = modelRatio
-			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
+			if prices, ok := book.TokenPrice(model); ok {
+				pricing.TokenPrices = &prices
+			}
 			pricing.QuotaType = 0
-		}
-		if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
-			pricing.CacheRatio = &cacheRatio
-		}
-		if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
-			pricing.CreateCacheRatio = &createCacheRatio
-		}
-		if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
-			pricing.ImageRatio = &imageRatio
-		}
-		if ratio_setting.ContainsAudioRatio(model) {
-			audioRatio := ratio_setting.GetAudioRatio(model)
-			pricing.AudioRatio = &audioRatio
-		}
-		if ratio_setting.ContainsAudioCompletionRatio(model) {
-			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
-			pricing.AudioCompletionRatio = &audioCompletionRatio
 		}
 		if billingMode := billing_setting.GetBillingMode(model); billingMode == billing_setting.BillingModeTieredExpr {
 			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
@@ -394,5 +368,7 @@ func updatePricing() {
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
 	return supportedEndpointMap
 }

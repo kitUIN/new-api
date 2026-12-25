@@ -164,10 +164,16 @@ function inferInputModalities(
     set.add('text')
   }
 
-  if (model.image_ratio != null || nameMatches(name, VISION_NAME_PATTERNS)) {
+  if (
+    model.token_prices?.image != null ||
+    nameMatches(name, VISION_NAME_PATTERNS)
+  ) {
     set.add('image')
   }
-  if (model.audio_ratio != null || nameMatches(name, AUDIO_NAME_PATTERNS)) {
+  if (
+    model.token_prices?.audio_input != null ||
+    nameMatches(name, AUDIO_NAME_PATTERNS)
+  ) {
     set.add('audio')
   }
   if (nameMatches(name, VIDEO_NAME_PATTERNS)) {
@@ -195,7 +201,7 @@ function inferOutputModalities(
   if (endpoints.some((e) => EMBEDDING_ENDPOINTS.has(e))) set.add('text')
 
   if (
-    model.audio_completion_ratio != null ||
+    model.token_prices?.audio_output != null ||
     /tts|voice|audio-out/i.test(name)
   ) {
     set.add('audio')
@@ -230,7 +236,7 @@ function inferCapabilities(
     set.add('structured_output')
   }
   if (inputs.includes('image')) set.add('vision')
-  if (model.cache_ratio != null) set.add('caching')
+  if (model.token_prices?.cache_read != null) set.add('caching')
   if (endpoints.some((e) => EMBEDDING_ENDPOINTS.has(e))) set.add('embeddings')
   if (nameMatches(name, REASONING_NAME_PATTERNS)) set.add('reasoning')
   if (nameMatches(name, CODE_NAME_PATTERNS)) set.add('code_interpreter')

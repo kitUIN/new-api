@@ -188,7 +188,6 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   const { log, other } = props
   if (log.type === 7) return null
   const isPerCall = isPerCallBilling(other.model_price)
-  const isClaude = other.claude === true
   const isTieredExpr = other.billing_mode === 'tiered_expr'
   const tieredSummary = getTieredBillingSummary(other)
   const pricing = getLogGroupPricing(other)
@@ -202,7 +201,6 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   const rows: Array<{ label: string; value: ReactNode }> = []
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
   const fmtPrice = (usd: number) => formatBillingCurrencyFromUSD(usd, priceOpts)
-  const baseInputUSD = other.model_ratio != null ? other.model_ratio * 2.0 : 0
 
   if (isTieredExpr) {
     rows.push({
@@ -234,6 +232,25 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
         value: t('No matching results'),
       })
     }
+  } else if (other.token_prices) {
+    rows.push({ label: t('Billing Mode'), value: t('Per-token') })
+    const labels: Record<string, string> = {
+      input: 'Input',
+      output: 'Output',
+      cache_read: 'Cache read price',
+      cache_write: 'Cache write price',
+      cache_write_1h: 'Cache write price (1h)',
+      image: 'Image input price',
+      audio_input: 'Audio input price',
+      audio_output: 'Audio output price',
+    }
+    for (const [k, v] of Object.entries(other.token_prices)) {
+      if (v != null)
+        rows.push({
+          label: t(labels[k] ?? k),
+          value: `${fmtPrice(Number(v))}/M`,
+        })
+    }
   } else if (isPerCall) {
     rows.push({ label: t('Billing Mode'), value: t('Per-call') })
     if (other.model_price != null) {
@@ -244,18 +261,6 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     }
   } else {
     rows.push({ label: t('Billing Mode'), value: t('Per-token') })
-    if (other.model_ratio != null) {
-      rows.push({
-        label: t('Input'),
-        value: `${fmtPrice(baseInputUSD)}/M`,
-      })
-    }
-    if (other.completion_ratio != null && other.model_ratio != null) {
-      rows.push({
-        label: t('Output'),
-        value: `${fmtPrice(baseInputUSD * other.completion_ratio)}/M`,
-      })
-    }
   }
 
   if (serviceTier) {
@@ -267,68 +272,6 @@ function BillingBreakdown(props: { log: UsageLog; other: LogOtherData }) {
       label: t('Service Tier Multiplier'),
       value: `${pricing.serviceTier}x`,
     })
-  }
-
-  if (!isTieredExpr && isClaude && hasAnyCacheTokens(other)) {
-    if (other.cache_ratio != null && other.cache_ratio !== 1) {
-      rows.push({
-        label: t('Cache Read'),
-        value: `${fmtPrice(baseInputUSD * other.cache_ratio)}/M`,
-      })
-    }
-    if (
-      other.cache_creation_ratio != null &&
-      other.cache_creation_ratio !== 1
-    ) {
-      rows.push({
-        label: t('Cache Creation'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio)}/M`,
-      })
-    }
-    if (
-      other.cache_creation_ratio_5m != null &&
-      other.cache_creation_ratio_5m !== 0
-    ) {
-      rows.push({
-        label: t('Cache Creation (5m)'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio_5m)}/M`,
-      })
-    }
-    if (
-      other.cache_creation_ratio_1h != null &&
-      other.cache_creation_ratio_1h !== 0
-    ) {
-      rows.push({
-        label: t('Cache Creation (1h)'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio_1h)}/M`,
-      })
-    }
-  }
-
-  if (!isTieredExpr) {
-    if (other.audio_ratio != null && other.audio_ratio !== 1) {
-      rows.push({
-        label: t('Audio input'),
-        value: `${fmtPrice(baseInputUSD * other.audio_ratio)}/M`,
-      })
-    }
-
-    if (
-      other.audio_completion_ratio != null &&
-      other.audio_completion_ratio !== 1
-    ) {
-      rows.push({
-        label: t('Audio output'),
-        value: `${fmtPrice(baseInputUSD * other.audio_completion_ratio)}/M`,
-      })
-    }
-
-    if (other.image_ratio != null && other.image_ratio !== 1) {
-      rows.push({
-        label: t('Image input'),
-        value: `${fmtPrice(baseInputUSD * other.image_ratio)}/M`,
-      })
-    }
   }
 
   if (other.web_search && other.web_search_call_count) {

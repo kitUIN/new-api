@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"strings"
 	"sync"
@@ -25,18 +26,18 @@ import (
 type BillingSession struct {
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
-	preConsumedQuota int  // 实际预扣额度（信任用户可能为 0）
-	tokenConsumed    int  // 令牌额度实际扣减量
-	fundingSettled   bool // funding.Settle 已成功，资金来源已提交
-	settled          bool // Settle 全部完成（资金 + 令牌）
-	refunded         bool // Refund 已调用
+	preConsumedQuota money.USD // 实际预扣额度（信任用户可能为 0）
+	tokenConsumed    money.USD // 令牌额度实际扣减量
+	fundingSettled   bool      // funding.Settle 已成功，资金来源已提交
+	settled          bool      // Settle 全部完成（资金 + 令牌）
+	refunded         bool      // Refund 已调用
 	mu               sync.Mutex
 }
 
 // Settle 根据实际消耗额度进行结算。
 // 资金来源和令牌额度分两步提交：若资金来源已提交但令牌调整失败，
 // 会标记 fundingSettled 防止 Refund 对已提交的资金来源执行退款。
-func (s *BillingSession) Settle(actualQuota int) error {
+func (s *BillingSession) Settle(actualQuota money.USD) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settled || s.refunded {
@@ -68,13 +69,13 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		}
 		if tokenErr != nil {
 			// 资金来源已提交，令牌调整失败只能记录日志；标记 settled 防止 Refund 误退资金
-			common.SysLog(fmt.Sprintf("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=%d): %s",
+			common.SysLog(fmt.Sprintf("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=$%s): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
 		}
 	}
 	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
 	if s.funding.Source() == BillingSourceSubscription {
-		s.relayInfo.SubscriptionPostDelta += int64(delta)
+		s.relayInfo.SubscriptionPostDelta += delta
 	}
 	s.settled = true
 	return tokenErr
@@ -129,7 +130,7 @@ func (s *BillingSession) needsRefundLocked() bool {
 }
 
 // GetPreConsumedQuota 返回实际预扣的额度。
-func (s *BillingSession) GetPreConsumedQuota() int {
+func (s *BillingSession) GetPreConsumedQuota() money.USD {
 	return s.preConsumedQuota
 }
 
@@ -139,7 +140,7 @@ func (s *BillingSession) GetPreConsumedQuota() int {
 
 // preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
 // 任一步骤失败时原子回滚已完成的步骤。
-func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
+func (s *BillingSession) preConsume(c *gin.Context, quota money.USD) *types.NewAPIError {
 	effectiveQuota := quota
 
 	// ---- 信任额度旁路 ----
@@ -163,7 +164,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
-				common.SysLog(fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
+				common.SysLog(fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=$%s, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
 			}
 			s.tokenConsumed = 0
@@ -202,8 +203,9 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 	// 检查令牌是否充足
 	tokenTrusted := s.relayInfo.TokenUnlimited
 	if !tokenTrusted {
-		tokenQuota := c.GetInt("token_quota")
-		tokenTrusted = tokenQuota > trustQuota
+		tokenQuota, _ := c.Get("token_quota")
+		amount, _ := tokenQuota.(money.USD)
+		tokenTrusted = amount > trustQuota
 	}
 	if !tokenTrusted {
 		return false
@@ -252,7 +254,7 @@ func (s *BillingSession) syncRelayInfo() {
 // ---------------------------------------------------------------------------
 
 // NewBillingSession 根据用户计费偏好创建 BillingSession，处理 subscription_first / wallet_first 的回退。
-func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
+func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota money.USD) (*BillingSession, *types.NewAPIError) {
 	if relayInfo == nil {
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -290,7 +292,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	trySubscription := func() (*BillingSession, *types.NewAPIError) {
-		subConsume := int64(preConsumedQuota)
+		subConsume := preConsumedQuota
 		if subConsume <= 0 {
 			subConsume = 1
 		}
@@ -305,7 +307,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		}
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
 		// preConsume 参数和 FinalPreConsumedQuota 三者一致，避免订阅多扣费。
-		if apiErr := session.preConsume(c, int(subConsume)); apiErr != nil {
+		if apiErr := session.preConsume(c, subConsume); apiErr != nil {
 			return nil, apiErr
 		}
 		return session, nil
@@ -344,4 +346,39 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		}
 		return session, nil
 	}
+}
+
+func (s *BillingSession) reserveRealtime(total money.USD) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delta := total - s.preConsumedQuota
+	if delta <= 0 || s.settled || s.refunded {
+		return nil
+	}
+	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {
+		return err
+	}
+	var err error
+	if wallet, ok := s.funding.(*WalletFunding); ok {
+		err = wallet.PreConsume(delta)
+	} else {
+		err = s.funding.Settle(delta)
+		if err == nil {
+			s.relayInfo.SubscriptionPostDelta += delta
+		}
+	}
+	if err != nil {
+		if !s.relayInfo.IsPlayground {
+			return errors.Join(err, model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta))
+		}
+		return err
+	}
+	s.preConsumedQuota = total
+	s.tokenConsumed += delta
+	s.relayInfo.FinalPreConsumedQuota = total
+	if wallet, ok := s.funding.(*WalletFunding); ok {
+		s.relayInfo.DividendCharged = wallet.dividend
+		s.relayInfo.TemporaryDebits = wallet.debits
+	}
+	return nil
 }

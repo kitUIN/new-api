@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const liteTestQuota = 500_000
+const liteTestQuota = money.Dollar
 
 func newLiteRouter(t *testing.T, upstream http.HandlerFunc, ch model.Channel) *gin.Engine {
 	t.Helper()
@@ -35,9 +36,9 @@ func newLiteRouter(t *testing.T, upstream http.HandlerFunc, ch model.Channel) *g
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.UsageJournal{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
-	oldRatios := ratio_setting.ModelRatio2JSONString()
-	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios)) })
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))
+	oldRatios := ratio_setting.TokenPricesSnapshot()
+	t.Cleanup(func() { ratio_setting.PublishTokenPrices(oldRatios) })
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-4o": {Input: 2, Output: 8}})
 	user := model.User{
 		Username: "lite", Status: common.UserStatusEnabled, Group: "default", Quota: liteTestQuota,
 		Setting: `{"billing_preference":"wallet_only","quota_warning_threshold":-1}`,
@@ -303,14 +304,14 @@ func TestAlphaSearchBilling(t *testing.T) {
 			require.Equal(t, tc.status, rec.Code, rec.Body.String())
 			var logs []model.Log
 			require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Find(&logs).Error)
-			charged := 0
+			var charged money.USD
 			if tc.status == 200 {
 				require.Equal(t, result, rec.Body.String())
 				require.Len(t, logs, 1)
 				price := operation_setting.GetWebSearchPricePerThousand("gpt-4o", "medium")
-				charged = int(price * common.QuotaPerUnit / 1000)
+				charged = money.USD(price * 1e6)
 				require.Positive(t, charged)
-				require.Equal(t, charged, logs[0].Quota)
+				require.EqualValues(t, charged, logs[0].Quota)
 				require.Zero(t, logs[0].PromptTokens)
 				require.Zero(t, logs[0].CompletionTokens)
 				require.EqualValues(t, 1, gjson.Get(logs[0].Other, "web_search_call_count").Int())

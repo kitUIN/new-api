@@ -57,10 +57,7 @@ export const PAYMENT_ICON_COLORS = {
   [PAYMENT_TYPES.XZN_PAY]: '#0EA5E9',
 } as const
 
-/**
- * Quota conversion rate: 500,000 units = $1
- */
-export const QUOTA_PER_DOLLAR = 500000
+export const MIN_TRANSFER_USD = 1
 
 /**
  * Default discount rate (no discount)

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -200,7 +201,7 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 			require.NoError(t, db.Order("id").Find(&logs).Error)
 			require.Len(t, logs, 7)
 			require.Equal(t, "user_interrupted", logs[6].Status)
-			var charged int
+			var charged money.USD
 			for i, log := range logs {
 				if i == 0 || i == 4 {
 					require.Equal(t, "completed", log.Status)

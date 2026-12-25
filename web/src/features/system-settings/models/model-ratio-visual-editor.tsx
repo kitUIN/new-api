@@ -67,17 +67,17 @@ import {
   ModelPricingSheet,
   type ModelRatioData,
 } from './model-pricing-sheet'
-import { formatPricingNumber } from './pricing-format'
 
 type ModelRatioVisualEditorProps = {
   modelPrice: string
-  modelRatio: string
-  cacheRatio: string
-  createCacheRatio: string
-  completionRatio: string
-  imageRatio: string
-  audioRatio: string
-  audioCompletionRatio: string
+  inputPrice: string
+  cacheReadPrice: string
+  cacheWritePrice: string
+  outputPrice: string
+  cacheWrite1hPrice: string
+  imagePrice: string
+  audioInputPrice: string
+  audioOutputPrice: string
   billingMode: string
   billingExpr: string
   groupRatio: string
@@ -97,13 +97,14 @@ function getModelRatioTableColumnClass(
 type ModelRow = {
   name: string
   price?: string
-  ratio?: string
-  cacheRatio?: string
-  createCacheRatio?: string
-  completionRatio?: string
-  imageRatio?: string
-  audioRatio?: string
-  audioCompletionRatio?: string
+  inputPrice?: string
+  cacheReadPrice?: string
+  cacheWritePrice?: string
+  outputPrice?: string
+  cacheWrite1hPrice?: string
+  imagePrice?: string
+  audioInputPrice?: string
+  audioOutputPrice?: string
   billingMode?: string
   billingExpr?: string
   requestRuleExpr?: string
@@ -111,21 +112,6 @@ type ModelRow = {
 }
 
 const STORAGE_KEY = 'model-ratio-column-visibility'
-
-const hasValue = (value?: string) => value !== undefined && value !== ''
-
-const toNumberOrNull = (value?: string) => {
-  if (!hasValue(value)) return null
-  const num = Number(value)
-  return Number.isFinite(num) ? num : null
-}
-
-const ratioToPrice = (ratio?: string, denominator?: string) => {
-  const ratioNumber = toNumberOrNull(ratio)
-  const denominatorNumber = denominator ? toNumberOrNull(denominator) : 2
-  if (ratioNumber === null || denominatorNumber === null) return ''
-  return formatPricingNumber(ratioNumber * denominatorNumber)
-}
 
 const filterBySelectedValues = (
   rowValue: unknown,
@@ -163,21 +149,11 @@ const getPriceSummary = (row: ModelRow, t: (key: string) => string) => {
     return row.price ? `$${row.price} / ${t('request')}` : t('Unset price')
   }
 
-  const inputPrice = ratioToPrice(row.ratio)
-  if (!inputPrice) return t('Unset price')
-
-  const extraCount = [
-    row.completionRatio,
-    row.cacheRatio,
-    row.createCacheRatio,
-    row.imageRatio,
-    row.audioRatio,
-    row.audioCompletionRatio,
-  ].filter(hasValue).length
-
-  return extraCount > 0
-    ? `${t('Input')} $${inputPrice} · ${extraCount} ${t('extras')}`
-    : `${t('Input')} $${inputPrice}`
+  if (!row.inputPrice || !row.outputPrice) return t('Unset price')
+  return [
+    t('Input') + ' $' + row.inputPrice,
+    t('Output') + ' $' + row.outputPrice,
+  ].join(' · ')
 }
 
 const getPriceDetail = (row: ModelRow, t: (key: string) => string) => {
@@ -190,31 +166,25 @@ const getPriceDetail = (row: ModelRow, t: (key: string) => string) => {
     return t('Fixed request price')
   }
 
-  const inputPrice = ratioToPrice(row.ratio)
-  if (!inputPrice) return t('No base input price')
-
   const details = [
-    row.completionRatio &&
-      `${t('Output')} $${ratioToPrice(row.completionRatio, inputPrice)}`,
-    row.cacheRatio &&
-      `${t('Cache')} $${ratioToPrice(row.cacheRatio, inputPrice)}`,
-    row.createCacheRatio &&
-      `${t('Cache write')} $${ratioToPrice(row.createCacheRatio, inputPrice)}`,
-  ].filter(Boolean)
-
-  return details.length > 0 ? details.join(' · ') : t('Base input price only')
+    t('USD per 1M tokens'),
+    row.cacheReadPrice && t('Cache') + ' $' + row.cacheReadPrice,
+    row.cacheWritePrice && t('Cache write') + ' $' + row.cacheWritePrice,
+  ]
+  return details.filter(Boolean).join(' · ')
 }
 
 export const ModelRatioVisualEditor = memo(
   function ModelRatioVisualEditor({
     modelPrice,
-    modelRatio,
-    cacheRatio,
-    createCacheRatio,
-    completionRatio,
-    imageRatio,
-    audioRatio,
-    audioCompletionRatio,
+    inputPrice,
+    cacheReadPrice,
+    cacheWritePrice,
+    outputPrice,
+    cacheWrite1hPrice,
+    imagePrice,
+    audioInputPrice,
+    audioOutputPrice,
     billingMode,
     billingExpr,
     groupRatio,
@@ -242,30 +212,33 @@ export const ModelRatioVisualEditor = memo(
           try {
             return safeJsonParse<VisibilityState>(saved, {
               fallback: {
-                cacheRatio: false,
-                createCacheRatio: false,
-                imageRatio: false,
-                audioRatio: false,
-                audioCompletionRatio: false,
+                cacheReadPrice: false,
+                cacheWritePrice: false,
+                cacheWrite1hPrice: false,
+                imagePrice: false,
+                audioInputPrice: false,
+                audioOutputPrice: false,
               },
               silent: true,
             })
           } catch {
             return {
-              cacheRatio: false,
-              createCacheRatio: false,
-              imageRatio: false,
-              audioRatio: false,
-              audioCompletionRatio: false,
+              cacheReadPrice: false,
+              cacheWritePrice: false,
+              cacheWrite1hPrice: false,
+              imagePrice: false,
+              audioInputPrice: false,
+              audioOutputPrice: false,
             }
           }
         }
         return {
-          cacheRatio: false,
-          createCacheRatio: false,
-          imageRatio: false,
-          audioRatio: false,
-          audioCompletionRatio: false,
+          cacheReadPrice: false,
+          cacheWritePrice: false,
+          cacheWrite1hPrice: false,
+          imagePrice: false,
+          audioInputPrice: false,
+          audioOutputPrice: false,
         }
       }
     )
@@ -279,33 +252,40 @@ export const ModelRatioVisualEditor = memo(
         fallback: {},
         context: 'model prices',
       })
-      const ratioMap = safeJsonParse<Record<string, number>>(modelRatio, {
+      const inputPriceMap = safeJsonParse<Record<string, number>>(inputPrice, {
         fallback: {},
-        context: 'model ratios',
+        context: 'input prices',
       })
-      const cacheMap = safeJsonParse<Record<string, number>>(cacheRatio, {
+      const cacheMap = safeJsonParse<Record<string, number>>(cacheReadPrice, {
         fallback: {},
-        context: 'cache ratios',
+        context: 'cache prices',
       })
       const createCacheMap = safeJsonParse<Record<string, number>>(
-        createCacheRatio,
-        { fallback: {}, context: 'create cache ratios' }
+        cacheWritePrice,
+        { fallback: {}, context: 'create cache prices' }
       )
-      const completionMap = safeJsonParse<Record<string, number>>(
-        completionRatio,
-        { fallback: {}, context: 'completion ratios' }
-      )
-      const imageMap = safeJsonParse<Record<string, number>>(imageRatio, {
+      const completionMap = safeJsonParse<Record<string, number>>(outputPrice, {
         fallback: {},
-        context: 'image ratios',
+        context: 'output prices',
       })
-      const audioMap = safeJsonParse<Record<string, number>>(audioRatio, {
+      const cacheWrite1hMap = safeJsonParse<Record<string, number>>(
+        cacheWrite1hPrice,
+        {
+          fallback: {},
+          context: '1h cache write prices',
+        }
+      )
+      const imageMap = safeJsonParse<Record<string, number>>(imagePrice, {
         fallback: {},
-        context: 'audio ratios',
+        context: 'image prices',
+      })
+      const audioMap = safeJsonParse<Record<string, number>>(audioInputPrice, {
+        fallback: {},
+        context: 'audio prices',
       })
       const audioCompletionMap = safeJsonParse<Record<string, number>>(
-        audioCompletionRatio,
-        { fallback: {}, context: 'audio completion ratios' }
+        audioOutputPrice,
+        { fallback: {}, context: 'audio output prices' }
       )
       const billingModeMap = safeJsonParse<Record<string, string>>(
         billingMode,
@@ -324,13 +304,14 @@ export const ModelRatioVisualEditor = memo(
 
       const pricingMaps = {
         ModelPrice: priceMap,
-        ModelRatio: ratioMap,
-        CacheRatio: cacheMap,
-        CreateCacheRatio: createCacheMap,
-        CompletionRatio: completionMap,
-        ImageRatio: imageMap,
-        AudioRatio: audioMap,
-        AudioCompletionRatio: audioCompletionMap,
+        InputPrice: inputPriceMap,
+        CacheReadPrice: cacheMap,
+        CacheWritePrice: createCacheMap,
+        OutputPrice: completionMap,
+        CacheWrite1hPrice: cacheWrite1hMap,
+        ImagePrice: imageMap,
+        AudioInputPrice: audioMap,
+        AudioOutputPrice: audioCompletionMap,
         'billing_setting.billing_mode': billingModeMap,
         'billing_setting.billing_expr': billingExprMap,
       }
@@ -340,17 +321,18 @@ export const ModelRatioVisualEditor = memo(
 
       const modelData: ModelRow[] = Array.from(modelNames).map((name) => {
         const price = priceMap[name]?.toString() || ''
-        const ratio = ratioMap[name]?.toString() || ''
+        const inputPrice = inputPriceMap[name]?.toString() || ''
         const cache = cacheMap[name]?.toString() || ''
         const createCache = createCacheMap[name]?.toString() || ''
         const completion = completionMap[name]?.toString() || ''
+        const cacheWrite1h = cacheWrite1hMap[name]?.toString() || ''
         const image = imageMap[name]?.toString() || ''
         const audio = audioMap[name]?.toString() || ''
         const audioCompletion = audioCompletionMap[name]?.toString() || ''
 
         const modeForModel = billingModeMap[name]
         if (modeForModel === 'tiered_expr') {
-          // Tiered_expr models may also retain ratio/price values as fallback
+          // Tiered_expr models may also retain inputPrice/price values as fallback
           // during multi-instance sync delays. We preserve them in the row so
           // the edit dialog round-trip and the next save don't drop them.
           const fullExpr = billingExprMap[name] || ''
@@ -362,13 +344,14 @@ export const ModelRatioVisualEditor = memo(
             billingExpr: pureExpr,
             requestRuleExpr,
             price,
-            ratio,
-            cacheRatio: cache,
-            createCacheRatio: createCache,
-            completionRatio: completion,
-            imageRatio: image,
-            audioRatio: audio,
-            audioCompletionRatio: audioCompletion,
+            inputPrice,
+            cacheReadPrice: cache,
+            cacheWritePrice: createCache,
+            outputPrice: completion,
+            cacheWrite1hPrice: cacheWrite1h,
+            imagePrice: image,
+            audioInputPrice: audio,
+            audioOutputPrice: audioCompletion,
             hasConflict: false,
           }
         }
@@ -376,20 +359,22 @@ export const ModelRatioVisualEditor = memo(
         return {
           name,
           price,
-          ratio,
-          cacheRatio: cache,
-          createCacheRatio: createCache,
-          completionRatio: completion,
-          imageRatio: image,
-          audioRatio: audio,
-          audioCompletionRatio: audioCompletion,
+          inputPrice,
+          cacheReadPrice: cache,
+          cacheWritePrice: createCache,
+          outputPrice: completion,
+          cacheWrite1hPrice: cacheWrite1h,
+          imagePrice: image,
+          audioInputPrice: audio,
+          audioOutputPrice: audioCompletion,
           billingMode: price !== '' ? 'per-request' : 'per-token',
           hasConflict:
             price !== '' &&
-            (ratio !== '' ||
+            (inputPrice !== '' ||
               completion !== '' ||
               cache !== '' ||
               createCache !== '' ||
+              cacheWrite1h !== '' ||
               image !== '' ||
               audio !== '' ||
               audioCompletion !== ''),
@@ -402,13 +387,14 @@ export const ModelRatioVisualEditor = memo(
       }
     }, [
       modelPrice,
-      modelRatio,
-      cacheRatio,
-      createCacheRatio,
-      completionRatio,
-      imageRatio,
-      audioRatio,
-      audioCompletionRatio,
+      inputPrice,
+      cacheReadPrice,
+      cacheWritePrice,
+      outputPrice,
+      cacheWrite1hPrice,
+      imagePrice,
+      audioInputPrice,
+      audioOutputPrice,
       billingMode,
       billingExpr,
     ])
@@ -435,7 +421,7 @@ export const ModelRatioVisualEditor = memo(
     )
 
     const groupOptions = useMemo(() => {
-      const ratioMap = safeJsonParse<Record<string, unknown>>(groupRatio, {
+      const inputPriceMap = safeJsonParse<Record<string, unknown>>(groupRatio, {
         fallback: {},
         silent: true,
       })
@@ -447,7 +433,7 @@ export const ModelRatioVisualEditor = memo(
         }
       )
       return Array.from(
-        new Set([...Object.keys(ratioMap), ...Object.keys(usableMap)])
+        new Set([...Object.keys(inputPriceMap), ...Object.keys(usableMap)])
       ).sort((a, b) => a.localeCompare(b))
     }, [groupRatio, userUsableGroups])
 
@@ -456,13 +442,14 @@ export const ModelRatioVisualEditor = memo(
         setEditData({
           name: model.name,
           price: model.price,
-          ratio: model.ratio,
-          cacheRatio: model.cacheRatio,
-          createCacheRatio: model.createCacheRatio,
-          completionRatio: model.completionRatio,
-          imageRatio: model.imageRatio,
-          audioRatio: model.audioRatio,
-          audioCompletionRatio: model.audioCompletionRatio,
+          inputPrice: model.inputPrice,
+          cacheReadPrice: model.cacheReadPrice,
+          cacheWritePrice: model.cacheWritePrice,
+          outputPrice: model.outputPrice,
+          cacheWrite1hPrice: model.cacheWrite1hPrice,
+          imagePrice: model.imagePrice,
+          audioInputPrice: model.audioInputPrice,
+          audioOutputPrice: model.audioOutputPrice,
           billingMode:
             model.billingMode === 'tiered_expr'
               ? 'tiered_expr'
@@ -512,32 +499,45 @@ export const ModelRatioVisualEditor = memo(
           fallback: {},
           silent: true,
         })
-        const ratioMap = safeJsonParse<Record<string, number>>(modelRatio, {
-          fallback: {},
-          silent: true,
-        })
-        const cacheMap = safeJsonParse<Record<string, number>>(cacheRatio, {
+        const inputPriceMap = safeJsonParse<Record<string, number>>(
+          inputPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
+        const cacheMap = safeJsonParse<Record<string, number>>(cacheReadPrice, {
           fallback: {},
           silent: true,
         })
         const createCacheMap = safeJsonParse<Record<string, number>>(
-          createCacheRatio,
+          cacheWritePrice,
           { fallback: {}, silent: true }
         )
         const completionMap = safeJsonParse<Record<string, number>>(
-          completionRatio,
+          outputPrice,
           { fallback: {}, silent: true }
         )
-        const imageMap = safeJsonParse<Record<string, number>>(imageRatio, {
+        const cacheWrite1hMap = safeJsonParse<Record<string, number>>(
+          cacheWrite1hPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
+        const imageMap = safeJsonParse<Record<string, number>>(imagePrice, {
           fallback: {},
           silent: true,
         })
-        const audioMap = safeJsonParse<Record<string, number>>(audioRatio, {
-          fallback: {},
-          silent: true,
-        })
+        const audioMap = safeJsonParse<Record<string, number>>(
+          audioInputPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
         const audioCompletionMap = safeJsonParse<Record<string, number>>(
-          audioCompletionRatio,
+          audioOutputPrice,
           { fallback: {}, silent: true }
         )
         const billingModeMap = safeJsonParse<Record<string, string>>(
@@ -550,10 +550,11 @@ export const ModelRatioVisualEditor = memo(
         )
 
         delete priceMap[name]
-        delete ratioMap[name]
+        delete inputPriceMap[name]
         delete cacheMap[name]
         delete createCacheMap[name]
         delete completionMap[name]
+        delete cacheWrite1hMap[name]
         delete imageMap[name]
         delete audioMap[name]
         delete audioCompletionMap[name]
@@ -561,14 +562,15 @@ export const ModelRatioVisualEditor = memo(
         delete billingExprMap[name]
 
         onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
-        onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
-        onChange('CacheRatio', JSON.stringify(cacheMap, null, 2))
-        onChange('CreateCacheRatio', JSON.stringify(createCacheMap, null, 2))
-        onChange('CompletionRatio', JSON.stringify(completionMap, null, 2))
-        onChange('ImageRatio', JSON.stringify(imageMap, null, 2))
-        onChange('AudioRatio', JSON.stringify(audioMap, null, 2))
+        onChange('InputPrice', JSON.stringify(inputPriceMap, null, 2))
+        onChange('CacheReadPrice', JSON.stringify(cacheMap, null, 2))
+        onChange('CacheWritePrice', JSON.stringify(createCacheMap, null, 2))
+        onChange('OutputPrice', JSON.stringify(completionMap, null, 2))
+        onChange('CacheWrite1hPrice', JSON.stringify(cacheWrite1hMap, null, 2))
+        onChange('ImagePrice', JSON.stringify(imageMap, null, 2))
+        onChange('AudioInputPrice', JSON.stringify(audioMap, null, 2))
         onChange(
-          'AudioCompletionRatio',
+          'AudioOutputPrice',
           JSON.stringify(audioCompletionMap, null, 2)
         )
         onChange(
@@ -582,13 +584,14 @@ export const ModelRatioVisualEditor = memo(
       },
       [
         modelPrice,
-        modelRatio,
-        cacheRatio,
-        createCacheRatio,
-        completionRatio,
-        imageRatio,
-        audioRatio,
-        audioCompletionRatio,
+        inputPrice,
+        cacheReadPrice,
+        cacheWritePrice,
+        outputPrice,
+        cacheWrite1hPrice,
+        imagePrice,
+        audioInputPrice,
+        audioOutputPrice,
         billingMode,
         billingExpr,
         onChange,
@@ -762,32 +765,45 @@ export const ModelRatioVisualEditor = memo(
           fallback: {},
           silent: true,
         })
-        const ratioMap = safeJsonParse<Record<string, number>>(modelRatio, {
-          fallback: {},
-          silent: true,
-        })
-        const cacheMap = safeJsonParse<Record<string, number>>(cacheRatio, {
+        const inputPriceMap = safeJsonParse<Record<string, number>>(
+          inputPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
+        const cacheMap = safeJsonParse<Record<string, number>>(cacheReadPrice, {
           fallback: {},
           silent: true,
         })
         const createCacheMap = safeJsonParse<Record<string, number>>(
-          createCacheRatio,
+          cacheWritePrice,
           { fallback: {}, silent: true }
         )
         const completionMap = safeJsonParse<Record<string, number>>(
-          completionRatio,
+          outputPrice,
           { fallback: {}, silent: true }
         )
-        const imageMap = safeJsonParse<Record<string, number>>(imageRatio, {
+        const cacheWrite1hMap = safeJsonParse<Record<string, number>>(
+          cacheWrite1hPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
+        const imageMap = safeJsonParse<Record<string, number>>(imagePrice, {
           fallback: {},
           silent: true,
         })
-        const audioMap = safeJsonParse<Record<string, number>>(audioRatio, {
-          fallback: {},
-          silent: true,
-        })
+        const audioMap = safeJsonParse<Record<string, number>>(
+          audioInputPrice,
+          {
+            fallback: {},
+            silent: true,
+          }
+        )
         const audioCompletionMap = safeJsonParse<Record<string, number>>(
-          audioCompletionRatio,
+          audioOutputPrice,
           { fallback: {}, silent: true }
         )
         const billingModeMap = safeJsonParse<Record<string, string>>(
@@ -811,10 +827,11 @@ export const ModelRatioVisualEditor = memo(
 
         targetNames.forEach((name) => {
           delete priceMap[name]
-          delete ratioMap[name]
+          delete inputPriceMap[name]
           delete cacheMap[name]
           delete createCacheMap[name]
           delete completionMap[name]
+          delete cacheWrite1hMap[name]
           delete imageMap[name]
           delete audioMap[name]
           delete audioCompletionMap[name]
@@ -830,40 +847,44 @@ export const ModelRatioVisualEditor = memo(
             if (combined) {
               billingExprMap[name] = combined
             }
-            // Always serialize ratio/price values for tiered_expr models so they
+            // Always serialize inputPrice/price values for tiered_expr models so they
             // serve as fallback during multi-instance sync delays. The backend's
             // ModelPriceHelper checks billing_mode first, so these values are
             // only consulted when billing_setting hasn't propagated yet.
             setIfPresent(priceMap, name, data.price)
-            setIfPresent(ratioMap, name, data.ratio)
-            setIfPresent(cacheMap, name, data.cacheRatio)
-            setIfPresent(createCacheMap, name, data.createCacheRatio)
-            setIfPresent(completionMap, name, data.completionRatio)
-            setIfPresent(imageMap, name, data.imageRatio)
-            setIfPresent(audioMap, name, data.audioRatio)
-            setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
-          } else if (data.price && data.price !== '') {
+            if (!data.inputPrice || !data.outputPrice) return
+            setIfPresent(inputPriceMap, name, data.inputPrice)
+            setIfPresent(cacheMap, name, data.cacheReadPrice)
+            setIfPresent(createCacheMap, name, data.cacheWritePrice)
+            setIfPresent(completionMap, name, data.outputPrice)
+            setIfPresent(cacheWrite1hMap, name, data.cacheWrite1hPrice)
+            setIfPresent(imageMap, name, data.imagePrice)
+            setIfPresent(audioMap, name, data.audioInputPrice)
+            setIfPresent(audioCompletionMap, name, data.audioOutputPrice)
+          } else if (data.billingMode === 'per-request') {
             setIfPresent(priceMap, name, data.price)
           } else {
-            setIfPresent(ratioMap, name, data.ratio)
-            setIfPresent(cacheMap, name, data.cacheRatio)
-            setIfPresent(createCacheMap, name, data.createCacheRatio)
-            setIfPresent(completionMap, name, data.completionRatio)
-            setIfPresent(imageMap, name, data.imageRatio)
-            setIfPresent(audioMap, name, data.audioRatio)
-            setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
+            setIfPresent(inputPriceMap, name, data.inputPrice)
+            setIfPresent(cacheMap, name, data.cacheReadPrice)
+            setIfPresent(createCacheMap, name, data.cacheWritePrice)
+            setIfPresent(completionMap, name, data.outputPrice)
+            setIfPresent(cacheWrite1hMap, name, data.cacheWrite1hPrice)
+            setIfPresent(imageMap, name, data.imagePrice)
+            setIfPresent(audioMap, name, data.audioInputPrice)
+            setIfPresent(audioCompletionMap, name, data.audioOutputPrice)
           }
         })
 
         onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
-        onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
-        onChange('CacheRatio', JSON.stringify(cacheMap, null, 2))
-        onChange('CreateCacheRatio', JSON.stringify(createCacheMap, null, 2))
-        onChange('CompletionRatio', JSON.stringify(completionMap, null, 2))
-        onChange('ImageRatio', JSON.stringify(imageMap, null, 2))
-        onChange('AudioRatio', JSON.stringify(audioMap, null, 2))
+        onChange('InputPrice', JSON.stringify(inputPriceMap, null, 2))
+        onChange('CacheReadPrice', JSON.stringify(cacheMap, null, 2))
+        onChange('CacheWritePrice', JSON.stringify(createCacheMap, null, 2))
+        onChange('OutputPrice', JSON.stringify(completionMap, null, 2))
+        onChange('CacheWrite1hPrice', JSON.stringify(cacheWrite1hMap, null, 2))
+        onChange('ImagePrice', JSON.stringify(imageMap, null, 2))
+        onChange('AudioInputPrice', JSON.stringify(audioMap, null, 2))
         onChange(
-          'AudioCompletionRatio',
+          'AudioOutputPrice',
           JSON.stringify(audioCompletionMap, null, 2)
         )
         onChange(
@@ -877,13 +898,14 @@ export const ModelRatioVisualEditor = memo(
       },
       [
         modelPrice,
-        modelRatio,
-        cacheRatio,
-        createCacheRatio,
-        completionRatio,
-        imageRatio,
-        audioRatio,
-        audioCompletionRatio,
+        inputPrice,
+        cacheReadPrice,
+        cacheWritePrice,
+        outputPrice,
+        cacheWrite1hPrice,
+        imagePrice,
+        audioInputPrice,
+        audioOutputPrice,
         billingMode,
         billingExpr,
         onChange,
@@ -1113,13 +1135,14 @@ export const ModelRatioVisualEditor = memo(
   (prevProps, nextProps) => {
     return (
       prevProps.modelPrice === nextProps.modelPrice &&
-      prevProps.modelRatio === nextProps.modelRatio &&
-      prevProps.cacheRatio === nextProps.cacheRatio &&
-      prevProps.createCacheRatio === nextProps.createCacheRatio &&
-      prevProps.completionRatio === nextProps.completionRatio &&
-      prevProps.imageRatio === nextProps.imageRatio &&
-      prevProps.audioRatio === nextProps.audioRatio &&
-      prevProps.audioCompletionRatio === nextProps.audioCompletionRatio &&
+      prevProps.inputPrice === nextProps.inputPrice &&
+      prevProps.cacheReadPrice === nextProps.cacheReadPrice &&
+      prevProps.cacheWritePrice === nextProps.cacheWritePrice &&
+      prevProps.outputPrice === nextProps.outputPrice &&
+      prevProps.cacheWrite1hPrice === nextProps.cacheWrite1hPrice &&
+      prevProps.imagePrice === nextProps.imagePrice &&
+      prevProps.audioInputPrice === nextProps.audioInputPrice &&
+      prevProps.audioOutputPrice === nextProps.audioOutputPrice &&
       prevProps.billingMode === nextProps.billingMode &&
       prevProps.billingExpr === nextProps.billingExpr &&
       prevProps.groupRatio === nextProps.groupRatio &&

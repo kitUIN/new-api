@@ -44,7 +44,7 @@ func TestListModelsRecognizesTieredPricing(t *testing.T) {
 	operation_setting.SelfUseModeEnabled = false
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
 	common.MemoryCacheEnabled = false
-	originalRatios := ratio_setting.ModelRatio2JSONString()
+	originalRatios := ratio_setting.TokenPricesSnapshot()
 	originalPrices := ratio_setting.ModelPrice2JSONString()
 	originalCombinations := ratio_setting.GroupCombinations2JSONString()
 	originalModes := billing_setting.GetBillingModeCopy()
@@ -61,7 +61,7 @@ func TestListModelsRecognizesTieredPricing(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled = originalMemoryCacheEnabled
-		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(originalRatios))
+		ratio_setting.PublishTokenPrices(originalRatios)
 		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(originalPrices))
 		require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(originalCombinations))
 		setBilling(originalModes, originalExpressions)
@@ -69,7 +69,7 @@ func TestListModelsRecognizesTieredPricing(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-5.6":2.5}`))
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-5.6": {Input: 5, Output: 30}})
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"fixed-price-model":0}`))
 	setBilling(map[string]string{
 		"gpt-6.1-sol":             billing_setting.BillingModeTieredExpr,

@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,16 +16,16 @@ import (
 
 // UserBase struct remains the same as it represents the cached data structure
 type UserBase struct {
-	Id               int    `json:"id"`
-	Group            string `json:"group"`
-	Email            string `json:"email"`
-	Quota            int    `json:"quota"`
-	NextQuotaExpiry  int64  `json:"-"`
-	Status           int    `json:"status"`
-	Username         string `json:"username"`
-	QQId             string `json:"qq_id"`
-	Setting          string `json:"setting"`
-	ConcurrencyLimit *int   `json:"concurrency_limit"`
+	Id               int       `json:"id"`
+	Group            string    `json:"group"`
+	Email            string    `json:"email"`
+	Quota            money.USD `json:"quota"`
+	NextQuotaExpiry  int64     `json:"-"`
+	Status           int       `json:"status"`
+	Username         string    `json:"username"`
+	QQId             string    `json:"qq_id"`
+	Setting          string    `json:"setting"`
+	ConcurrencyLimit *int      `json:"concurrency_limit"`
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
@@ -50,7 +51,7 @@ func (user *UserBase) GetSetting() dto.UserSetting {
 
 // getUserCacheKey returns the key for user cache
 func getUserCacheKey(userId int) string {
-	return fmt.Sprintf("user:%d", userId)
+	return fmt.Sprintf("usd:user:%d", userId)
 }
 
 // invalidateUserCache clears user cache
@@ -141,7 +142,7 @@ func getUserGroupCache(userId int) (string, error) {
 	return cache.Group, nil
 }
 
-func getUserQuotaCache(userId int) (int, error) {
+func getUserQuotaCache(userId int) (money.USD, error) {
 	cache, err := GetUserCache(userId)
 	if err != nil {
 		return 0, err
@@ -185,7 +186,7 @@ func updateUserStatusCache(userId int, status bool) error {
 	return common.RedisHSetField(getUserCacheKey(userId), "Status", fmt.Sprintf("%d", statusInt))
 }
 
-func updateUserQuotaCache(userId int, quota int) error {
+func updateUserQuotaCache(userId int, quota money.USD) error {
 	if !common.RedisEnabled {
 		return nil
 	}

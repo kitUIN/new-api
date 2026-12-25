@@ -43,8 +43,8 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const schema = z.object({
   enabled: z.boolean(),
-  minQuota: z.coerce.number().int().min(0),
-  maxQuota: z.coerce.number().int().min(0),
+  minQuota: z.coerce.number().min(0),
+  maxQuota: z.coerce.number().min(0),
 })
 
 type Values = z.infer<typeof schema>
@@ -150,12 +150,13 @@ export function CheckinSettingsSection({
                 name='minQuota'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Minimum check-in quota')}</FormLabel>
+                    <FormLabel>{t('Minimum check-in quota')} · USD</FormLabel>
                     <FormControl>
                       <Input
                         type='number'
+                        step='any'
                         min={0}
-                        placeholder={t('1000')}
+                        placeholder='0.002'
                         {...field}
                       />
                     </FormControl>
@@ -172,12 +173,13 @@ export function CheckinSettingsSection({
                 name='maxQuota'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Maximum check-in quota')}</FormLabel>
+                    <FormLabel>{t('Maximum check-in quota')} · USD</FormLabel>
                     <FormControl>
                       <Input
                         type='number'
+                        step='any'
                         min={0}
-                        placeholder={t('10000')}
+                        placeholder='0.02'
                         {...field}
                       />
                     </FormControl>

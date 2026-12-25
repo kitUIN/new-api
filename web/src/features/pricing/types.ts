@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TimedRatioSnapshot } from '@/lib/api'
+import type { TokenPrices } from '@/features/system-settings/models/usd-prices'
 
 // ----------------------------------------------------------------------------
 // Pricing Types
@@ -45,15 +46,8 @@ export type PricingModel = {
   vendor_icon?: string
   vendor_description?: string
   quota_type: number
-  model_ratio: number
-  quota_per_unit?: number
-  completion_ratio: number
+  token_prices?: TokenPrices
   model_price?: number
-  cache_ratio?: number | null
-  create_cache_ratio?: number | null
-  image_ratio?: number | null
-  audio_ratio?: number | null
-  audio_completion_ratio?: number | null
   enable_groups: string[]
   tags?: string
   supported_endpoint_types?: string[]
@@ -120,6 +114,7 @@ export type PriceType =
   | 'output'
   | 'cache'
   | 'create_cache'
+  | 'create_cache_1h'
   | 'image'
   | 'audio_input'
   | 'audio_output'

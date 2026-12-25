@@ -190,8 +190,7 @@ export function DividendTable({
   const pageStart = (current - 1) * PAGE_SIZE
   const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE)
 
-  const quotaPerUnit = Number(plan.quota_per_unit) || 1
-  const money = (quota: number) => auditMoney(quota / quotaPerUnit)
+  const money = (quota: number) => auditMoney(quota)
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {

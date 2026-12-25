@@ -36,7 +36,6 @@ const defaultBillingSettings: BillingSettings = {
   'quota_setting.enable_free_model_pre_consume': true,
   'quota_setting.traffic_free_mib': 15,
   'quota_setting.traffic_usd_per_mib': 0,
-  QuotaPerUnit: 500000,
   USDExchangeRate: 7,
   'general_setting.quota_display_type': 'USD',
   'general_setting.custom_currency_symbol': '¤',
@@ -44,13 +43,7 @@ const defaultBillingSettings: BillingSettings = {
   DisplayInCurrencyEnabled: true,
   DisplayTokenStatEnabled: true,
   ModelPrice: '',
-  ModelRatio: '',
-  CacheRatio: '',
-  CreateCacheRatio: '',
-  CompletionRatio: '',
-  ImageRatio: '',
-  AudioRatio: '',
-  AudioCompletionRatio: '',
+  ModelTokenPrices: '{}',
   ExposeRatioEnabled: false,
   'billing_setting.billing_mode': '{}',
   'billing_setting.billing_expr': '{}',
@@ -123,8 +116,8 @@ const defaultBillingSettings: BillingSettings = {
   WaffoPancakeStoreID: '',
   WaffoPancakeProductID: '',
   'checkin_setting.enabled': false,
-  'checkin_setting.min_quota': 1000,
-  'checkin_setting.max_quota': 10000,
+  'checkin_setting.min_quota': 0.002,
+  'checkin_setting.max_quota': 0.02,
 }
 
 type BillingSettingsPageProps = {

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -16,9 +17,9 @@ type FundingSource interface {
 	// Source 返回资金来源标识："wallet" 或 "subscription"
 	Source() string
 	// PreConsume 从该资金来源预扣 amount 额度
-	PreConsume(amount int) error
+	PreConsume(amount money.USD) error
 	// Settle 根据差额调整资金来源（正数补扣，负数退还）
-	Settle(delta int) error
+	Settle(delta money.USD) error
 	// Refund 退还所有预扣费
 	Refund() error
 }
@@ -29,14 +30,14 @@ type FundingSource interface {
 
 type WalletFunding struct {
 	userId   int
-	dividend int // Dividend-funded portion of the outstanding charge.
+	dividend money.USD // Dividend-funded portion of the outstanding charge.
 	debits   types.TemporaryLots
-	consumed int // 实际预扣的用户额度
+	consumed money.USD // 实际预扣的用户额度
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
 
-func (w *WalletFunding) PreConsume(amount int) error {
+func (w *WalletFunding) PreConsume(amount money.USD) error {
 	if amount <= 0 {
 		return nil
 	}
@@ -48,7 +49,7 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	return err
 }
 
-func (w *WalletFunding) Settle(delta int) error {
+func (w *WalletFunding) Settle(delta money.USD) error {
 	change, err := model.AdjustWalletCharge(w.userId, delta, w.consumed, w.dividend, &w.debits)
 	if err == nil {
 		w.consumed += delta
@@ -69,19 +70,19 @@ type SubscriptionFunding struct {
 	requestId      string
 	userId         int
 	modelName      string
-	amount         int64 // 预扣的订阅额度（subConsume）
+	amount         money.USD // 预扣的订阅额度（subConsume）
 	subscriptionId int
-	preConsumed    int64
+	preConsumed    money.USD
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
-	AmountTotal     int64
-	AmountUsedAfter int64
+	AmountTotal     money.USD
+	AmountUsedAfter money.USD
 	PlanId          int
 	PlanTitle       string
 }
 
 func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
 
-func (s *SubscriptionFunding) PreConsume(_ int) error {
+func (s *SubscriptionFunding) PreConsume(_ money.USD) error {
 	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
 	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
 	if err != nil {
@@ -99,11 +100,11 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 	return nil
 }
 
-func (s *SubscriptionFunding) Settle(delta int) error {
+func (s *SubscriptionFunding) Settle(delta money.USD) error {
 	if delta == 0 {
 		return nil
 	}
-	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, int64(delta))
+	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, delta)
 }
 
 func (s *SubscriptionFunding) Refund() error {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"os"
 	"testing"
@@ -70,7 +71,7 @@ func truncate(t *testing.T) {
 
 func seedUser(t *testing.T, id int, quota int) {
 	t.Helper()
-	user := &model.User{Id: id, Username: "test_user", Quota: quota, Status: common.UserStatusEnabled}
+	user := &model.User{Id: id, Username: "test_user", Quota: money.USD(quota), Status: common.UserStatusEnabled}
 	require.NoError(t, model.DB.Create(user).Error)
 }
 
@@ -82,7 +83,7 @@ func seedToken(t *testing.T, id int, userId int, key string, remainQuota int) {
 		Key:         key,
 		Name:        "test_token",
 		Status:      common.TokenStatusEnabled,
-		RemainQuota: remainQuota,
+		RemainQuota: money.USD(remainQuota),
 		UsedQuota:   0,
 	}
 	require.NoError(t, model.DB.Create(token).Error)
@@ -93,8 +94,8 @@ func seedSubscription(t *testing.T, id int, userId int, amountTotal int64, amoun
 	sub := &model.UserSubscription{
 		Id:          id,
 		UserId:      userId,
-		AmountTotal: amountTotal,
-		AmountUsed:  amountUsed,
+		AmountTotal: money.USD(amountTotal),
+		AmountUsed:  money.USD(amountUsed),
 		Status:      "active",
 		StartTime:   time.Now().Unix(),
 		EndTime:     time.Now().Add(30 * 24 * time.Hour).Unix(),
@@ -113,7 +114,7 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 		TaskID:    "task_" + time.Now().Format("150405.000"),
 		UserId:    userId,
 		ChannelId: channelId,
-		Quota:     quota,
+		Quota:     money.USD(quota),
 		Status:    model.TaskStatus(model.TaskStatusInProgress),
 		Group:     "default",
 		Data:      json.RawMessage(`{}`),
@@ -143,28 +144,28 @@ func getUserQuota(t *testing.T, id int) int {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&user).Error)
-	return user.Quota
+	return int(user.Quota)
 }
 
 func getTokenRemainQuota(t *testing.T, id int) int {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("remain_quota").Where("id = ?", id).First(&token).Error)
-	return token.RemainQuota
+	return int(token.RemainQuota)
 }
 
 func getTokenUsedQuota(t *testing.T, id int) int {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&token).Error)
-	return token.UsedQuota
+	return int(token.UsedQuota)
 }
 
 func getSubscriptionUsed(t *testing.T, id int) int64 {
 	t.Helper()
 	var sub model.UserSubscription
 	require.NoError(t, model.DB.Select("amount_used").Where("id = ?", id).First(&sub).Error)
-	return sub.AmountUsed
+	return int64(sub.AmountUsed)
 }
 
 func getLastLog(t *testing.T) *model.Log {
@@ -215,7 +216,7 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed, log.Quota)
+	assert.EqualValues(t, preConsumed, log.Quota)
 	assert.Equal(t, "test-model", log.ModelName)
 }
 
@@ -308,7 +309,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, "adaptor adjustment")
+	RecalculateTaskQuota(ctx, task, money.USD(actualQuota), "adaptor adjustment")
 
 	// User quota should decrease by the delta (1000 additional charge)
 	assert.Equal(t, initQuota-(actualQuota-preConsumed), getUserQuota(t, userID))
@@ -317,13 +318,13 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	assert.Equal(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	// Log type should be Consume (additional charge)
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeConsume, log.Type)
-	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.Equal(t, money.USD(actualQuota-preConsumed), log.Quota)
 }
 
 func TestRecalculate_NegativeDelta(t *testing.T) {
@@ -341,7 +342,7 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, "adaptor adjustment")
+	RecalculateTaskQuota(ctx, task, money.USD(actualQuota), "adaptor adjustment")
 
 	// User quota should increase by abs(delta) = 2000 (refund overpayment)
 	assert.Equal(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
@@ -350,13 +351,13 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
 
 	// task.Quota updated
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	// Log type should be Refund
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed-actualQuota, log.Quota)
+	assert.Equal(t, money.USD(preConsumed-actualQuota), log.Quota)
 }
 
 func TestRecalculate_ZeroDelta(t *testing.T) {
@@ -401,17 +402,17 @@ func TestRecalculateLogsOnlyAdditionalTemporaryQuota(t *testing.T) {
 	truncate(t)
 	seedUser(t, 14, 10000)
 	seedChannel(t, 14)
-	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 14).Update("dividend_quota", 300).Error)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 14).Update("dividend_quota", money.USD(300)).Error)
 	task := makeTask(14, 14, 1000, 0, BillingSourceWallet, 0)
 	task.PrivateData.DividendCharged = 1000
 
 	RecalculateTaskQuota(context.Background(), task, 1500, "additional charge")
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	require.Equal(t, 500, log.Quota)
+	require.EqualValues(t, 500, log.Quota)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	require.EqualValues(t, 300, other["temporary_quota_used"])
+	require.EqualValues(t, money.USD(300).Float64(), other["temporary_quota_used"])
 
 	RecalculateTaskQuota(context.Background(), task, 1000, "refund")
 	log = getLastLog(t)
@@ -437,7 +438,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, "subscription over-charge")
+	RecalculateTaskQuota(ctx, task, money.USD(actualQuota), "subscription over-charge")
 
 	// Subscription used should decrease by delta (refund 3000)
 	assert.Equal(t, subUsed-int64(preConsumed-actualQuota), getSubscriptionUsed(t, subID))
@@ -445,7 +446,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	// Token refunded
 	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
 
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -499,7 +500,7 @@ func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.
 	}
 
 	if shouldSettle && actualQuota > 0 {
-		RecalculateTaskQuota(ctx, task, actualQuota, "test settle")
+		RecalculateTaskQuota(ctx, task, money.USD(actualQuota), "test settle")
 	}
 	if shouldRefund {
 		RefundTaskQuota(ctx, task, task.FailReason)
@@ -599,7 +600,7 @@ func TestCASGuardedSettle_Win(t *testing.T) {
 	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 }
 
 func TestNonTerminalUpdate_NoBilling(t *testing.T) {
@@ -645,8 +646,8 @@ func (m *mockAdaptor) FetchTask(string, string, map[string]any, string) (*http.R
 	return nil, nil
 }
 func (m *mockAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) { return nil, nil }
-func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
-	return m.adjustReturn
+func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) money.USD {
+	return money.USD(m.adjustReturn)
 }
 
 // ===========================================================================
@@ -676,7 +677,7 @@ func TestSettle_PerCallBilling_SkipsAdaptorAdjust(t *testing.T) {
 	// Per-call: no adjustment despite adaptor returning 2000
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.EqualValues(t, preConsumed, task.Quota)
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
@@ -703,7 +704,7 @@ func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
 	// Per-call: no recalculation by tokens
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.EqualValues(t, preConsumed, task.Quota)
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
@@ -731,7 +732,7 @@ func TestSettle_NonPerCall_AdaptorAdjustWorks(t *testing.T) {
 	// Non-per-call: adaptor adjustment applies (refund 2000)
 	assert.Equal(t, initQuota+(preConsumed-adaptorQuota), getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain+(preConsumed-adaptorQuota), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, adaptorQuota, task.Quota)
+	assert.EqualValues(t, adaptorQuota, task.Quota)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)

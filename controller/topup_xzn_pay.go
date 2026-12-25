@@ -3,6 +3,7 @@ package controller
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
+
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
@@ -98,15 +99,9 @@ func RequestXznPay(c *gin.Context) {
 
 	tradeNo := fmt.Sprintf("XZN-%d-%d-%s", userID, time.Now().UnixMilli(), common.GetRandomString(6))
 	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = decimal.NewFromInt(req.Amount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
-		if amount < 1 {
-			amount = 1
-		}
-	}
 	topUp := &model.TopUp{
 		UserId:          userID,
-		Amount:          amount,
+		Amount:          money.USD(amount) * money.Dollar,
 		Money:           decimal.NewFromFloat(payMoney).Round(2).InexactFloat64(),
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodXznPay,
@@ -249,7 +244,7 @@ func XznPayWebhook(c *gin.Context) {
 		writeXznPayWebhookResult(c, false)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf("XznPay webhook 处理成功 trade_no=%s trade_status=%s duplicate=%t quota_delta=%d status=%s client_ip=%s", tradeNo, tradeStatus, result.Duplicate, result.QuotaDelta, result.Status, c.ClientIP()))
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf("XznPay webhook 处理成功 trade_no=%s trade_status=%s duplicate=%t quota_delta=$%s status=%s client_ip=%s", tradeNo, tradeStatus, result.Duplicate, result.QuotaDelta, result.Status, c.ClientIP()))
 	writeXznPayWebhookResult(c, true)
 }
 

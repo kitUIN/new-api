@@ -1,5 +1,7 @@
 package model
 
+import "github.com/QuantumNous/new-api/pkg/money"
+
 import "github.com/QuantumNous/new-api/types"
 
 type Midjourney struct {
@@ -22,9 +24,9 @@ type Midjourney struct {
 	Progress        string              `json:"progress" gorm:"type:varchar(30);index"`
 	FailReason      string              `json:"fail_reason"`
 	ChannelId       int                 `json:"channel_id"`
-	DividendCharged int                 `json:"-"`
+	DividendCharged money.USD           `json:"-"`
 	TemporaryDebits types.TemporaryLots `json:"-" gorm:"type:text"`
-	Quota           int                 `json:"quota"`
+	Quota           money.USD           `json:"quota"`
 	Buttons         string              `json:"buttons"`
 	Properties      string              `json:"properties"`
 }

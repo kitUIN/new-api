@@ -1,5 +1,7 @@
 package common
 
-func GetTrustQuota() int {
-	return int(10 * QuotaPerUnit)
+import "github.com/QuantumNous/new-api/pkg/money"
+
+func GetTrustQuota() money.USD {
+	return 10 * money.Dollar
 }

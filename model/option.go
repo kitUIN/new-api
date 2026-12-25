@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ func AllOption() ([]*Option, error) {
 }
 
 func InitOptionMap() {
+	ratio_setting.InitRatioSettings()
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
 	common.OptionMap["RequestClientRules"] = common.DefaultRequestClientRules
@@ -164,32 +166,25 @@ func InitOptionMap() {
 	common.OptionMap["QQFriendLink"] = common.QQFriendLink
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
-	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
-	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
-	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
-	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
+	common.OptionMap["QuotaForNewUser"] = common.QuotaForNewUser.String()
+	common.OptionMap["QuotaForInviter"] = common.QuotaForInviter.String()
+	common.OptionMap["QuotaForInvitee"] = common.QuotaForInvitee.String()
+	common.OptionMap["QuotaRemindThreshold"] = common.QuotaRemindThreshold.String()
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
 	common.OptionMap["ModelRequestRateLimitCount"] = strconv.Itoa(setting.ModelRequestRateLimitCount)
 	common.OptionMap["ModelRequestRateLimitDurationMinutes"] = strconv.Itoa(setting.ModelRequestRateLimitDurationMinutes)
 	common.OptionMap["ModelRequestRateLimitSuccessCount"] = strconv.Itoa(setting.ModelRequestRateLimitSuccessCount)
 	common.OptionMap["ModelRequestRateLimitGroup"] = setting.ModelRequestRateLimitGroup2JSONString()
 	common.OptionMap["RelayConcurrency"] = setting.RelayConcurrencyJSON()
-	common.OptionMap["ModelRatio"] = ratio_setting.ModelRatio2JSONString()
+	common.OptionMap[ratio_setting.TokenPricesKey] = ratio_setting.DefaultTokenPricesJSON
 	common.OptionMap["ModelPrice"] = ratio_setting.ModelPrice2JSONString()
-	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
-	common.OptionMap["CreateCacheRatio"] = ratio_setting.CreateCacheRatio2JSONString()
 	common.OptionMap["GroupRatio"] = ratio_setting.GroupRatio2JSONString()
 	common.OptionMap["GroupGroupRatio"] = ratio_setting.GroupGroupRatio2JSONString()
 	common.OptionMap["UserUsableGroups"] = setting.UserUsableGroups2JSONString()
 	common.OptionMap["GroupTypes"] = ratio_setting.GroupTypes2JSONString()
-	common.OptionMap["CompletionRatio"] = ratio_setting.CompletionRatio2JSONString()
-	common.OptionMap["ImageRatio"] = ratio_setting.ImageRatio2JSONString()
-	common.OptionMap["AudioRatio"] = ratio_setting.AudioRatio2JSONString()
-	common.OptionMap["AudioCompletionRatio"] = ratio_setting.AudioCompletionRatio2JSONString()
 	common.OptionMap["TopUpLink"] = common.TopUpLink
 	//common.OptionMap["ChatLink"] = common.ChatLink
 	//common.OptionMap["ChatLink2"] = common.ChatLink2
-	common.OptionMap["QuotaPerUnit"] = strconv.FormatFloat(common.QuotaPerUnit, 'f', -1, 64)
 	common.OptionMap["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	common.OptionMap["DataExportInterval"] = strconv.Itoa(common.DataExportInterval)
 	common.OptionMap["DataExportDefaultTime"] = common.DataExportDefaultTime
@@ -219,17 +214,29 @@ func InitOptionMap() {
 	}
 
 	common.OptionMapRWMutex.Unlock()
-	loadOptionsFromDatabase()
+	if err := loadOptionsFromDatabase(); err != nil {
+		panic(err)
+	}
 }
 
-func loadOptionsFromDatabase() {
+func loadOptionsFromDatabase() error {
 	// A reload that read the old schedule must finish before a newer save is applied.
 	groupRatioOptionUpdateMutex.Lock()
 	defer groupRatioOptionUpdateMutex.Unlock()
-	options, _ := AllOption()
+	options, err := AllOption()
+	if err != nil {
+		return err
+	}
 	var requestDetailMode, legacyRequestDetailEnabled *Option
+	var prices []Option
 	for _, option := range options {
+		if ratio_setting.IsLegacyPriceOption(option.Key) {
+			continue
+		}
 		switch option.Key {
+		case ratio_setting.TokenPricesKey, "ModelPrice":
+			prices = append(prices, *option)
+			continue
 		case "LogRequestDetailMode":
 			requestDetailMode = option
 			continue
@@ -252,9 +259,14 @@ func loadOptionsFromDatabase() {
 			common.SysLog("failed to update request detail log mode: " + err.Error())
 		}
 	}
+	return applyPriceOptions(prices, false)
 }
 
-func SyncOptions() { loadOptionsFromDatabase() }
+func SyncOptions() {
+	if err := loadOptionsFromDatabase(); err != nil {
+		common.SysError("reload options: " + err.Error())
+	}
+}
 
 func UpdateOption(key string, value string) error {
 	if strings.EqualFold(strings.TrimSpace(key), "RequestClientRules") {
@@ -286,7 +298,32 @@ func UpdateOption(key string, value string) error {
 	if strings.EqualFold(strings.TrimSpace(key), sessionSecretOptionKey) {
 		return errors.New("session secret cannot be changed through options; configure SESSION_SECRET and restart instead")
 	}
+	if ratio_setting.IsLegacyPriceOption(key) {
+		return errors.New("use ModelTokenPrices in USD per million tokens")
+	}
 	switch key {
+	case "QuotaForNewUser", "QuotaForInvitee", "QuotaForInviter", "QuotaRemindThreshold", "checkin_setting.min_quota", "checkin_setting.max_quota":
+		if n, err := money.Parse(value); err != nil || n < 0 {
+			return errors.New("invalid USD amount")
+		}
+	case "general_setting.quota_display_type":
+		if value != "USD" && value != "CNY" && value != "CUSTOM" {
+			return errors.New("invalid display currency")
+		}
+	case "ModelPricing", ratio_setting.TokenPricesKey, "ModelPrice":
+		groupRatioOptionUpdateMutex.Lock()
+		defer groupRatioOptionUpdateMutex.Unlock()
+		if key == "ModelPricing" {
+			var pair struct {
+				Tokens string `json:"ModelTokenPrices"`
+				Fixed  string `json:"ModelPrice"`
+			}
+			if err := common.UnmarshalJsonStr(value, &pair); err != nil {
+				return err
+			}
+			return applyPriceOptions([]Option{{Key: ratio_setting.TokenPricesKey, Value: pair.Tokens}, {Key: "ModelPrice", Value: pair.Fixed}}, true)
+		}
+		return applyPriceOptions([]Option{{Key: key, Value: value}}, true)
 	case "GroupRatio":
 		return updateGroupRatioOption(value)
 	case "UserUsableGroups":
@@ -543,16 +580,6 @@ func updateOptionMap(key string, value string) (err error) {
 			common.AutomaticEnableChannelEnabled = boolValue
 		case "LogConsumeEnabled":
 			common.LogConsumeEnabled = boolValue
-		case "DisplayInCurrencyEnabled":
-			// 兼容旧字段：同步到新配置 general_setting.quota_display_type（运行时生效）
-			// true -> USD, false -> TOKENS
-			newVal := "USD"
-			if !boolValue {
-				newVal = "TOKENS"
-			}
-			if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
-				_ = config.UpdateConfigFromMap(cfg, map[string]string{"quota_display_type": newVal})
-			}
 		case "DisplayTokenStatEnabled":
 			common.DisplayTokenStatEnabled = boolValue
 		case "DrawingEnabled":
@@ -782,13 +809,13 @@ func updateOptionMap(key string, value string) (err error) {
 	case "TurnstileSecretKey":
 		common.TurnstileSecretKey = value
 	case "QuotaForNewUser":
-		common.QuotaForNewUser, _ = strconv.Atoi(value)
+		common.QuotaForNewUser, err = money.Parse(value)
 	case "QuotaForInviter":
-		common.QuotaForInviter, _ = strconv.Atoi(value)
+		common.QuotaForInviter, err = money.Parse(value)
 	case "QuotaForInvitee":
-		common.QuotaForInvitee, _ = strconv.Atoi(value)
+		common.QuotaForInvitee, err = money.Parse(value)
 	case "QuotaRemindThreshold":
-		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
+		common.QuotaRemindThreshold, err = money.Parse(value)
 	case "PreConsumedQuota":
 		common.PreConsumedQuota, _ = strconv.Atoi(value)
 	case "ModelRequestRateLimitCount":
@@ -807,8 +834,6 @@ func updateOptionMap(key string, value string) (err error) {
 		common.DataExportInterval, _ = strconv.Atoi(value)
 	case "DataExportDefaultTime":
 		common.DataExportDefaultTime = value
-	case "ModelRatio":
-		err = ratio_setting.UpdateModelRatioByJSONString(value)
 	case "GroupRatio":
 		err = ratio_setting.UpdateGroupRatioByJSONString(value)
 	case "GroupGroupRatio":
@@ -817,20 +842,6 @@ func updateOptionMap(key string, value string) (err error) {
 		err = ratio_setting.UpdateGroupTypesByJSONString(value)
 	case "UserUsableGroups":
 		err = setting.UpdateUserUsableGroupsByJSONString(value)
-	case "CompletionRatio":
-		err = ratio_setting.UpdateCompletionRatioByJSONString(value)
-	case "ModelPrice":
-		err = ratio_setting.UpdateModelPriceByJSONString(value)
-	case "CacheRatio":
-		err = ratio_setting.UpdateCacheRatioByJSONString(value)
-	case "CreateCacheRatio":
-		err = ratio_setting.UpdateCreateCacheRatioByJSONString(value)
-	case "ImageRatio":
-		err = ratio_setting.UpdateImageRatioByJSONString(value)
-	case "AudioRatio":
-		err = ratio_setting.UpdateAudioRatioByJSONString(value)
-	case "AudioCompletionRatio":
-		err = ratio_setting.UpdateAudioCompletionRatioByJSONString(value)
 	case "TopUpLink":
 		common.TopUpLink = value
 	//case "ChatLink":
@@ -839,8 +850,7 @@ func updateOptionMap(key string, value string) (err error) {
 	//	common.ChatLink2 = value
 	case "ChannelDisableThreshold":
 		common.ChannelDisableThreshold, _ = strconv.ParseFloat(value, 64)
-	case "QuotaPerUnit":
-		common.QuotaPerUnit, _ = strconv.ParseFloat(value, 64)
+
 	case "SensitiveWords":
 		setting.SensitiveWordsFromString(value)
 	case "AutomaticDisableKeywords":
@@ -907,4 +917,53 @@ func handleConfigUpdate(key, value string) (bool, error) {
 	}
 
 	return true, nil // 已处理
+}
+
+// The caller serializes saves and reloads with groupRatioOptionUpdateMutex.
+// Validate both maps before writing. One multi-row upsert commits a mode
+// switch atomically, then requests see both maps via the same snapshot.
+func applyPriceOptions(rows []Option, persist bool) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if !persist {
+		common.OptionMapRWMutex.RLock()
+		changed := false
+		for _, row := range rows {
+			if old, ok := common.OptionMap[row.Key]; !ok || old != row.Value {
+				changed = true
+				break
+			}
+		}
+		common.OptionMapRWMutex.RUnlock()
+		if !changed {
+			return nil
+		}
+	}
+	book := ratio_setting.CurrentPrices()
+	for _, row := range rows {
+		var err error
+		switch row.Key {
+		case ratio_setting.TokenPricesKey:
+			book.Tokens, err = ratio_setting.ParseTokenPrices(row.Value)
+		case "ModelPrice":
+			book.Fixed, err = ratio_setting.ParseFixedPrices(row.Value)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if persist {
+		if err := DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&rows).Error; err != nil {
+			return err
+		}
+	}
+	common.OptionMapRWMutex.Lock()
+	for _, row := range rows {
+		common.OptionMap[row.Key] = row.Value
+	}
+	ratio_setting.PublishPrices(book)
+	common.OptionMapRWMutex.Unlock()
+	InvalidatePricingCache()
+	return nil
 }

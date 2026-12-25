@@ -174,10 +174,9 @@ const normalizeDefaults = (
     defaults['monitor_setting.auto_test_channel_enabled'],
   'monitor_setting.auto_test_channel_minutes':
     defaults['monitor_setting.auto_test_channel_minutes'],
-  'monitor_setting.auto_test_channel_skip_groups':
-    normalizeLineEndings(
-      defaults['monitor_setting.auto_test_channel_skip_groups'] ?? ''
-    ),
+  'monitor_setting.auto_test_channel_skip_groups': normalizeLineEndings(
+    defaults['monitor_setting.auto_test_channel_skip_groups'] ?? ''
+  ),
 })
 
 const normalizeFormValues = (
@@ -386,12 +385,12 @@ export function MonitoringSettingsSection({
               name='QuotaRemindThreshold'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Quota reminder (tokens)')}</FormLabel>
+                  <FormLabel>{t('Balance warning threshold')} · USD</FormLabel>
                   <FormControl>
                     <Input
                       type='number'
                       min={0}
-                      step={1}
+                      step='any'
                       value={field.value}
                       onChange={(event) => field.onChange(event.target.value)}
                     />

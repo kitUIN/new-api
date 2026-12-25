@@ -78,7 +78,7 @@ export const BALANCE_QUERY_NEWAPI_TEMPLATE = {
     total_path: '',
     unit_path: '',
     unit: 'USD',
-    divisor: 500000,
+    divisor: 1,
     success_path: 'success',
     success_value: 'true',
     success_optional: false,

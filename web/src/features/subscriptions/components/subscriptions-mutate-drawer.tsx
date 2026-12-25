@@ -348,9 +348,7 @@ export function SubscriptionsMutateDrawer({
                         />
                       </FormControl>
                       <FormDescription>
-                        {t(
-                          '0 means unlimited. The value is converted to quota units when saved.'
-                        )}
+                        {t('0 means unlimited.')}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

@@ -48,11 +48,11 @@ func TestAlphaSearchPriceFollowsRoutedGroupWithoutModelCharges(t *testing.T) {
 	}
 	price, err := ModelPriceHelper(ctx, info, 2_000_000, &types.TokenCountMeta{MaxTokens: 100_000})
 	require.NoError(t, err)
-	perCall := operation_setting.GetWebSearchPricePerThousand(info.OriginModelName, "medium") * common.QuotaPerUnit / 1000
-	require.Equal(t, int(perCall*2), price.QuotaToPreConsume)
+	perCall := operation_setting.GetWebSearchPricePerThousand(info.OriginModelName, "medium") / 1000
+	require.Equal(t, billingexpr.QuotaRound(perCall*2), price.QuotaToPreConsume)
 	require.NoError(t, RefreshPricingForSelectedGroup(ctx, info, "search-b"))
 	require.Equal(t, price.QuotaToPreConsume, info.PriceData.QuotaToPreConsume)
-	require.Equal(t, int(perCall*0.5), info.PriceData.AlphaSearchQuota(common.QuotaPerUnit))
+	require.Equal(t, billingexpr.QuotaRound(perCall*0.5), info.PriceData.AlphaSearchQuota())
 }
 
 func TestModelPriceHelperTieredUsesFinalGroup(t *testing.T) {
@@ -148,7 +148,7 @@ func TestRefreshPricingForSelectedGroupReevaluatesTieredExpr(t *testing.T) {
 	require.Equal(t, 3.0, info.TieredBillingSnapshot.GroupRatio)
 
 	require.NoError(t, RefreshPricingForSelectedGroup(ctx, info, "premium"))
-	expectedBeforeGroup := float64(promptTokens*2) / 1_000_000 * info.TieredBillingSnapshot.QuotaPerUnit
+	expectedBeforeGroup := float64(promptTokens*2) / 1_000_000
 	require.Equal(t, "premium", info.UsingGroup)
 	require.Equal(t, "premium", info.BillingRequestInput.Group)
 	require.Equal(t, "premium", info.TieredBillingSnapshot.Group)
@@ -191,7 +191,7 @@ func TestSubscriptionGroupRatioPreConsume(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0.04, price.ModelPrice)
 	require.Equal(t, 0.102, price.GroupRatioInfo.GroupRatio)
-	require.Equal(t, 2040, price.QuotaToPreConsume)
+	require.Equal(t, "0.00408", price.QuotaToPreConsume.String())
 	perCall, err := ModelPriceHelperPerCall(ctx, info)
 	require.NoError(t, err)
 	require.Equal(t, price.QuotaToPreConsume, perCall.Quota)
@@ -242,7 +242,7 @@ func TestModelPriceHelperOpenAIFastModeMultipliers(t *testing.T) {
 		&types.TokenCountMeta{},
 	)
 	require.NoError(t, err)
-	require.Greater(t, standardPrice.QuotaToPreConsume, 0)
+	require.Positive(t, standardPrice.QuotaToPreConsume)
 
 	for tier, multiplier := range map[string]float64{"fast": 2.5, "ultrafast": 8} {
 		t.Run(tier, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestModelPriceHelperOpenAIFastModeMultipliers(t *testing.T) {
 			price, err := ModelPriceHelper(newOpenAIFastPricingContext(body), info, 1000, &types.TokenCountMeta{})
 			require.NoError(t, err)
 			require.Equal(t, multiplier, info.GetServiceTierBillingMultiplier())
-			require.Equal(t, int(float64(standardPrice.QuotaToPreConsume)*multiplier), price.QuotaToPreConsume)
+			require.Equal(t, billingexpr.QuotaRound(standardPrice.QuotaToPreConsume.Float64()*multiplier), price.QuotaToPreConsume)
 		})
 	}
 }
@@ -300,7 +300,7 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 			require.False(t, gjson.GetBytes(info.BillingRequestInput.Body, "service_tier").Exists())
 			require.NotNil(t, info.TieredBillingSnapshot)
 
-			expectedBeforeGroup := float64(promptTokens) / 1_000_000 * common.QuotaPerUnit * multiplier
+			expectedBeforeGroup := float64(promptTokens) / 1_000_000 * multiplier
 			require.InDelta(t, expectedBeforeGroup, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.000001)
 			require.Equal(
 				t,
@@ -328,9 +328,24 @@ func TestAstraAudioTieredPreconsumePreservesAudioOnGroupChange(t *testing.T) {
 		info := &relaycommon.RelayInfo{OriginModelName: modelName, UserGroup: "default", UsingGroup: "default"}
 		_, err := ModelPriceHelper(c, info, 120, &types.TokenCountMeta{EstimatedAudioTokens: 80, MaxTokens: 10})
 		require.NoError(t, err)
-		expected := tc.cost / 1_000_000 * common.QuotaPerUnit
+		expected := tc.cost / 1_000_000
 		require.InDelta(t, expected, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.00001)
 		require.NoError(t, RefreshPricingForSelectedGroup(c, info, "vip"))
 		require.InDelta(t, expected, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.00001)
 	}
+}
+
+func TestIndependentUSDPrechargeAndSnapshot(t *testing.T) {
+	original := ratio_setting.CurrentPrices()
+	defer ratio_setting.PublishPrices(original)
+	ratio_setting.PublishPrices(ratio_setting.PriceBook{Tokens: ratio_setting.TokenCatalog{"gpt-5.4": {Input: 0, Output: 3.75}}})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	info := &relaycommon.RelayInfo{OriginModelName: "gpt-5.4", UserGroup: "default", UsingGroup: "default"}
+	quote, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{MaxTokens: 200})
+	require.NoError(t, err)
+	require.False(t, quote.FreeModel)
+	require.Equal(t, "0.00075", quote.QuotaToPreConsume.String())
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-5.4": {Input: 55, Output: 90}})
+	require.Equal(t, 3.75, info.PriceData.TokenPrices.Output)
 }

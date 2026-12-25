@@ -61,7 +61,7 @@ func (q *openAIUsageQuery) groupTotals(ctx context.Context) (map[string]model.Up
 }
 
 func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
-	if len(q.windows) == 0 || common.QuotaPerUnit <= 0 {
+	if len(q.windows) == 0 {
 		return
 	}
 	var rows map[string]model.UpstreamWindowTotals
@@ -79,7 +79,7 @@ func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
 		if !ok {
 			continue
 		}
-		cost := float64(row.Quota) / common.QuotaPerUnit
+		cost := row.Quota.Float64()
 		window.WindowStats = &UpstreamUsageStats{
 			Requests: &row.Requests, Tokens: row.PromptTokens + row.CompletionTokens,
 			Cost: cost, StandardCost: cost,

@@ -8,7 +8,6 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/shopspring/decimal"
 )
@@ -107,9 +106,6 @@ func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	if common.QuotaPerUnit <= 0 {
-		return nil, errors.New("invalid quota per unit")
-	}
 	recharge, err := model.GetBillingRechargeTotals(start, end)
 	if err != nil {
 		return nil, err
@@ -130,7 +126,7 @@ func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	unit := decimal.NewFromFloat(common.QuotaPerUnit)
+
 	result := &BillingAuditSummary{Month: month, Currency: "USD", Timezone: BillingAuditTimezone, QueriedAt: time.Now().Unix(), Groups: make([]BillingAuditGroup, 0, len(groups)), Costs: costs}
 	result.ExcludedGroups = excludedGroups
 	result.XznPayRechargeAmount = recharge.XznPayReceived.StringFixed(2)
@@ -138,7 +134,7 @@ func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
 	result.RechargeAmount, result.RefundAmount, result.NetRecharge = recharge.Received.StringFixed(2), refund.StringFixed(2), recharge.Received.Sub(refund).StringFixed(2)
 	estimate := decimal.Zero
 	for _, group := range groups {
-		amount := decimal.NewFromInt(group.Quota).Div(unit)
+		amount := group.Quota.Decimal()
 		estimate = estimate.Add(amount)
 		result.Groups = append(result.Groups, BillingAuditGroup{Group: group.Group, EstimatedCost: amount.String()})
 	}
@@ -148,6 +144,6 @@ func GetBillingAuditSummary(month string) (*BillingAuditSummary, error) {
 	}
 	result.EstimatedCost = estimate.String()
 	result.ActualCost, result.TotalCost = actual.StringFixed(2), actual.StringFixed(2)
-	result.CurrentBalance = decimal.NewFromInt(balance).Div(unit).String()
+	result.CurrentBalance = balance.Decimal().String()
 	return result, nil
 }

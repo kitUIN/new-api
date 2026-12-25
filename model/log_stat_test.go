@@ -70,7 +70,7 @@ func TestCompactionLogLivePagination(t *testing.T) {
 	stat, err := SumUsedQuota(0, 0, 0, "", "", 0, "", filter)
 	require.NoError(t, err)
 	require.Equal(t, 2, stat.Concurrency)
-	require.Equal(t, 7, stat.Quota)
+	require.EqualValues(t, 7, stat.Quota)
 }
 
 func TestLogStatRedisConcurrency(t *testing.T) {

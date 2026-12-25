@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,25 +21,26 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 )
 
 const (
-	defaultTimeoutSeconds       = 10
-	defaultEndpoint             = "/api/ratio_config"
-	maxConcurrentFetches        = 8
-	maxRatioConfigBytes         = 10 << 20 // 10MB
-	floatEpsilon                = 1e-9
-	officialRatioPresetID       = -100
-	officialRatioPresetName     = "官方倍率预设"
-	officialRatioPresetBaseURL  = "https://basellm.github.io"
-	modelsDevPresetID           = -101
-	modelsDevPresetName         = "models.dev 价格预设"
-	modelsDevPresetBaseURL      = "https://models.dev"
-	modelsDevHost               = "models.dev"
-	modelsDevPath               = "/api.json"
-	modelsDevInputCostRatioBase = 1000.0
+	defaultTimeoutSeconds      = 10
+	defaultEndpoint            = "/api/ratio_config"
+	maxConcurrentFetches       = 8
+	maxRatioConfigBytes        = 10 << 20 // 10MB
+	floatEpsilon               = 1e-9
+	officialRatioPresetID      = -100
+	officialRatioPresetName    = "官方价格预设"
+	officialRatioPresetBaseURL = "https://basellm.github.io"
+	modelsDevPresetID          = -101
+	modelsDevPresetName        = "models.dev 价格预设"
+	modelsDevPresetBaseURL     = "https://models.dev"
+	modelsDevHost              = "models.dev"
+	modelsDevPath              = "/api.json"
 )
 
 func nearlyEqual(a, b float64) bool {
@@ -50,21 +50,46 @@ func nearlyEqual(a, b float64) bool {
 	return b-a < floatEpsilon
 }
 
-func valuesEqual(a, b interface{}) bool {
-	af, aok := a.(float64)
-	bf, bok := b.(float64)
-	if aok && bok {
-		return nearlyEqual(af, bf)
+type priceSheet map[string]map[string]float64
+
+func (s priceSheet) put(field, name string, value *float64) {
+	if value == nil || *value < 0 || math.IsNaN(*value) || math.IsInf(*value, 0) || strings.TrimSpace(name) == "" {
+		return
 	}
-	return a == b
+	if s[field] == nil {
+		s[field] = make(map[string]float64)
+	}
+	s[field][name] = *value
 }
 
-var ratioTypes = []string{"model_ratio", "completion_ratio", "cache_ratio", "model_price"}
+func (s priceSheet) add(name string, p types.TokenPrices) {
+	s.put("input_price", name, &p.Input)
+	s.put("output_price", name, &p.Output)
+	s.put("cache_read_price", name, p.CacheRead)
+	s.put("cache_write_price", name, p.CacheWrite)
+	s.put("cache_write_1h_price", name, p.CacheWrite1h)
+	s.put("image_price", name, p.Image)
+	s.put("audio_input_price", name, p.AudioInput)
+	s.put("audio_output_price", name, p.AudioOutput)
+}
+
+func catalogSheet(prices ratio_setting.TokenCatalog, fixed map[string]float64) priceSheet {
+	sheet := priceSheet{}
+	for name, p := range prices {
+		if _, perCall := fixed[name]; !perCall {
+			sheet.add(name, p)
+		}
+	}
+	for name, price := range fixed {
+		sheet.put("model_price", name, &price)
+	}
+	return sheet
+}
 
 type upstreamResult struct {
-	Name string         `json:"name"`
-	Data map[string]any `json:"data,omitempty"`
-	Err  string         `json:"err,omitempty"`
+	Name string     `json:"name"`
+	Data priceSheet `json:"data,omitempty"`
+	Err  string     `json:"err,omitempty"`
 }
 
 func FetchUpstreamRatios(c *gin.Context) {
@@ -242,9 +267,9 @@ func FetchUpstreamRatios(c *gin.Context) {
 				return
 			}
 
-			// type3: OpenRouter /v1/models -> convert per-token pricing to ratios
+			// type3: OpenRouter /v1/models -> convert per-token pricing to USD per million
 			if isOpenRouter {
-				converted, err := convertOpenRouterToRatioData(bytes.NewReader(bodyBytes))
+				converted, err := openRouterPrices(bytes.NewReader(bodyBytes))
 				if err != nil {
 					logger.LogWarn(c.Request.Context(), "OpenRouter parse failed from "+chItem.Name+": "+err.Error())
 					ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
@@ -254,9 +279,9 @@ func FetchUpstreamRatios(c *gin.Context) {
 				return
 			}
 
-			// type4: models.dev /api.json -> convert provider model pricing to ratios
+			// type4: models.dev /api.json -> convert provider model pricing to USD per million
 			if isModelsDev {
-				converted, err := convertModelsDevToRatioData(bytes.NewReader(bodyBytes))
+				converted, err := modelsDevPrices(bytes.NewReader(bodyBytes))
 				if err != nil {
 					logger.LogWarn(c.Request.Context(), "models.dev parse failed from "+chItem.Name+": "+err.Error())
 					ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
@@ -267,7 +292,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			}
 
 			// 兼容两种上游接口格式：
-			//  type1: /api/ratio_config -> data 为 map[string]any，包含 model_ratio/completion_ratio/cache_ratio/model_price
+			//  type1: /api/ratio_config -> data 为 map[string]any，包含 token_prices 和 model_price
 			//  type2: /api/pricing      -> data 为 []Pricing 列表，需要转换为与 type1 相同的 map 格式
 			var body struct {
 				Success bool            `json:"success"`
@@ -286,79 +311,11 @@ func FetchUpstreamRatios(c *gin.Context) {
 				return
 			}
 
-			// 若 Data 为空，将继续按 type1 尝试解析（与多数静态 ratio_config 兼容）
-
-			// 尝试按 type1 解析
-			var type1Data map[string]any
-			if err := common.Unmarshal(body.Data, &type1Data); err == nil {
-				// 如果包含至少一个 ratioTypes 字段，则认为是 type1
-				isType1 := false
-				for _, rt := range ratioTypes {
-					if _, ok := type1Data[rt]; ok {
-						isType1 = true
-						break
-					}
-				}
-				if isType1 {
-					ch <- upstreamResult{Name: uniqueName, Data: type1Data}
-					return
-				}
-			}
-
-			// 如果不是 type1，则尝试按 type2 (/api/pricing) 解析
-			var pricingItems []struct {
-				ModelName       string  `json:"model_name"`
-				QuotaType       int     `json:"quota_type"`
-				ModelRatio      float64 `json:"model_ratio"`
-				ModelPrice      float64 `json:"model_price"`
-				CompletionRatio float64 `json:"completion_ratio"`
-			}
-			if err := common.Unmarshal(body.Data, &pricingItems); err != nil {
-				logger.LogWarn(c.Request.Context(), "unrecognized data format from "+chItem.Name+": "+err.Error())
-				ch <- upstreamResult{Name: uniqueName, Err: "无法解析上游返回数据"}
+			converted, err := gatewayPrices(body.Data)
+			if err != nil {
+				ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 				return
 			}
-
-			modelRatioMap := make(map[string]float64)
-			completionRatioMap := make(map[string]float64)
-			modelPriceMap := make(map[string]float64)
-
-			for _, item := range pricingItems {
-				if item.QuotaType == 1 {
-					modelPriceMap[item.ModelName] = item.ModelPrice
-				} else {
-					modelRatioMap[item.ModelName] = item.ModelRatio
-					// completionRatio 可能为 0，此时也直接赋值，保持与上游一致
-					completionRatioMap[item.ModelName] = item.CompletionRatio
-				}
-			}
-
-			converted := make(map[string]any)
-
-			if len(modelRatioMap) > 0 {
-				ratioAny := make(map[string]any, len(modelRatioMap))
-				for k, v := range modelRatioMap {
-					ratioAny[k] = v
-				}
-				converted["model_ratio"] = ratioAny
-			}
-
-			if len(completionRatioMap) > 0 {
-				compAny := make(map[string]any, len(completionRatioMap))
-				for k, v := range completionRatioMap {
-					compAny[k] = v
-				}
-				converted["completion_ratio"] = compAny
-			}
-
-			if len(modelPriceMap) > 0 {
-				priceAny := make(map[string]any, len(modelPriceMap))
-				for k, v := range modelPriceMap {
-					priceAny[k] = v
-				}
-				converted["model_price"] = priceAny
-			}
-
 			ch <- upstreamResult{Name: uniqueName, Data: converted}
 		}(chn)
 	}
@@ -366,13 +323,10 @@ func FetchUpstreamRatios(c *gin.Context) {
 	wg.Wait()
 	close(ch)
 
-	localData := ratio_setting.GetExposedData()
-
+	book := ratio_setting.CurrentPrices()
+	localData := catalogSheet(book.Tokens, book.Fixed)
 	var testResults []dto.TestResult
-	var successfulChannels []struct {
-		name string
-		data map[string]any
-	}
+	var successfulChannels []upstreamResult
 
 	for r := range ch {
 		if r.Err != "" {
@@ -386,10 +340,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 				Name:   r.Name,
 				Status: "success",
 			})
-			successfulChannels = append(successfulChannels, struct {
-				name string
-				data map[string]any
-			}{name: r.Name, data: r.Data})
+			successfulChannels = append(successfulChannels, r)
 		}
 	}
 
@@ -404,184 +355,118 @@ func FetchUpstreamRatios(c *gin.Context) {
 	})
 }
 
-func buildDifferences(localData map[string]any, successfulChannels []struct {
-	name string
-	data map[string]any
-}) map[string]map[string]dto.DifferenceItem {
-	differences := make(map[string]map[string]dto.DifferenceItem)
-
-	allModels := make(map[string]struct{})
-
-	for _, ratioType := range ratioTypes {
-		if localRatioAny, ok := localData[ratioType]; ok {
-			if localRatio, ok := localRatioAny.(map[string]float64); ok {
-				for modelName := range localRatio {
-					allModels[modelName] = struct{}{}
+// Import both gateway endpoints. Legacy ratios are decoded only at this boundary.
+func gatewayPrices(data []byte) (priceSheet, error) {
+	var config struct {
+		Prices  json.RawMessage    `json:"token_prices"`
+		Fixed   map[string]float64 `json:"model_price"`
+		Ratios  json.RawMessage    `json:"model_ratio"`
+		Outputs json.RawMessage    `json:"completion_ratio"`
+		Reads   json.RawMessage    `json:"cache_ratio"`
+		Writes  json.RawMessage    `json:"create_cache_ratio"`
+		Unit    float64            `json:"quota_per_unit"`
+	}
+	if err := common.Unmarshal(data, &config); err == nil {
+		var catalog ratio_setting.TokenCatalog
+		var err error
+		if len(config.Prices) > 0 {
+			catalog, err = ratio_setting.ParseTokenPrices(string(config.Prices))
+		} else if len(config.Ratios) > 0 {
+			options := map[string]string{"ModelRatio": string(config.Ratios)}
+			for key, raw := range map[string]json.RawMessage{"CompletionRatio": config.Outputs, "CacheRatio": config.Reads, "CreateCacheRatio": config.Writes} {
+				if len(raw) > 0 {
+					options[key] = string(raw)
 				}
 			}
+			catalog, err = ratio_setting.ImportLegacyPrices(options, ratio_setting.LegacyUnit(config.Unit))
+		} else if config.Fixed == nil {
+			return nil, fmt.Errorf("missing model prices")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return catalogSheet(catalog, config.Fixed), nil
+	}
+	var rows []struct {
+		Name         string        `json:"model_name"`
+		Mode         string        `json:"billing_mode"`
+		Kind         int           `json:"quota_type"`
+		Fixed        *float64      `json:"model_price"`
+		Prices       *upstreamCost `json:"token_prices"`
+		InputFactor  *float64      `json:"model_ratio"`
+		OutputFactor *float64      `json:"completion_ratio"`
+		ReadFactor   *float64      `json:"cache_ratio"`
+		WriteFactor  *float64      `json:"create_cache_ratio"`
+		Unit         float64       `json:"quota_per_unit"`
+	}
+	if err := common.Unmarshal(data, &rows); err != nil {
+		return nil, err
+	}
+	sheet := priceSheet{}
+	for _, row := range rows {
+		if row.Mode == "tiered_expr" {
+			continue
+		}
+		if row.Kind == 1 {
+			sheet.put("model_price", row.Name, row.Fixed)
+			continue
+		}
+		if row.Prices != nil {
+			row.Prices.addTo(sheet, row.Name)
+			continue
+		}
+		if row.InputFactor != nil && row.OutputFactor != nil {
+			input := decimal.NewFromFloat(*row.InputFactor).Shift(6).Div(ratio_setting.LegacyUnit(row.Unit))
+			mul := func(v *float64) *float64 {
+				if v == nil {
+					return nil
+				}
+				return common.GetPointer(input.Mul(decimal.NewFromFloat(*v)).InexactFloat64())
+			}
+			sheet.add(row.Name, types.TokenPrices{Input: input.InexactFloat64(), Output: *mul(row.OutputFactor), CacheRead: mul(row.ReadFactor), CacheWrite: mul(row.WriteFactor)})
 		}
 	}
-
-	for _, channel := range successfulChannels {
-		for _, ratioType := range ratioTypes {
-			if upstreamRatio, ok := channel.data[ratioType].(map[string]any); ok {
-				for modelName := range upstreamRatio {
-					allModels[modelName] = struct{}{}
-				}
-			}
-		}
-	}
-
-	confidenceMap := make(map[string]map[string]bool)
-
-	// 预处理阶段：检查pricing接口的可信度
-	for _, channel := range successfulChannels {
-		confidenceMap[channel.name] = make(map[string]bool)
-
-		modelRatios, hasModelRatio := channel.data["model_ratio"].(map[string]any)
-		completionRatios, hasCompletionRatio := channel.data["completion_ratio"].(map[string]any)
-
-		if hasModelRatio && hasCompletionRatio {
-			// 遍历所有模型，检查是否满足不可信条件
-			for modelName := range allModels {
-				// 默认为可信
-				confidenceMap[channel.name][modelName] = true
-
-				// 检查是否满足不可信条件：model_ratio为37.5且completion_ratio为1
-				if modelRatioVal, ok := modelRatios[modelName]; ok {
-					if completionRatioVal, ok := completionRatios[modelName]; ok {
-						// 转换为float64进行比较
-						if modelRatioFloat, ok := modelRatioVal.(float64); ok {
-							if completionRatioFloat, ok := completionRatioVal.(float64); ok {
-								if modelRatioFloat == 37.5 && completionRatioFloat == 1.0 {
-									confidenceMap[channel.name][modelName] = false
-								}
-							}
-						}
-					}
-				}
-			}
-		} else {
-			// 如果不是从pricing接口获取的数据，则全部标记为可信
-			for modelName := range allModels {
-				confidenceMap[channel.name][modelName] = true
-			}
-		}
-	}
-
-	for modelName := range allModels {
-		for _, ratioType := range ratioTypes {
-			var localValue interface{} = nil
-			if localRatioAny, ok := localData[ratioType]; ok {
-				if localRatio, ok := localRatioAny.(map[string]float64); ok {
-					if val, exists := localRatio[modelName]; exists {
-						localValue = val
-					}
-				}
-			}
-
-			upstreamValues := make(map[string]interface{})
-			confidenceValues := make(map[string]bool)
-			hasUpstreamValue := false
-			hasDifference := false
-
-			for _, channel := range successfulChannels {
-				var upstreamValue interface{} = nil
-
-				if upstreamRatio, ok := channel.data[ratioType].(map[string]any); ok {
-					if val, exists := upstreamRatio[modelName]; exists {
-						upstreamValue = val
-						hasUpstreamValue = true
-
-						if localValue != nil && !valuesEqual(localValue, val) {
-							hasDifference = true
-						} else if valuesEqual(localValue, val) {
-							upstreamValue = "same"
-						}
-					}
-				}
-				if upstreamValue == nil && localValue == nil {
-					upstreamValue = "same"
-				}
-
-				if localValue == nil && upstreamValue != nil && upstreamValue != "same" {
-					hasDifference = true
-				}
-
-				upstreamValues[channel.name] = upstreamValue
-
-				confidenceValues[channel.name] = confidenceMap[channel.name][modelName]
-			}
-
-			shouldInclude := false
-
-			if localValue != nil {
-				if hasDifference {
-					shouldInclude = true
-				}
-			} else {
-				if hasUpstreamValue {
-					shouldInclude = true
-				}
-			}
-
-			if shouldInclude {
-				if differences[modelName] == nil {
-					differences[modelName] = make(map[string]dto.DifferenceItem)
-				}
-				differences[modelName][ratioType] = dto.DifferenceItem{
-					Current:    localValue,
-					Upstreams:  upstreamValues,
-					Confidence: confidenceValues,
-				}
-			}
-		}
-	}
-
-	channelHasDiff := make(map[string]bool)
-	for _, ratioMap := range differences {
-		for _, item := range ratioMap {
-			for chName, val := range item.Upstreams {
-				if val != nil && val != "same" {
-					channelHasDiff[chName] = true
-				}
-			}
-		}
-	}
-
-	for modelName, ratioMap := range differences {
-		for ratioType, item := range ratioMap {
-			for chName := range item.Upstreams {
-				if !channelHasDiff[chName] {
-					delete(item.Upstreams, chName)
-					delete(item.Confidence, chName)
-				}
-			}
-
-			allSame := true
-			for _, v := range item.Upstreams {
-				if v != "same" {
-					allSame = false
-					break
-				}
-			}
-			if len(item.Upstreams) == 0 || allSame {
-				delete(ratioMap, ratioType)
-			} else {
-				differences[modelName][ratioType] = item
-			}
-		}
-
-		if len(ratioMap) == 0 {
-			delete(differences, modelName)
-		}
-	}
-
-	return differences
+	return sheet, nil
 }
 
-func roundRatioValue(value float64) float64 {
-	return math.Round(value*1e6) / 1e6
+// Missing values are not free. Only report differences supplied by a source.
+func buildDifferences(local priceSheet, channels []upstreamResult) map[string]map[string]dto.DifferenceItem {
+	diffs := map[string]map[string]dto.DifferenceItem{}
+	for _, source := range channels {
+		for field, prices := range source.Data {
+			for name, price := range prices {
+				if _, done := diffs[name][field]; done {
+					continue
+				}
+				current, exists := local[field][name]
+				if exists && nearlyEqual(current, price) {
+					continue
+				}
+				item := dto.DifferenceItem{Upstreams: map[string]any{}, Confidence: map[string]bool{}}
+				if exists {
+					item.Current = current
+				}
+				for _, channel := range channels {
+					v, ok := channel.Data[field][name]
+					switch {
+					case !ok:
+						item.Upstreams[channel.Name] = nil
+					case exists && nearlyEqual(current, v):
+						item.Upstreams[channel.Name] = "same"
+					default:
+						item.Upstreams[channel.Name] = v
+					}
+					input, hasInput := channel.Data["input_price"][name]
+					item.Confidence[channel.Name] = !hasInput || input != 75 || channel.Data["output_price"][name] != 75
+				}
+				if diffs[name] == nil {
+					diffs[name] = map[string]dto.DifferenceItem{}
+				}
+				diffs[name][field] = item
+			}
+		}
+	}
+	return diffs
 }
 
 func isModelsDevAPIEndpoint(rawURL string) bool {
@@ -599,274 +484,89 @@ func isModelsDevAPIEndpoint(rawURL string) bool {
 	return path == modelsDevPath
 }
 
-// convertOpenRouterToRatioData parses OpenRouter's /v1/models response and converts
-// per-token USD pricing into the local ratio format.
-// model_ratio = prompt_price_per_token * 1_000_000 * (USD / 1000)
-//
-//	since 1 ratio unit = $0.002/1K tokens and USD=500, the factor is 500_000
-//
-// completion_ratio = completion_price / prompt_price (output/input multiplier)
-func convertOpenRouterToRatioData(reader io.Reader) (map[string]any, error) {
-	var orResp struct {
+type upstreamCost struct {
+	Input        *float64 `json:"input"`
+	Output       *float64 `json:"output"`
+	CacheRead    *float64 `json:"cache_read"`
+	CacheWrite   *float64 `json:"cache_write"`
+	CacheWrite1h *float64 `json:"cache_write_1h"`
+	Image        *float64 `json:"image"`
+	AudioInput   *float64 `json:"audio_input"`
+	AudioOutput  *float64 `json:"audio_output"`
+}
+
+func (p upstreamCost) valid() bool {
+	return p.Input != nil && *p.Input >= 0 && p.Output != nil && *p.Output >= 0
+}
+
+func (p upstreamCost) addTo(sheet priceSheet, name string) {
+	if p.valid() {
+		sheet.add(name, types.TokenPrices{Input: *p.Input, Output: *p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, CacheWrite1h: p.CacheWrite1h, Image: p.Image, AudioInput: p.AudioInput, AudioOutput: p.AudioOutput})
+	}
+}
+
+func openRouterPrices(reader io.Reader) (priceSheet, error) {
+	var response struct {
 		Data []struct {
-			ID      string `json:"id"`
-			Pricing struct {
-				Prompt         string `json:"prompt"`
-				Completion     string `json:"completion"`
-				InputCacheRead string `json:"input_cache_read"`
-			} `json:"pricing"`
+			ID      string            `json:"id"`
+			Pricing map[string]string `json:"pricing"`
 		} `json:"data"`
 	}
-
-	if err := common.DecodeJson(reader, &orResp); err != nil {
-		return nil, fmt.Errorf("failed to decode OpenRouter response: %w", err)
+	if err := common.DecodeJson(reader, &response); err != nil {
+		return nil, err
 	}
-
-	modelRatioMap := make(map[string]any)
-	completionRatioMap := make(map[string]any)
-	cacheRatioMap := make(map[string]any)
-
-	for _, m := range orResp.Data {
-		promptPrice, promptErr := strconv.ParseFloat(m.Pricing.Prompt, 64)
-		completionPrice, compErr := strconv.ParseFloat(m.Pricing.Completion, 64)
-
-		if promptErr != nil && compErr != nil {
-			// Both unparseable — skip this model
-			continue
-		}
-
-		// Treat parse errors as 0
-		if promptErr != nil {
-			promptPrice = 0
-		}
-		if compErr != nil {
-			completionPrice = 0
-		}
-
-		// Negative values are sentinel values (e.g., -1 for dynamic/variable pricing) — skip
-		if promptPrice < 0 || completionPrice < 0 {
-			continue
-		}
-
-		if promptPrice == 0 && completionPrice == 0 {
-			// Free model
-			modelRatioMap[m.ID] = 0.0
-			continue
-		}
-		if promptPrice <= 0 {
-			// No meaningful prompt baseline, cannot derive ratios safely.
-			continue
-		}
-
-		// Normal case: promptPrice > 0
-		ratio := promptPrice * 1000 * ratio_setting.USD
-		ratio = roundRatioValue(ratio)
-		modelRatioMap[m.ID] = ratio
-
-		compRatio := completionPrice / promptPrice
-		compRatio = roundRatioValue(compRatio)
-		completionRatioMap[m.ID] = compRatio
-
-		// Convert input_cache_read to cache_ratio (= cache_read_price / prompt_price)
-		if m.Pricing.InputCacheRead != "" {
-			if cachePrice, err := strconv.ParseFloat(m.Pricing.InputCacheRead, 64); err == nil && cachePrice >= 0 {
-				cacheRatio := cachePrice / promptPrice
-				cacheRatio = roundRatioValue(cacheRatio)
-				cacheRatioMap[m.ID] = cacheRatio
+	sheet := priceSheet{}
+	for _, m := range response.Data {
+		perMillion := func(key string) *float64 {
+			v, err := decimal.NewFromString(m.Pricing[key])
+			if err != nil || v.IsNegative() || v.Exponent() < -100 || v.Exponent() > 100 {
+				return nil
 			}
+			return common.GetPointer(v.Shift(6).InexactFloat64())
 		}
+		cost := upstreamCost{Input: perMillion("prompt"), Output: perMillion("completion"), CacheRead: perMillion("input_cache_read"), CacheWrite: perMillion("input_cache_write")}
+		cost.addTo(sheet, m.ID)
 	}
-
-	converted := make(map[string]any)
-	if len(modelRatioMap) > 0 {
-		converted["model_ratio"] = modelRatioMap
-	}
-	if len(completionRatioMap) > 0 {
-		converted["completion_ratio"] = completionRatioMap
-	}
-	if len(cacheRatioMap) > 0 {
-		converted["cache_ratio"] = cacheRatioMap
-	}
-
-	return converted, nil
+	return sheet, nil
 }
 
-type modelsDevProvider struct {
-	Models map[string]modelsDevModel `json:"models"`
-}
-
-type modelsDevModel struct {
-	Cost modelsDevCost `json:"cost"`
-}
-
-type modelsDevCost struct {
-	Input     *float64 `json:"input"`
-	Output    *float64 `json:"output"`
-	CacheRead *float64 `json:"cache_read"`
-}
-
-type modelsDevCandidate struct {
-	Provider  string
-	Input     float64
-	Output    *float64
-	CacheRead *float64
-}
-
-func cloneFloatPtr(v *float64) *float64 {
-	if v == nil {
-		return nil
+// models.dev already quotes USD per million. Resolve duplicate names using
+// the lowest positive input cost, then provider name as a stable tie-break.
+func modelsDevPrices(reader io.Reader) (priceSheet, error) {
+	var providers map[string]struct {
+		Models map[string]struct {
+			Cost upstreamCost `json:"cost"`
+		} `json:"models"`
 	}
-	out := *v
-	return &out
-}
-
-func isValidNonNegativeCost(v float64) bool {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return false
+	if err := common.DecodeJson(reader, &providers); err != nil {
+		return nil, err
 	}
-	return v >= 0
-}
-
-func buildModelsDevCandidate(provider string, cost modelsDevCost) (modelsDevCandidate, bool) {
-	if cost.Input == nil {
-		return modelsDevCandidate{}, false
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
 	}
-
-	input := *cost.Input
-	if !isValidNonNegativeCost(input) {
-		return modelsDevCandidate{}, false
-	}
-
-	var output *float64
-	if cost.Output != nil {
-		if !isValidNonNegativeCost(*cost.Output) {
-			return modelsDevCandidate{}, false
-		}
-		output = cloneFloatPtr(cost.Output)
-	}
-
-	// input=0/output>0 cannot be transformed into local ratio.
-	if input == 0 && output != nil && *output > 0 {
-		return modelsDevCandidate{}, false
-	}
-
-	var cacheRead *float64
-	if cost.CacheRead != nil && isValidNonNegativeCost(*cost.CacheRead) {
-		cacheRead = cloneFloatPtr(cost.CacheRead)
-	}
-
-	return modelsDevCandidate{
-		Provider:  provider,
-		Input:     input,
-		Output:    output,
-		CacheRead: cacheRead,
-	}, true
-}
-
-func shouldReplaceModelsDevCandidate(current, next modelsDevCandidate) bool {
-	currentNonZero := current.Input > 0
-	nextNonZero := next.Input > 0
-	if currentNonZero != nextNonZero {
-		// Prefer non-zero pricing data; this matches "cheapest non-zero" conflict policy.
-		return nextNonZero
-	}
-	if nextNonZero && !nearlyEqual(next.Input, current.Input) {
-		return next.Input < current.Input
-	}
-	// Stable tie-breaker for deterministic result.
-	return next.Provider < current.Provider
-}
-
-// convertModelsDevToRatioData parses models.dev /api.json and converts
-// provider pricing metadata into local ratio format.
-// models.dev costs are USD per 1M tokens:
-//
-//	model_ratio = input_cost_per_1M / 2
-//	completion_ratio = output_cost / input_cost
-//	cache_ratio = cache_read_cost / input_cost
-//
-// Duplicate model keys across providers are resolved by selecting the
-// cheapest non-zero input cost. If only zero-priced candidates exist,
-// a zero ratio is kept.
-func convertModelsDevToRatioData(reader io.Reader) (map[string]any, error) {
-	var upstreamData map[string]modelsDevProvider
-	if err := common.DecodeJson(reader, &upstreamData); err != nil {
-		return nil, fmt.Errorf("failed to decode models.dev response: %w", err)
-	}
-	if len(upstreamData) == 0 {
-		return nil, fmt.Errorf("empty models.dev response")
-	}
-
-	providers := make([]string, 0, len(upstreamData))
-	for provider := range upstreamData {
-		providers = append(providers, provider)
-	}
-	sort.Strings(providers)
-
-	selectedCandidates := make(map[string]modelsDevCandidate)
-	for _, provider := range providers {
-		providerData := upstreamData[provider]
-		if len(providerData.Models) == 0 {
-			continue
-		}
-
-		modelNames := make([]string, 0, len(providerData.Models))
-		for modelName := range providerData.Models {
-			modelNames = append(modelNames, modelName)
-		}
-		sort.Strings(modelNames)
-
-		for _, modelName := range modelNames {
-			candidate, ok := buildModelsDevCandidate(provider, providerData.Models[modelName].Cost)
-			if !ok {
+	sort.Strings(names)
+	chosen := map[string]upstreamCost{}
+	for _, provider := range names {
+		for name, m := range providers[provider].Models {
+			p := m.Cost
+			if !p.valid() {
 				continue
 			}
-			current, exists := selectedCandidates[modelName]
-			if !exists || shouldReplaceModelsDevCandidate(current, candidate) {
-				selectedCandidates[modelName] = candidate
+			current, exists := chosen[name]
+			if !exists || (*p.Input > 0 && (*current.Input == 0 || *p.Input < *current.Input)) {
+				chosen[name] = p
 			}
 		}
 	}
-
-	if len(selectedCandidates) == 0 {
+	if len(chosen) == 0 {
 		return nil, fmt.Errorf("no valid models.dev pricing entries found")
 	}
-
-	modelRatioMap := make(map[string]any)
-	completionRatioMap := make(map[string]any)
-	cacheRatioMap := make(map[string]any)
-
-	for modelName, candidate := range selectedCandidates {
-		if candidate.Input == 0 {
-			modelRatioMap[modelName] = 0.0
-			continue
-		}
-
-		modelRatio := candidate.Input * float64(ratio_setting.USD) / modelsDevInputCostRatioBase
-		modelRatioMap[modelName] = roundRatioValue(modelRatio)
-
-		if candidate.Output != nil {
-			completionRatio := *candidate.Output / candidate.Input
-			completionRatioMap[modelName] = roundRatioValue(completionRatio)
-		}
-
-		if candidate.CacheRead != nil {
-			cacheRatio := *candidate.CacheRead / candidate.Input
-			cacheRatioMap[modelName] = roundRatioValue(cacheRatio)
-		}
+	sheet := priceSheet{}
+	for name, cost := range chosen {
+		cost.addTo(sheet, name)
 	}
-
-	converted := make(map[string]any)
-	if len(modelRatioMap) > 0 {
-		converted["model_ratio"] = modelRatioMap
-	}
-	if len(completionRatioMap) > 0 {
-		converted["completion_ratio"] = completionRatioMap
-	}
-	if len(cacheRatioMap) > 0 {
-		converted["cache_ratio"] = cacheRatioMap
-	}
-	return converted, nil
+	return sheet, nil
 }
 
 func GetSyncableChannels(c *gin.Context) {

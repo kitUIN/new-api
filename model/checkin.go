@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math/rand"
 	"time"
 
@@ -12,17 +13,17 @@ import (
 
 // Checkin 签到记录
 type Checkin struct {
-	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	UserId       int    `json:"user_id" gorm:"not null;uniqueIndex:idx_user_checkin_date"`
-	CheckinDate  string `json:"checkin_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_user_checkin_date"` // 格式: YYYY-MM-DD
-	QuotaAwarded int    `json:"quota_awarded" gorm:"not null"`
-	CreatedAt    int64  `json:"created_at" gorm:"bigint"`
+	Id           int       `json:"id" gorm:"primaryKey;autoIncrement"`
+	UserId       int       `json:"user_id" gorm:"not null;uniqueIndex:idx_user_checkin_date"`
+	CheckinDate  string    `json:"checkin_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_user_checkin_date"` // 格式: YYYY-MM-DD
+	QuotaAwarded money.USD `json:"quota_awarded" gorm:"not null"`
+	CreatedAt    int64     `json:"created_at" gorm:"bigint"`
 }
 
 // CheckinRecord 用于API返回的签到记录（不包含敏感字段）
 type CheckinRecord struct {
-	CheckinDate  string `json:"checkin_date"`
-	QuotaAwarded int    `json:"quota_awarded"`
+	CheckinDate  string    `json:"checkin_date"`
+	QuotaAwarded money.USD `json:"quota_awarded"`
 }
 
 func (Checkin) TableName() string {
@@ -70,7 +71,7 @@ func UserCheckin(userId int) (*Checkin, error) {
 	// 计算随机额度奖励
 	quotaAwarded := setting.MinQuota
 	if setting.MaxQuota > setting.MinQuota {
-		quotaAwarded = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
+		quotaAwarded = setting.MinQuota + money.USD(rand.Int63n(int64(setting.MaxQuota-setting.MinQuota)+1))
 	}
 
 	today := time.Now().Format("2006-01-02")
@@ -92,7 +93,7 @@ func UserCheckin(userId int) (*Checkin, error) {
 }
 
 // userCheckinWithTransaction 使用事务执行签到（适用于 MySQL 和 PostgreSQL）
-func userCheckinWithTransaction(checkin *Checkin, userId int, quotaAwarded int) (*Checkin, error) {
+func userCheckinWithTransaction(checkin *Checkin, userId int, quotaAwarded money.USD) (*Checkin, error) {
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		// 步骤1: 创建签到记录
 		// 数据库有唯一约束 (user_id, checkin_date)，可以防止并发重复签到
@@ -122,7 +123,7 @@ func userCheckinWithTransaction(checkin *Checkin, userId int, quotaAwarded int) 
 }
 
 // userCheckinWithoutTransaction 不使用事务执行签到（适用于 SQLite）
-func userCheckinWithoutTransaction(checkin *Checkin, userId int, quotaAwarded int) (*Checkin, error) {
+func userCheckinWithoutTransaction(checkin *Checkin, userId int, quotaAwarded money.USD) (*Checkin, error) {
 	// 步骤1: 创建签到记录
 	// 数据库有唯一约束 (user_id, checkin_date)，可以防止并发重复签到
 	if err := DB.Create(checkin).Error; err != nil {
@@ -165,7 +166,7 @@ func GetUserCheckinStats(userId int, month string) (map[string]interface{}, erro
 
 	// 获取用户所有时间的签到统计
 	var totalCheckins int64
-	var totalQuota int64
+	var totalQuota money.USD
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Count(&totalCheckins)
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Select("COALESCE(SUM(quota_awarded), 0)").Scan(&totalQuota)
 

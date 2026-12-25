@@ -87,7 +87,7 @@ func TestResponsesSemanticTTFT(t *testing.T) {
 				require.Equal(t, body.before[3], info.FirstResponseTime, "later deltas cannot move TTFT")
 				_, _, recordedFirstByte, _ := info.UpstreamTiming()
 				require.Equal(t, firstByte, recordedFirstByte)
-				other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+				other := service.GenerateTextOtherInfo(c, info, 0)
 				require.Equal(t, float64(body.before[3].UnixMilli()-info.StartTime.UnixMilli()), other["frt"])
 				require.Contains(t, recorder.Body.String(), "hello")
 				if !chat {
@@ -208,7 +208,7 @@ func TestOaiResponsesStreamHandler_ClientGoneBeforeTerminal(t *testing.T) {
 	require.False(t, info.HasFirstResponseTime())
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+	other := service.GenerateTextOtherInfo(c, info, 0)
 	require.NotContains(t, other, "frt")
 	require.NotContains(t, other, "first_response_ms")
 	require.NotContains(t, other, "upstream_to_first_response_ms")

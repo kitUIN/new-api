@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strings"
 	"time"
 
@@ -22,35 +23,35 @@ type Log struct {
 	UpstreamWindow  *UpstreamWindow     `json:"-" gorm:"embedded;embeddedPrefix:upstream_"`
 	UpstreamAccount *LogUpstreamAccount `json:"upstream_account,omitempty" gorm:"-"`
 
-	LiveID              string  `json:"live_id,omitempty" gorm:"-"`
-	LifecycleID         *string `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
-	Id                  int     `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
-	UserId              int     `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_logs_user_created,priority:1"`
-	CreatedAt           int64   `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_logs_user_created,priority:2;index:idx_created_at_type;index:idx_logs_window_activity,priority:2;index:idx_logs_window_totals,priority:3"`
-	Type                int     `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_pending,priority:1;index:idx_logs_window_activity,priority:1;index:idx_logs_window_totals,priority:2"`
-	Content             string  `json:"content"`
-	Username            string  `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
-	TokenName           string  `json:"token_name" gorm:"index;default:''"`
-	ModelName           string  `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
-	Quota               int     `json:"quota" gorm:"default:0;index:idx_logs_window_totals,priority:4"`
-	PromptTokens        int     `json:"prompt_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:5"`
-	CompletionTokens    int     `json:"completion_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:6"`
-	CacheTokens         int     `json:"cache_read_tokens" gorm:"default:0"`
-	CacheCreationTokens int     `json:"cache_write_tokens" gorm:"default:0"`
-	UseTime             int     `json:"use_time" gorm:"default:0"`
-	IsStream            bool    `json:"is_stream"`
-	ChannelId           int     `json:"channel" gorm:"index"`
-	ChannelName         string  `json:"channel_name" gorm:"->"`
-	DisplayName         string  `json:"display_name,omitempty" gorm:"-"`
-	QQId                string  `json:"qq_id,omitempty" gorm:"-"`
-	TokenId             int     `json:"token_id" gorm:"default:0;index"`
-	Group               string  `json:"group" gorm:"index"`
-	Ip                  string  `json:"ip" gorm:"index;default:''"`
-	RequestId           string  `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
-	Other               string  `json:"other"`
-	Status              string  `json:"status,omitempty" gorm:"size:32;default:''"`
-	FinishedAt          int64   `json:"finished_at,omitempty" gorm:"default:0"`
-	HeartbeatAt         int64   `json:"-" gorm:"default:0;index:idx_logs_pending,priority:2"`
+	LiveID              string    `json:"live_id,omitempty" gorm:"-"`
+	LifecycleID         *string   `json:"-" gorm:"size:64;uniqueIndex:uidx_log_lifecycle"`
+	Id                  int       `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
+	UserId              int       `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_logs_user_created,priority:1"`
+	CreatedAt           int64     `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:2;index:idx_logs_user_created,priority:2;index:idx_created_at_type;index:idx_logs_window_activity,priority:2;index:idx_logs_window_totals,priority:3"`
+	Type                int       `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_pending,priority:1;index:idx_logs_window_activity,priority:1;index:idx_logs_window_totals,priority:2"`
+	Content             string    `json:"content"`
+	Username            string    `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
+	TokenName           string    `json:"token_name" gorm:"index;default:''"`
+	ModelName           string    `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
+	Quota               money.USD `json:"quota" gorm:"default:0;index:idx_logs_window_totals,priority:4"`
+	PromptTokens        int       `json:"prompt_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:5"`
+	CompletionTokens    int       `json:"completion_tokens" gorm:"default:0;index:idx_logs_window_totals,priority:6"`
+	CacheTokens         int       `json:"cache_read_tokens" gorm:"default:0"`
+	CacheCreationTokens int       `json:"cache_write_tokens" gorm:"default:0"`
+	UseTime             int       `json:"use_time" gorm:"default:0"`
+	IsStream            bool      `json:"is_stream"`
+	ChannelId           int       `json:"channel" gorm:"index"`
+	ChannelName         string    `json:"channel_name" gorm:"->"`
+	DisplayName         string    `json:"display_name,omitempty" gorm:"-"`
+	QQId                string    `json:"qq_id,omitempty" gorm:"-"`
+	TokenId             int       `json:"token_id" gorm:"default:0;index"`
+	Group               string    `json:"group" gorm:"index"`
+	Ip                  string    `json:"ip" gorm:"index;default:''"`
+	RequestId           string    `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
+	Other               string    `json:"other"`
+	Status              string    `json:"status,omitempty" gorm:"size:32;default:''"`
+	FinishedAt          int64     `json:"finished_at,omitempty" gorm:"default:0"`
+	HeartbeatAt         int64     `json:"-" gorm:"default:0;index:idx_logs_pending,priority:2"`
 }
 
 // don't use iota, avoid change log type value
@@ -254,7 +255,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
-	DividendQuota       int                    `json:"dividend_quota,omitempty"`
+	DividendQuota       money.USD              `json:"dividend_quota,omitempty"`
 	ChannelId           int                    `json:"channel_id"`
 	PromptTokens        int                    `json:"prompt_tokens"`
 	CompletionTokens    int                    `json:"completion_tokens"`
@@ -263,7 +264,7 @@ type RecordConsumeLogParams struct {
 	TokenUsed           int                    `json:"token_used"`
 	ModelName           string                 `json:"model_name"`
 	TokenName           string                 `json:"token_name"`
-	Quota               int                    `json:"quota"`
+	Quota               money.USD              `json:"quota"`
 	Content             string                 `json:"content"`
 	TokenId             int                    `json:"token_id"`
 	UseTimeSeconds      int                    `json:"use_time_seconds"`
@@ -273,7 +274,7 @@ type RecordConsumeLogParams struct {
 	RelayInfo           *relaycommon.RelayInfo `json:"-"`
 }
 
-func billingLogOther(other map[string]any, temporaryQuotaUsed int) string {
+func billingLogOther(other map[string]any, temporaryQuotaUsed money.USD) string {
 	if temporaryQuotaUsed > 0 {
 		if other == nil {
 			other = make(map[string]any)
@@ -325,7 +326,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		return
 	}
 	if common.DebugEnabled {
-		logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, quota=%d", userId, params.Quota))
+		logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, quota=$%s", userId, params.Quota))
 	}
 	otherStr := billingLogOther(appendRequestLogInfo(c, params.Other), temporaryQuotaUsed)
 	log := &Log{
@@ -414,11 +415,11 @@ type RecordTaskBillingLogParams struct {
 	Content       string
 	ChannelId     int
 	ModelName     string
-	Quota         int
+	Quota         money.USD
 	TokenId       int
 	Group         string
 	Other         map[string]interface{}
-	DividendQuota int
+	DividendQuota money.USD
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -781,14 +782,14 @@ func fillLogUserProfiles(logs []*Log) error {
 }
 
 type Stat struct {
-	Quota               int `json:"quota"`
-	Rpm                 int `json:"rpm"`
-	Tpm                 int `json:"tpm"`
-	Concurrency         int `json:"concurrency"`
-	PromptTokens        int `json:"prompt_tokens"`
-	CompletionTokens    int `json:"completion_tokens"`
-	CacheTokens         int `json:"cache_tokens"`
-	CacheCreationTokens int `json:"cache_creation_tokens"`
+	Quota               money.USD `json:"quota"`
+	Rpm                 int       `json:"rpm"`
+	Tpm                 int       `json:"tpm"`
+	Concurrency         int       `json:"concurrency"`
+	PromptTokens        int       `json:"prompt_tokens"`
+	CompletionTokens    int       `json:"completion_tokens"`
+	CacheTokens         int       `json:"cache_tokens"`
+	CacheCreationTokens int       `json:"cache_creation_tokens"`
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, channel int, group string, filter UsageLogFilter) (stat Stat, err error) {

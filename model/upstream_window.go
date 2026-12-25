@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/url"
 	"slices"
 	"strings"
@@ -165,12 +166,12 @@ func ListUpstreamWindowProviders(ctx context.Context, ids []int64, searchOnly bo
 
 type UpstreamWindowTotals struct {
 	UpstreamWindow
-	Requests         int64 `json:"requests"`
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	Quota            int64 `json:"quota"`
-	FirstCall        int64 `json:"first_call"`
-	LastCall         int64 `json:"last_call"`
+	Requests         int64     `json:"requests"`
+	PromptTokens     int64     `json:"prompt_tokens"`
+	CompletionTokens int64     `json:"completion_tokens"`
+	Quota            money.USD `json:"quota"`
+	FirstCall        int64     `json:"first_call"`
+	LastCall         int64     `json:"last_call"`
 }
 
 func windowConsumption(ctx context.Context, username string) *gorm.DB {

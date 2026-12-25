@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,13 +108,13 @@ type TokenCountMeta struct {
 // RequestTrafficFee freezes the per-request rate before any channel retry.
 // Quota is a flat surcharge, outside model, group and service-tier multipliers.
 type RequestTrafficFee struct {
-	FreeMiB     int     `json:"free_mib"`
-	BillableMiB float64 `json:"billable_mib"`
-	USDPerMiB   float64 `json:"usd_per_mib"`
-	Quota       int     `json:"quota"`
+	FreeMiB     int       `json:"free_mib"`
+	BillableMiB float64   `json:"billable_mib"`
+	USDPerMiB   float64   `json:"usd_per_mib"`
+	Quota       money.USD `json:"quota"`
 }
 
-func (info *RelayInfo) TrafficFeeQuota() int {
+func (info *RelayInfo) TrafficFeeQuota() money.USD {
 	if info.TrafficFee == nil {
 		return 0
 	}
@@ -169,7 +170,7 @@ type RelayInfo struct {
 	ServiceTierBillingMultiplier  float64
 	UserSetting                   dto.UserSetting
 	UserEmail                     string
-	UserQuota                     int
+	UserQuota                     money.USD
 	RelayFormat                   types.RelayFormat
 	Transport                     types.RelayTransport
 	UpstreamTransport             types.RelayTransport
@@ -178,7 +179,7 @@ type RelayInfo struct {
 	ResponsesWebSocketWarmup      bool // Whether this round explicitly requested generate: false.
 	SendResponseCount             int
 	ReceivedResponseCount         int
-	FinalPreConsumedQuota         int // 最终预消耗的配额
+	FinalPreConsumedQuota         money.USD // 最终预消耗的配额
 	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
 	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
 	// 必须在提交前锁定全额。
@@ -188,23 +189,23 @@ type RelayInfo struct {
 	Billing BillingSettler
 	// BillingSource indicates whether this request is billed from wallet quota or subscription.
 	// "" or "wallet" => wallet; "subscription" => subscription
-	DividendCharged int
+	DividendCharged money.USD
 	TemporaryDebits types.TemporaryLots
 	BillingSource   string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
-	SubscriptionPreConsumed int64
+	SubscriptionPreConsumed money.USD
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
-	SubscriptionPostDelta int64
+	SubscriptionPostDelta money.USD
 	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
 	SubscriptionPlanId    int
 	SubscriptionPlanTitle string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
-	SubscriptionAmountTotal               int64
-	SubscriptionAmountUsedAfterPreConsume int64
+	SubscriptionAmountTotal               money.USD
+	SubscriptionAmountUsedAfterPreConsume money.USD
 	IsClaudeBetaQuery                     bool // /v1/messages?beta=true
 	IsChannelTest                         bool // channel test request
 	RetryIndex                            int
@@ -548,6 +549,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 	if reqId == "" {
 		reqId = common.GetTimeString() + common.GetRandomString(8)
 	}
+	userUSD, _ := common.GetContextKeyType[money.USD](c, constant.ContextKeyUserQuota)
 	info := &RelayInfo{
 		Request:                      request,
 		Transport:                    types.RelayTransportHTTP,
@@ -558,7 +560,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		UsingGroup: routing.ActualGroup(c, common.GetContextKeyString(c, constant.ContextKeyUsingGroup)),
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
-		UserQuota:  common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
+		UserQuota:  userUSD,
 		UserEmail:  common.GetContextKeyString(c, constant.ContextKeyUserEmail),
 
 		OriginModelName: common.GetContextKeyString(c, constant.ContextKeyOriginalModel),

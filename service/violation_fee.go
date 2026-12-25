@@ -2,10 +2,10 @@ package service
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -81,22 +81,11 @@ func shouldChargeViolationFee(err *types.NewAPIError) bool {
 	return HasCSAMViolationMarker(err)
 }
 
-func calcViolationFeeQuota(amount, groupRatio float64) int {
-	if amount <= 0 {
+func calcViolationFeeQuota(amount, groupRatio float64) money.USD {
+	if amount <= 0 || groupRatio <= 0 {
 		return 0
 	}
-	if groupRatio <= 0 {
-		return 0
-	}
-	quota := decimal.NewFromFloat(amount).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
-		Mul(decimal.NewFromFloat(groupRatio)).
-		Round(0).
-		IntPart()
-	if quota <= 0 {
-		return 0
-	}
-	return int(quota)
+	return money.Round(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)))
 }
 
 // ChargeViolationFeeIfNeeded charges an additional fee after the normal flow finishes (including refund).

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strconv"
 	"strings"
 
@@ -38,19 +39,19 @@ type User struct {
 	TelegramId       string              `json:"telegram_id" gorm:"column:telegram_id;index"`
 	VerificationCode string              `json:"verification_code" gorm:"-:all"`                                    // this field is only for Email verification, don't save it to database!
 	AccessToken      *string             `json:"access_token" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int                 `json:"quota" gorm:"type:int;default:0"`
-	DividendQuota    int                 `json:"dividend_quota" gorm:"type:bigint;not null;default:0"`
+	Quota            money.USD           `json:"quota" gorm:"default:0"`
+	DividendQuota    money.USD           `json:"dividend_quota" gorm:"not null;default:0"`
 	TemporaryLots    types.TemporaryLots `json:"-" gorm:"type:text"`
 	NextQuotaExpiry  int64               `json:"-" gorm:"not null;default:0;index"`
-	UsedQuota        int                 `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount     int                 `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	UsedQuota        money.USD           `json:"used_quota" gorm:"default:0;column:used_quota"` // used quota
+	RequestCount     int                 `json:"request_count" gorm:"type:int;default:0;"`      // request number
 	CreatedTime      int64               `json:"created_time" gorm:"bigint;default:0"`
 	AccessedTime     int64               `json:"accessed_time" gorm:"bigint;default:0"`
 	Group            string              `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode          string              `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount         int                 `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int                 `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int                 `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	AffQuota         money.USD           `json:"aff_quota" gorm:"default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota  money.USD           `json:"aff_history_quota" gorm:"default:0;column:aff_history"` // 邀请历史额度
 	InviterId        int                 `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	DeletedAt        gorm.DeletedAt      `gorm:"index"`
 	LinuxDOId        string              `json:"linux_do_id" gorm:"column:linux_do_id;index"`
@@ -61,8 +62,8 @@ type User struct {
 	AllowNegativeBalance bool `json:"allow_negative_balance" gorm:"not null;default:false"`
 	// NegativeBalanceLimit is the maximum allowed deficit in quota units. Zero
 	// preserves the historical unlimited-negative-balance behavior.
-	NegativeBalanceLimit int  `json:"negative_balance_limit" gorm:"type:bigint;not null;default:0" validate:"min=0"`
-	ConcurrencyLimit     *int `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
+	NegativeBalanceLimit money.USD `json:"negative_balance_limit" gorm:"not null;default:0" validate:"min=0"`
+	ConcurrencyLimit     *int      `json:"concurrency_limit" validate:"omitempty,min=-1,max=100000000"` // nil/-1 inherit, 0 unlimited
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -345,10 +346,10 @@ func inviteUser(inviterId int) (err error) {
 	return DB.Omit("AllowNegativeBalance", "NegativeBalanceLimit", "ConcurrencyLimit", "DividendQuota", "TemporaryLots", "NextQuotaExpiry").Save(user).Error
 }
 
-func (user *User) TransferAffQuotaToQuota(quota int) error {
+func (user *User) TransferAffQuotaToQuota(quota money.USD) error {
 	// 检查quota是否小于最小额度
-	if float64(quota) < common.QuotaPerUnit {
-		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(int(common.QuotaPerUnit)))
+	if quota < money.Dollar {
+		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(money.Dollar))
 	}
 
 	// 开始数据库事务
@@ -418,7 +419,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		return err
 	}
 	now := common.GetTimestamp()
-	grant := func(amount int, description string) error {
+	grant := func(amount money.USD, description string) error {
 		return creditTemporaryQuota(tx, user, types.TemporaryLot{Quota: amount, Description: description, ExpiresAt: temporaryExpiry(now, 7)}, now, 0, "")
 	}
 	if gift := common.QuotaForNewUser; gift > 0 {
@@ -799,7 +800,7 @@ func ValidateAccessToken(token string) (*User, error) {
 }
 
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
-func GetUserQuota(id int, fromDB bool) (quota int, err error) {
+func GetUserQuota(id int, fromDB bool) (quota money.USD, err error) {
 	defer func() {
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
@@ -832,7 +833,7 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 
 // CheckWalletQuota reads the admin permission from the database only when the
 // balance is insufficient, so a cached permission cannot outlive revocation.
-func CheckWalletQuota(id, required int) (balance int, allowed bool, err error) {
+func CheckWalletQuota(id int, required money.USD) (balance money.USD, allowed bool, err error) {
 	balance, err = GetUserQuota(id, false)
 	if err != nil {
 		return 0, false, err
@@ -848,7 +849,7 @@ func CheckWalletQuota(id, required int) (balance int, allowed bool, err error) {
 	return balance, user.canPreConsume(balance, required), nil
 }
 
-func (user *User) canPreConsume(balance, required int) bool {
+func (user *User) canPreConsume(balance, required money.USD) bool {
 	if balance >= required {
 		return true
 	}
@@ -858,7 +859,7 @@ func (user *User) canPreConsume(balance, required int) bool {
 		balance >= required-user.NegativeBalanceLimit)
 }
 
-func GetUserUsedQuota(id int) (quota int, err error) {
+func GetUserUsedQuota(id int) (quota money.USD, err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Select("used_quota").Find(&quota).Error
 	return quota, err
 }
@@ -934,7 +935,7 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
-func IncreaseUserQuota(id int, quota int, _ bool) (err error) {
+func IncreaseUserQuota(id int, quota money.USD, _ bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -950,7 +951,7 @@ func IncreaseUserQuota(id int, quota int, _ bool) (err error) {
 	return nil
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
+func increaseUserQuota(id int, quota money.USD) (err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", quota)).Error
 	if err != nil {
 		return err
@@ -958,7 +959,7 @@ func increaseUserQuota(id int, quota int) (err error) {
 	return err
 }
 
-func DecreaseUserQuota(id int, quota int, db bool) error {
+func DecreaseUserQuota(id int, quota money.USD, db bool) error {
 	if quota < 0 {
 		return errors.New("negative wallet debit")
 	}
@@ -971,18 +972,18 @@ var ErrNegativeBalanceLimitExceeded = errors.New("negative wallet balance limit 
 
 // AdjustQuotaByAdmin checks the saved permission and updates the wallet under
 // the same row lock. The previous balance is returned for the management log.
-func AdjustQuotaByAdmin(id, value int, override bool) (previous int, err error) {
+func AdjustQuotaByAdmin(id int, value money.USD, override bool) (previous money.USD, err error) {
 	return adjustOrdinaryQuota(id, value, override, false)
 }
 
-func RefundQuotaByAdmin(id, amount int) (int, error) {
+func RefundQuotaByAdmin(id int, amount money.USD) (money.USD, error) {
 	if amount <= 0 {
 		return 0, errors.New("退款额度须大于零")
 	}
 	return adjustOrdinaryQuota(id, -amount, false, true)
 }
 
-func adjustOrdinaryQuota(id, value int, override, refund bool) (previous int, err error) {
+func adjustOrdinaryQuota(id int, value money.USD, override, refund bool) (previous money.USD, err error) {
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -1024,7 +1025,7 @@ func adjustOrdinaryQuota(id, value int, override, refund bool) (previous int, er
 	return previous, nil
 }
 
-func DeltaUpdateUserQuota(id int, delta int) (err error) {
+func DeltaUpdateUserQuota(id int, delta money.USD) (err error) {
 	if delta == 0 {
 		return nil
 	}
@@ -1045,7 +1046,7 @@ func GetRootUser() (user *User) {
 	return user
 }
 
-func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
+func UpdateUserUsedQuotaAndRequestCount(id int, quota money.USD) {
 	if common.BatchUpdateEnabled {
 		addCounter(counterKey{id: id}, usageCounter{quota, 1})
 		return
@@ -1053,7 +1054,7 @@ func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
 	updateUserUsedQuotaAndRequestCount(id, quota, 1)
 }
 
-func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
+func updateUserUsedQuotaAndRequestCount(id int, quota money.USD, count int) {
 	err := DB.Model(&User{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
 			"used_quota":    gorm.Expr("used_quota + ?", quota),

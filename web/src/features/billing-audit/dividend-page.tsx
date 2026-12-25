@@ -524,10 +524,7 @@ export function DividendPage(props: { month?: string }) {
             title={t('dividend.confirm')}
             desc={t('dividend.confirmDetails', {
               count: confirmation.recipients,
-              amount: auditMoney(
-                confirmation.distributed /
-                  (Number(confirmation.quota_per_unit) || 1)
-              ),
+              amount: auditMoney(confirmation.distributed),
             })}
             confirmText={t('dividend.confirm')}
             isLoading={issue.isPending}
@@ -580,10 +577,7 @@ export function DividendPage(props: { month?: string }) {
                     {t('dividend.confirmSummaryTotal')}
                   </dt>
                   <dd className='text-success font-mono text-base font-bold tabular-nums'>
-                    {auditMoney(
-                      confirmation.distributed /
-                        (Number(confirmation.quota_per_unit) || 1)
-                    )}
+                    {auditMoney(confirmation.distributed)}
                   </dd>
                 </div>
               </dl>

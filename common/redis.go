@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"os"
 	"reflect"
 	"strconv"
@@ -136,6 +137,10 @@ func RedisHashFields(obj interface{}) map[string]interface{} {
 		}
 
 		// 其他类型直接转换为字符串
+		if usd, ok := value.Interface().(money.USD); ok {
+			data[field.Name] = strconv.FormatInt(int64(usd), 10)
+			continue
+		}
 		data[field.Name] = fmt.Sprintf("%v", value.Interface())
 	}
 	return data

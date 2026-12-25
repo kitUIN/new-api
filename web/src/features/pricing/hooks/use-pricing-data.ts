@@ -55,7 +55,6 @@ export function usePricingData() {
         : undefined
       return {
         ...model,
-        quota_per_unit: status?.quota_per_unit,
         key: model.model_name,
         vendor_name: vendor?.name,
         vendor_icon: vendor?.icon,
@@ -64,7 +63,7 @@ export function usePricingData() {
         group_timed_ratio: data.group_timed_ratio,
       }
     })
-  }, [data, status?.quota_per_unit])
+  }, [data])
 
   return {
     models,

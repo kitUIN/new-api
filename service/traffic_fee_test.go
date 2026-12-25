@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 	"net/http/httptest"
 	"testing"
@@ -23,30 +24,30 @@ func TestTrafficFeeRoundsOnlyExcess(t *testing.T) {
 	for _, tc := range []struct {
 		size  int64
 		units float64
-		quota int
+		quota float64
 	}{
 		{0, 0, 0},
 		{15 * mib, 0, 0},
 		{15*mib + mib/200, 0, 0},
-		{15*mib + mib/200 + 1, 0.01, 5},
-		{15*mib + mib/8 - 1, 0.12, 60},
-		{15*mib + mib/8, 0.13, 65}, // Exactly 0.125 MiB rounds up before pricing.
-		{15*mib + mib/2, 0.50, 250},
-		{16 * mib, 1, 500},
-		{20*mib + mib/2, 5.50, 2750},
+		{15*mib + mib/200 + 1, 0.01, 1e-05},
+		{15*mib + mib/8 - 1, 0.12, 0.00012},
+		{15*mib + mib/8, 0.13, 0.00013}, // Exactly 0.125 MiB rounds up before pricing.
+		{15*mib + mib/2, 0.50, 0.0005},
+		{16 * mib, 1, 0.001},
+		{20*mib + mib/2, 5.50, 0.0055},
 	} {
-		fee := calculateTrafficFee(tc.size, 15, 0.001, 500000)
+		fee := calculateTrafficFee(tc.size, 15, 0.001)
 		if tc.units == 0 {
 			require.Nil(t, fee, "size=%d", tc.size)
 			continue
 		}
 		require.NotNil(t, fee, "size=%d", tc.size)
 		require.Equal(t, tc.units, fee.BillableMiB, "size=%d", tc.size)
-		require.Equal(t, tc.quota, fee.Quota, "size=%d", tc.size)
+		require.EqualValues(t, tc.quota, fee.Quota.Float64(), "size=%d", tc.size)
 	}
-	require.Equal(t, 2, calculateTrafficFee(3*mib, 0, 0.000001, 500000).Quota, "round total quota once")
+	require.Equal(t, 0.000003, calculateTrafficFee(3*mib, 0, 0.000001).Quota.Float64(), "round total quota once")
 	for _, price := range []float64{0, -1, math.Inf(1), math.NaN()} {
-		require.Nil(t, calculateTrafficFee(30*mib, 15, price, 500000))
+		require.Nil(t, calculateTrafficFee(30*mib, 15, price))
 	}
 }
 
@@ -54,11 +55,10 @@ func setupTrafficFee(t *testing.T) (*gin.Context, *relaycommon.RelayInfo) {
 	t.Helper()
 	truncate(t)
 	cfg := operation_setting.GetQuotaSetting()
-	old, unit, logEnabled := *cfg, common.QuotaPerUnit, common.LogConsumeEnabled
-	t.Cleanup(func() { *cfg = old; common.QuotaPerUnit = unit; common.LogConsumeEnabled = logEnabled })
+	old, logEnabled := *cfg, common.LogConsumeEnabled
+	t.Cleanup(func() { *cfg = old; common.LogConsumeEnabled = logEnabled })
 	cfg.TrafficFreeMiB, cfg.TrafficUSDPerMiB = 15, 0.001
-	common.QuotaPerUnit = 500000
-	seedUser(t, 1, 1000000)
+	seedUser(t, 1, int(money.Dollar))
 	seedChannel(t, 1)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
@@ -85,12 +85,12 @@ func TestTrafficFeeSettlementSnapshot(t *testing.T) {
 				info.PriceData.ModelPrice = 0
 			}
 			require.Nil(t, PreConsumeBilling(c, 0, info))
-			require.Equal(t, 2500, info.FinalPreConsumedQuota)
+			require.EqualValues(t, 0.005, info.FinalPreConsumedQuota.Float64())
 			operation_setting.GetQuotaSetting().TrafficUSDPerMiB = 1 // must not reprice an in-flight request
 			usage := &dto.Usage{PromptTokens: 10, TotalTokens: 10}
-			want := 12500
+			want := money.Dollar / 40
 			if mode == "free" {
-				want = 2500
+				want = money.Dollar / 200
 			}
 			if mode == "empty" {
 				usage = &dto.Usage{}
@@ -101,20 +101,20 @@ func TestTrafficFeeSettlementSnapshot(t *testing.T) {
 			} else {
 				PostTextConsumeQuota(c, info, usage, nil)
 			}
-			require.Equal(t, 1000000-want, getUserQuota(t, 1))
+			require.Equal(t, int(money.Dollar-want), getUserQuota(t, 1))
 			if mode == "no-log" {
 				require.Zero(t, countLogs(t))
 				return
 			}
 			log := getLastLog(t)
 			require.NotNil(t, log)
-			require.Equal(t, want, log.Quota)
+			require.EqualValues(t, want, log.Quota)
 			fee := gjson.Get(log.Other, "traffic_fee")
 			if mode == "empty" {
 				require.False(t, fee.Exists())
 				return
 			}
-			require.EqualValues(t, 2500, fee.Get("quota").Int())
+			require.EqualValues(t, 0.005, fee.Get("quota").Float())
 			require.EqualValues(t, 15, fee.Get("free_mib").Int())
 			require.EqualValues(t, 5, fee.Get("billable_mib").Int())
 			require.Equal(t, 0.001, fee.Get("usd_per_mib").Float())
@@ -130,29 +130,29 @@ func TestTrafficFeePreflightAndRefund(t *testing.T) {
 	info.ResponsesWebSocketWarmup = true
 	require.Nil(t, RequestTrafficFee(c, info))
 	info.ResponsesWebSocketWarmup = false
-	require.NotNil(t, PreConsumeBilling(c, 999000, info))
-	require.Equal(t, 1000000, getUserQuota(t, 1))
-	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", 1500).Error)
-	require.Nil(t, PreConsumeBilling(c, 100, info))
-	require.Equal(t, 2600, info.FinalPreConsumedQuota)
-	require.Equal(t, 1500, info.DividendCharged)
-	require.Equal(t, 998900, getUserQuota(t, 1))
+	require.NotNil(t, PreConsumeBilling(c, money.Dollar-1, info))
+	require.Equal(t, int(money.Dollar), getUserQuota(t, 1))
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 1).Update("dividend_quota", money.Dollar*3/1000).Error)
+	require.Nil(t, PreConsumeBilling(c, money.Dollar/5000, info))
+	require.EqualValues(t, 0.0052, info.FinalPreConsumedQuota.Float64())
+	require.EqualValues(t, 0.003, info.DividendCharged.Float64())
+	require.Equal(t, int(money.Dollar*9978/10000), getUserQuota(t, 1))
 	require.NoError(t, SettleBilling(c, info, 0))
-	require.Equal(t, 1000000, getUserQuota(t, 1))
+	require.Equal(t, int(money.Dollar), getUserQuota(t, 1))
 	var user model.User
 	require.NoError(t, model.DB.First(&user, 1).Error)
-	require.Equal(t, 1500, user.DividendQuota)
+	require.EqualValues(t, 0.003, user.DividendQuota.Float64())
 }
 
 func TestTrafficFeeTaskRepriceAndRefund(t *testing.T) {
 	c, info := setupTrafficFee(t)
-	require.Nil(t, PreConsumeBilling(c, 1000, info))
-	task := makeTask(1, 1, 3500, 0, BillingSourceWallet, 0)
+	require.Nil(t, PreConsumeBilling(c, money.Dollar/500, info))
+	task := makeTask(1, 1, int(money.Dollar*7/1000), 0, BillingSourceWallet, 0)
 	task.PrivateData.BillingContext.TrafficFeeQuota = info.TrafficFeeQuota()
 	require.NoError(t, SettleBilling(c, info, task.Quota))
-	RecalculateTaskQuota(t.Context(), task, 700, "adjusted")
-	require.Equal(t, 3200, task.Quota)
-	require.Equal(t, 996800, getUserQuota(t, 1))
+	RecalculateTaskQuota(t.Context(), task, money.Dollar*14/10000, "adjusted")
+	require.EqualValues(t, 0.0064, task.Quota.Float64())
+	require.Equal(t, int(money.Dollar*9936/10000), getUserQuota(t, 1))
 	RefundTaskQuota(t.Context(), task, "failed")
-	require.Equal(t, 1000000, getUserQuota(t, 1))
+	require.Equal(t, int(money.Dollar), getUserQuota(t, 1))
 }

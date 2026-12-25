@@ -287,29 +287,32 @@ function BasePriceSection(props: {
     {
       label: t('Cached input'),
       type: 'cache',
-      available: props.model.cache_ratio != null,
+      available: props.model.token_prices?.cache_read != null,
     },
     {
       label: t('Cache write'),
       type: 'create_cache',
-      available: props.model.create_cache_ratio != null,
+      available: props.model.token_prices?.cache_write != null,
+    },
+    {
+      label: t('Cache write price (1h)'),
+      type: 'create_cache_1h',
+      available: props.model.token_prices?.cache_write_1h != null,
     },
     {
       label: t('Image input'),
       type: 'image',
-      available: props.model.image_ratio != null,
+      available: props.model.token_prices?.image != null,
     },
     {
       label: t('Audio input'),
       type: 'audio_input',
-      available: props.model.audio_ratio != null,
+      available: props.model.token_prices?.audio_input != null,
     },
     {
       label: t('Audio output'),
       type: 'audio_output',
-      available:
-        props.model.audio_ratio != null &&
-        props.model.audio_completion_ratio != null,
+      available: props.model.token_prices?.audio_output != null,
     },
   ]
 
@@ -588,18 +591,20 @@ function GroupPricingSection(props: {
 
   const extraPriceTypes = useMemo(() => {
     const types: { label: string; type: PriceType }[] = []
-    if (props.model.cache_ratio != null)
+    if (props.model.token_prices?.cache_read != null)
       types.push({ label: t('Cache'), type: 'cache' })
-    if (props.model.create_cache_ratio != null)
+    if (props.model.token_prices?.cache_write != null)
       types.push({ label: t('Cache Write'), type: 'create_cache' })
-    if (props.model.image_ratio != null)
+    if (props.model.token_prices?.cache_write_1h != null)
+      types.push({
+        label: t('Cache write price (1h)'),
+        type: 'create_cache_1h',
+      })
+    if (props.model.token_prices?.image != null)
       types.push({ label: t('Image'), type: 'image' })
-    if (props.model.audio_ratio != null)
+    if (props.model.token_prices?.audio_input != null)
       types.push({ label: t('Audio In'), type: 'audio_input' })
-    if (
-      props.model.audio_ratio != null &&
-      props.model.audio_completion_ratio != null
-    )
+    if (props.model.token_prices?.audio_output != null)
       types.push({ label: t('Audio Out'), type: 'audio_output' })
     return types
   }, [props.model, t])

@@ -16,15 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { PlusIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/auth-store'
 import { getSelf } from '@/lib/api'
-import { useStatus } from '@/hooks/use-status'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -64,7 +69,6 @@ export function Drawing() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
-  const { status } = useStatus()
   const authUser = useAuthStore((state) => state.auth.user)
   const setUser = useAuthStore((state) => state.auth.setUser)
   const [titleDraft, setTitleDraft] = useState('')
@@ -96,6 +100,12 @@ export function Drawing() {
     updateMessageByTaskId: messagesState.updateMessageByTaskId,
   })
 
+  const setActiveSessionId = sessionsState.setActiveSessionId
+  const loadSessions = sessionsState.loadSessions
+  const loadCurrentMessage = messagesState.loadCurrentMessage
+  const loadLatestMessage = messagesState.loadLatestMessage
+  const resetMessages = messagesState.resetMessages
+  const stopAllPolling = submitState.stopAllPolling
   const currentMessage = messagesState.currentMessage
   const referencesReady =
     resolvedReferences?.message === currentMessage &&
@@ -134,16 +144,16 @@ export function Drawing() {
     }
 
     if (urlSessionId) {
-      sessionsState.setActiveSessionId((prev) =>
+      setActiveSessionId((prev) =>
         prev === urlSessionId ? prev : urlSessionId
       )
     }
-  }, [sessionsState.setActiveSessionId, urlSessionId])
+  }, [setActiveSessionId, urlSessionId])
 
   useEffect(() => {
     if (!sessionsState.activeSessionId) {
       urlMessageTargetRef.current = ''
-      void messagesState.loadLatestMessage()
+      void loadLatestMessage()
       return
     }
 
@@ -155,7 +165,7 @@ export function Drawing() {
     if (urlMessageTarget) {
       if (urlMessageTargetRef.current !== urlMessageTarget) {
         urlMessageTargetRef.current = urlMessageTarget
-        if (urlMessageId) void messagesState.loadCurrentMessage(urlMessageId)
+        if (urlMessageId) void loadCurrentMessage(urlMessageId)
       }
       return
     }
@@ -165,20 +175,20 @@ export function Drawing() {
       !currentMessage ||
       currentMessage.session_id !== sessionsState.activeSessionId
     ) {
-      void messagesState.loadLatestMessage()
+      void loadLatestMessage()
     }
   }, [
     currentMessage,
-    messagesState.loadCurrentMessage,
-    messagesState.loadLatestMessage,
+    loadCurrentMessage,
+    loadLatestMessage,
     sessionsState.activeSessionId,
     urlMessageId,
     urlSessionId,
   ])
 
   useEffect(() => {
-    return () => submitState.stopAllPolling()
-  }, [submitState.stopAllPolling])
+    return () => stopAllPolling()
+  }, [stopAllPolling])
 
   useEffect(() => {
     if (
@@ -192,9 +202,9 @@ export function Drawing() {
 
   useEffect(() => {
     if (currentMessage?.status === 'success') {
-      void sessionsState.loadSessions()
+      void loadSessions()
     }
-  }, [currentMessage?.id, currentMessage?.status, sessionsState.loadSessions])
+  }, [currentMessage?.id, currentMessage?.status, loadSessions])
 
   useEffect(() => {
     if (
@@ -246,23 +256,9 @@ export function Drawing() {
     }
   }, [currentMessage, sessionsState.activeSessionId])
 
-  useEffect(() => {
-    const activeSession = sessionsState.sessions.find(
-      (session) => session.session_id === sessionsState.activeSessionId
-    )
-    if (sessionsState.activeSessionId) {
-      setTitleDraft(activeSession?.title || nextDefaultTitle)
-      setTitleDraftEdited(false)
-      setTitleEditing(false)
-      return
-    }
-    if (!titleDraftEdited) setTitleDraft(nextDefaultTitle)
-  }, [
-    nextDefaultTitle,
-    sessionsState.activeSessionId,
-    sessionsState.sessions,
-    titleDraftEdited,
-  ])
+  const activeSession = sessionsState.sessions.find(
+    (session) => session.session_id === sessionsState.activeSessionId
+  )
 
   const pricingModel = useMemo(() => {
     const models = pricingQuery.data?.data || []
@@ -273,7 +269,6 @@ export function Drawing() {
     () =>
       buildDrawingBalanceInfo({
         userQuota: authUser?.quota,
-        quotaPerUnit: Number(status?.quota_per_unit || 1),
         model: pricingModel,
         modelName: selectedModel,
         combination: modelsQuery.data?.combination,
@@ -287,11 +282,13 @@ export function Drawing() {
       modelsQuery.data?.combination,
       pricingQuery.data?.group_ratio,
       pricingQuery.isLoading,
-      status?.quota_per_unit,
     ]
   )
 
-  const displayTitle = titleDraft || nextDefaultTitle
+  const displayTitle =
+    activeSession?.title ||
+    (!sessionsState.activeSessionId && titleDraftEdited && titleDraft) ||
+    nextDefaultTitle
   const isLoading = messagesState.messages.some(
     (message) => message.status === 'pending' || message.status === 'processing'
   )
@@ -299,25 +296,21 @@ export function Drawing() {
   const handleNewSession = useCallback(() => {
     newDraftRef.current = true
     urlMessageTargetRef.current = ''
-    sessionsState.setActiveSessionId(null)
-    messagesState.resetMessages()
+    setActiveSessionId(null)
+    resetMessages()
     setTitleDraft(nextDefaultTitle)
     setTitleDraftEdited(false)
     setTitleEditing(false)
     void navigate({ to: '/drawing', search: {}, replace: true })
-  }, [
-    messagesState.resetMessages,
-    navigate,
-    nextDefaultTitle,
-    sessionsState.setActiveSessionId,
-  ])
+  }, [resetMessages, navigate, nextDefaultTitle, setActiveSessionId])
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
-      sessionsState.setActiveSessionId(sessionId)
+      setActiveSessionId(sessionId)
       setTitleDraftEdited(false)
+      setTitleEditing(false)
     },
-    [sessionsState.setActiveSessionId]
+    [setActiveSessionId]
   )
 
   const handleSubmit = useCallback(
@@ -394,13 +387,15 @@ export function Drawing() {
     if (isActive) {
       newDraftRef.current = true
       urlMessageTargetRef.current = ''
-      sessionsState.setActiveSessionId(null)
-      messagesState.resetMessages()
+      setActiveSessionId(null)
+      resetMessages()
+      setTitleDraftEdited(false)
+      setTitleEditing(false)
       void navigate({ to: '/drawing', search: {}, replace: true })
     }
     await sessionsState.removeSession(deleteTarget.session_id)
     setDeleteTarget(null)
-  }, [deleteTarget, messagesState, navigate, sessionsState])
+  }, [deleteTarget, resetMessages, setActiveSessionId, navigate, sessionsState])
 
   return (
     <div className='bg-background flex size-full min-h-0 flex-col overflow-hidden'>
@@ -434,7 +429,10 @@ export function Drawing() {
           ) : (
             <Button
               className='max-w-[min(56vw,28rem)] justify-start truncate px-3'
-              onClick={() => setTitleEditing(true)}
+              onClick={() => {
+                setTitleDraft(displayTitle)
+                setTitleEditing(true)
+              }}
               title={displayTitle}
               type='button'
               variant='outline'

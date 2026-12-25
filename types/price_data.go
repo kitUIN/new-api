@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/shopspring/decimal"
 )
@@ -37,31 +38,23 @@ type GroupTimedRatioSnapshot struct {
 }
 
 type PriceData struct {
-	FreeModel            bool
-	ModelPrice           float64
-	ModelRatio           float64
-	CompletionRatio      float64
-	CacheRatio           float64
-	CacheCreationRatio   float64
-	CacheCreation5mRatio float64
-	CacheCreation1hRatio float64
-	ImageRatio           float64
-	AudioRatio           float64
-	AudioCompletionRatio float64
-	OtherRatios          map[string]float64
-	UsePrice             bool
-	Quota                int     // 按次计费的最终额度（MJ / Task）
-	QuotaToPreConsume    int     // 按量计费的预消耗额度
-	WebSearchPrice       float64 // USD per thousand standalone searches
-	GroupRatioInfo       GroupRatioInfo
+	TokenPrices *TokenPrices
+
+	FreeModel         bool
+	ModelPrice        float64
+	OtherRatios       map[string]float64
+	UsePrice          bool
+	Quota             money.USD // 按次计费的最终额度（MJ / Task）
+	QuotaToPreConsume money.USD // 按量计费的预消耗额度
+	WebSearchPrice    float64   // USD per thousand standalone searches
+	GroupRatioInfo    GroupRatioInfo
 }
 
 // A standalone web.run request is one search, regardless of the number of
 // commands. Use the original tool price and the currently routed group.
-func (p PriceData) AlphaSearchQuota(quotaPerUnit float64) int {
-	return int(decimal.NewFromFloat(p.WebSearchPrice).
-		Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(p.GroupRatioInfo.GroupRatio)).
-		Mul(decimal.NewFromFloat(quotaPerUnit)).Round(0).IntPart())
+func (p PriceData) AlphaSearchQuota() money.USD {
+	return money.Round(decimal.NewFromFloat(p.WebSearchPrice).
+		Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(p.GroupRatioInfo.GroupRatio)))
 }
 
 func (p *PriceData) AddOtherRatio(key string, ratio float64) {
@@ -75,5 +68,9 @@ func (p *PriceData) AddOtherRatio(key string, ratio float64) {
 }
 
 func (p *PriceData) ToSetting() string {
-	return fmt.Sprintf("ModelPrice: %f, ModelRatio: %f, CompletionRatio: %f, CacheRatio: %f, GroupRatio: %f, UsePrice: %t, CacheCreationRatio: %f, CacheCreation5mRatio: %f, CacheCreation1hRatio: %f, QuotaToPreConsume: %d, ImageRatio: %f, AudioRatio: %f, AudioCompletionRatio: %f", p.ModelPrice, p.ModelRatio, p.CompletionRatio, p.CacheRatio, p.GroupRatioInfo.GroupRatio, p.UsePrice, p.CacheCreationRatio, p.CacheCreation5mRatio, p.CacheCreation1hRatio, p.QuotaToPreConsume, p.ImageRatio, p.AudioRatio, p.AudioCompletionRatio)
+	return fmt.Sprintf("USD per call: %g, token prices: %+v, group: %g, precharge USD: %s", p.ModelPrice, p.TokenPrices, p.GroupRatioInfo.GroupRatio, p.QuotaToPreConsume)
+}
+
+func (p PriceData) HasAudioPrice() bool {
+	return p.TokenPrices != nil && (p.TokenPrices.AudioInput != nil || p.TokenPrices.AudioOutput != nil)
 }

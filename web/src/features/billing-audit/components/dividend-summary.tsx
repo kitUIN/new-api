@@ -54,8 +54,7 @@ export function DividendSummary({
   recalculating,
 }: DividendSummaryProps) {
   const { t } = useTranslation()
-  const quotaPerUnit = Number(plan.quota_per_unit) || 1
-  const money = (quota: number) => auditMoney(quota / quotaPerUnit)
+  const money = (quota: number) => auditMoney(quota)
 
   const totalUsageQuota = plan.users.reduce((sum, user) => sum + user.usage, 0)
   const eligiblePct =
@@ -65,8 +64,7 @@ export function DividendSummary({
 
   const avgPayoutUsd =
     plan.recipients > 0
-      ? Math.round((plan.distributed / plan.recipients / quotaPerUnit) * 100) /
-        100
+      ? Math.round((plan.distributed / plan.recipients) * 100) / 100
       : 0
 
   const totalActiveUsers = plan.users.length

@@ -3,6 +3,7 @@ package types
 import (
 	"database/sql/driver"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -10,9 +11,9 @@ import (
 // TemporaryLots records only the dated portion of a balance or charge. The
 // difference from the total is unrestricted, including pre-migration credits.
 type TemporaryLot struct {
-	Quota       int    `json:"quota"`
-	ExpiresAt   int64  `json:"expires_at"`
-	Description string `json:"description"`
+	Quota       money.USD `json:"quota"`
+	ExpiresAt   int64     `json:"expires_at"`
+	Description string    `json:"description"`
 }
 
 type TemporaryLots []TemporaryLot

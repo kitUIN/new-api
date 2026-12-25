@@ -35,13 +35,14 @@ export type ModelRow = {
 export type ResolutionsMap = Record<string, Record<string, number | string>>
 
 export const RATIO_SYNC_FIELDS: RatioType[] = [
-  'model_ratio',
-  'completion_ratio',
-  'cache_ratio',
-  'create_cache_ratio',
-  'image_ratio',
-  'audio_ratio',
-  'audio_completion_ratio',
+  'input_price',
+  'output_price',
+  'cache_read_price',
+  'cache_write_price',
+  'cache_write_1h_price',
+  'image_price',
+  'audio_input_price',
+  'audio_output_price',
 ]
 
 export const SYNC_FIELD_ORDER: RatioType[] = [

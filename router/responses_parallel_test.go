@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,9 +49,9 @@ func testParallelResponses(t *testing.T, wsClients int) {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.UsageJournal{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
-	oldRatios := ratio_setting.ModelRatio2JSONString()
-	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios)) })
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))
+	oldRatios := ratio_setting.TokenPricesSnapshot()
+	t.Cleanup(func() { ratio_setting.PublishTokenPrices(oldRatios) })
+	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-4o": {Input: 2, Output: 8}})
 	user := model.User{
 		Username: "parallel", Status: common.UserStatusEnabled, Group: "default", Quota: quota,
 		ConcurrencyLimit: common.GetPointer(parallelClients), Setting: `{"billing_preference":"wallet_only","quota_warning_threshold":-1}`,
@@ -87,7 +88,8 @@ func testParallelResponses(t *testing.T, wsClients int) {
 	var logs []model.Log
 	require.NoError(t, db.Find(&logs).Error)
 	require.Len(t, logs, parallelClients*parallelTurns)
-	var charged, deltas, wsRounds int
+	var charged money.USD
+	var deltas, wsRounds int
 	for _, log := range logs {
 		require.Equal(t, "completed", log.Status, log.Content)
 		require.Equal(t, model.LogTypeConsume, log.Type)

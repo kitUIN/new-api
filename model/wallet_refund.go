@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"math"
 
 	"github.com/QuantumNous/new-api/common"
@@ -29,30 +30,30 @@ type WalletRefundApplication struct {
 }
 
 type WalletRefund struct {
-	ID                 int    `json:"id"`
-	ApplicationID      int    `json:"application_id" gorm:"index"`
-	UserID             int    `json:"user_id" gorm:"index"`
-	RequestedByAdminID int    `json:"requested_by_admin_id,omitempty" gorm:"not null;default:0"`
-	TopUpID            int    `json:"top_up_id" gorm:"index"`
-	TradeNo            string `json:"trade_no" gorm:"type:varchar(255);uniqueIndex"`
-	OriginalTradeNo    string `json:"original_trade_no" gorm:"type:varchar(255)"`
-	PaymentMethod      string `json:"payment_method" gorm:"type:varchar(50)"`
-	ProviderPayType    string `json:"provider_pay_type" gorm:"type:varchar(50)"`
-	AmountCents        int64  `json:"amount_cents"`
-	Quota              int64  `json:"quota"`
-	Status             string `json:"status" gorm:"type:varchar(32);index"`
-	CreateTime         int64  `json:"create_time" gorm:"index"`
-	CompleteTime       int64  `json:"complete_time"`
-	ReviewerID         int    `json:"reviewer_id"`
-	ReviewTime         int64  `json:"review_time"`
-	ReviewReason       string `json:"review_reason" gorm:"type:text"`
-	LastError          string `json:"last_error" gorm:"type:text"`
+	ID                 int       `json:"id"`
+	ApplicationID      int       `json:"application_id" gorm:"index"`
+	UserID             int       `json:"user_id" gorm:"index"`
+	RequestedByAdminID int       `json:"requested_by_admin_id,omitempty" gorm:"not null;default:0"`
+	TopUpID            int       `json:"top_up_id" gorm:"index"`
+	TradeNo            string    `json:"trade_no" gorm:"type:varchar(255);uniqueIndex"`
+	OriginalTradeNo    string    `json:"original_trade_no" gorm:"type:varchar(255)"`
+	PaymentMethod      string    `json:"payment_method" gorm:"type:varchar(50)"`
+	ProviderPayType    string    `json:"provider_pay_type" gorm:"type:varchar(50)"`
+	AmountCents        int64     `json:"amount_cents"`
+	Quota              money.USD `json:"quota"`
+	Status             string    `json:"status" gorm:"type:varchar(32);index"`
+	CreateTime         int64     `json:"create_time" gorm:"index"`
+	CompleteTime       int64     `json:"complete_time"`
+	ReviewerID         int       `json:"reviewer_id"`
+	ReviewTime         int64     `json:"review_time"`
+	ReviewReason       string    `json:"review_reason" gorm:"type:text"`
+	LastError          string    `json:"last_error" gorm:"type:text"`
 }
 
 type WalletRefundQuote struct {
-	MaxAmountCents    int64 `json:"max_amount_cents"`
-	FrozenAmountCents int64 `json:"frozen_amount_cents"`
-	ReservedQuota     int64 `json:"reserved_quota"`
+	MaxAmountCents    int64     `json:"max_amount_cents"`
+	FrozenAmountCents int64     `json:"frozen_amount_cents"`
+	ReservedQuota     money.USD `json:"reserved_quota"`
 }
 
 func GetPendingWalletRefundCount() (int64, error) {
@@ -68,12 +69,12 @@ func refundableTopUps(tx *gorm.DB, userID int) *gorm.DB {
 
 // Use the original payment/credit ratio, including discounts. Never refund more
 // cash than was paid, or fund a refund from dividend quota.
-func refundQuotaForCents(topUp TopUp, cents int64) int64 {
+func refundQuotaForCents(topUp TopUp, cents int64) money.USD {
 	topUp.ProviderRefundedAmount += cents
 	return calculateXznPayRefundedQuota(&topUp) - topUp.RefundedQuota
 }
 
-func allocateWalletRefund(topUps []TopUp, quota, requested int64) ([]WalletRefund, int64) {
+func allocateWalletRefund(topUps []TopUp, quota money.USD, requested int64) ([]WalletRefund, int64) {
 	parts := make([]WalletRefund, 0)
 	var total int64
 	for _, topUp := range topUps {
@@ -143,7 +144,7 @@ func (target WalletRefundTarget) Quote() (*WalletRefundQuote, error) {
 	if err := refundableTopUps(DB, user.Id).Find(&orders).Error; err != nil {
 		return nil, err
 	}
-	_, maximum := allocateWalletRefund(orders, int64(user.Quota), math.MaxInt64)
+	_, maximum := allocateWalletRefund(orders, user.Quota, math.MaxInt64)
 	quote := &WalletRefundQuote{MaxAmountCents: maximum}
 	err = DB.Model(&WalletRefund{}).Where("user_id = ? AND status IN ?", user.Id, []string{RefundPending, RefundProcessing, RefundUnknown, RefundFailed}).Select("COALESCE(SUM(amount_cents), 0)").Scan(&quote.FrozenAmountCents).Error
 	return quote, err
@@ -173,11 +174,11 @@ func (target WalletRefundTarget) Request(cents int64, requestKey string) ([]Wall
 			return err
 		}
 		var total int64
-		parts, total = allocateWalletRefund(orders, int64(user.Quota), cents)
+		parts, total = allocateWalletRefund(orders, user.Quota, cents)
 		if total != cents {
 			return errors.New("可退款余额不足：仅支持有可退原订单的普通余额")
 		}
-		var frozen int64
+		var frozen money.USD
 		for index := range parts {
 			part := &parts[index]
 			part.ApplicationID = application.ID
@@ -289,8 +290,8 @@ func ReviewWalletRefund(id, reviewer int, approve bool, reason string) (*WalletR
 // A successful API reply and its callback settle the very same reservation.
 // Retain the pointer after the reply until the callback arrives, so that the
 // callback cannot debit the wallet a second time.
-func settleWalletRefund(tx *gorm.DB, topUp *TopUp, refund *WalletRefund, callback bool) (int64, error) {
-	var delta int64
+func settleWalletRefund(tx *gorm.DB, topUp *TopUp, refund *WalletRefund, callback bool) (money.USD, error) {
+	var delta money.USD
 	if refund.Status != RefundSuccess {
 		if topUp.ProviderFrozen {
 			topUp.FrozenQuota += refund.Quota

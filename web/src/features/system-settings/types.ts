@@ -215,13 +215,7 @@ export type ModelSettings = {
   'grok.violation_deduction_enabled': boolean
   'grok.violation_deduction_amount': number
   ModelPrice: string
-  ModelRatio: string
-  CacheRatio: string
-  CreateCacheRatio: string
-  CompletionRatio: string
-  ImageRatio: string
-  AudioRatio: string
-  AudioCompletionRatio: string
+  ModelTokenPrices: string
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
@@ -262,7 +256,6 @@ export type BillingSettings = {
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.traffic_free_mib': number
   'quota_setting.traffic_usd_per_mib': number
-  QuotaPerUnit: number
   USDExchangeRate: number
   'general_setting.quota_display_type': string
   'general_setting.custom_currency_symbol': string
@@ -270,13 +263,7 @@ export type BillingSettings = {
   DisplayInCurrencyEnabled: boolean
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
-  ModelRatio: string
-  CacheRatio: string
-  CreateCacheRatio: string
-  CompletionRatio: string
-  ImageRatio: string
-  AudioRatio: string
-  AudioCompletionRatio: string
+  ModelTokenPrices: string
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
@@ -430,13 +417,14 @@ export type UpstreamChannel = {
 }
 
 export type RatioType =
-  | 'model_ratio'
-  | 'completion_ratio'
-  | 'cache_ratio'
-  | 'create_cache_ratio'
-  | 'image_ratio'
-  | 'audio_ratio'
-  | 'audio_completion_ratio'
+  | 'input_price'
+  | 'output_price'
+  | 'cache_read_price'
+  | 'cache_write_price'
+  | 'cache_write_1h_price'
+  | 'image_price'
+  | 'audio_input_price'
+  | 'audio_output_price'
   | 'model_price'
   | 'billing_mode'
   | 'billing_expr'

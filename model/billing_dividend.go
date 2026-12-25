@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"regexp"
 	"slices"
 	"sort"
@@ -52,22 +53,22 @@ type DividendFilters struct {
 }
 
 type DividendUser struct {
-	UserID   int    `json:"user_id"`
-	Username string `json:"username"`
-	Usage    int64  `json:"usage"`
-	Eligible int64  `json:"eligible"`
-	Dividend int64  `json:"dividend"`
+	UserID   int       `json:"user_id"`
+	Username string    `json:"username"`
+	Usage    money.USD `json:"usage"`
+	Eligible money.USD `json:"eligible"`
+	Dividend money.USD `json:"dividend"`
 }
 
 type DividendPlan struct {
 	DividendFilters
-	Month       string          `json:"month"`
-	StartTime   int64           `json:"start_time"`
-	EndTime     int64           `json:"end_time"`
-	Unit        decimal.Decimal `json:"quota_per_unit"`
+	Month     string `json:"month"`
+	StartTime int64  `json:"start_time"`
+	EndTime   int64  `json:"end_time"`
+
 	Profit      decimal.Decimal `json:"profit_usd"`
-	Eligible    int64           `json:"eligible"`
-	Distributed int64           `json:"distributed"`
+	Eligible    money.USD       `json:"eligible"`
+	Distributed money.USD       `json:"distributed"`
 	Recipients  int             `json:"recipients"`
 	Groups      []string        `json:"groups"`
 	Models      []string        `json:"models"`
@@ -83,9 +84,7 @@ var distributionAmount = regexp.MustCompile(`^[0-9]{1,15}(\.[0-9]{1,8})?$`)
 var distributionKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,48}$`)
 
 func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters DividendFilters) (*DividendPlan, error) {
-	if common.QuotaPerUnit <= 0 {
-		return nil, errors.New("invalid quota per unit")
-	}
+
 	if start <= 0 || end <= start {
 		return nil, errors.New("请选择有效的消费时间范围")
 	}
@@ -110,8 +109,8 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 		if err != nil || !amount.IsPositive() {
 			return nil, ErrNoDividend
 		}
-		pool = amount.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-		if pool.Floor().IsZero() {
+		pool = amount
+		if !pool.IsPositive() {
 			return nil, ErrNoDividend
 		}
 	}
@@ -136,13 +135,13 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 	}
 	slices.Sort(filters.ExcludedModels)
 	filters.ExcludedModels = slices.Compact(filters.ExcludedModels)
-	plan := &DividendPlan{Month: month, StartTime: start, EndTime: end, DividendFilters: filters, Unit: decimal.NewFromFloat(common.QuotaPerUnit), Groups: []string{}, Models: []string{}, Users: []DividendUser{}}
+	plan := &DividendPlan{Month: month, StartTime: start, EndTime: end, DividendFilters: filters, Groups: []string{}, Models: []string{}, Users: []DividendUser{}}
 	var rows []struct {
 		UserID    int
 		Username  string
 		Group     string
 		ModelName string
-		Quota     int64
+		Quota     money.USD
 	}
 	groupCol := clause.Column{Table: "quota_data", Name: "group"}
 	// Include historical consumption of deleted users in profit, while only
@@ -163,7 +162,7 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 		groups[row.Group] = true
 		models[row.ModelName] = true
 		if month != "" && !slices.Contains(auditExcluded, row.Group) {
-			revenue = revenue.Add(decimal.NewFromInt(row.Quota))
+			revenue = revenue.Add(row.Quota.Decimal())
 		}
 		if row.Username == "" {
 			continue
@@ -202,16 +201,17 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 		}
 		pool = revenue
 		for _, cost := range costs {
-			pool = pool.Sub(decimal.NewFromInt(cost.AmountCents).Shift(-2).Mul(plan.Unit))
+			pool = pool.Sub(decimal.NewFromInt(cost.AmountCents).Shift(-2))
 		}
-		plan.Profit = pool.Div(plan.Unit)
+		plan.Profit = pool
 		plan.AmountUSD = plan.Profit.String()
 	}
 	if pool.IsPositive() && plan.Eligible > 0 {
-		if !pool.Floor().BigInt().IsInt64() {
+		usd, err := money.FromDecimal(pool)
+		if err != nil {
 			return nil, errors.New("临时额度超出钱包上限")
 		}
-		plan.allocate(pool.Floor().IntPart())
+		plan.allocate(usd)
 	}
 	encoded, err := common.Marshal(plan)
 	if err != nil {
@@ -221,9 +221,9 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 	return plan, nil
 }
 
-// Largest remainders conserve the full pool in integer quota units. The
+// Largest remainders conserve the full pool in exact USD increments. The
 // stable sort breaks equal remainders by ascending user ID.
-func (p *DividendPlan) allocate(pool int64) {
+func (p *DividendPlan) allocate(pool money.USD) {
 	type fraction struct {
 		index     int
 		remainder decimal.Decimal
@@ -235,8 +235,8 @@ func (p *DividendPlan) allocate(pool int64) {
 		if u.Eligible == 0 {
 			continue
 		}
-		share, rem := decimal.NewFromInt(pool).Mul(decimal.NewFromInt(u.Eligible)).QuoRem(decimal.NewFromInt(p.Eligible), 0)
-		u.Dividend = share.IntPart()
+		share, rem := decimal.NewFromInt(int64(pool)).Mul(decimal.NewFromInt(int64(u.Eligible))).QuoRem(decimal.NewFromInt(int64(p.Eligible)), 0)
+		u.Dividend = money.USD(share.IntPart())
 		left -= u.Dividend
 		fractions = append(fractions, fraction{i, rem})
 	}
@@ -333,7 +333,7 @@ func DistributeTemporaryQuota(month string, start, end int64, filters DividendFi
 			if err != nil {
 				return err
 			}
-			lot := types.TemporaryLot{Quota: int(u.Dividend), Description: plan.Description, ExpiresAt: temporaryExpiry(plan.PaidAt, plan.ValidDays)}
+			lot := types.TemporaryLot{Quota: u.Dividend, Description: plan.Description, ExpiresAt: temporaryExpiry(plan.PaidAt, plan.ValidDays)}
 			if month == "" {
 				err = creditTemporaryQuota(tx, user, lot, plan.PaidAt, actor, "quota-"+plan.RequestKey)
 			} else {
@@ -372,11 +372,11 @@ func writeDividendLogs(db *gorm.DB, p *DividendPlan) error {
 	logs := make([]Log, 0, p.Recipients)
 	for _, u := range p.Users {
 		if u.Dividend > 0 {
-			content := fmt.Sprintf("%s %s：临时额度 +%s USD", p.Month, p.Description, decimal.NewFromInt(u.Dividend).Div(p.Unit))
+			content := fmt.Sprintf("%s %s：临时额度 +%s USD", p.Month, p.Description, u.Dividend.Decimal())
 			if p.ValidDays > 0 {
 				content += fmt.Sprintf("，有效期 %d 天", p.ValidDays)
 			}
-			logs = append(logs, Log{UserId: u.UserID, Username: u.Username, Type: LogTypeTemporaryQuota, Quota: int(u.Dividend), CreatedAt: p.PaidAt,
+			logs = append(logs, Log{UserId: u.UserID, Username: u.Username, Type: LogTypeTemporaryQuota, Quota: u.Dividend, CreatedAt: p.PaidAt,
 				RequestId: "dividend-" + p.Month, Content: content})
 		}
 	}

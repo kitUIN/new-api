@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func subscriptionPlanCacheKey(id int) string {
 	if id <= 0 {
 		return ""
 	}
-	return strconv.Itoa(id)
+	return "usd:" + strconv.Itoa(id)
 }
 
 func InvalidateSubscriptionPlanCache(planId int) {
@@ -168,8 +169,8 @@ type SubscriptionPlan struct {
 	// Upgrade user group after purchase (empty = no change)
 	UpgradeGroup string `json:"upgrade_group" gorm:"type:varchar(64);default:''"`
 
-	// Total quota (amount in quota units, 0 = unlimited)
-	TotalAmount int64 `json:"total_amount" gorm:"type:bigint;not null;default:0"`
+	// Total quota (amount in USD, 0 = unlimited)
+	TotalAmount money.USD `json:"total_amount" gorm:"not null;default:0"`
 
 	// Quota reset period for plan
 	QuotaResetPeriod        string `json:"quota_reset_period" gorm:"type:varchar(16);default:'never'"`
@@ -235,8 +236,8 @@ type UserSubscription struct {
 	UserId int `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
 	PlanId int `json:"plan_id" gorm:"index"`
 
-	AmountTotal int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
-	AmountUsed  int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	AmountTotal money.USD `json:"amount_total" gorm:"not null;default:0"`
+	AmountUsed  money.USD `json:"amount_used" gorm:"not null;default:0"`
 
 	StartTime int64  `json:"start_time" gorm:"bigint"`
 	EndTime   int64  `json:"end_time" gorm:"bigint;index;index:idx_user_sub_active,priority:3"`
@@ -807,10 +808,10 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (string, error) {
 
 type SubscriptionPreConsumeResult struct {
 	UserSubscriptionId int
-	PreConsumed        int64
-	AmountTotal        int64
-	AmountUsedBefore   int64
-	AmountUsedAfter    int64
+	PreConsumed        money.USD
+	AmountTotal        money.USD
+	AmountUsedBefore   money.USD
+	AmountUsedAfter    money.USD
 }
 
 // ExpireDueSubscriptions marks expired subscriptions and handles group downgrade.
@@ -902,14 +903,14 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 
 // SubscriptionPreConsumeRecord stores idempotent pre-consume operations per request.
 type SubscriptionPreConsumeRecord struct {
-	Id                 int    `json:"id"`
-	RequestId          string `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
-	UserId             int    `json:"user_id" gorm:"index"`
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index"`
-	PreConsumed        int64  `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
-	Status             string `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
-	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64  `json:"updated_at" gorm:"bigint;index"`
+	Id                 int       `json:"id"`
+	RequestId          string    `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
+	UserId             int       `json:"user_id" gorm:"index"`
+	UserSubscriptionId int       `json:"user_subscription_id" gorm:"index"`
+	PreConsumed        money.USD `json:"pre_consumed" gorm:"not null;default:0"`
+	Status             string    `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	CreatedAt          int64     `json:"created_at" gorm:"bigint"`
+	UpdatedAt          int64     `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
@@ -961,7 +962,7 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 }
 
 // PreConsumeUserSubscription pre-consumes from any active subscription total quota.
-func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64) (*SubscriptionPreConsumeResult, error) {
+func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount money.USD) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
@@ -1056,7 +1057,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			returnValue.AmountUsedAfter = sub.AmountUsed
 			return nil
 		}
-		return fmt.Errorf("subscription quota insufficient, need=%d", amount)
+		return fmt.Errorf("subscription quota insufficient, need=$%s", amount)
 	})
 	if err != nil {
 		return nil, err
@@ -1173,7 +1174,7 @@ func GetSubscriptionPlanInfoByUserSubscriptionId(userSubscriptionId int) (*Subsc
 }
 
 // Update subscription used amount by delta (positive consume more, negative refund).
-func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error {
+func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta money.USD) error {
 	if userSubscriptionId <= 0 {
 		return errors.New("invalid userSubscriptionId")
 	}
@@ -1192,7 +1193,7 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 			newUsed = 0
 		}
 		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+			return fmt.Errorf("subscription used exceeds total, used=$%s total=$%s", newUsed, sub.AmountTotal)
 		}
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error

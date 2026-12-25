@@ -2,7 +2,7 @@ package ratio_setting
 
 import "testing"
 
-func TestGPT5CompletionRatio(t *testing.T) {
+func TestLegacyGPT5OutputMigration(t *testing.T) {
 	tests := []struct {
 		name string
 		want float64
@@ -19,8 +19,8 @@ func TestGPT5CompletionRatio(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := GetCompletionRatio(tt.name); got != tt.want {
-				t.Fatalf("GetCompletionRatio(%q) = %v, want %v", tt.name, got, tt.want)
+			if got, _ := legacyOutputFactor(tt.name); got != tt.want {
+				t.Fatalf("legacyOutputFactor(%q) = %v, want %v", tt.name, got, tt.want)
 			}
 		})
 	}

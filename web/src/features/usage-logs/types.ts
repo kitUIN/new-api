@@ -241,8 +241,7 @@ export interface LogOtherData {
   cache_creation_tokens_5m?: number
   cache_creation_tokens_1h?: number
   claude?: boolean
-  model_ratio?: number
-  completion_ratio?: number
+  token_prices?: import('@/features/system-settings/models/usd-prices').TokenPrices
   model_price?: number
   timed_group_ratio?: {
     original_ratio: number
@@ -259,14 +258,8 @@ export interface LogOtherData {
   tier?: string
   subscription_model_ratio?: number
   service_tier_multiplier?: number
-  cache_ratio?: number
-  cache_creation_ratio?: number
-  cache_creation_ratio_5m?: number
-  cache_creation_ratio_1h?: number
   is_model_mapped?: boolean
   upstream_model_name?: string
-  audio_ratio?: number
-  audio_completion_ratio?: number
   frt?: number
   request_start_at?: string
   relay_timing_version?: number
@@ -310,7 +303,6 @@ export interface LogOtherData {
   reasoning_effort?: string
   reasoning_effort_auto?: boolean
   image?: boolean
-  image_ratio?: number
   image_output?: number
   web_search?: boolean
   web_search_call_count?: number

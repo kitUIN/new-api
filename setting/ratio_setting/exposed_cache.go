@@ -1,56 +1,50 @@
 package ratio_setting
 
 import (
-	"sync"
 	"sync/atomic"
-	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 )
 
-const exposedDataTTL = 30 * time.Second
-
-type exposedCache struct {
-	data      gin.H
-	expiresAt time.Time
+// A single snapshot keeps the fixed and token prices consistent when a model
+// changes billing mode. Published maps are read-only.
+type PriceBook struct {
+	Tokens TokenCatalog
+	Fixed  map[string]float64
 }
 
-var (
-	exposedData atomic.Value
-	rebuildMu   sync.Mutex
-)
+var currentPrices atomic.Pointer[PriceBook]
 
-func InvalidateExposedDataCache() {
-	exposedData.Store((*exposedCache)(nil))
-}
-
-func cloneGinH(src gin.H) gin.H {
-	dst := make(gin.H, len(src))
-	for k, v := range src {
-		dst[k] = v
+func CurrentPrices() PriceBook {
+	if p := currentPrices.Load(); p != nil {
+		return *p
 	}
-	return dst
+	return PriceBook{Tokens: defaultTokenPrices, Fixed: defaultModelPrice}
 }
+
+func PublishPrices(prices PriceBook) { currentPrices.Store(&prices) }
 
 func GetExposedData() gin.H {
-	if c, ok := exposedData.Load().(*exposedCache); ok && c != nil && time.Now().Before(c.expiresAt) {
-		return cloneGinH(c.data)
+	p := CurrentPrices()
+	return gin.H{"token_prices": p.Tokens, "model_price": p.Fixed}
+}
+
+func ModelPrice2JSONString() string {
+	raw, err := common.Marshal(CurrentPrices().Fixed)
+	if err != nil {
+		panic(err)
 	}
-	rebuildMu.Lock()
-	defer rebuildMu.Unlock()
-	if c, ok := exposedData.Load().(*exposedCache); ok && c != nil && time.Now().Before(c.expiresAt) {
-		return cloneGinH(c.data)
+	return string(raw)
+}
+
+func UpdateModelPriceByJSONString(raw string) error {
+	prices := CurrentPrices()
+	fixed, err := ParseFixedPrices(raw)
+	if err != nil {
+		return err
 	}
-	newData := gin.H{
-		"model_ratio":        GetModelRatioCopy(),
-		"completion_ratio":   GetCompletionRatioCopy(),
-		"cache_ratio":        GetCacheRatioCopy(),
-		"create_cache_ratio": GetCreateCacheRatioCopy(),
-		"model_price":        GetModelPriceCopy(),
-	}
-	exposedData.Store(&exposedCache{
-		data:      newData,
-		expiresAt: time.Now().Add(exposedDataTTL),
-	})
-	return cloneGinH(newData)
+	prices.Fixed = fixed
+	PublishPrices(prices)
+	return nil
 }

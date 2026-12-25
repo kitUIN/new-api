@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -57,9 +58,9 @@ func TestManageUserQuotaModes(t *testing.T) {
 		{"refund permission", "refund", 200, common.RoleCommonUser, 1000, 0, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.NoError(t, db.Model(&user).Update("quota", 1000).Error)
+			require.NoError(t, db.Model(&user).Update("quota", money.USD(1000)).Error)
 			require.NoError(t, db.Where("user_id = ?", user.Id).Delete(&model.Log{}).Error)
-			body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: test.mode, Value: test.value})
+			body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: test.mode, Value: money.USD(test.value)})
 			require.NoError(t, err)
 			response := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(response)
@@ -73,7 +74,7 @@ func TestManageUserQuotaModes(t *testing.T) {
 			require.Equal(t, test.success, result.Success)
 			var updated model.User
 			require.NoError(t, db.First(&updated, user.Id).Error)
-			require.Equal(t, test.quota, updated.Quota)
+			require.EqualValues(t, test.quota, updated.Quota)
 			var logs []model.Log
 			require.NoError(t, db.Where("user_id = ?", user.Id).Find(&logs).Error)
 			if !test.success {
@@ -93,7 +94,7 @@ func TestManageTemporaryQuota(t *testing.T) {
 	user := model.User{Id: 100, Username: "temporary-user", Role: common.RoleCommonUser, Quota: 20, AllowNegativeBalance: true}
 	require.NoError(t, db.Create(&user).Error)
 	manage := func(mode string, amount, days, role int) bool {
-		body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: mode, Value: amount, Description: "beta", ValidDays: days})
+		body, err := common.Marshal(ManageRequest{Id: user.Id, Action: "add_quota", Mode: mode, Value: money.USD(amount), Description: "beta", ValidDays: days})
 		require.NoError(t, err)
 		response := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(response)
@@ -113,7 +114,7 @@ func TestManageTemporaryQuota(t *testing.T) {
 	var updated model.User
 	require.NoError(t, db.First(&updated, user.Id).Error)
 	require.Zero(t, updated.Quota)
-	require.Equal(t, 30, updated.DividendQuota)
+	require.EqualValues(t, 30, updated.DividendQuota)
 	require.Len(t, updated.TemporaryLots, 1)
 	var log model.Log
 	require.NoError(t, db.Where("type = ?", model.LogTypeTemporaryQuota).First(&log).Error)
@@ -161,11 +162,11 @@ func TestUserNegativeBalancePermission(t *testing.T) {
 	require.True(t, edit(UpdateUser, common.RoleAdminUser, &off))
 	require.NoError(t, db.First(&user, user.Id).Error)
 	require.False(t, user.AllowNegativeBalance)
-	require.Equal(t, -20, user.Quota)
+	require.EqualValues(t, -20, user.Quota)
 	_, err = model.AdjustQuotaByAdmin(user.Id, 5, false)
 	require.NoError(t, err)
 	require.NoError(t, db.First(&user, user.Id).Error)
-	require.Equal(t, -15, user.Quota)
+	require.EqualValues(t, -15, user.Quota)
 }
 
 func TestUserNegativeBalanceLimit(t *testing.T) {

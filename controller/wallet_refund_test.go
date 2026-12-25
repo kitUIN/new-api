@@ -79,9 +79,9 @@ func TestWalletRefundOnBehalf(t *testing.T) {
 	var user, operator model.User
 	require.NoError(t, db.First(&user, 2).Error)
 	require.NoError(t, db.First(&operator, 1).Error)
-	require.Equal(t, 200, user.Quota)
-	require.Equal(t, 2000, user.DividendQuota)
-	require.Equal(t, 800, operator.Quota)
+	require.EqualValues(t, 200, user.Quota)
+	require.EqualValues(t, 2000, user.DividendQuota)
+	require.EqualValues(t, 800, operator.Quota)
 	page := &common.PageInfo{Page: 1, PageSize: 10}
 	filter := model.WalletHistoryFilter{RecordType: "refund"}
 	for userID, wantAdminID := range map[int]int{0: 1, 2: 0} {
@@ -95,5 +95,5 @@ func TestWalletRefundOnBehalf(t *testing.T) {
 	require.Equal(t, 1, rejected.RequestedByAdminID)
 	require.Equal(t, 4, rejected.ReviewerID)
 	require.NoError(t, db.First(&user, 2).Error)
-	require.Equal(t, 500, user.Quota)
+	require.EqualValues(t, 500, user.Quota)
 }

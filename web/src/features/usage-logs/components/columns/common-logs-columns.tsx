@@ -39,10 +39,7 @@ import {
   getUserAvatarFallback,
   getUserAvatarStyle,
 } from '@/lib/avatar'
-import {
-  formatBillingCurrencyFromUSD,
-  getCurrencyDisplay,
-} from '@/lib/currency'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import {
   formatUseTime,
   formatLogQuota,
@@ -248,8 +245,7 @@ function getCacheWriteBreakdown(log: UsageLog, other: LogOtherData | null) {
 
 function quotaToUSD(quota: number | undefined): number | undefined {
   if (quota == null || !Number.isFinite(quota)) return undefined
-  const { config } = getCurrencyDisplay()
-  return quota / config.quotaPerUnit
+  return quota
 }
 
 type TieredPriceEntries = NonNullable<
@@ -429,28 +425,47 @@ function buildCostDetail(
     return { originalAmount: modelPrice, serviceTier }
   }
 
-  const modelRatio = Number(other?.model_ratio)
-  if (!Number.isFinite(modelRatio)) {
-    return { serviceTier }
-  }
-
-  const completionRatio = Number(other?.completion_ratio || 0)
-  const cacheRatio = Number(other?.cache_ratio || 1)
-  const cacheCreationRatio = Number(other?.cache_creation_ratio || 1)
-  const cacheCreationRatio5m = Number(
-    other?.cache_creation_ratio_5m || cacheCreationRatio
+  const prices = other?.token_prices
+  if (!prices) return { serviceTier }
+  const inputUnitPrice = prices.input
+  const outputUnitPrice = prices.output
+  const cacheReadUnitPrice = prices.cache_read ?? inputUnitPrice
+  const cacheWriteUnitPrice = prices.cache_write ?? inputUnitPrice
+  const cacheWriteUnitPrice5m = cacheWriteUnitPrice
+  const cacheWriteUnitPrice1h = prices.cache_write_1h ?? cacheWriteUnitPrice
+  const input = getBillableInputTokens(log, other)
+  const output = toPositiveNumber(log.completion_tokens)
+  const image = toPositiveNumber(other?.image_output)
+  const audioIn = Math.min(
+    Math.max(0, input - image),
+    toPositiveNumber(other?.audio_input_token_count)
   )
-  const cacheCreationRatio1h = Number(
-    other?.cache_creation_ratio_1h || cacheCreationRatio
-  )
-  const inputUnitPrice = modelRatio * 2.0
-  const outputUnitPrice = inputUnitPrice * completionRatio
-  const cacheReadUnitPrice = inputUnitPrice * cacheRatio
-  const cacheWriteUnitPrice = inputUnitPrice * cacheCreationRatio
-  const cacheWriteUnitPrice5m = inputUnitPrice * cacheCreationRatio5m
-  const cacheWriteUnitPrice1h = inputUnitPrice * cacheCreationRatio1h
-  const inputTokens = getBillableInputTokens(log, other)
-  const outputTokens = toPositiveNumber(log.completion_tokens)
+  const audioOut = Math.min(output, toPositiveNumber(other?.audio_output))
+  const inputTokens = Math.max(0, input - image - audioIn)
+  const outputTokens = output - audioOut
+  const extraAmounts = [
+    {
+      label: 'Image input',
+      tokens: image,
+      unitPrice: prices.image ?? inputUnitPrice,
+    },
+    {
+      label: 'Audio input',
+      tokens: audioIn,
+      unitPrice:
+        prices.audio_input ?? other?.audio_input_price ?? inputUnitPrice,
+    },
+    {
+      label: 'Audio output',
+      tokens: audioOut,
+      unitPrice: prices.audio_output ?? outputUnitPrice,
+    },
+  ]
+    .filter((row) => row.tokens > 0)
+    .map((row) => ({
+      ...row,
+      amount: (row.tokens * row.unitPrice) / 1_000_000,
+    }))
   const cacheReadTokens = getCacheReadTokens(log, other)
   const cacheWriteBreakdown = getCacheWriteBreakdown(log, other)
   const inputAmount = (inputTokens / 1_000_000) * inputUnitPrice
@@ -461,9 +476,14 @@ function buildCostDetail(
     (cacheWriteBreakdown.tokens5m / 1_000_000) * cacheWriteUnitPrice5m +
     (cacheWriteBreakdown.tokens1h / 1_000_000) * cacheWriteUnitPrice1h
   const originalAmount =
-    inputAmount + outputAmount + cacheReadAmount + cacheWriteAmount
+    inputAmount +
+    outputAmount +
+    cacheReadAmount +
+    cacheWriteAmount +
+    extraAmounts.reduce((sum, row) => sum + row.amount, 0)
 
   return {
+    extraAmounts,
     inputAmount,
     outputAmount,
     inputUnitPrice,
@@ -611,31 +631,24 @@ export function buildDetailSegments(
       segments.push({
         text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price, priceOpts)}`,
       })
-    } else if (other.model_ratio != null) {
-      const inputPriceUSD = other.model_ratio * 2.0
-      const baseEntries = [formatPriceCompact(inputPriceUSD)]
-      if (other.completion_ratio != null) {
-        baseEntries.push(
-          formatPriceCompact(inputPriceUSD * other.completion_ratio)
-        )
-      }
+    } else if (other.token_prices) {
+      const prices = other.token_prices
+      const baseEntries = [
+        formatPriceCompact(prices.input),
+        formatPriceCompact(prices.output),
+      ]
       segments.push({
         text: `${acceleratedTierLabel || t('Standard')} · ${formatPriceList(baseEntries, true)}`,
       })
 
       if (hasAnyCacheTokens(other)) {
         const cacheEntries = [
-          other.cache_ratio != null && other.cache_ratio !== 1
-            ? formatPriceCompact(inputPriceUSD * other.cache_ratio)
-            : null,
-          other.cache_creation_ratio != null && other.cache_creation_ratio !== 1
-            ? formatPriceCompact(inputPriceUSD * other.cache_creation_ratio)
-            : null,
-          other.cache_creation_ratio_1h != null &&
-          other.cache_creation_ratio_1h !== 0
-            ? formatPriceCompact(inputPriceUSD * other.cache_creation_ratio_1h)
-            : null,
-        ].filter(Boolean) as string[]
+          prices.cache_read,
+          prices.cache_write,
+          prices.cache_write_1h,
+        ]
+          .filter((v): v is number => v != null)
+          .map((v) => formatPriceCompact(v))
 
         if (cacheEntries.length > 0) {
           segments.push({

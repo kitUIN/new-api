@@ -54,7 +54,7 @@ const creemProductDialogSchema = z.object({
   name: z.string().min(1, 'Product name is required'),
   productId: z.string().min(1, 'Product ID is required'),
   price: z.number().min(0.01, 'Price must be greater than 0'),
-  quota: z.number().min(1, 'Quota must be at least 1'),
+  quota: z.number().positive(),
   currency: z.enum(['USD', 'EUR']),
 })
 
@@ -231,12 +231,13 @@ export function CreemProductDialog({
               name='quota'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Quota')}</FormLabel>
+                  <FormLabel>{t('Quota')} · USD</FormLabel>
                   <FormControl>
                     <Input
                       type='number'
-                      min={1}
-                      placeholder={t('e.g., 500000')}
+                      min={0}
+                      step='any'
+                      placeholder='10'
                       {...field}
                       onChange={(e) => field.onChange(e.target.valueAsNumber)}
                     />

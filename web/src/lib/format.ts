@@ -55,12 +55,12 @@ export function formatCurrencyUSD(value: number | null | undefined): string {
 }
 
 // ============================================================================
-// Quota Formatting (500,000 units = $1)
+// USD amounts and display conversion
 // ============================================================================
 
 /**
  * Format quota into the configured display amount.
- * Quota is stored in units where `quotaPerUnit` equals 1 USD.
+ * Ledger amounts are USD.
  */
 export function formatQuota(quota: number): string {
   return formatQuotaWithCurrency(quota, {
@@ -76,19 +76,12 @@ export function formatQuota(quota: number): string {
 export function parseQuotaFromDollars(amount: number): number {
   if (!Number.isFinite(amount)) return 0
 
-  const { config, meta } = getCurrencyDisplay()
+  const { meta } = getCurrencyDisplay()
 
-  // Tokens-only or raw quota mode
-  if (meta.kind === 'tokens') {
-    return Math.round(amount)
-  }
-
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
-
+  const exchangeRate = meta.exchangeRate
   const usdAmount = exchangeRate > 0 ? amount / exchangeRate : amount
 
-  return Math.round(usdAmount * config.quotaPerUnit)
+  return Number(usdAmount.toFixed(9))
 }
 
 /**
@@ -96,17 +89,9 @@ export function parseQuotaFromDollars(amount: number): number {
  * Reverse of parseQuotaFromDollars.
  */
 export function quotaUnitsToDollars(units: number): number {
-  const { config, meta } = getCurrencyDisplay()
+  const { meta } = getCurrencyDisplay()
 
-  if (meta.kind === 'tokens') {
-    return units
-  }
-
-  const usdAmount = units / config.quotaPerUnit
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
-
-  return usdAmount * exchangeRate
+  return units * meta.exchangeRate
 }
 
 // ============================================================================
@@ -154,7 +139,7 @@ export function formatTimeStr(date: Date): string {
   return dayjs(date).format('HH:mm:ss')
 }
 
-const LOG_QUOTA_FORMAT = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
+const LOG_QUOTA_FORMAT = { digitsLarge: 4, digitsSmall: 9, abbreviate: false }
 
 export function formatLogQuota(quota: number): string {
   return formatQuotaWithCurrency(quota, LOG_QUOTA_FORMAT)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,7 +23,6 @@ import (
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 )
 
 type LoginRequest struct {
@@ -215,8 +215,8 @@ func Register(c *gin.Context) {
 			Key:                key,
 			CreatedTime:        common.GetTimestamp(),
 			AccessedTime:       common.GetTimestamp(),
-			ExpiredTime:        -1,     // 永不过期
-			RemainQuota:        500000, // 示例额度
+			ExpiredTime:        -1,           // 永不过期
+			RemainQuota:        money.Dollar, // 示例额度
 			UnlimitedQuota:     true,
 			ModelLimitsEnabled: false,
 		}
@@ -382,7 +382,7 @@ func GetAccessToken(c *gin.Context) {
 }
 
 type TransferAffQuotaRequest struct {
-	Quota int `json:"quota" binding:"required"`
+	Quota money.USD `json:"quota" binding:"required"`
 }
 
 func TransferAffQuota(c *gin.Context) {
@@ -961,12 +961,12 @@ func CreateUser(c *gin.Context) {
 }
 
 type ManageRequest struct {
-	Description string `json:"description"`
-	ValidDays   int    `json:"valid_days"`
-	Id          int    `json:"id"`
-	Action      string `json:"action"`
-	Value       int    `json:"value"`
-	Mode        string `json:"mode"`
+	Description string    `json:"description"`
+	ValidDays   int       `json:"valid_days"`
+	Id          int       `json:"id"`
+	Action      string    `json:"action"`
+	Value       money.USD `json:"value"`
+	Mode        string    `json:"mode"`
 }
 
 // ManageUser Only admin user can do this
@@ -1054,11 +1054,7 @@ func ManageUser(c *gin.Context) {
 			"admin_username": adminName,
 		}
 		if req.Mode == "recharge" || req.Mode == "refund" {
-			if common.QuotaPerUnit <= 0 {
-				common.ApiError(c, fmt.Errorf("invalid quota per unit"))
-				return
-			}
-			adminInfo["amount_usd"] = decimal.NewFromInt(int64(req.Value)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String()
+			adminInfo["amount_usd"] = req.Value.String()
 		}
 		value := req.Value
 		logType, content := model.LogTypeManage, ""
@@ -1085,7 +1081,7 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
 			return
 		}
-		var oldQuota int
+		var oldQuota money.USD
 		if req.Mode == "refund" {
 			oldQuota, err = model.RefundQuotaByAdmin(user.Id, req.Value)
 		} else {
