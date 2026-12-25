@@ -10,7 +10,12 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/backend.yml
+    permissions:
+      contents: read
   build-and-release:
+    needs: verify
     name: Build and publish GitHub prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 30

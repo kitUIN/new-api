@@ -1,0 +1,105 @@
+package model
+
+import (
+	"os"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+// Only use isolated test databases. No production DSNs are read.
+func TestLedgerDialects(t *testing.T) {
+	for _, name := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(name, func(t *testing.T) {
+			var driver gorm.Dialector = sqlite.Open(":memory:")
+			switch name {
+			case "mysql":
+				if os.Getenv("PLAN_TEST_MYSQL") == "" {
+					t.Skip("no test MySQL")
+				}
+				driver = mysql.Open(os.Getenv("PLAN_TEST_MYSQL"))
+			case "postgres":
+				if os.Getenv("PLAN_TEST_POSTGRES") == "" {
+					t.Skip("no test PostgreSQL")
+				}
+				driver = postgres.Open(os.Getenv("PLAN_TEST_POSTGRES"))
+			}
+			orig := DB
+			oldLite, oldMy, oldPG := common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL
+			defer func() {
+				DB = orig
+				common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL = oldLite, oldMy, oldPG
+				initCol()
+			}()
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			DB = db
+			common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL = name == "sqlite", name == "mysql", name == "postgres"
+			initCol()
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			sqlDB.SetMaxOpenConns(1)
+			var version string
+			query := "SELECT version()"
+			if name == "sqlite" {
+				query = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(query).Scan(&version).Error)
+			t.Log(version)
+			require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &Task{}, &ChannelProvider{}))
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&TaskSubmission{}, &TaskSettlement{}, &ChannelProvider{}))
+			}
+			id := GenerateTaskID()
+			u := User{Username: id[5:20], Quota: 4000000000, DividendQuota: 100000000}
+			require.NoError(t, db.Create(&u).Error)
+			token := Token{UserId: u.Id, Name: "token", Key: id, RemainQuota: 5000000000}
+			require.NoError(t, db.Create(&token).Error)
+			ctx := t.Context()
+			task := Task{TaskID: id, UserId: u.Id, Status: TaskStatusSubmitted, Quota: 1000000001, PrivateData: TaskPrivateData{TokenId: token.Id}}
+			_, err = ReserveTask(ctx, &task, "wallet_only", false)
+			require.NoError(t, err)
+			_, err = ReserveTask(ctx, &task, "wallet_only", false)
+			require.Error(t, err)
+			require.NoError(t, StartTaskAttempt(ctx, &task))
+			task.PrivateData.UpstreamTaskID = "private"
+			task.Quota += 99
+			require.NoError(t, AcceptTask(ctx, &task))
+			saved, err := FinalizeSubmission(ctx, id, false)
+			require.NoError(t, err)
+			_, err = FinalizeSubmission(ctx, id, false)
+			require.ErrorIs(t, err, ErrSubmissionState)
+			require.NoError(t, db.First(&u, u.Id).Error)
+			require.EqualValues(t, 3099999900, u.Quota)
+			require.NoError(t, db.First(&token, token.Id).Error)
+			require.EqualValues(t, 3999999900, token.RemainQuota)
+			saved.Status = TaskStatusFailure
+			won, err := QueueTaskSettlement(ctx, saved, TaskStatusSubmitted, 0, "failed")
+			require.NoError(t, err)
+			require.True(t, won)
+			for range 2 {
+				_, _, err = ApplyTaskSettlement(ctx, saved.ID)
+				require.NoError(t, err)
+			}
+			require.NoError(t, db.First(&u, u.Id).Error)
+			require.EqualValues(t, 4000000000, u.Quota)
+			require.EqualValues(t, 100000000, u.DividendQuota)
+			require.NoError(t, db.First(&token, token.Id).Error)
+			require.EqualValues(t, 5000000000, token.RemainQuota)
+			p := ChannelProvider{Name: "provider", BaseURL: "https://" + id + ".test"}
+			require.NoError(t, db.Create(&p).Error)
+			q := p
+			require.NoError(t, SaveProviderQuery(ctx, &p, ProviderBalance, dto.ChannelProviderSettings{BalanceQuery: dto.BalanceQuery{LastResult: &dto.BalanceQueryResult{Remaining: 2, IsValid: true}}}))
+			require.NoError(t, SaveProviderQuery(ctx, &q, ProviderGroups, dto.ChannelProviderSettings{GroupQuery: dto.GroupQuery{LastCheckTime: 100}}))
+			require.EqualValues(t, 2, q.Balance)
+			require.NotNil(t, q.GetOtherSettings().BalanceQuery.LastResult)
+		})
+	}
+}

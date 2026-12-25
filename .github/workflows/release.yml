@@ -14,7 +14,12 @@ on:
       - '!*-alpha*'
 
 jobs:
+  verify:
+    uses: ./.github/workflows/backend.yml
+    permissions:
+      contents: read
   linux:
+    needs: verify
     name: Linux Release
     runs-on: ubuntu-latest
     steps:
@@ -65,6 +70,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   macos:
+    needs: verify
     name: macOS Release
     runs-on: macos-latest
     steps:
@@ -111,6 +117,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   windows:
+    needs: verify
     name: Windows Release
     runs-on: windows-latest
     defaults:

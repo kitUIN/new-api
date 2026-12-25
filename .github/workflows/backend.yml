@@ -1,0 +1,45 @@
+name: Backend verification
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_DATABASE: plan_test
+          MYSQL_ROOT_PASSWORD: isolated_test
+        ports: ['3306:3306']
+      postgres:
+        image: postgres:12-alpine
+        env:
+          POSTGRES_DB: plan_test
+          POSTGRES_PASSWORD: isolated_test
+        ports: ['5432:5432']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - working-directory: web
+        run: bun install --frozen-lockfile && bun run build:check
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+        env:
+          RELAY_TEST_REDIS_ADDR: localhost:6379
+          PLAN_TEST_MYSQL: root:isolated_test@tcp(127.0.0.1:3306)/plan_test?parseTime=true
+          PLAN_TEST_POSTGRES: postgres://postgres:isolated_test@localhost:5432/plan_test?sslmode=disable
+      - run: go test -race -count=1 ./internal/... ./controller/... ./service/... ./model/... ./relay/... ./middleware/...
+      - run: |
+          go build -o "$RUNNER_TEMP/new-api" -ldflags "-X github.com/QuantumNous/new-api/common.Version=v0.0.0-${GITHUB_SHA}" .
+          bash scripts/check-version.sh "$RUNNER_TEMP/new-api" "v0.0.0-${GITHUB_SHA}"

@@ -9,7 +9,12 @@ on:
   workflow_dispatch:  # Allows manual triggering
 
 jobs:
+  verify:
+    uses: ./.github/workflows/backend.yml
+    permissions:
+      contents: read
   build:
+    needs: verify
     strategy:
       matrix:
         # os: [macos-latest, windows-latest]

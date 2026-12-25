@@ -281,11 +281,9 @@ func (u *Usage) ApplyResponsesUsage(src *Usage) {
 }
 
 type OpenAIVideoResponse struct {
-	Id     string `json:"id" example:"file-abc123"`
-	Object string `json:"object" example:"file"`
-	Bytes  int64  `json:"bytes"
- "crypto/sha256"
- "strings" example:"120000"`
+	Id        string `json:"id" example:"file-abc123"`
+	Object    string `json:"object" example:"file"`
+	Bytes     int64  `json:"bytes" example:"120000"`
 	CreatedAt int64  `json:"created_at" example:"1677610602"`
 	ExpiresAt int64  `json:"expires_at" example:"1677614202"`
 	Filename  string `json:"filename" example:"mydata.jsonl"`
