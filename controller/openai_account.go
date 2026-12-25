@@ -36,7 +36,7 @@ func consumeAccountOAuth(c *gin.Context, callback string) (string, string, error
 	expected, _ := session.Get(key("state")).(string)
 	verifier, _ := session.Get(key("verifier")).(string)
 	created, _ := session.Get(key("created_at")).(int64)
-	if expected != state || verifier == "" || time.Since(time.Unix(created, 0)) > 10*time.Minute {
+	if expected != state || verifier == "" || time.Since(time.Unix(created, 0)) > 30*time.Minute {
 		return "", "", errors.New("授权会话已过期或不匹配，请重新发起授权")
 	}
 	for _, field := range []string{"state", "verifier", "created_at"} {
@@ -198,6 +198,7 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 		Name: strings.TrimSpace(req.Name), Type: constant.ChannelTypeCodex, OpenAIAccountID: id,
 		Models: strings.Join(models, ","), CreatedTime: common.GetTimestamp(), ConcurrencyLimit: req.ConcurrencyLimit,
 	}}
+	channels[0].SetSetting(dto.ChannelSettings{RequestBodyCompression: "none"})
 	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
 		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,
 		UseResponsesWebSocket:      req.UseResponsesWebSocket != nil && *req.UseResponsesWebSocket,

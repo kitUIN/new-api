@@ -78,6 +78,7 @@ func testAccountSOCKS(t *testing.T, origin net.Addr, connects *atomic.Int32) net
 // CONNECT only to the local TLS test origin. Check authentication on both
 // sides of the tunnel, including the dedicated native-WS dialer.
 func TestManagedCodexProxyTransports(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
 	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
 		t.Run(scheme, func(t *testing.T) {
 			var connects atomic.Int32
@@ -86,8 +87,17 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 				assert.Equal(t, "Bearer codex-token", r.Header.Get("Authorization"))
 				assert.Equal(t, "account-test", r.Header.Get("Chatgpt-Account-Id"))
 				assert.Empty(t, r.Header.Get("Proxy-Authorization"))
+				assert.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
+				assert.Equal(t, "0.180.0", r.Header.Get("Version"))
+				assert.Equal(t, "codex_cli_rs/0.180.0 (Ubuntu 22.4.0; x86_64) xterm-256color", r.UserAgent())
+				assert.Equal(t, "remote_compaction_v2", r.Header.Get("X-Codex-Beta-Features"))
+				assert.NotEmpty(t, r.Header.Get("X-Codex-Installation-Id"))
+				assert.NotEqual(t, "local-install", r.Header.Get("X-Codex-Installation-Id"))
 				if websocket.IsWebSocketUpgrade(r) {
 					assert.Equal(t, "responses_websockets=2026-02-06", r.Header.Get("OpenAI-Beta"))
+					assert.NotEmpty(t, r.Header.Get("X-Client-Request-Id"))
+					assert.NotEqual(t, "main", r.Header.Get("X-Client-Request-Id"))
+					assert.Equal(t, r.Header.Get("Thread-Id"), r.Header.Get("X-Client-Request-Id"))
 					conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 					if !assert.NoError(t, err) {
 						return
@@ -102,14 +112,21 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 					assert.False(t, gjson.GetBytes(frame, "instructions").Exists())
 					assert.False(t, gjson.GetBytes(frame, "stream_options").Exists())
 					assert.Equal(t, "hi", gjson.GetBytes(frame, "input.0.content").Str)
+					if gjson.GetBytes(frame, "model").Exists() {
+						assert.Equal(t, "model=gpt-test;tier=priority", r.Header.Get("X-Codex-Routing-Hint"))
+						assert.Equal(t, r.Header.Get("X-Codex-Installation-Id"), gjson.GetBytes(frame, "client_metadata.installation_id").Str)
+					}
 					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(completedResponse)))
 					return
 				}
 				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Empty(t, r.Header.Get("X-Client-Request-Id"))
+				assert.Equal(t, "model=gpt-test;tier=priority", r.Header.Get("X-Codex-Routing-Hint"))
 				assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				assert.True(t, gjson.GetBytes(body, "stream").Bool())
+				assert.Equal(t, r.Header.Get("X-Codex-Installation-Id"), gjson.GetBytes(body, "client_metadata.installation_id").Str)
 				assert.Equal(t, "false", gjson.GetBytes(body, "store").Raw)
 				assert.Equal(t, "false", gjson.GetBytes(body, "parallel_tool_calls").Raw)
 				assert.Equal(t, "hi", gjson.GetBytes(body, "input.0.content").Str)
@@ -164,11 +181,18 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			defer service.ResetProxyClientCache()
 			client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
 
-			const raw = `{"model":"gpt-test","input":"hi","store":true,"stream":false,"stream_options":{},"parallel_tool_calls":false}`
+			setHeaders := func(h http.Header) {
+				h.Set("X-Codex-Installation-Id", "local-install")
+				h.Set("Thread-Id", "main")
+				h.Set("X-Client-Request-Id", "main")
+			}
+			const raw = `{"model":"gpt-test","input":"hi","store":true,"stream":false,"stream_options":{},"parallel_tool_calls":false,"service_tier":"priority","client_metadata":{"installation_id":"local-install"}}`
 			for _, ws := range []bool{false, true} {
 				for _, stream := range []bool{false, true} {
 					c, info, adaptor := bridgeTestInfo(t, upstream.URL, constant.ChannelTypeCodex, stream)
 					info.OpenAIAccountID = 7
+					setHeaders(c.Request.Header)
+					info.HeadersOverride = map[string]any{"User-Agent": "ignored", "Originator": "ignored", "Version": "ignored", "X-Codex-Routing-Hint": "ignored"}
 					info.ChannelSetting.Proxy = proxyURL
 					info.ChannelOtherSettings.UseResponsesWebSocket = ws
 					reply, err := adaptor.DoRequest(c, info, strings.NewReader(raw))
@@ -187,6 +211,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			}
 			c, info, adaptor := bridgeTestInfo(t, upstream.URL, constant.ChannelTypeCodex, false)
 			info.OpenAIAccountID = 7
+			setHeaders(c.Request.Header)
 			info.ChannelSetting.Proxy = proxyURL
 			info.ChannelOtherSettings.UseResponsesWebSocket = false
 			info.RelayMode = relayconstant.RelayModeResponses
@@ -198,6 +223,59 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			require.NoError(t, err)
 			// The HTTP transport can reuse one CONNECT. Each WS opens its own tunnel.
 			require.GreaterOrEqual(t, connects.Load(), int32(4))
+		})
+	}
+}
+
+func TestManagedCodexTurnStateRoundTrip(t *testing.T) {
+	const stateHeader = "X-Codex-Turn-State"
+	for _, ws := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ws=%t", ws), func(t *testing.T) {
+			state := fmt.Sprintf("issued-%d", time.Now().UnixNano())
+			seen := make(chan string, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen <- r.Header.Get(stateHeader)
+				h := http.Header{}
+				h.Set(stateHeader, state)
+				h.Set("Set-Cookie", "private=value")
+				if websocket.IsWebSocketUpgrade(r) {
+					conn, err := (&websocket.Upgrader{}).Upgrade(w, r, h)
+					if !assert.NoError(t, err) {
+						return
+					}
+					defer conn.Close()
+					_, _, err = conn.ReadMessage()
+					assert.NoError(t, err)
+					assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(completedResponse)))
+					return
+				}
+				w.Header().Set(stateHeader, state)
+				w.Header().Set("Set-Cookie", "private=value")
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, "data: "+completedResponse+"\n\n")
+			}))
+			defer upstream.Close()
+			for i, account := range []int{3, 3, 4} {
+				c, info, a := bridgeTestInfo(t, upstream.URL, constant.ChannelTypeCodex, i == 1)
+				info.ChannelOtherSettings.UseResponsesWebSocket = ws
+				info.OpenAIAccountID, info.UserId, info.TokenId, info.UsingGroup = account, 9, 10, "local"
+				if i > 0 {
+					c.Request.Header.Set(stateHeader, state)
+				}
+				result, err := a.DoRequest(c, info, strings.NewReader(`{"model":"gpt-test","input":"hello"}`))
+				require.NoError(t, err)
+				resp := result.(*http.Response)
+				require.Equal(t, state, resp.Header.Get(stateHeader))
+				require.Empty(t, resp.Header.Get("Set-Cookie"))
+				_, apiErr := a.DoResponse(c, resp, info)
+				require.Nil(t, apiErr)
+				require.Equal(t, state, c.Writer.Header().Get(stateHeader))
+				if i == 1 {
+					require.Equal(t, state, <-seen)
+				} else {
+					require.Empty(t, <-seen)
+				}
+			}
 		})
 	}
 }

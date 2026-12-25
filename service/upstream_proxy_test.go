@@ -60,6 +60,8 @@ func TestOpenAIAccountProxyLifecycle(t *testing.T) {
 	client.Transport = localOAuthRoundTrip(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
+		case "/backend-api/accounts/check/v4-2023-04-27":
+			body = `{}`
 		case "/backend-api/subscriptions":
 			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
 		case "/oauth/token":

@@ -44,11 +44,15 @@ func RefreshCodexOAuthToken(ctx context.Context, refreshToken string) (*CodexOAu
 }
 
 func RefreshCodexOAuthTokenWithProxy(ctx context.Context, refreshToken string, proxyURL string) (*CodexOAuthTokenResult, error) {
+	return refreshCodexToken(ctx, refreshToken, proxyURL, false)
+}
+
+func refreshCodexToken(ctx context.Context, refreshToken, proxyURL string, managed bool) (*CodexOAuthTokenResult, error) {
 	client, err := getCodexOAuthHTTPClient(proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	return refreshCodexOAuthToken(ctx, client, codexOAuthTokenURL, codexOAuthClientID, refreshToken)
+	return refreshCodexOAuthToken(ctx, client, codexOAuthTokenURL, codexOAuthClientID, refreshToken, managed)
 }
 
 func ExchangeCodexAuthorizationCode(ctx context.Context, code string, verifier string) (*CodexOAuthTokenResult, error) {
@@ -56,23 +60,39 @@ func ExchangeCodexAuthorizationCode(ctx context.Context, code string, verifier s
 }
 
 func ExchangeCodexAuthorizationCodeWithProxy(ctx context.Context, code string, verifier string, proxyURL string) (*CodexOAuthTokenResult, error) {
+	return exchangeCodexCode(ctx, code, verifier, proxyURL, false)
+}
+
+func exchangeCodexCode(ctx context.Context, code, verifier, proxyURL string, managed bool) (*CodexOAuthTokenResult, error) {
 	client, err := getCodexOAuthHTTPClient(proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	return exchangeCodexAuthorizationCode(ctx, client, codexOAuthTokenURL, codexOAuthClientID, code, verifier, codexOAuthRedirectURI)
+	return exchangeCodexAuthorizationCode(ctx, client, codexOAuthTokenURL, codexOAuthClientID, code, verifier, codexOAuthRedirectURI, managed)
 }
 
 func CreateCodexOAuthAuthorizationFlow() (*CodexOAuthAuthorizationFlow, error) {
-	state, err := createStateHex(16)
+	return createCodexOAuthFlow(false)
+}
+
+func CreateOpenAIAccountOAuthFlow() (*CodexOAuthAuthorizationFlow, error) {
+	return createCodexOAuthFlow(true)
+}
+
+func createCodexOAuthFlow(managed bool) (*CodexOAuthAuthorizationFlow, error) {
+	stateBytes := 16
+	if managed {
+		stateBytes = 32
+	}
+	state, err := createStateHex(stateBytes)
 	if err != nil {
 		return nil, err
 	}
-	verifier, challenge, err := generatePKCEPair()
+	verifier, challenge, err := generatePKCEPair(managed)
 	if err != nil {
 		return nil, err
 	}
-	u, err := buildCodexAuthorizeURL(state, challenge)
+	u, err := buildCodexAuthorizeURL(state, challenge, managed)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +112,7 @@ func refreshCodexOAuthToken(
 	tokenURL string,
 	clientID string,
 	refreshToken string,
+	managed bool,
 ) (*CodexOAuthTokenResult, error) {
 	rt := strings.TrimSpace(refreshToken)
 	if rt == "" {
@@ -102,6 +123,9 @@ func refreshCodexOAuthToken(
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", rt)
 	form.Set("client_id", clientID)
+	if managed {
+		form.Set("scope", "openid profile email")
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -109,6 +133,9 @@ func refreshCodexOAuthToken(
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	if managed {
+		setCodexAuthHeaders(req.Header, codexClientVersion())
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -161,6 +188,7 @@ func exchangeCodexAuthorizationCode(
 	code string,
 	verifier string,
 	redirectURI string,
+	managed bool,
 ) (*CodexOAuthTokenResult, error) {
 	c := strings.TrimSpace(code)
 	v := strings.TrimSpace(verifier)
@@ -184,6 +212,9 @@ func exchangeCodexAuthorizationCode(
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	if managed {
+		setCodexAuthHeaders(req.Header, codexClientVersion())
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -227,7 +258,7 @@ func getCodexOAuthHTTPClient(proxyURL string) (*http.Client, error) {
 	return &clientCopy, nil
 }
 
-func buildCodexAuthorizeURL(state string, challenge string) (string, error) {
+func buildCodexAuthorizeURL(state string, challenge string, managed bool) (string, error) {
 	u, err := url.Parse(codexOAuthAuthorizeURL)
 	if err != nil {
 		return "", err
@@ -242,7 +273,9 @@ func buildCodexAuthorizeURL(state string, challenge string) (string, error) {
 	q.Set("state", state)
 	q.Set("id_token_add_organizations", "true")
 	q.Set("codex_cli_simplified_flow", "true")
-	q.Set("originator", "codex_cli_rs")
+	if !managed {
+		q.Set("originator", codexOriginator)
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
@@ -258,12 +291,19 @@ func createStateHex(nBytes int) (string, error) {
 	return fmt.Sprintf("%x", b), nil
 }
 
-func generatePKCEPair() (verifier string, challenge string, err error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", err
+func generatePKCEPair(managed bool) (verifier string, challenge string, err error) {
+	if managed {
+		verifier, err = createStateHex(64)
+		if err != nil {
+			return "", "", err
+		}
+	} else {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return "", "", err
+		}
+		verifier = base64.RawURLEncoding.EncodeToString(b)
 	}
-	verifier = base64.RawURLEncoding.EncodeToString(b)
 	sum := sha256.Sum256([]byte(verifier))
 	challenge = base64.RawURLEncoding.EncodeToString(sum[:])
 	return verifier, challenge, nil

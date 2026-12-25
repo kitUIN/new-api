@@ -20,6 +20,11 @@ func normalizeCodexPayload(fields map[string]json.RawMessage, info *relaycommon.
 	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
 	meta := fields["client_metadata"]
 	modelName := gjson.ParseBytes(fields["model"]).Str
+	// Read from the final outbound payload, after model mapping, tier policy and
+	// channel parameter overrides. The original client hint may be stale.
+	info.CodexRoutingHint = codexRoutingHint(modelName, gjson.ParseBytes(fields["service_tier"]).Str)
+	info.CodexCompactionV2 = (&dto.OpenAIResponsesRequest{Input: fields["input"]}).HasCompactionTrigger()
+	info.CodexSessionID = ""
 	if strings.EqualFold(modelName, "gpt-5.3-codex-spark") {
 		tools, removed, err := dto.FilterOpenAIResponsesImageGenerationTools(fields["tools"])
 		if err != nil {

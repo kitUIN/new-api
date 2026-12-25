@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,7 +21,7 @@ const (
 
 type codexClientVersionCache struct {
 	sync.Mutex
-	version   string
+	version   atomic.Pointer[string]
 	expiresAt time.Time
 }
 
@@ -33,18 +34,19 @@ func GetLatestCodexClientVersion(ctx context.Context, client *http.Client) (stri
 func (cache *codexClientVersionCache) get(ctx context.Context, client *http.Client, releaseURL string, now time.Time) (string, error) {
 	cache.Lock()
 	defer cache.Unlock()
-	if cache.version != "" && now.Before(cache.expiresAt) {
-		return cache.version, nil
+	cached := cache.version.Load()
+	if cached != nil && now.Before(cache.expiresAt) {
+		return *cached, nil
 	}
 	version, err := fetchLatestCodexClientVersion(ctx, client, releaseURL)
 	if err != nil {
-		if cache.version != "" {
+		if cached != nil {
 			cache.expiresAt = now.Add(codexClientVersionCacheTTL)
-			return cache.version, nil
+			return *cached, nil
 		}
 		return "", err
 	}
-	cache.version = version
+	cache.version.Store(&version)
 	cache.expiresAt = now.Add(codexClientVersionCacheTTL)
 	return version, nil
 }
@@ -69,6 +71,7 @@ func fetchLatestCodexClientVersion(ctx context.Context, client *http.Client, rel
 	}
 	var release struct {
 		Name       string `json:"name"`
+		Tag        string `json:"tag_name"`
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 	}
@@ -79,13 +82,24 @@ func fetchLatestCodexClientVersion(ctx context.Context, client *http.Client, rel
 		return "", fmt.Errorf("latest codex release is not stable")
 	}
 	version := strings.TrimSpace(release.Name)
-	if version == "" {
-		return "", fmt.Errorf("latest codex release has no version name")
+	if release.Tag != "" {
+		var ok bool
+		version, ok = strings.CutPrefix(release.Tag, "rust-v")
+		if !ok {
+			return "", fmt.Errorf("unexpected Codex release tag")
+		}
+	}
+	if !validCodexVersion(version) {
+		return "", fmt.Errorf("invalid Codex release version")
 	}
 	return version, nil
 }
 
 func FetchCodexModels(ctx context.Context, client *http.Client, baseURL string, oauthKey *CodexOAuthKey, clientVersion string) (int, []string, error) {
+	return fetchCodexModels(ctx, client, baseURL, oauthKey, clientVersion, false)
+}
+
+func fetchCodexModels(ctx context.Context, client *http.Client, baseURL string, oauthKey *CodexOAuthKey, clientVersion string, managed bool) (int, []string, error) {
 	if client == nil {
 		return 0, nil, fmt.Errorf("nil http client")
 	}
@@ -112,7 +126,11 @@ func FetchCodexModels(ctx context.Context, client *http.Client, baseURL string, 
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("ChatGPT-Account-Id", accountID)
-	req.Header.Set("User-Agent", "codex-cli/"+clientVersion)
+	if managed {
+		setCodexClientHeaders(req.Header, clientVersion)
+	} else {
+		req.Header.Set("User-Agent", "codex-cli/"+clientVersion)
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

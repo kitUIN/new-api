@@ -31,8 +31,12 @@ var codexOwners = sync.OnceValue(func() *cachex.HybridCache[int] {
 })
 
 func codexOwnerKey(info *relaycommon.RelayInfo, id string) string {
+	return scopedCodexOwnerKey(info, id, 512)
+}
+
+func scopedCodexOwnerKey(info *relaycommon.RelayInfo, id string, maxLen int) string {
 	if info == nil || info.ChannelMeta == nil || info.OpenAIAccountID <= 0 || info.UserId <= 0 ||
-		(info.TokenId <= 0 && !info.IsPlayground) || info.UsingGroup == "" || len(id) > 512 || strings.TrimSpace(id) == "" {
+		(info.TokenId <= 0 && !info.IsPlayground) || info.UsingGroup == "" || len(id) > maxLen || strings.TrimSpace(id) == "" {
 		return ""
 	}
 	return fmt.Sprintf("%d:%d:%x", info.OpenAIAccountID, info.TokenId, sha256.Sum256([]byte(info.UsingGroup+"\x00"+id)))
@@ -40,6 +44,30 @@ func codexOwnerKey(info *relaycommon.RelayInfo, id string) string {
 
 func OwnsCodexResponse(info *relaycommon.RelayInfo, id string) bool {
 	key := codexOwnerKey(info, id)
+	if key == "" {
+		return false
+	}
+	owner, found, err := codexOwners().Get(key)
+	return err == nil && found && owner == info.UserId
+}
+
+// Keep only a digest of the opaque turn state. A late response on a previous
+// attempt cannot transfer ownership to the next account or another API key.
+func codexTurnStateKey(info *relaycommon.RelayInfo, state string) string {
+	key := scopedCodexOwnerKey(info, state, 16<<10)
+	if key == "" {
+		return ""
+	}
+	return "turn:" + key
+}
+
+func BindCodexTurnState(info *relaycommon.RelayInfo, state string) bool {
+	key := codexTurnStateKey(info, state)
+	return key != "" && codexOwners().SetWithTTL(key, info.UserId, codexResponseTTL) == nil
+}
+
+func OwnsCodexTurnState(info *relaycommon.RelayInfo, state string) bool {
+	key := codexTurnStateKey(info, state)
 	if key == "" {
 		return false
 	}

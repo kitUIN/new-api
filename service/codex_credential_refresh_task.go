@@ -28,10 +28,13 @@ var (
 
 func StartCodexCredentialAutoRefreshTask(jobs *common.Scheduler) {
 	codexCredentialRefreshOnce.Do(func() {
+		// The release snapshot is local to each relay process.
+		jobs.Every(codexClientVersionCacheTTL, true, func() { syncCodexClientVersion(jobs.Context) })
 		if !common.IsMasterNode {
 			return
 		}
 
+		jobs.Every(5*time.Minute, true, func() { refreshDueOpenAIAccounts(jobs.Context) })
 		jobs.Every(codexCredentialRefreshTickInterval, true, runCodexCredentialAutoRefreshOnce)
 	})
 }
@@ -43,7 +46,6 @@ func runCodexCredentialAutoRefreshOnce() {
 	defer codexCredentialRefreshRunning.Store(false)
 
 	ctx := context.Background()
-	refreshDueOpenAIAccounts(ctx)
 	now := time.Now()
 
 	var refreshed int

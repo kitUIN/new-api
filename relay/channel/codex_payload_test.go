@@ -2,8 +2,10 @@ package channel
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -50,6 +52,61 @@ func TestManagedCodexIdentityAndReplay(t *testing.T) {
 	require.Equal(t, key, build(1, 1, true))
 	require.NotEqual(t, key, build(2, 1, false))
 	require.NotEqual(t, key, build(1, 2, true))
+}
+
+func TestManagedCodexHeaderPolicy(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 9}}
+	for _, tc := range []struct{ model, tier, want string }{
+		{"gpt-test", "fast", "model=gpt-test;tier=priority"},
+		{"gpt-test", "flex", "model=gpt-test;tier=flex"},
+		{"gpt-test", "ultrafast", "model=gpt-test;tier=ultrafast"},
+		{"gpt-test", "auto", "model=gpt-test"},
+		{"gpt-test", "default", "model=gpt-test"},
+		{"gpt-test;tier=flex", "", ""},
+		{"gpt-test\r\nfake", "", ""},
+	} {
+		require.Equal(t, tc.want, codexRoutingHint(tc.model, tc.tier))
+	}
+	in := http.Header{}
+	in.Add("X-Codex-Beta-Features", "feature_a")
+	in.Add("X-Codex-Beta-Features", "feature_b")
+	h := http.Header{}
+	finalizeCodexHeaders(info, h, in, true)
+	require.Equal(t, "feature_a,feature_b", h.Get("X-Codex-Beta-Features"))
+	fields := map[string]json.RawMessage{"model": []byte(`"mapped"`), "input": []byte(`[{"type":"compaction_trigger"}]`)}
+	require.NoError(t, PrepareCodexAccountFields(fields, info, true, false))
+	finalizeCodexHeaders(info, h, in, true)
+	require.Equal(t, "model=mapped", h.Get("X-Codex-Routing-Hint"))
+	require.Equal(t, "feature_a,feature_b,remote_compaction_v2", h.Get("X-Codex-Beta-Features"))
+	require.Equal(t, []string{"feature_a", "feature_b"}, in.Values("X-Codex-Beta-Features"))
+	info.OpenAIAccountID = 0
+	manual := http.Header{"User-Agent": {"custom"}}
+	finalizeCodexHeaders(info, manual, in, false)
+	require.Equal(t, http.Header{"User-Agent": {"custom"}}, manual)
+}
+
+func TestManagedCodexTurnStateOwnership(t *testing.T) {
+	info := &relaycommon.RelayInfo{UserId: 11, TokenId: 22, UsingGroup: "default", ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 33}}
+	state := fmt.Sprintf("opaque-%d", time.Now().UnixNano())
+	check := func(want string) {
+		t.Helper()
+		h, in := http.Header{}, http.Header{}
+		in.Set(codexTurnStateHeader, state)
+		finalizeCodexHeaders(info, h, in, true)
+		require.Equal(t, want, h.Get(codexTurnStateHeader))
+		fields := map[string]json.RawMessage{"client_metadata": []byte(fmt.Sprintf(`{"x-codex-turn-state":%q}`, state))}
+		require.NoError(t, PrepareCodexAccountFields(fields, info, true, false))
+		require.Equal(t, want, gjson.GetBytes(fields["client_metadata"], "x-codex-turn-state").Str)
+	}
+	check("")
+	require.True(t, service.BindCodexTurnState(info, state))
+	check(state)
+	info.OpenAIAccountID++
+	check("")
+	info.OpenAIAccountID--
+	info.TokenId++
+	check("")
 }
 
 func TestManagedCodexRelatedIDs(t *testing.T) {

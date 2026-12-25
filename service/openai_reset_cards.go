@@ -142,7 +142,7 @@ func resetCardRequest(ctx context.Context, a *model.OpenAIAccount, key *openAICr
 	req.Header.Set("Authorization", "Bearer "+key.AccessToken)
 	req.Header.Set("chatgpt-account-id", a.AccountID)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("originator", "codex_cli_rs")
+	setCodexQuotaHeaders(req.Header)
 	if consume {
 		req.Header.Set("Content-Type", "application/json")
 	}

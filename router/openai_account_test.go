@@ -32,6 +32,7 @@ type oauthTransport func(*http.Request) (*http.Response, error)
 func (f oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestOpenAIAccountOAuthToChannel(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
 	setupRelayRouterTestDB(t)
 	db := model.DB
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}, &model.UpstreamWindowSnapshot{}))
@@ -100,7 +101,9 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "auth.openai.com", u.Host)
 		require.Equal(t, "S256", u.Query().Get("code_challenge_method"))
-		require.NotEmpty(t, u.Query().Get("state"))
+		require.Equal(t, "openid profile email offline_access", u.Query().Get("scope"))
+		require.False(t, u.Query().Has("originator"))
+		require.Regexp(t, "^[a-f0-9]{64}$", u.Query().Get("state"))
 		return u.Query()
 	}
 	flow := auth()
@@ -126,13 +129,20 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			require.Equal(t, "test-account", r.Header.Get("ChatGPT-Account-Id"))
 			body = `{"models":[{"slug":"gpt-test"}]}`
 		case "auth.openai.com/oauth/token":
+			require.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
+			require.Contains(t, r.UserAgent(), "codex_cli_rs/0.180.0 ")
+			require.Empty(t, r.Header.Get("Version"))
+			require.Equal(t, "application/x-www-form-urlencoded", r.Header.Get("Content-Type"))
 			require.NoError(t, r.ParseForm())
 			if r.Form.Get("grant_type") == "authorization_code" {
+				require.False(t, r.Form.Has("scope"))
 				require.Equal(t, "valid", r.Form.Get("code"))
+				require.Regexp(t, "^[a-f0-9]{128}$", r.Form.Get("code_verifier"))
 				digest := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 				require.Equal(t, flow.Get("code_challenge"), base64.RawURLEncoding.EncodeToString(digest[:]))
 			} else {
 				require.Equal(t, "refresh_token", r.Form.Get("grant_type"))
+				require.Equal(t, "openid profile email", r.Form.Get("scope"))
 				require.Equal(t, "private-refresh", r.Form.Get("refresh_token"))
 			}
 			version++
@@ -144,6 +154,8 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			}
 			body += "}"
 		case "chatgpt.com/backend-api/wham/usage":
+			require.Equal(t, "Codex Desktop", r.Header.Get("Originator"))
+			require.Equal(t, "codex-1", r.Header.Get("OpenAI-Beta"))
 			require.Equal(t, "Bearer "+current, r.Header.Get("Authorization"))
 			require.Equal(t, "workspace", r.Header.Get("chatgpt-account-id"))
 			usageCalls++
@@ -152,6 +164,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			}
 			body = `{"plan_type":"plus","access_token":"private-access","rate_limit":{"allowed":true,"primary_window":{"limit_window_seconds":604800,"used_percent":78,"reset_after_seconds":30000},"secondary_window":{"limit_window_seconds":18000,"used_percent":0,"reset_after_seconds":3600}}}`
 		case "chatgpt.com/backend-api/wham/rate-limit-reset-credits":
+			require.Equal(t, "Codex Desktop", r.Header.Get("Originator"))
 			body = `{"credits":[{"id":"private-card","expires_at":"2099-01-01T00:00:00Z"}]}`
 			if consumed > 0 {
 				body = "[]"
@@ -160,10 +173,16 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 			require.Equal(t, "POST", r.Method)
 			consumed++
 			body = `{"code":"ok","credit":{"id":"private-card"},"windows_reset":2}`
+		case "chatgpt.com/backend-api/accounts/check/v4-2023-04-27":
+			require.Equal(t, "https://chatgpt.com", r.Header.Get("Origin"))
+			require.Equal(t, "https://chatgpt.com/", r.Header.Get("Referer"))
+			body = `{"accounts":{"default":{"account":{"account_id":"workspace","plan_type":"plus"},"entitlement":{"expires_at":"2099-01-01T00:00:00Z"}}}}`
 		case "chatgpt.com/backend-api/subscriptions":
 			require.Equal(t, "workspace", r.URL.Query().Get("account_id"))
 			body = `{"plan_type":"plus","active_until":"2027-02-01T00:00:00Z"}`
 		case "chatgpt.com/backend-api/codex/responses":
+			require.Equal(t, "0.180.0", r.Header.Get("Version"))
+			require.Equal(t, "model=gpt-5", r.Header.Get("X-Codex-Routing-Hint"))
 			require.Equal(t, "Bearer "+current, r.Header.Get("Authorization"))
 			require.Equal(t, "workspace", r.Header.Get("chatgpt-account-id"))
 			relayCalls++
@@ -183,6 +202,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, stored.Credential, "private-")
 	require.Equal(t, "plus", stored.PlanType)
+	require.Equal(t, "2099-01-01T00:00:00Z", stored.SubscriptionExpiresAt)
 	require.False(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":-2}`).Get("success").Bool())
 	require.True(t, call("PUT", path+"/1/concurrency", `{"concurrency_limit":2}`).Get("success").Bool())
 	require.EqualValues(t, 2, call("GET", path, "").Get("data.accounts.0.concurrency_limit").Int())
@@ -227,6 +247,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 		require.Equal(t, constant.ChannelTypeCodex, ch.Type)
 		require.Equal(t, "https://chatgpt.com", ch.GetBaseURL())
 		require.Equal(t, 1, ch.OpenAIAccountID)
+		require.Equal(t, "none", ch.GetSetting().GetRequestBodyCompression())
 		require.Empty(t, ch.Key)
 		require.Empty(t, ch.Group)
 		require.Equal(t, "gpt-5", ch.Models)
@@ -333,6 +354,11 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	require.False(t, call("POST", path+"/1/reset", versionBody).Get("success").Bool())
 	require.Equal(t, 1, consumed)
 	require.Equal(t, "[]", call("GET", path, "").Get("data.accounts.0.reset.snapshot.expires_at").Raw)
+	relayClient, err := service.GetCodexHTTPClient(1, "")
+	require.NoError(t, err)
+	require.NotSame(t, client, relayClient)
+	relayClient.Transport = client.Transport
+	t.Cleanup(service.ResetProxyClientCache)
 	for i := 1; i <= 2; i++ {
 		ch, err := model.GetChannelById(i, true)
 		require.NoError(t, err)

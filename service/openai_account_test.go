@@ -85,7 +85,7 @@ func TestOpenAIAccountRotatingRefresh(t *testing.T) {
 	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: a.ID, BaseURL: common.GetPointer("https://chatgpt.com")}
 	var count atomic.Int32
 	httpClient = &http.Client{Transport: localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/backend-api/subscriptions" {
+		if r.URL.Path == "/backend-api/subscriptions" || r.URL.Path == "/backend-api/accounts/check/v4-2023-04-27" {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 		}
 		n := count.Add(1)
@@ -188,6 +188,8 @@ func TestOpenAIAccountRefreshAfterCooldown(t *testing.T) {
 		case "/oauth/token":
 			rotations++
 			body = fmt.Sprintf(`{"access_token":%q,"refresh_token":"new","expires_in":3600}`, mockOAuthTokens("user", "new", 0).AccessToken)
+		case "/backend-api/accounts/check/v4-2023-04-27":
+			body = `{"accounts":{"other":{"account":{"is_default":true,"plan_type":"business"},"entitlement":{"expires_at":"2099-01-02T03:04:05Z"}}}}`
 		case "/backend-api/subscriptions":
 			body = `{"active_until":"2027-01-02T03:04:05Z"}`
 		case "/backend-api/settings/account_user_setting":
@@ -218,6 +220,8 @@ func TestOpenAIAccountPrivacyOptIn(t *testing.T) {
 		require.Equal(t, "Bearer "+tokens.AccessToken, r.Header.Get("Authorization"))
 		resp := &http.Response{StatusCode: 200, Body: http.NoBody}
 		switch r.URL.Path {
+		case "/backend-api/accounts/check/v4-2023-04-27":
+			resp.Body = io.NopCloser(strings.NewReader(`{}`))
 		case "/backend-api/subscriptions":
 			require.Equal(t, "workspace", r.URL.Query().Get("account_id"))
 			resp.Body = io.NopCloser(strings.NewReader(`{"plan_type":"plus","active_until":"2027-01-02T03:04:05Z"}`))

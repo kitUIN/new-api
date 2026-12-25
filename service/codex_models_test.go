@@ -27,28 +27,35 @@ func TestFetchCodexModelsUsesAccountProxyAfterRefresh(t *testing.T) {
 	})}
 	client, err := NewProxyHttpClient(proxy)
 	require.NoError(t, err)
+	modelClient, err := GetCodexHTTPClient(account.ID, proxy)
+	require.NoError(t, err)
+	t.Setenv("CODEX_CLIENT_VERSION", "0.178.0")
 	modelCalls, refreshes := 0, 0
 	client.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
 		status, body := http.StatusOK, "{}"
 		switch r.URL.Path {
-		case "/repos/openai/codex/releases/latest":
-			body = `{"name":"0.178.0"}`
-		case "/backend-api/codex/models":
-			modelCalls++
-			require.Equal(t, "workspace", r.Header.Get("ChatGPT-Account-Id"))
-			if modelCalls == 1 {
-				status = http.StatusUnauthorized
-			} else {
-				body = `{"models":[{"slug":"gpt-test"}]}`
-			}
 		case "/oauth/token":
 			refreshes++
 			body = fmt.Sprintf(`{"access_token":%q,"refresh_token":"new","expires_in":3600}`, mockOAuthTokens("user", "new", time.Hour).AccessToken)
-		case "/backend-api/subscriptions":
+		case "/backend-api/subscriptions", "/backend-api/accounts/check/v4-2023-04-27":
 		default:
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	modelClient.Transport = localOAuthRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "/backend-api/codex/models", r.URL.Path)
+		require.Equal(t, "workspace", r.Header.Get("ChatGPT-Account-Id"))
+		require.Equal(t, "0.178.0", r.URL.Query().Get("client_version"))
+		require.Equal(t, "0.178.0", r.Header.Get("Version"))
+		require.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
+		require.Contains(t, r.UserAgent(), "codex_cli_rs/0.178.0 ")
+		modelCalls++
+		status := http.StatusOK
+		if modelCalls == 1 {
+			status = http.StatusUnauthorized
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-test"}]}`))}, nil
 	})
 	ch := &model.Channel{Type: constant.ChannelTypeCodex, OpenAIAccountID: account.ID}
 	models, err := FetchCodexChannelModels(ch)

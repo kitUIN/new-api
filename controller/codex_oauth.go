@@ -93,7 +93,11 @@ func startCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 		}
 	}
 
-	flow, err := service.CreateCodexOAuthAuthorizationFlow()
+	createFlow := service.CreateCodexOAuthAuthorizationFlow
+	if channelID == accountOAuthFlow {
+		createFlow = service.CreateOpenAIAccountOAuthFlow
+	}
+	flow, err := createFlow()
 	if err != nil {
 		common.ApiError(c, err)
 		return

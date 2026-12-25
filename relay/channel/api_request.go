@@ -330,7 +330,7 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		return nil, err
 	}
 	applyHeaderOverrideToRequest(req, headerOverride)
-	scopeCodexHeaders(info, headers)
+	finalizeCodexHeaders(info, headers, c.Request.Header, false)
 	if info.RelayMode == constant.RelayModeAlphaSearch {
 		// Standalone Codex SearchClient does not send Responses session state.
 		for _, name := range []string{globalconstant.ResponsesLiteHeader, "OpenAI-Beta", "Session_ID", "Conversation_ID", "X-Codex-Beta-Features", "X-Codex-Turn-State"} {
@@ -401,9 +401,10 @@ func dialWebSocket(a Adaptor, c *gin.Context, info *common.RelayInfo) (*websocke
 }
 
 type webSocketTarget struct {
-	compress bool // HTTP bridge only; native WebSocket handshakes stay unchanged.
-	url      string
-	header   http.Header
+	compress  bool // HTTP bridge only; native WebSocket handshakes stay unchanged.
+	url       string
+	header    http.Header
+	turnState string
 }
 
 // Resolve overrides before deciding whether a previous handshake is reusable.
@@ -421,9 +422,6 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
-	if info.OpenAIAccountID > 0 {
-		targetHeader.Set("OpenAI-Beta", "responses_websockets=2026-02-06")
-	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
 	headerOverride, err := processHeaderOverride(info, c)
@@ -433,7 +431,7 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 	for key, value := range headerOverride {
 		targetHeader.Set(key, value)
 	}
-	scopeCodexHeaders(info, targetHeader)
+	finalizeCodexHeaders(info, targetHeader, c.Request.Header, true)
 	if targetHeader.Get("Content-Type") == "" {
 		targetHeader.Set("Content-Type", "application/json")
 	}
@@ -473,6 +471,12 @@ func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*we
 	targetConn, response, err := dialer.DialContext(c.Request.Context(), target.url, target.header)
 	if response != nil {
 		service.ObserveCodexHeaders(info, response.Header, response.StatusCode)
+		if err == nil && info.OpenAIAccountID > 0 {
+			state := response.Header.Get(codexTurnStateHeader)
+			if service.BindCodexTurnState(info, state) {
+				target.turnState = state
+			}
+		}
 	}
 	if err != nil {
 		info.MarkUpstreamRequestEnd()
@@ -611,7 +615,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, source
 	}
 	var client *http.Client
 	var err error
-	if info.ChannelSetting.Proxy != "" {
+	if info.ChannelMeta != nil && info.OpenAIAccountID > 0 {
+		client, err = service.GetCodexHTTPClient(info.OpenAIAccountID, info.ChannelSetting.Proxy)
+		if err != nil {
+			return nil, fmt.Errorf("create Codex account client: %w", err)
+		}
+	} else if info.ChannelSetting.Proxy != "" {
 		client, err = service.NewProxyHttpClient(info.ChannelSetting.Proxy)
 		if err != nil {
 			return nil, fmt.Errorf("new proxy http client failed: %w", err)
@@ -671,7 +680,11 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, source
 	info.CaptureUpstreamWindowHeaders(resp.Header)
 	if info.ChannelMeta != nil && info.OpenAIAccountID > 0 {
 		service.ObserveCodexHeaders(info, resp.Header, resp.StatusCode)
+		state := resp.Header.Get(codexTurnStateHeader)
 		filterCodexResponseHeaders(resp.Header)
+		if resp.StatusCode == http.StatusOK && info.RelayMode != constant.RelayModeAlphaSearch && service.BindCodexTurnState(info, state) {
+			resp.Header.Set(codexTurnStateHeader, state)
+		}
 	}
 
 	if resp.Body != nil {

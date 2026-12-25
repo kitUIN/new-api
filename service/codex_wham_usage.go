@@ -15,6 +15,10 @@ func FetchCodexWhamUsage(
 	accessToken string,
 	accountID string,
 ) (statusCode int, body []byte, err error) {
+	return fetchCodexWhamUsage(ctx, client, baseURL, accessToken, accountID, false)
+}
+
+func fetchCodexWhamUsage(ctx context.Context, client *http.Client, baseURL, accessToken, accountID string, managed bool) (int, []byte, error) {
 	if client == nil {
 		return 0, nil, fmt.Errorf("nil http client")
 	}
@@ -38,8 +42,10 @@ func FetchCodexWhamUsage(
 	req.Header.Set("Authorization", "Bearer "+at)
 	req.Header.Set("chatgpt-account-id", aid)
 	req.Header.Set("Accept", "application/json")
-	if req.Header.Get("originator") == "" {
-		req.Header.Set("originator", "codex_cli_rs")
+	if managed {
+		setCodexQuotaHeaders(req.Header)
+	} else {
+		req.Header.Set("originator", codexOriginator)
 	}
 
 	resp, err := client.Do(req)
@@ -48,7 +54,7 @@ func FetchCodexWhamUsage(
 	}
 	defer resp.Body.Close()
 
-	body, err = io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}

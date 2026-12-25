@@ -17,6 +17,48 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestManagedCodexNativeHandshake(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
+	accepted := make(chan http.Header, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		accepted <- r.Header.Clone()
+	}))
+	defer server.Close()
+	c, info := newResponsesWebSocketTestContext(t)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 55)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
+	c.Request.Header.Set("Session-Id", "root")
+	c.Request.Header.Set("Thread-Id", "root")
+	c.Request.Header.Set("X-Client-Request-Id", "root")
+	c.Request.Header.Set("X-Codex-Installation-Id", "installation")
+	c.Request.Header.Set("X-Codex-Routing-Hint", "model=old;tier=priority")
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":"hi","generate":false,"service_tier":"priority","client_metadata":{"installation_id":"installation","session_id":"root"}}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	first, apiErr := DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.Nil(t, apiErr)
+	require.NotNil(t, info.TargetWs)
+	defer info.TargetWs.Close()
+	h := <-accepted
+	require.Equal(t, "codex_cli_rs", h.Get("Originator"))
+	require.Equal(t, "0.180.0", h.Get("Version"))
+	require.Equal(t, "model=gpt-4o", h.Get("X-Codex-Routing-Hint"))
+	require.Equal(t, "remote_compaction_v2", h.Get("X-Codex-Beta-Features"))
+	require.Equal(t, "responses_websockets=2026-02-06", h.Get("OpenAI-Beta"))
+	require.NotEmpty(t, h.Get("X-Client-Request-Id"))
+	require.Equal(t, h.Get("Thread-Id"), h.Get("X-Client-Request-Id"))
+	require.Equal(t, gjson.GetBytes(first.payload, "client_metadata.session_id").Str, h.Get("session_id"))
+	require.Equal(t, gjson.GetBytes(first.payload, "client_metadata.installation_id").Str, h.Get("X-Codex-Installation-Id"))
+}
+
 func TestResponsesWebSocketHandshakeSeparatesParallelThreads(t *testing.T) {
 	// A side question shares the prompt prefix, not the execution identity.
 	// Keep the main connection open while the second one is established.

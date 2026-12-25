@@ -32,15 +32,19 @@ func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		client, err := getCodexOAuthHTTPClient(proxy)
+		client, err := GetCodexHTTPClient(channel.OpenAIAccountID, proxy)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize Codex proxy")
 		}
-		version, err := GetLatestCodexClientVersion(ctx, client)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get Codex client version: %w", err)
+		managed := channel.OpenAIAccountID > 0
+		version := codexClientVersion()
+		if !managed {
+			version, err = GetLatestCodexClientVersion(ctx, client)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get Codex client version: %w", err)
+			}
 		}
-		status, models, err := FetchCodexModels(ctx, client, baseURL, key, version)
+		status, models, err := fetchCodexModels(ctx, client, baseURL, key, version, managed)
 		if err != nil {
 			return nil, err
 		}

@@ -9,7 +9,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/google/uuid"
+	"golang.org/x/net/http/httpguts"
 )
 
 var codexIdentityFields = map[string]string{
@@ -42,6 +45,13 @@ func scopeCodexMetadata(info *relaycommon.RelayInfo, raw []byte, nested bool) ([
 	}
 	for key, data := range meta {
 		field := strings.ToLower(key)
+		if field == "x-codex-turn-state" {
+			var state string
+			if common.Unmarshal(data, &state) != nil || !service.OwnsCodexTurnState(info, state) {
+				delete(meta, key)
+			}
+			continue
+		}
 		kind := codexIdentityFields[field]
 		if kind == "" && (nested || field != codexTurnField) {
 			continue
@@ -90,6 +100,93 @@ func scopeCodexHeaders(info *relaycommon.RelayInfo, headers http.Header) {
 			headers.Del(codexTurnHeader)
 		}
 	}
-	// The opaque upstream state cannot be attributed to the selected account.
-	headers.Del("X-Codex-Turn-State")
+	if state := headers.Get(codexTurnStateHeader); state != "" && service.OwnsCodexTurnState(info, state) {
+		headers.Set(codexTurnStateHeader, state)
+	} else {
+		headers.Del(codexTurnStateHeader)
+	}
+}
+
+const codexTurnStateHeader = "X-Codex-Turn-State"
+
+func codexRoutingHint(model, tier string) string {
+	model = strings.TrimSpace(model)
+	if model == "" || strings.ContainsAny(model, ";=") || !httpguts.ValidHeaderFieldValue(model) {
+		return ""
+	}
+	hint := "model=" + model
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	switch tier {
+	case "fast", "priority":
+		hint += ";tier=priority"
+	case "flex", "ultrafast":
+		hint += ";tier=" + tier
+	}
+	return hint
+}
+
+// Managed headers are independent of prompt cache affinity. Server-owned
+// identity and routing always use the selected account and effective payload.
+func finalizeCodexHeaders(info *relaycommon.RelayInfo, h, inbound http.Header, ws bool) {
+	if info.OpenAIAccountID <= 0 {
+		return
+	}
+	service.ApplyCodexClientHeaders(h)
+	h.Del("X-Codex-Routing-Hint")
+	if info.RelayMode == relayconstant.RelayModeAlphaSearch {
+		scopeCodexHeaders(info, h)
+		return
+	}
+	if info.CodexRoutingHint != "" {
+		h.Set("X-Codex-Routing-Hint", info.CodexRoutingHint)
+	}
+	for _, key := range []string{"Accept-Language", "X-Codex-Installation-Id", "X-Codex-Window-Id", codexTurnHeader, codexTurnStateHeader} {
+		if value := inbound.Get(key); value != "" && h.Get(key) == "" {
+			h.Set(key, value)
+		}
+	}
+	if ws {
+		h.Set("OpenAI-Beta", "responses_websockets=2026-02-06")
+		for _, key := range []string{"Session-Id", "Thread-Id", "X-Client-Request-Id", "conversation_id"} {
+			if value := inbound.Get(key); value != "" && h.Get(key) == "" {
+				h.Set(key, value)
+			}
+		}
+		for _, key := range []string{"Session-Id", "session_id", "conversation_id"} {
+			if value := inbound.Get(key); value != "" {
+				h.Set("session_id", value)
+				break
+			}
+		}
+	} else {
+		h.Del("X-Client-Request-Id")
+	}
+	setCodexBetaFeatures(h, inbound, info.CodexCompactionV2)
+	scopeCodexHeaders(info, h)
+	if ws && inbound.Get("conversation_id") == "" {
+		h.Del("conversation_id")
+	}
+}
+
+func setCodexBetaFeatures(h, inbound http.Header, compaction bool) {
+	const beta = "X-Codex-Beta-Features"
+	const compact = "remote_compaction_v2"
+	features := h.Values(beta)
+	if len(features) == 0 || h.Get(beta) == inbound.Get(beta) {
+		features = inbound.Values(beta)
+	}
+	var tokens []string
+	hasCompact := false
+	for _, value := range features {
+		for _, token := range strings.Split(value, ",") {
+			if token = strings.TrimSpace(token); token != "" {
+				tokens = append(tokens, token)
+				hasCompact = hasCompact || token == compact
+			}
+		}
+	}
+	if len(tokens) == 0 || (compaction && !hasCompact) {
+		tokens = append(tokens, compact)
+	}
+	h.Set(beta, strings.Join(tokens, ","))
 }

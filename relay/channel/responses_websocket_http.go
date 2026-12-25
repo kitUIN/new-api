@@ -100,6 +100,11 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if target.turnState != "" && requestErr == nil && httpResponse != nil && httpResponse.StatusCode == http.StatusOK {
+			httpResponse.Header.Set(codexTurnStateHeader, target.turnState)
+		}
+	}()
 	if fields["client_metadata"] != nil && strings.EqualFold(strings.TrimSpace(target.header.Get(constant.ResponsesLiteHeader)), "true") {
 		if err := ApplyResponsesLiteMetadata(fields); err != nil {
 			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil

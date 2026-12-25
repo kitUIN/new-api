@@ -77,6 +77,7 @@ func GetHttpClientWithProxy(proxyURL string) (*http.Client, error) {
 
 // ResetProxyClientCache 清空代理客户端缓存，确保下次使用时重新初始化
 func ResetProxyClientCache() {
+	resetCodexHTTPClients()
 	proxyClientLock.Lock()
 	defer proxyClientLock.Unlock()
 	for _, client := range proxyClients {

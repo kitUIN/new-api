@@ -23,7 +23,7 @@ func AuthorizeOpenAIAccount(ctx context.Context, id int, name string, choice Ope
 	if err != nil {
 		return nil, err
 	}
-	result, err := ExchangeCodexAuthorizationCodeWithProxy(ctx, code, verifier, proxy)
+	result, err := exchangeCodexCode(ctx, code, verifier, proxy, true)
 	if err != nil {
 		return nil, errors.New("OpenAI 授权码交换失败，请检查网络并重新授权")
 	}

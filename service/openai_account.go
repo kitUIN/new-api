@@ -88,7 +88,7 @@ func refreshOpenAIAccount(ctx context.Context, a *model.OpenAIAccount, key *open
 	if err := model.ClaimOpenAIRefresh(a); err != nil {
 		return err
 	}
-	result, err := RefreshCodexOAuthTokenWithProxy(ctx, key.RefreshToken, key.Proxy)
+	result, err := refreshCodexToken(ctx, key.RefreshToken, key.Proxy, true)
 	if errors.Is(err, errOpenAIReauth) {
 		a.ReauthRequired = true
 	} else if err != nil {
@@ -124,13 +124,16 @@ func RefreshOpenAIAccount(ctx context.Context, id int) (*model.OpenAIAccount, er
 }
 
 func refreshDueOpenAIAccounts(ctx context.Context) {
-	before := time.Now().Add(20 * time.Minute).Unix()
+	before := time.Now().Add(30 * time.Minute).Unix()
 	ids, err := model.DueOpenAIAccountIDs(before)
 	if err != nil {
 		common.SysError("查询待续期 OpenAI 账号失败")
 		return
 	}
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
 		a, err := model.GetOpenAIAccount(id)
 		if err != nil || a.ReauthRequired || a.RetryAfter > time.Now().Unix() || (a.RetryAfter == 0 && a.ExpiresAt > before) {
 			continue
@@ -215,7 +218,7 @@ func openAIAccountUsage(ctx context.Context, id int, afterReset bool) (int, []by
 		if err != nil {
 			return 0, nil, errors.New("无法初始化代理")
 		}
-		status, body, err := FetchCodexWhamUsage(ctx, client, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID)
+		status, body, err := fetchCodexWhamUsage(ctx, client, constant.ChannelBaseURLs[constant.ChannelTypeCodex], key.AccessToken, a.AccountID, true)
 		if err != nil {
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
 		}

@@ -95,6 +95,13 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 
 	defer service.CloseResponseBodyGracefully(resp)
+	if info.ChannelMeta != nil && info.OpenAIAccountID > 0 && !c.Writer.Written() {
+		const header = "X-Codex-Turn-State"
+		c.Writer.Header().Del(header)
+		if state := resp.Header.Get(header); state != "" {
+			c.Header(header, state)
+		}
+	}
 
 	var usage = &dto.Usage{}
 	var responseTextBuilder strings.Builder

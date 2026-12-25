@@ -130,6 +130,8 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 	// attempt gets fresh overrides, including when the next channel has none.
 	info.RuntimeHeadersOverride = first.round.RuntimeHeadersOverride
 	info.CodexSessionID = first.round.CodexSessionID
+	info.CodexRoutingHint = first.round.CodexRoutingHint
+	info.CodexCompactionV2 = first.round.CodexCompactionV2
 	info.UseRuntimeHeadersOverride = first.round.UseRuntimeHeadersOverride
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {

@@ -73,6 +73,8 @@ type ChannelMeta struct {
 	ChannelId            int
 	OpenAIAccountID      int
 	CodexSessionID       string
+	CodexRoutingHint     string
+	CodexCompactionV2    bool
 	ChannelIsMultiKey    bool
 	ChannelMultiKeyIndex int
 	ChannelBaseUrl       string
