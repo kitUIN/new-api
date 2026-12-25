@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/billing"
 	"github.com/QuantumNous/new-api/pkg/money"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -138,6 +139,12 @@ func StartTaskAttempt(ctx context.Context, t *Task) error {
 	return transitionSubmission(DB.WithContext(ctx), t.TaskID, []string{SubmissionReady}, SubmissionSending, map[string]any{"channel_id": t.ChannelId, "snapshot": data})
 }
 
+// If the full private snapshot could not be stored, retain the known ID
+// separately for a human to check. A malformed body must never be replayed.
+func PreserveTaskMapping(ctx context.Context, id, upstream string) error {
+	return transitionSubmission(DB.WithContext(ctx), id, []string{SubmissionSending}, SubmissionUnknown, map[string]any{"upstream_id": upstream})
+}
+
 func EndTaskAttempt(ctx context.Context, id string, rejected bool) error {
 	next := SubmissionUnknown
 	if rejected {
@@ -161,6 +168,10 @@ func AcceptTask(ctx context.Context, t *Task) error {
 // FinalizeSubmission is safe to race with recovery. The state change, funding,
 // token and task INSERT commit together. Never cancel sending/unknown records.
 func FinalizeSubmission(ctx context.Context, id string, cancel bool) (*Task, error) {
+	return finalizeSubmission(ctx, id, cancel, false)
+}
+
+func finalizeSubmission(ctx context.Context, id string, cancel, recovered bool) (*Task, error) {
 	var task *Task
 	from, to := SubmissionAccepted, SubmissionComplete
 	if cancel {
@@ -198,7 +209,13 @@ func FinalizeSubmission(ctx context.Context, id string, cancel bool) (*Task, err
 			return ErrSubmissionState
 		}
 		task.PrivateData.UpstreamTaskID = row.UpstreamID
-		return tx.Create(task).Error
+		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		if err := recordTaskUsage(tx, task); err != nil {
+			return err
+		}
+		return tx.Model(&row).Updates(map[string]any{"task_pk": task.ID, "charged": task.Quota, "dividend": task.PrivateData.DividendCharged, "log_pending": recovered && common.LogConsumeEnabled}).Error
 	})
 	if err != nil {
 		return nil, err
@@ -220,7 +237,7 @@ func ReconcileSubmission(ctx context.Context, id, upstream, evidence string, act
 	if err := transitionSubmission(DB.WithContext(ctx), id, []string{SubmissionUnknown}, next, map[string]any{"upstream_id": upstream, "evidence": fmt.Sprintf("%d: %s", actor, evidence)}); err != nil {
 		return err
 	}
-	_, err := FinalizeSubmission(ctx, id, rejected)
+	_, err := finalizeSubmission(ctx, id, rejected, true)
 	return err
 }
 
@@ -231,13 +248,44 @@ func RecoverSubmissions(ctx context.Context, cutoff int64) error {
 	}
 	var rows []TaskSubmission
 	var failures []error
-	err := db.Select("id", "state").Where("state = ? OR (state = ? AND updated_at < ?)", SubmissionAccepted, SubmissionReady, cutoff).FindInBatches(&rows, 100, func(_ *gorm.DB, _ int) error {
+	err := db.Select("id", "state").Where("state IN ? AND updated_at < ?", []string{SubmissionAccepted, SubmissionReady}, cutoff).FindInBatches(&rows, 100, func(_ *gorm.DB, _ int) error {
 		for _, row := range rows {
-			if _, err := FinalizeSubmission(ctx, row.ID, row.State == SubmissionReady); err != nil && !errors.Is(err, ErrSubmissionState) {
+			if _, err := finalizeSubmission(ctx, row.ID, row.State == SubmissionReady, true); err != nil && !errors.Is(err, ErrSubmissionState) {
 				failures = append(failures, fmt.Errorf("%s: %w", row.ID, err))
 			}
 		}
 		return ctx.Err()
 	}).Error
 	return errors.Join(append(failures, err)...)
+}
+
+// Usage and counters are main-database effects. Commit them exactly once even
+// when the browser has gone away or the log database is down.
+func recordTaskUsage(tx *gorm.DB, t *Task) error {
+	if err := taskCounters(tx, t, t.Quota); err != nil {
+		return err
+	}
+	var user User
+	if err := tx.Select("username").First(&user, t.UserId).Error; err != nil {
+		return err
+	}
+	sample := QuotaData{UserID: t.UserId, Username: user.Username, ModelName: t.Properties.OriginModelName, Group: t.Group, Quota: t.Quota, DividendQuota: t.PrivateData.DividendCharged, CreatedAt: t.SubmitTime - t.SubmitTime%3600, Count: 1}
+	data, err := common.Marshal(sample)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	return tx.Create(&UsageJournal{ID: id.String(), Payload: string(data)}).Error
+}
+func taskCounters(tx *gorm.DB, t *Task, amount money.USD) error {
+	if err := tx.Model(&User{}).Where("id = ?", t.UserId).Updates(map[string]any{"used_quota": gorm.Expr("used_quota + ?", amount), "request_count": gorm.Expr("request_count + 1")}).Error; err != nil {
+		return err
+	}
+	if t.ChannelId == 0 {
+		return nil
+	}
+	return tx.Model(&Channel{}).Where("id = ?", t.ChannelId).UpdateColumn("used_quota", gorm.Expr("used_quota + ?", amount)).Error
 }

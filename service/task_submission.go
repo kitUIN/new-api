@@ -91,7 +91,12 @@ func CommitTask(task *model.Task, info *relaycommon.RelayInfo) *dto.TaskError {
 	defer cancel()
 	if err := model.AcceptTask(ctx, task); err != nil {
 		common.SysError(fmt.Sprintf("task %s acceptance needs reconciliation: %v", task.TaskID, err))
-		return FailTaskAttempt(info, pendingTask(info), false)
+		fallback, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if saveErr := model.PreserveTaskMapping(fallback, task.TaskID, task.PrivateData.UpstreamTaskID); saveErr != nil {
+			common.SysError(fmt.Sprintf("task %s could not persist mapping: %v", task.TaskID, saveErr))
+		}
+		return pendingTask(info)
 	}
 	saved, err := model.FinalizeSubmission(ctx, task.TaskID, false)
 	if errors.Is(err, model.ErrSubmissionState) {

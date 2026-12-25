@@ -35,15 +35,28 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	require.NoError(t, db.AutoMigrate(&model.TaskSubmission{}, &model.Task{}, &model.User{}, &model.Token{}, &model.TaskSettlement{}))
+	require.NoError(t, db.AutoMigrate(&model.TaskSubmission{}, &model.Task{}, &model.User{}, &model.Token{}, &model.TaskSettlement{}, &model.UsageJournal{}, &model.Channel{}))
 	ratio_setting.PublishPrices(ratio_setting.PriceBook{Fixed: map[string]float64{"sora-test": 1}})
 	service.InitHttpClient()
 	const usd money.USD = 1000000000
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "test", Quota: 10 * usd}).Error)
 	require.NoError(t, db.Create(&model.Token{Id: 1, UserId: 1, RemainQuota: 10 * usd, Key: "key"}).Error)
-	var calls atomic.Int32
+	logs, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	oldLogs, enabled := model.LOG_DB, common.LogConsumeEnabled
+	model.LOG_DB, common.LogConsumeEnabled = logs, true
+	defer func() { model.LOG_DB, common.LogConsumeEnabled = oldLogs, enabled }()
+	conn, _ := logs.DB()
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	require.NoError(t, logs.AutoMigrate(&model.Log{}))
+	var calls, status atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if code := status.Load(); code != 0 {
+			w.WriteHeader(int(code))
+			return
+		}
 		_, _ = w.Write([]byte(`{"id":"private","status":"queued"}`))
 	}))
 	defer server.Close()
@@ -63,7 +76,9 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 		require.False(t, c.Writer.Written())
 		if wantErr {
 			require.NotNil(t, failure)
-			require.True(t, failure.LocalError)
+			if status.Load() != 429 {
+				require.True(t, failure.LocalError)
+			}
 			require.Nil(t, res)
 		} else {
 			require.Nil(t, failure)
@@ -100,7 +115,7 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 	require.False(t, exists)
 	unblock()
 	for range 2 {
-		require.NoError(t, model.RecoverSubmissions(t.Context(), time.Now().Unix()))
+		require.NoError(t, model.RecoverSubmissions(t.Context(), time.Now().Unix()+1))
 	}
 	task, exists, err := model.GetByOnlyTaskId(id)
 	require.NoError(t, err)
@@ -108,6 +123,18 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 	require.Equal(t, "private", task.GetUpstreamTaskID())
 	balance(9)
 	require.EqualValues(t, 1, calls.Load())
+	var count int64
+	require.NoError(t, db.Model(&model.UsageJournal{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	require.NoError(t, logs.Exec("CREATE TRIGGER fail_log BEFORE INSERT ON logs BEGIN SELECT RAISE(ABORT,'log offline'); END").Error)
+	service.RecoverTaskLedger(t.Context(), time.Now())
+	require.NoError(t, logs.Exec("DROP TRIGGER fail_log").Error)
+	for range 2 {
+		service.RecoverTaskLedger(t.Context(), time.Now())
+	}
+	require.NoError(t, logs.Model(&model.Log{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	balance(9)
 	old := task.Status
 	task.Status = model.TaskStatusFailure
 	won, err := model.QueueTaskSettlement(t.Context(), task, old, 0, "failed")
@@ -126,6 +153,17 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 		require.NoError(t, err)
 	}
 	balance(10)
+	status.Store(429)
+	submit(true)
+	balance(10)
+	status.Store(504)
+	unknown := submit(true)
+	balance(9)
+	require.NoError(t, model.RecoverSubmissions(t.Context(), time.Now().Unix()+1))
+	balance(9)
+	require.NoError(t, model.ReconcileSubmission(t.Context(), unknown, "", "verified with provider", 1, true))
+	balance(10)
+	status.Store(0)
 	submit(false)
 	balance(9)
 }

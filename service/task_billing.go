@@ -54,7 +54,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["upstream_model_name"] = info.UpstreamModelName
 	}
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-		RelayInfo:     info,
+		RelayInfo: info, UsageRecorded: true,
 		DividendQuota: info.DividendCharged,
 		ChannelId:     info.ChannelId,
 		ModelName:     info.OriginModelName,
@@ -65,8 +65,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		Group:         info.UsingGroup,
 		Other:         other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+
 }
 
 // ---------------------------------------------------------------------------

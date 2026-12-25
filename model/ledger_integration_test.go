@@ -53,12 +53,12 @@ func TestLedgerDialects(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(query).Scan(&version).Error)
 			t.Log(version)
-			require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &Task{}, &ChannelProvider{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &UsageJournal{}, &Token{}, &Task{}, &ChannelProvider{}))
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(&TaskSubmission{}, &TaskSettlement{}, &ChannelProvider{}))
 			}
 			id := GenerateTaskID()
-			u := User{Username: id[5:20], Quota: 4000000000, DividendQuota: 100000000}
+			u := User{Username: id[5:20], AffCode: id[5:21], Quota: 4000000000, DividendQuota: 100000000}
 			require.NoError(t, db.Create(&u).Error)
 			token := Token{UserId: u.Id, Name: "token", Key: id, RemainQuota: 5000000000}
 			require.NoError(t, db.Create(&token).Error)

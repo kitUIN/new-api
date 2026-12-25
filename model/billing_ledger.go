@@ -95,7 +95,7 @@ func (c *RelayCharge) ReserveSubscription(amount money.USD) (*SubscriptionPreCon
 			return err
 		}
 		if result.Reused {
-			return nil
+			return ErrSubmissionState
 		}
 		return adjustTokenInTx(tx, c.UserID, c.TokenID, amount, true)
 	})

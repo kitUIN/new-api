@@ -14,9 +14,11 @@ import (
 type TaskSettlement struct {
 	TaskPK        int64 `gorm:"primaryKey;autoIncrement:false"`
 	Amount        money.USD
-	Reason        string    `gorm:"type:text"`
-	DividendDelta money.USD `gorm:"-"`
-	Done          bool      `gorm:"index"`
+	Reason        string `gorm:"type:text"`
+	DividendDelta money.USD
+	Previous      money.USD
+	LogPending    bool `gorm:"index"`
+	Done          bool `gorm:"index"`
 }
 
 func QueueTaskSettlement(ctx context.Context, t *Task, from TaskStatus, amount money.USD, reason string) (bool, error) {
@@ -66,6 +68,16 @@ func ApplyTaskSettlement(ctx context.Context, id int64) (*Task, TaskSettlement, 
 			return err
 		}
 		op.DividendDelta = task.PrivateData.DividendCharged - before
+		op.Previous = task.Quota
+		if op.Amount > task.Quota {
+			if err := taskCounters(tx, &task, op.Amount-task.Quota); err != nil {
+				return err
+			}
+		}
+		op.LogPending = true
+		if err := tx.Model(&op).Updates(map[string]any{"previous": op.Previous, "log_pending": true, "dividend_delta": op.DividendDelta}).Error; err != nil {
+			return err
+		}
 		// Failure rows retain the originally billed amount for display.
 		if task.Status == TaskStatusFailure {
 			return nil
@@ -80,4 +92,48 @@ func ApplyTaskSettlement(ctx context.Context, id int64) (*Task, TaskSettlement, 
 	}
 	invalidateTaskBalances(&task)
 	return &task, op, nil
+}
+
+// DeliverTaskLogs is deliberately separate from applying a settlement.
+// Across databases a worker can crash after logging but before acknowledging.
+// Lifecycle IDs make that redelivery harmless.
+func DeliverTaskLogs(ctx context.Context, deliver func(*Task, TaskSettlement, bool) error) error {
+	db := DB.WithContext(ctx)
+	var failures []error
+	var submissions []TaskSubmission
+	var adjustments []TaskSettlement
+	send := func(row any, id int64, op TaskSettlement, initial bool) error {
+		var t Task
+		if err := db.First(&t, id).Error; err != nil {
+			return err
+		}
+		if err := deliver(&t, op, initial); err != nil {
+			return err
+		}
+		return db.Model(row).Update("log_pending", false).Error
+	}
+	err := db.Where("log_pending = ?", true).FindInBatches(&submissions, 100, func(_ *gorm.DB, _ int) error {
+		for _, s := range submissions {
+			if e := send(&s, s.TaskPK, TaskSettlement{TaskPK: s.TaskPK, Amount: s.Charged, DividendDelta: s.Dividend, Reason: "恢复任务提交"}, true); e != nil {
+				failures = append(failures, e)
+			}
+		}
+		return ctx.Err()
+	}).Error
+	if err != nil {
+		return err
+	}
+	err = db.Where("log_pending = ?", true).FindInBatches(&adjustments, 100, func(_ *gorm.DB, _ int) error {
+		for _, op := range adjustments {
+			if e := send(&op, op.TaskPK, op, false); e != nil {
+				failures = append(failures, e)
+			}
+		}
+		return ctx.Err()
+	}).Error
+	return errors.Join(append(failures, err)...)
+}
+
+func AcknowledgeTaskLog(ctx context.Context, id int64) error {
+	return DB.WithContext(ctx).Model(&TaskSettlement{}).Where("task_pk = ?", id).Update("log_pending", false).Error
 }

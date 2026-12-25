@@ -9,6 +9,10 @@ import (
 // The public ID is generated locally once, before the first attempt. A submission
 // is never visible to polling or task fetch until its Task has been committed.
 type TaskSubmission struct {
+	TaskPK     int64     `json:"-"`
+	LogPending bool      `gorm:"index" json:"-"`
+	Charged    money.USD `json:"charged"`
+	Dividend   money.USD `json:"temporary"`
 	ID         string    `gorm:"primaryKey;size:64" json:"task_id"`
 	UserID     int       `json:"user_id"`
 	ChannelID  int       `json:"channel_id"`

@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Log struct {
@@ -255,6 +256,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
+	UsageRecorded       bool                   // task transactions already append to UsageJournal
 	DividendQuota       money.USD              `json:"dividend_quota,omitempty"`
 	ChannelId           int                    `json:"channel_id"`
 	PromptTokens        int                    `json:"prompt_tokens"`
@@ -319,7 +321,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		sample.PromptTokens, sample.CompletionTokens = params.PromptTokens, params.CompletionTokens
 		sample.CacheReadTokens, sample.CacheWriteTokens = params.CacheTokens, params.CacheCreationTokens
 	}
-	if userId > 0 && (params.RelayInfo == nil || !params.RelayInfo.IsChannelTest) {
+	if !params.UsageRecorded && userId > 0 && (params.RelayInfo == nil || !params.RelayInfo.IsChannelTest) {
 		recordQuotaData(sample)
 	}
 	if !common.LogConsumeEnabled {
@@ -410,6 +412,7 @@ func recordRelayPerfMetric(c *gin.Context, relayInfo *relaycommon.RelayInfo, sam
 }
 
 type RecordTaskBillingLogParams struct {
+	LifecycleID   *string
 	UserId        int
 	LogType       int
 	Content       string
@@ -422,9 +425,9 @@ type RecordTaskBillingLogParams struct {
 	DividendQuota money.USD
 }
 
-func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
+func RecordTaskBillingLog(params RecordTaskBillingLogParams) error {
 	if params.LogType == LogTypeConsume && !common.LogConsumeEnabled {
-		return
+		return nil
 	}
 	username, _ := GetUsernameById(params.UserId, false)
 	tokenName := ""
@@ -434,23 +437,29 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 	}
 	log := &Log{
-		UserId:    params.UserId,
-		Username:  username,
-		CreatedAt: common.GetTimestamp(),
-		Type:      params.LogType,
-		Content:   params.Content,
-		TokenName: tokenName,
-		ModelName: params.ModelName,
-		Quota:     params.Quota,
-		ChannelId: params.ChannelId,
-		TokenId:   params.TokenId,
-		Group:     params.Group,
-		Other:     billingLogOther(params.Other, params.DividendQuota),
+		LifecycleID: params.LifecycleID,
+		UserId:      params.UserId,
+		Username:    username,
+		CreatedAt:   common.GetTimestamp(),
+		Type:        params.LogType,
+		Content:     params.Content,
+		TokenName:   tokenName,
+		ModelName:   params.ModelName,
+		Quota:       params.Quota,
+		ChannelId:   params.ChannelId,
+		TokenId:     params.TokenId,
+		Group:       params.Group,
+		Other:       billingLogOther(params.Other, params.DividendQuota),
 	}
-	err := LOG_DB.Create(log).Error
+	db := LOG_DB
+	if params.LifecycleID != nil {
+		db = db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "lifecycle_id"}}, DoNothing: true})
+	}
+	err := db.Create(log).Error
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
 	}
+	return err
 }
 
 func channelAffinityLogLikePattern(input string) (string, error) {
