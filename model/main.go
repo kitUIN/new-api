@@ -521,9 +521,13 @@ func migrateLogTable(db *gorm.DB) error {
 		}
 	}
 	for name := range stmt.Schema.ParseIndexes() {
-		// Optional covering indexes scan all historical logs. Provision them
+		// Optional indexes scan all historical logs. Provision them
 		// outside startup on existing deployments (docs/upstream-usage.md).
-		if name == "idx_logs_user_created" || name == "idx_logs_window_activity" || name == "idx_logs_window_totals" || m.HasIndex(logs, name) {
+		switch name {
+		case "idx_logs_user_created", "idx_logs_window_activity", "idx_logs_window_totals", "idx_logs_five_hour_key":
+			continue
+		}
+		if m.HasIndex(logs, name) {
 			continue
 		}
 		if err := m.CreateIndex(logs, name); err != nil {

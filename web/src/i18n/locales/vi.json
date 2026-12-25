@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "Chi phí / token đã dùng",
     "upstreamUsage.estimatedAmount": "Chi phí / token ước tính",
     "upstreamUsage.estimateHint": "Tổng dung lượng ước tính bằng chi phí và token đã dùng chia cho tỷ lệ sử dụng. Chỉ tham khảo; không khả dụng khi tỷ lệ bằng 0.",
+    "upstreamUsage.localStatsHint": "Chi phí và số token lấy từ nhật ký sử dụng tại đây. Hoạt động bên ngoài hoặc nhật ký bị thiếu có thể ảnh hưởng đến ước tính.",
+    "upstreamUsage.fetchLocalLimits": "Chọn “{{action}}” để xem hạn mức 5 giờ và 7 ngày.",
     "upstreamUsage.fiveHourLimit": "Giới hạn 5 giờ",
     "upstreamUsage.weeklyLimit": "Giới hạn 7 ngày",
     "upstreamUsage.resetDue": "Chờ đặt lại",

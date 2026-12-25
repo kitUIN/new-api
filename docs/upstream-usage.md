@@ -57,8 +57,10 @@
 
 - 续期返回 `invalid_grant` 等明确失效错误时暂停关联渠道并提示重新授权。临时续期失败时仍可使用有效令牌。令牌已不可用时，60 秒内不反复用它发起请求。初次选路取不到凭据时，允许换路的请求会在预扣前尝试其他账号，指定渠道和已锁定会话保持原约束。
 - 额度冷却与凭据冷却独立。429 使用有效的限流重置时间、`Retry-After` 或错误体中的恢复时间，缺少信号时短暂冷却 60 秒。5 小时或 7 天窗口明确耗尽时暂停至重置时间，多个窗口取较晚者。更换凭据不会清除额度冷却。403 区分账号停用、授权失效、策略拒绝和非结构化代理错误，普通 HTML 403 不会撤销账号授权。
-- 直连账号从响应头、WebSocket 或 SSE 的 `codex.rate_limits` 和管理员手动查询的用量中识别 5 小时、7 天窗口。按上游提供的周期长度区分两个窗口。功能专属额度不并入通用额度。7 天窗口按本地账号和上游重置时间分开保存，允许相对倒计时有 60 秒误差。不会倒推窗口起点。
-- 管理员接口 `GET /api/upstream-accounts/openai` 在 `accounts[].usage` 返回最近的用量快照，结构与 `/api/upstream-usage` 一致。没有可解析的窗口时省略该字段。列表读取本地快照，点击「用量」可主动查询。卡片上的电池显示 7d 剩余量，圆环显示 5h 剩余量。已重置且尚未重新采集的窗口显示「未知」，缺少 `window_stats` 时费用、Tokens 和请求数显示「—」。
+- 直连账号从响应头、WebSocket 或 SSE 的 `codex.rate_limits` 和管理员手动查询的用量中识别 5 小时、7 天窗口。按上游提供的周期长度区分两个窗口。功能专属额度不并入通用额度。两个窗口按本地账号分别跟踪，允许相对倒计时有 60 秒误差。重置点不变时，使用率从正值归零或下降至少 5 个百分点也会切换对应周期。5h 重置不清空 7d 累计。不会倒推窗口起点。
+- 管理员接口 `GET /api/upstream-accounts/openai` 在 `accounts[].usage` 返回最近的用量快照，结构与 `/api/upstream-usage` 一致。没有可解析的窗口时省略该字段。列表读取本地快照，点击「用量」可主动查询。卡片上的电池显示 7d 剩余量，圆环显示 5h 剩余量。已重置且尚未重新采集的窗口显示「未知」。
+- 账号卡片和已绑定分组的用量详情从日志库分别汇总当前 5h 和 7d 的 `window_stats`。同一账号的多个渠道合并计算。只统计有对应周期标识的本站消费日志，每条计一次请求，Tokens 为输入加输出，美元金额为日志扣费额度合计除以 `QuotaPerUnit`，包含本站计费倍率。分组的汇总值最多缓存 10 秒，周期标识变化时重新查询。对账页仍分开展示本地合计和上游快照。
+- 「预估总额」用本站已用金额和 Tokens 分别除以上游已用比例。例如已用 25%、本站累计 10 美元和 2M Tokens 时，预估总额为 40 美元和 8M Tokens。站外使用、计费倍率差异、未开启消费日志、日志清理及异步写入延迟都会影响结果。没有匹配的日志时显示「—」，有记录的零值按 0 显示，使用率为 0 时不预估。手动查询只能刷新上游使用率和重置时间，无法补齐缺失的消费记录。
 - 7 天对账显示 `OpenAI OAuth`，使用独立的 `local://openai` 标识区分远端同号账号。已有远端日志保留原归属。没有有效重置时间时只记账号，缺失的历史窗口无法回填。上游只报告使用率时，请求数、费用和 token 以本站消费日志为准。上线前可从账号卡片查询用量，提前获取窗口。
 - 主节点自动迁移新增的账号并发、限流、窗口与采集字段。部署时请先升级主节点，再更新所有中继节点。旧节点不会占用新增的账号并发名额。
 
@@ -173,13 +175,16 @@ Responses 和 Chat 的流式处理会读取 `response.completed`、`response.don
 
 主节点启动时迁移主库 `upstream_window_snapshots` 和日志库 `logs.upstream_*`。从 `continuous-67-784062a` 升级时，主库新增 `first_seen_at`、`started_at`、`resets_at` 三个快照字段和 `relay_sessions.last_channel_id`。先让一个主节点完成迁移并验证中继请求，再接入新版从节点。使用 Redis Streams 时需升级所有日志写入节点。该功能沿用消费日志开关和保留策略，不补推上线前的请求归属，不改变计费或退款流程。
 
-新建 `logs` 表时自动建立两个对账索引。已有表只补缺失的列和必要索引，不自动修改已有列类型，也不在启动时扫描历史数据补建对账索引。旧版 `idx_logs_window_key` 会保留；没有新索引仍可对账，但大表查询可能较慢。
+本地 OAuth 5h 统计新增日志列 `logs.upstream_five_hour_key`。先升级主节点完成日志库迁移，再升级所有中继节点和 Redis Streams 日志写入节点。5h 从新版写入带标识的消费日志开始累计，旧日志不按时间回填。7d 沿用已有的 `upstream_window_key`，本周期已记录的日志仍计入合计。
+
+新建 `logs` 表时自动建立下列索引。已有表只补缺失的列和必要索引，不自动修改已有列类型，也不在启动时扫描历史数据补建这些索引。旧版 `idx_logs_window_key` 会保留。没有新索引仍可统计，但大表查询可能较慢。
 
 如需加速对账，在**实际日志库**（配置 `LOG_SQL_DSN` 时不是主库）检查已有索引和磁盘余量，低峰期只创建缺少的索引。下列为 SQLite 的语句，需安排写入维护窗口：
 
 ```sql
 CREATE INDEX idx_logs_window_activity ON logs (type, created_at, upstream_window_key);
 CREATE INDEX idx_logs_window_totals ON logs (upstream_window_key, type, created_at, quota, prompt_tokens, completion_tokens);
+CREATE INDEX idx_logs_five_hour_key ON logs (upstream_five_hour_key);
 ```
 
 - PostgreSQL：把每条语句的 `CREATE INDEX` 换成 `CREATE INDEX CONCURRENTLY`，在事务块外逐条执行，完成后确认 `pg_index.indisvalid` 为真。

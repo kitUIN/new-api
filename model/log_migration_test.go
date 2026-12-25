@@ -16,11 +16,10 @@ func TestLogMigrationLeavesExistingWindowIndexesAlone(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 
-	// A new installation gets both covering indexes. Reproduce the previous
-	// release by replacing them with its single-column lookup index.
+	// Replace a new installation's optional indexes with the legacy lookup.
 	require.NoError(t, migrateLogTable(db))
 	m := db.Migrator()
-	indexes := []string{"idx_logs_window_activity", "idx_logs_window_totals"}
+	indexes := []string{"idx_logs_window_activity", "idx_logs_window_totals", "idx_logs_five_hour_key"}
 	for _, name := range indexes {
 		require.True(t, m.HasIndex(&Log{}, name))
 		require.NoError(t, m.DropIndex(&Log{}, name))
@@ -64,6 +63,8 @@ func TestLogMigrationAddsMissingColumnsAndRequiredIndexes(t *testing.T) {
 	}
 	m := db.Migrator()
 	require.True(t, m.HasColumn(&Log{}, "upstream_window_key"))
+	require.True(t, m.HasColumn(&Log{}, "upstream_five_hour_key"))
+	require.False(t, m.HasIndex(&Log{}, "idx_logs_five_hour_key"))
 	require.True(t, m.HasColumn(&Log{}, "heartbeat_at"))
 	require.True(t, m.HasIndex(&Log{}, "uidx_log_lifecycle"))
 	require.True(t, m.HasIndex(&Log{}, "idx_logs_pending"))

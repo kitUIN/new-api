@@ -119,6 +119,8 @@ func TestOpenAIResetManualAndWeeklyAccounting(t *testing.T) {
 	require.NoError(t, err)
 	old := model.LocalOpenAIWindowID(f.id)
 	require.NotEmpty(t, old)
+	oldShort := gjson.Get(f.account(t).UsageJSON, "five_hour.window_id").Str
+	require.NotEmpty(t, oldShort)
 	require.True(t, model.OpenAIAccountBlocked(f.id))
 	f.onConsume = func() {
 		require.ErrorIs(t, model.BeginOpenAIReset(f.id, 0, resetAuto), model.ErrOpenAIResetChanged)
@@ -132,6 +134,7 @@ func TestOpenAIResetManualAndWeeklyAccounting(t *testing.T) {
 	current := model.LocalOpenAIWindowID(f.id)
 	require.NotEmpty(t, current)
 	require.NotEqual(t, old, current)
+	require.NotEqual(t, oldShort, gjson.Get(f.account(t).UsageJSON, "five_hour.window_id").Str)
 	stale := int64(0)
 	saveCodexWindows(f.id, time.Now().Unix(), codexObservation{version: &stale}, codexWindow{minutes: 10080, after: 36000, used: codexPercent("100")})
 	require.False(t, model.OpenAIAccountBlocked(f.id))
@@ -162,6 +165,7 @@ func TestOpenAIResetSingleWindowAndIncompleteDetails(t *testing.T) {
 	require.Equal(t, "12.50", *quota.Balance)
 	require.False(t, quota.Cards.Targeted)
 	old := model.LocalOpenAIWindowID(f.id)
+	oldShort := gjson.Get(f.account(t).UsageJSON, "five_hour.window_id").Str
 	f.onConsume = func() { f.five = 0; f.cards = "[]" }
 	result, err := UseOpenAIResetCard(t.Context(), f.id, 0)
 	require.NoError(t, err)
@@ -172,6 +176,8 @@ func TestOpenAIResetSingleWindowAndIncompleteDetails(t *testing.T) {
 	require.NotNil(t, accounts[0].Reset.Snapshot)
 	require.Empty(t, accounts[0].Reset.Snapshot.Expires)
 	require.Equal(t, old, model.LocalOpenAIWindowID(f.id))
+	require.NotEmpty(t, accounts[0].Usage.FiveHour.WindowID)
+	require.NotEqual(t, oldShort, accounts[0].Usage.FiveHour.WindowID)
 	require.False(t, model.OpenAIAccountBlocked(f.id))
 }
 

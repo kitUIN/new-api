@@ -20,15 +20,16 @@ func (log *Log) setUpstreamAccount(info *relaycommon.RelayInfo) {
 	if info == nil || info.ChannelMeta == nil || (log.ChannelId != 0 && log.ChannelId != info.ChannelId) {
 		return
 	}
-	accountID, windowID := info.UpstreamWindow()
+	windows := info.UpstreamWindows()
 	if info.OpenAIAccountID > 0 {
-		if accountID != int64(info.OpenAIAccountID) || windowID == "" {
-			windowID = LocalOpenAIWindowID(info.OpenAIAccountID)
+		if windows.AccountID != int64(info.OpenAIAccountID) {
+			windows = localOpenAIWindows(info.OpenAIAccountID)
 		}
-		log.UpstreamWindow = LocalOpenAIWindow(info.OpenAIAccountID, windowID)
+		log.UpstreamWindow = LocalOpenAIWindow(info.OpenAIAccountID, windows.SevenDay)
+		log.UpstreamWindow.FiveHourKey = LocalOpenAIFiveHourKey(info.OpenAIAccountID, windows.FiveHour)
 		return
 	}
-	log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, accountID, windowID)
+	log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, windows.AccountID, windows.SevenDay)
 }
 
 // Resolve the current nickname in batches on the primary DB, including for

@@ -163,7 +163,7 @@ test('local OAuth cards show both limits and the weekly battery without remote I
   assert.doesNotMatch(html, /2024-01-01T00:00:00.000Z/)
 })
 
-test('the 5h ring and reported stats share the window used for the progress bar', () => {
+test('OAuth estimates use the local costs and tokens for each window separately', () => {
   const html = render({
     ...usage,
     five_hour: {
@@ -176,12 +176,28 @@ test('the 5h ring and reported stats share the window used for the progress bar'
         standard_cost: 0,
       },
     },
+    seven_day: {
+      ...usage.seven_day,
+      utilization: 50,
+      window_stats: {
+        cost: 120,
+        tokens: 160000000,
+        requests: 1100,
+        standard_cost: 120,
+      },
+    },
   })
   assert.match(html, /5h 剩余：75.0%/)
-  assert.match(html, /aria-valuenow="75".*109.27.*148.8M.*1,002/)
+  assert.match(
+    html,
+    /aria-valuenow="75".*109\.27.*148\.8M.*1,002.*437\.08.*595\.2M/
+  )
+  assert.match(html, /7d 限额.*120\.00.*160\.0M.*1,100.*240\.00.*320\.0M/)
+  assert.match(html, /本站消费日志/)
 })
 
 test('missing, reset and unknown windows never imply full capacity', () => {
+  assert.match(render(), /点击「用量」查询 5h 和 7d 限额/)
   assert.doesNotMatch(render(), /role="progressbar"|7d 剩余/)
   const short = render({ ...usage, seven_day: null })
   assert.match(short, /5h 限额.*aria-valuenow="100"/)

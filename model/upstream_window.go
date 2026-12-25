@@ -16,10 +16,11 @@ import (
 // keeps the lookup index small and independent of the database collation.
 // The original triple remains available even for unconfigured upstreams.
 type UpstreamWindow struct {
-	WindowKey string `json:"window_key" gorm:"size:64;index:idx_logs_window_activity,priority:3;index:idx_logs_window_totals,priority:1"`
-	BaseURL   string `json:"base_url" gorm:"type:text"`
-	AccountID int64  `json:"account_id"`
-	WindowID  string `json:"window_id" gorm:"type:text"`
+	WindowKey   string `json:"window_key" gorm:"size:64;index:idx_logs_window_activity,priority:3;index:idx_logs_window_totals,priority:1"`
+	FiveHourKey string `json:"five_hour_key,omitempty" gorm:"size:64;index:idx_logs_five_hour_key"`
+	BaseURL     string `json:"base_url" gorm:"type:text"`
+	AccountID   int64  `json:"account_id"`
+	WindowID    string `json:"window_id" gorm:"type:text"`
 }
 
 func UpstreamWindowBaseURL(raw string) string {
@@ -62,6 +63,13 @@ const LocalOpenAIProvider = "local://openai"
 
 func LocalOpenAIWindow(id int, windowID string) *UpstreamWindow {
 	return makeUpstreamWindow(LocalOpenAIProvider, int64(id), windowID)
+}
+
+func LocalOpenAIFiveHourKey(id int, windowID string) string {
+	if windowID == "" {
+		return ""
+	}
+	return LocalOpenAIWindow(id, "5h:"+windowID).WindowKey
 }
 
 func makeUpstreamWindow(baseURL string, accountID int64, windowID string) *UpstreamWindow {
@@ -191,33 +199,60 @@ func ActiveUpstreamWindows(ctx context.Context, start, end int64, username strin
 	return windows, err
 }
 
+// Both durations use the same settlement fields as the weekly audit. A
+// missing group means no attributed consumption, not a measured zero.
+func sumWindowKeys(ctx context.Context, keys []string, username string, fiveHour bool, totals map[string]UpstreamWindowTotals) error {
+	column := "upstream_window_key"
+	if fiveHour {
+		column = "upstream_five_hour_key"
+	}
+	for batch := range slices.Chunk(keys, 500) {
+		var rows []UpstreamWindowTotals
+		err := windowConsumption(ctx, username).Where(column+" IN ?", batch).
+			Select(column + ` AS window_key, COUNT(*) AS requests,
+				SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
+				SUM(quota) AS quota, MIN(created_at) AS first_call, MAX(created_at) AS last_call`).
+			Group(column).Scan(&rows).Error
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			totals[row.WindowKey] = row
+		}
+	}
+	return nil
+}
+
+func SumOpenAIWindowKeys(ctx context.Context, fiveHour, sevenDay []string) (map[string]UpstreamWindowTotals, error) {
+	if LOG_DB == nil {
+		return nil, nil
+	}
+	totals := make(map[string]UpstreamWindowTotals, len(fiveHour)+len(sevenDay))
+	if err := sumWindowKeys(ctx, sevenDay, "", false, totals); err != nil {
+		return nil, err
+	}
+	// During a rolling upgrade the new column may not be available yet.
+	// Keep already-read weekly totals if the short-window query fails.
+	err := sumWindowKeys(ctx, fiveHour, "", true, totals)
+	return totals, err
+}
+
 // Only sum the requested page. Dates select windows but never truncate their
 // retained logs; the username restriction applies to both phases.
 func SumUpstreamWindows(ctx context.Context, windows []UpstreamWindow, username string) ([]UpstreamWindowTotals, error) {
+	keys := make([]string, len(windows))
+	for i, w := range windows {
+		keys[i] = w.WindowKey
+	}
+	byKey := make(map[string]UpstreamWindowTotals, len(keys))
+	if err := sumWindowKeys(ctx, keys, username, false, byKey); err != nil {
+		return nil, err
+	}
 	result := make([]UpstreamWindowTotals, 0, len(windows))
-	for batch := range slices.Chunk(windows, 500) {
-		keys := make([]string, len(batch))
-		for i, w := range batch {
-			keys[i] = w.WindowKey
-		}
-		var rows []UpstreamWindowTotals
-		err := windowConsumption(ctx, username).Where("upstream_window_key IN ?", keys).
-			Select(`upstream_window_key AS window_key, COUNT(*) AS requests,
-				SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
-				SUM(quota) AS quota, MIN(created_at) AS first_call, MAX(created_at) AS last_call`).
-			Group("upstream_window_key").Scan(&rows).Error
-		if err != nil {
-			return nil, err
-		}
-		byKey := make(map[string]UpstreamWindowTotals, len(rows))
-		for _, row := range rows {
-			byKey[row.WindowKey] = row
-		}
-		for _, w := range batch {
-			if row, ok := byKey[w.WindowKey]; ok {
-				row.UpstreamWindow = w
-				result = append(result, row)
-			}
+	for _, w := range windows {
+		if row, ok := byKey[w.WindowKey]; ok {
+			row.UpstreamWindow = w
+			result = append(result, row)
 		}
 	}
 	return result, nil

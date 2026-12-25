@@ -48,10 +48,30 @@ type codexObservation struct {
 	afterReset bool
 }
 
+// Relative reset counters can vary slightly across relay nodes. Normalize
+// them independently. A card can reset one window without moving its end.
+func matchCodexWindow(now, previousEnd int64, old, fresh *UpstreamUsageWindow) (sameEnd, reset bool) {
+	diff := previousEnd - windowTimestamp(fresh.ResetsAt)
+	if previousEnd <= now || diff < -60 || diff > 60 {
+		return false, false
+	}
+	fresh.ResetsAt = time.Unix(previousEnd, 0).UTC().Format(time.RFC3339)
+	fresh.RemainingSeconds = previousEnd - now
+	if old == nil || old.Utilization == nil {
+		return true, false
+	}
+	if fresh.Utilization == nil {
+		fresh.Utilization, fresh.UtilizationUnknown = old.Utilization, false
+	}
+	before, after := *old.Utilization, *fresh.Utilization
+	return true, (before > 0 && after == 0) || before-after >= 5
+}
+
 // Use actual window lengths, never assume the primary slot is the shorter one.
-func saveCodexWindows(id int, now int64, source codexObservation, windows ...codexWindow) string {
+func saveCodexWindows(id int, now int64, source codexObservation, windows ...codexWindow) relaycommon.UpstreamWindows {
+	var active relaycommon.UpstreamWindows
 	if model.DB == nil || id <= 0 {
-		return ""
+		return active
 	}
 	var fiveHour, week *UpstreamUsageWindow
 	var until int64
@@ -71,9 +91,8 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 		}
 	}
 	if fiveHour == nil && week == nil {
-		return ""
+		return active
 	}
-	var windowID string
 	var notify bool
 	err := model.UpdateOpenAIUsage(id, func(a *model.OpenAIAccount) (*model.UpstreamWindowSnapshot, error) {
 		var data UpstreamUsageData
@@ -83,9 +102,7 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 		// An earlier probe may complete after another node has spent a card.
 		if a.FetchedAt > now || (source.version != nil && *source.version != a.Reset.Version) ||
 			(!source.afterReset && a.Reset.BusyUntil > now && !source.relay) {
-			if max(a.WindowEnd, a.WindowPendingUntil) > now {
-				windowID = a.WindowID
-			}
+			active = a.ActiveWindows(&data, now)
 			return nil, nil
 		}
 		recovered := func(old, fresh *UpstreamUsageWindow) bool {
@@ -105,32 +122,27 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 		notify = source.relay && !a.Reset.AutoHold && now-a.Reset.LastAt >= 60 &&
 			(reached(fiveHour, a.Reset.FiveHour) || reached(week, a.Reset.SevenDay))
 		if fiveHour != nil {
+			if old := data.FiveHour; old != nil {
+				if same, reset := matchCodexWindow(now, windowTimestamp(old.ResetsAt), old, fiveHour); same && !reset {
+					fiveHour.WindowID = model.OpenAIFiveHourID(old)
+				}
+			}
+			if fiveHour.WindowID == "" {
+				fiveHour.WindowID = "codex-5h-" + uuid.NewString()
+			}
 			data.FiveHour = fiveHour
 		}
 		if week != nil {
+			sameEnd, reset := matchCodexWindow(now, a.WindowEnd, data.SevenDay, week)
 			end := windowTimestamp(week.ResetsAt)
-			// Relative reset counters can vary slightly across relay nodes.
-			sameEnd := a.WindowEnd > now && a.WindowEnd-end >= -60 && a.WindowEnd-end <= 60
-			if sameEnd {
-				end = a.WindowEnd
-				week.ResetsAt = time.Unix(end, 0).UTC().Format(time.RFC3339)
-				week.RemainingSeconds = end - now
-				if week.Utilization == nil && data.SevenDay != nil {
-					week.Utilization = data.SevenDay.Utilization
-					week.UtilizationUnknown = week.Utilization == nil
-				}
-			}
 			switch {
 			case a.WindowPendingUntil > now:
 				// A confirmed two-window redemption already started this week.
 				week.WindowID = a.WindowID
 			case sameEnd && a.WindowID != "":
 				week.WindowID = a.WindowID
-				if old := data.SevenDay; old != nil && old.Utilization != nil && week.Utilization != nil {
-					before, after := *old.Utilization, *week.Utilization
-					if (before > 0 && after == 0) || before-after >= 5 {
-						week.WindowID = "codex-" + uuid.NewString()
-					}
+				if reset {
+					week.WindowID = "codex-" + uuid.NewString()
 				}
 			default:
 				week.WindowID = "codex-" + strconv.FormatInt(end, 10)
@@ -139,9 +151,7 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 			a.WindowEnd, a.WindowID = end, week.WindowID
 			data.SevenDay = week
 		}
-		if max(a.WindowEnd, a.WindowPendingUntil) > now {
-			windowID = a.WindowID
-		}
+		active = a.ActiveWindows(&data, now)
 		if released {
 			a.LimitedUntil = a.PolicyUntil
 			for _, w := range []*UpstreamUsageWindow{data.FiveHour, data.SevenDay} {
@@ -161,15 +171,16 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 			return nil, nil
 		}
 		a.FetchedAt = now
-		key := model.LocalOpenAIWindow(id, windowID)
+		key := model.LocalOpenAIWindow(id, week.WindowID)
 		return &model.UpstreamWindowSnapshot{WindowKey: key.WindowKey, LocalAccountID: id, FetchedAt: now, ResetsAt: a.WindowEnd, UsageJSON: a.UsageJSON}, nil
 	})
 	if err != nil {
 		common.SysError("记录 OpenAI 账号额度窗口失败")
+		return relaycommon.UpstreamWindows{}
 	} else if notify {
 		notifyOpenAIQuota(id)
 	}
-	return windowID
+	return active
 }
 
 func parseCodexWindows(raw []byte, event bool) []codexWindow {
@@ -198,7 +209,7 @@ func parseCodexWindows(raw []byte, event bool) []codexWindow {
 	return windows
 }
 
-func captureCodexUsage(id int, raw []byte, event bool) string {
+func captureCodexUsage(id int, raw []byte, event bool) relaycommon.UpstreamWindows {
 	return saveCodexWindows(id, time.Now().Unix(), codexObservation{relay: event}, parseCodexWindows(raw, event)...)
 }
 
@@ -206,8 +217,8 @@ func ObserveCodexRateEvent(info *relaycommon.RelayInfo, raw []byte) {
 	if info == nil || info.ChannelMeta == nil || info.OpenAIAccountID <= 0 {
 		return
 	}
-	if window := captureCodexUsage(info.OpenAIAccountID, raw, true); window != "" {
-		info.SetLocalOpenAIWindow(window)
+	if windows := captureCodexUsage(info.OpenAIAccountID, raw, true); windows.AccountID > 0 {
+		info.SetUpstreamWindows(windows)
 	}
 }
 
@@ -222,8 +233,8 @@ func ObserveCodexHeaders(info *relaycommon.RelayInfo, h http.Header, status int)
 	for _, p := range []string{"X-Codex-Primary-", "X-Codex-Secondary-"} {
 		windows = append(windows, codexWindow{minutes: number(p + "Window-Minutes"), reset: number(p + "Reset-At"), after: number(p + "Reset-After-Seconds"), used: codexPercent(h.Get(p + "Used-Percent"))})
 	}
-	if window := saveCodexWindows(info.OpenAIAccountID, now, codexObservation{relay: true}, windows...); window != "" {
-		info.SetLocalOpenAIWindow(window)
+	if active := saveCodexWindows(info.OpenAIAccountID, now, codexObservation{relay: true}, windows...); active.AccountID > 0 {
+		info.SetUpstreamWindows(active)
 	}
 	if status == 429 {
 		delay := number("Retry-After")

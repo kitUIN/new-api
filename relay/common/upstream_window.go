@@ -11,29 +11,41 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// The streamed HTTP bridge reads upstream frames concurrently with settlement.
-// Account attribution survives a missing 7d window, but never a retry or round change.
-func (info *RelayInfo) setUpstreamWindow(accountID int64, windowID string) {
-	info.upstreamTimingMu.Lock()
-	defer info.upstreamTimingMu.Unlock()
-	info.upstreamAccountID, info.upstreamWindowID = 0, ""
-	if accountID <= 0 {
-		return
-	}
-	info.upstreamAccountID = accountID
-	if len(windowID) <= 512 && strings.TrimSpace(windowID) != "" && utf8.ValidString(windowID) && !strings.ContainsRune(windowID, 0) {
-		info.upstreamWindowID = windowID
-	}
+// Capture both limits on the same attempt. A reset between the response and
+// settlement must not move an in-flight request into the next window.
+type UpstreamWindows struct {
+	AccountID int64
+	FiveHour  string
+	SevenDay  string
 }
 
-func (info *RelayInfo) SetLocalOpenAIWindow(id string) {
-	info.setUpstreamWindow(int64(info.OpenAIAccountID), id)
+func (info *RelayInfo) setUpstreamWindow(accountID int64, windowID string) {
+	var windows UpstreamWindows
+	if accountID > 0 {
+		windows.AccountID = accountID
+		if len(windowID) <= 512 && strings.TrimSpace(windowID) != "" && utf8.ValidString(windowID) && !strings.ContainsRune(windowID, 0) {
+			windows.SevenDay = windowID
+		}
+	}
+	info.SetUpstreamWindows(windows)
+}
+
+// The streamed HTTP bridge reads upstream frames concurrently with settlement.
+func (info *RelayInfo) SetUpstreamWindows(windows UpstreamWindows) {
+	info.upstreamTimingMu.Lock()
+	defer info.upstreamTimingMu.Unlock()
+	info.upstreamWindows = windows
+}
+
+func (info *RelayInfo) UpstreamWindows() UpstreamWindows {
+	info.upstreamTimingMu.Lock()
+	defer info.upstreamTimingMu.Unlock()
+	return info.upstreamWindows
 }
 
 func (info *RelayInfo) UpstreamWindow() (int64, string) {
-	info.upstreamTimingMu.Lock()
-	defer info.upstreamTimingMu.Unlock()
-	return info.upstreamAccountID, info.upstreamWindowID
+	windows := info.UpstreamWindows()
+	return windows.AccountID, windows.SevenDay
 }
 
 func (info *RelayInfo) CaptureUpstreamWindowHeaders(h http.Header) {

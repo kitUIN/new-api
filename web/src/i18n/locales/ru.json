@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "Потрачено / токены",
     "upstreamUsage.estimatedAmount": "Прогноз суммы / токенов",
     "upstreamUsage.estimateHint": "Оценка общей ёмкости: потраченная сумма и токены, делённые на долю использования. При 0 % оценка недоступна.",
+    "upstreamUsage.localStatsHint": "Суммы и токены взяты из журналов этого сайта. На оценку влияют пропуски в журналах и использование аккаунта вне сайта.",
+    "upstreamUsage.fetchLocalLimits": "Нажмите «{{action}}», чтобы проверить лимиты на 5 часов и 7 дней.",
     "upstreamUsage.fiveHourLimit": "Лимит 5ч",
     "upstreamUsage.weeklyLimit": "Лимит 7д",
     "upstreamUsage.resetDue": "Ожидается сброс",

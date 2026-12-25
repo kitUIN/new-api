@@ -490,6 +490,7 @@ export function SubscriptionExpiry(props: {
 export function UsageWindows(props: {
   usage: UsageAccount['usage']
   now: number
+  local?: boolean
   unavailable?: boolean
   lastError?: string
   showWindowId?: boolean
@@ -522,6 +523,11 @@ export function UsageWindows(props: {
                 label={t('upstreamUsage.weeklyLimit')}
                 window={props.usage.seven_day}
               />
+              {props.local && (
+                <p className='text-muted-foreground text-xs'>
+                  {t('upstreamUsage.localStatsHint')}
+                </p>
+              )}
             </div>
           )}
           {unavailable && (
@@ -657,6 +663,7 @@ export function UsageDetails(props: {
       <UsageWindows
         now={now}
         usage={account.usage}
+        local={account.id < 0}
         unavailable={unavailable}
         lastError={account.last_error}
         showWindowId={variant === 'embedded'}

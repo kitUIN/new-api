@@ -139,8 +139,7 @@ type RelayInfo struct {
 	UpstreamFirstByteTime      time.Time
 	UpstreamRequestEndTime     time.Time
 	upstreamTimingMu           sync.Mutex
-	upstreamAccountID          int64
-	upstreamWindowID           string
+	upstreamWindows            UpstreamWindows
 	preparationDurations       map[string]time.Duration
 	isFirstResponse            bool
 	//SendLastReasoningResponse bool
@@ -780,7 +779,7 @@ func (info *RelayInfo) MarkUpstreamRequestStart() {
 	info.upstreamTimingMu.Lock()
 	defer info.upstreamTimingMu.Unlock()
 	info.UpstreamRequestStartTime = time.Now()
-	info.upstreamAccountID, info.upstreamWindowID = 0, ""
+	info.upstreamWindows = UpstreamWindows{}
 	info.UpstreamResponseHeaderTime = time.Time{}
 	info.UpstreamFirstByteTime = time.Time{}
 	info.UpstreamRequestEndTime = time.Time{}

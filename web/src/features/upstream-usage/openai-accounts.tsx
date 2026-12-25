@@ -338,7 +338,15 @@ export function OpenAIAccounts(props: {
                   </div>
                 </div>
 
-                <UsageWindows usage={snapshot} now={now} showWindowId />
+                {snapshot ? (
+                  <UsageWindows usage={snapshot} now={now} local showWindowId />
+                ) : (
+                  <p className='text-muted-foreground text-xs'>
+                    {t('upstreamUsage.fetchLocalLimits', {
+                      action: t('Usage'),
+                    })}
+                  </p>
+                )}
 
                 <ResetCardTile
                   reset={account.reset}

@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "Used cost / tokens",
     "upstreamUsage.estimatedAmount": "Estimated cost / tokens",
     "upstreamUsage.estimateHint": "Estimated total capacity equals used cost and tokens divided by utilization. For reference only; unavailable at zero utilization.",
+    "upstreamUsage.localStatsHint": "Costs and tokens come from this site’s usage logs. Activity elsewhere or missing logs can affect estimates.",
+    "upstreamUsage.fetchLocalLimits": "Select “{{action}}” to check the 5h and 7d limits.",
     "upstreamUsage.fiveHourLimit": "5h limit",
     "upstreamUsage.weeklyLimit": "7d limit",
     "upstreamUsage.resetDue": "Reset due",

@@ -78,7 +78,7 @@ func CompleteOpenAIAccountOAuth(c *gin.Context) {
 }
 
 func ListOpenAIAccounts(c *gin.Context) {
-	accounts, err := model.ListOpenAIAccounts()
+	accounts, err := service.ListOpenAIAccounts(c.Request.Context())
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -17,7 +17,7 @@ import (
 
 func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}, &model.Log{}, &model.OpenAIAccount{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UpstreamUsageProvider{}, &model.UpstreamUsageAccount{}, &model.UpstreamWindowSnapshot{}, &model.Log{}, &model.OpenAIAccount{}, &model.Channel{}))
 	oldRateLimit := common.GlobalApiRateLimitEnable
 	common.GlobalApiRateLimitEnable = false
 	t.Cleanup(func() { common.GlobalApiRateLimitEnable = oldRateLimit })
@@ -143,9 +143,18 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.NotContains(t, masked, "private@example.com")
 
 	direct := model.OpenAIAccount{Identity: "local", Name: "Local", Email: "local@example.org", PlanType: "pro", Credential: "hidden",
-		UsageJSON: `{"seven_day":{"utilization":67,"window_id":"local-week","resets_at":"2098-01-01T00:00:00Z"}}`,
+		UsageJSON: `{"five_hour":{"utilization":10,"window_id":"local-short","resets_at":"2098-01-01T00:00:00Z"},"seven_day":{"utilization":67,"window_id":"local-week","resets_at":"2098-01-01T00:00:00Z"}}`,
 		FetchedAt: time.Now().Unix()}
 	require.NoError(t, model.SaveOpenAIAccount(&direct))
+	current := model.LocalOpenAIWindow(direct.ID, "local-week")
+	current.FiveHourKey = model.LocalOpenAIFiveHourKey(direct.ID, "local-short")
+	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
+		{Type: model.LogTypeConsume, UpstreamWindow: current, PromptTokens: 120, CompletionTokens: 5, Quota: int(common.QuotaPerUnit)},
+		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800, Quota: int(common.QuotaPerUnit * 2)},
+		{Type: model.LogTypeError, UpstreamWindow: current, PromptTokens: 999},
+	}).Error)
+	inventory := request("GET", "/api/upstream-accounts/openai", "", common.RoleAdminUser)
+	require.Contains(t, inventory, "local-week")
 	require.NotContains(t, request("GET", userPath, "", common.RoleCommonUser), "Local")
 	require.NoError(t, model.SetOpenAIUsageGroups(direct.ID, []string{"shared"}))
 	localView := request("GET", userPath, "", common.RoleCommonUser)
@@ -154,8 +163,14 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	publicView = request("GET", "/api/perf-metrics/upstream-usage", "", 0)
 	require.Contains(t, publicView, `"utilization":67`)
 	require.NotContains(t, publicView, "Local")
-	for _, view := range []string{publicView, localView} {
-		for _, v := range []string{"local-week", "hidden", "local@example.org", "reset_snapshot_json"} {
+	adminGroups := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
+	for _, view := range []string{inventory, publicView, localView, adminGroups} {
+		require.Contains(t, view, `"requests":1,"tokens":125,"cost":1,`)
+		require.Contains(t, view, `"requests":2,"tokens":925,"cost":3,`)
+		require.NotContains(t, view, current.FiveHourKey)
+	}
+	for _, view := range []string{publicView, localView, adminGroups} {
+		for _, v := range []string{"local-week", "local-short", "hidden", "local@example.org", "reset_snapshot_json"} {
 			require.NotContains(t, view, v)
 		}
 	}

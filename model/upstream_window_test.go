@@ -42,6 +42,39 @@ func TestUpstreamWindowSettlement(t *testing.T) {
 	}
 }
 
+func TestOpenAIWindowSettlement(t *testing.T) {
+	for _, mode := range []string{"local", "redis"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "redis" {
+				setupRelayRedis(t, `{"user_default":1}`)
+			} else {
+				truncateTables(t)
+			}
+			c, info := relayRequest(42, "default")
+			info.ChannelMeta = &relaycommon.ChannelMeta{OpenAIAccountID: 7}
+			require.Nil(t, BeginRequestLog(c, info, nil))
+			info.SetUpstreamWindows(relaycommon.UpstreamWindows{AccountID: 7, FiveHour: "short", SevenDay: "week"})
+			RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 5, PromptTokens: 20, CompletionTokens: 3, RelayInfo: info})
+			FinishRequestLog(c, info, nil)
+			if mode == "redis" {
+				require.NoError(t, flushRelayEvents(t.Context(), false))
+			}
+			var logs []Log
+			require.NoError(t, LOG_DB.Find(&logs).Error)
+			require.Len(t, logs, 1)
+			want := LocalOpenAIWindow(7, "week")
+			want.FiveHourKey = LocalOpenAIFiveHourKey(7, "short")
+			require.Equal(t, want, logs[0].UpstreamWindow)
+			encoded, err := common.Marshal(logs)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), want.FiveHourKey)
+			require.NotContains(t, string(encoded), want.WindowKey)
+			info.MarkUpstreamRequestStart()
+			require.Empty(t, info.UpstreamWindows())
+		})
+	}
+}
+
 func TestLogUpstreamAccountResolution(t *testing.T) {
 	truncateTables(t)
 	require.NoError(t, DB.AutoMigrate(&UpstreamUsageProvider{}, &UpstreamUsageAccount{}))

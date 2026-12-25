@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "已用金额 / 已用量",
     "upstreamUsage.estimatedAmount": "预测金额 / 预测量",
     "upstreamUsage.estimateHint": "按已用金额和 Tokens 除以已用比例估算总额度，仅供参考；使用率为 0 时无法预测。",
+    "upstreamUsage.localStatsHint": "已用金额和 Tokens 来自本站消费日志。站外使用或日志缺失会影响预估。",
+    "upstreamUsage.fetchLocalLimits": "点击「{{action}}」查询 5h 和 7d 限额。",
     "upstreamUsage.fiveHourLimit": "5h 限额",
     "upstreamUsage.weeklyLimit": "7d 限额",
     "upstreamUsage.resetDue": "待重置",

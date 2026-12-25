@@ -50,7 +50,7 @@ func getGroupUpstreamUsage(c *gin.Context, viewRole int) {
 	if viewRole >= common.RoleCommonUser {
 		c.Header("Cache-Control", "private, no-store")
 	}
-	providers, err := service.ListBoundUpstreamUsage(viewRole)
+	providers, err := service.ListGroupUpstreamUsage(c.Request.Context(), viewRole)
 	if err != nil {
 		common.ApiError(c, err)
 		return

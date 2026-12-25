@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "Coût / tokens utilisés",
     "upstreamUsage.estimatedAmount": "Coût / tokens estimés",
     "upstreamUsage.estimateHint": "Capacité totale estimée : coût et tokens utilisés divisés par le taux d’utilisation. Indicatif ; indisponible à 0 %.",
+    "upstreamUsage.localStatsHint": "Les frais et les tokens proviennent des journaux de ce site. Une utilisation externe ou des données manquantes peuvent fausser les estimations.",
+    "upstreamUsage.fetchLocalLimits": "Sélectionnez « {{action}} » pour consulter les limites de 5 h et de 7 j.",
     "upstreamUsage.fiveHourLimit": "Limite 5h",
     "upstreamUsage.weeklyLimit": "Limite 7j",
     "upstreamUsage.resetDue": "Réinitialisation attendue",

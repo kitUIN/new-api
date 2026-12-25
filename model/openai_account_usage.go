@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -92,20 +93,44 @@ func SetOpenAIConcurrency(id int, limit int) error {
 	return nil
 }
 
-func LocalOpenAIWindowID(id int) string {
+// Older snapshots only have an explicit reset time for the short window.
+// Use it for new calls until the next observation persists the identifier.
+func OpenAIFiveHourID(w *UpstreamUsageWindow) string {
+	if w.WindowID != "" {
+		return w.WindowID
+	}
+	return w.ResetsAt
+}
+
+func (a *OpenAIAccount) ActiveWindows(usage *UpstreamUsageData, now int64) relaycommon.UpstreamWindows {
+	windows := relaycommon.UpstreamWindows{AccountID: int64(a.ID)}
+	if max(a.WindowEnd, a.WindowPendingUntil) > now {
+		windows.SevenDay = a.WindowID
+	}
+	if usage != nil && usage.FiveHour != nil {
+		end, err := time.Parse(time.RFC3339, usage.FiveHour.ResetsAt)
+		if err == nil && end.Unix() > now {
+			windows.FiveHour = OpenAIFiveHourID(usage.FiveHour)
+		}
+	}
+	return windows
+}
+
+func localOpenAIWindows(id int) relaycommon.UpstreamWindows {
 	var a OpenAIAccount
 	if DB == nil {
-		return ""
+		return relaycommon.UpstreamWindows{}
 	}
-	err := DB.Select("window_id", "window_end", "window_pending_until").First(&a, "id = ?", id).Error
+	err := DB.Select("id", "usage_json", "window_id", "window_end", "window_pending_until").First(&a, "id = ?", id).Error
 	if err != nil {
 		common.SysError("读取 OpenAI 账号额度窗口失败")
-		return ""
+		return relaycommon.UpstreamWindows{}
 	}
-	if max(a.WindowEnd, a.WindowPendingUntil) <= time.Now().Unix() {
-		return ""
-	}
-	return a.WindowID
+	return a.ActiveWindows(a.usageSnapshot(), time.Now().Unix())
+}
+
+func LocalOpenAIWindowID(id int) string {
+	return localOpenAIWindows(id).SevenDay
 }
 
 // Group visibility is explicitly opted into, independent of routing. Local IDs

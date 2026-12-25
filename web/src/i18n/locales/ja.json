@@ -442,6 +442,8 @@
     "upstreamUsage.usedAmount": "使用金額 / トークン数",
     "upstreamUsage.estimatedAmount": "推定金額 / トークン数",
     "upstreamUsage.estimateHint": "使用金額とトークン数を使用率で割った総容量の推定値です。参考値であり、使用率 0% では推定できません。",
+    "upstreamUsage.localStatsHint": "使用金額とトークン数はこのサイトの利用ログに基づきます。他の場所での利用やログの欠落により推定値に誤差が生じます。",
+    "upstreamUsage.fetchLocalLimits": "「{{action}}」を選択して、5時間と7日間の上限を確認してください。",
     "upstreamUsage.fiveHourLimit": "5時間上限",
     "upstreamUsage.weeklyLimit": "7日間上限",
     "upstreamUsage.resetDue": "リセット待ち",

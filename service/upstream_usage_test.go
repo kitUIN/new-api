@@ -182,8 +182,8 @@ func TestUpstreamUsageDoesNotFollowRedirects(t *testing.T) {
 	require.True(t, strings.Contains(err.Error(), "302"))
 }
 
-func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
-	setupUpstreamUsageDB(t)
+func setupWindowLogDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	logs, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := logs.DB()
@@ -193,6 +193,12 @@ func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
 	model.LOG_DB = logs
 	t.Cleanup(func() { model.LOG_DB = oldLogDB; _ = sqlDB.Close() })
 	require.NoError(t, logs.AutoMigrate(&model.Log{}))
+	return logs
+}
+
+func TestUpstreamWindowHistoryAndFullWindowStats(t *testing.T) {
+	setupUpstreamUsageDB(t)
+	logs := setupWindowLogDB(t)
 
 	week := `{"window_id":"7d_A","utilization":20,"started_at":"2026-12-01T10:00:00+08:00","resets_at":"2026-12-08T02:00:00Z"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
