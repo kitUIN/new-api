@@ -1,7 +1,7 @@
 package service
 
 import (
-	"time"
+	"github.com/QuantumNous/new-api/pkg/routing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -12,7 +12,7 @@ import (
 // Check both the requested group and the concrete route, including affinity and
 // explicit-channel routes which can bypass the usual channel selector.
 func CheckRequestGroupOpeningHours(c *gin.Context) error {
-	now := time.Now()
+	now := routing.Now(c)
 	for _, key := range []constant.ContextKey{
 		constant.ContextKeyTokenGroup,
 		constant.ContextKeyUsingGroup,

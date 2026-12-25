@@ -438,7 +438,7 @@ func selectFailoverRoute(c *gin.Context, modelName string) (*model.Channel, stri
 				return nil, nil
 			}
 		}
-		if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
+		if err := ratio_setting.CheckGroupOpenAt(group, routing.Now(c)); err != nil {
 			if locked != nil {
 				return nil, err
 			}

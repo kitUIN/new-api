@@ -491,6 +491,7 @@ func (s *responsesWebSocketSession) writeCreate(payload []byte) *types.NewAPIErr
 	// The connection handshake belongs to connectionInfo; usage logs are
 	// generated from a fresh RelayInfo for each response.create.
 	s.round.MarkUpstreamRequestStart()
+	s.round.UpstreamFrameSent = true
 	if err := s.upstream.WriteMessage(websocket.TextMessage, payload); err != nil {
 		s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, err)
 		s.refundRound()

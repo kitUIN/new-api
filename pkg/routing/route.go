@@ -2,13 +2,21 @@
 // It has no database or provider dependencies.
 package routing
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/gin-gonic/gin"
+	"math/rand"
+	"time"
+)
 
 const contextKey = "relay_route_context"
 
 // RouteContext keeps the entry policy separate from the current attempt.
 // A request (or WS connection) has one owner. Logs take value snapshots.
 type RouteContext struct {
+	Now    func() time.Time `json:"-"`
+	Draw   func(int) int    `json:"-"`
+	Policy *RetryPolicy     `json:"-"`
+
 	UserGroup      string        `json:"user_group"`
 	RequestedGroup string        `json:"requested_group"`
 	Model          string        `json:"model"`
@@ -83,4 +91,22 @@ func ActualGroup(c *gin.Context, fallback string) string {
 		return c.GetString("auto_group")
 	}
 	return fallback
+}
+
+type RetryPolicy struct {
+	Retries, Limit int
+	Window         time.Duration
+}
+
+func Now(c *gin.Context) time.Time {
+	if plan := From(c); plan != nil && plan.Now != nil {
+		return plan.Now()
+	}
+	return time.Now()
+}
+func Draw(c *gin.Context) func(int) int {
+	if plan := From(c); plan != nil && plan.Draw != nil {
+		return plan.Draw
+	}
+	return rand.Intn
 }

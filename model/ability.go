@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"strings"
 	"sync"
 
@@ -282,10 +283,10 @@ func GetChannel(group string, model string, retry int) (*Channel, error) {
 }
 
 func GetChannelWithExclusions(group string, model string, retry int, excludedChannelIDs []int) (*Channel, error) {
-	return getChannelWithTrace(group, model, retry, excludedChannelIDs, &ChannelRouteStep{})
+	return getChannelWithTrace(group, model, retry, excludedChannelIDs, &ChannelRouteStep{}, rand.Intn)
 }
 
-func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep) (*Channel, error) {
+func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep, intn func(int) int) (*Channel, error) {
 	// Resolve the same model as the cache, before applying retry exclusions.
 	if normalized := ratio_setting.FormatMatchingModelName(model); normalized != "" && normalized != model {
 		var exact []int
@@ -313,13 +314,13 @@ func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []in
 	}
 	pool := make([]channelChoice, 0, len(abilities))
 	for _, a := range abilities {
-		pool = append(pool, channelChoice{a.ChannelId, int(a.Weight)})
+		pool = append(pool, channelChoice{ID: a.ChannelId, Weight: int(a.Weight)})
 	}
 	if priority := abilities[0].Priority; priority != nil {
 		step.Priority = *priority
 	}
 	var channel Channel
-	err = DB.First(&channel, "id = ?", drawChannel(pool, step)).Error
+	err = DB.First(&channel, "id = ?", drawChannel(pool, step, intn)).Error
 	return &channel, err
 }
 

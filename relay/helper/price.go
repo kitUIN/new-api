@@ -6,7 +6,6 @@ import (
 	"github.com/QuantumNous/new-api/internal/pricing"
 
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -43,7 +42,7 @@ func modelPriceNotConfiguredError(modelName string, userId int) error {
 // Use the current concrete member, including a capacity or retry switch.
 func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.GroupRatioInfo {
 	relayInfo.UsingGroup = routing.ActualGroup(ctx, relayInfo.UsingGroup)
-	group := ratio_setting.ResolveGroupRatioAt(relayInfo.UserGroup, relayInfo.UsingGroup, time.Now())
+	group := ratio_setting.ResolveGroupRatioAt(relayInfo.UserGroup, relayInfo.UsingGroup, routing.Now(ctx))
 	return group.WithSubscriptionRatio(ratio_setting.SubscriptionModelRatio(relayInfo.UsingGroup, relayInfo.OriginModelName))
 }
 

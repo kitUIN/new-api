@@ -21,7 +21,7 @@ func TestAttemptTerminalGuards(t *testing.T) {
 	prev := common.RetryTimes
 	common.RetryTimes = 4
 	t.Cleanup(func() { common.RetryTimes = prev })
-	for _, guard := range []string{"explicit", "locked", "skip", "written", "preamble", "deadline", "interrupted"} {
+	for _, guard := range []string{"explicit", "locked", "skip", "written", "preamble", "deadline", "sent", "interrupted"} {
 		t.Run(guard, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
@@ -36,6 +36,8 @@ func TestAttemptTerminalGuards(t *testing.T) {
 				err = types.NewError(errors.New("skip"), types.ErrorCodeChannelNoAvailableKey, types.ErrOptionWithSkipRetry())
 			case "written":
 				c.Writer.WriteHeaderNow()
+			case "sent":
+				info.UpstreamFrameSent = true
 			case "preamble":
 				info.ReceivedResponseCount = 1
 			case "interrupted":

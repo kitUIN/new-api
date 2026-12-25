@@ -98,6 +98,6 @@ func PreviewRoute(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": message, "data": result})
 		return
 	}
-	result["ratio"] = service.GetUserGroupRatioInfo(userGroup, route.Decision.ActualGroup)
+	result["ratio"] = ratio_setting.ResolveGroupRatioAt(userGroup, route.Decision.ActualGroup, routing.Now(sim))
 	common.ApiSuccess(c, result)
 }

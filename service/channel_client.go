@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -134,7 +135,7 @@ func getRandomChannelForRequest(c *gin.Context, group, modelName string, retry i
 func selectChannelForRequest(c *gin.Context, group, modelName string, retry int, excludedChannelIDs []int) (*model.Channel, model.ChannelRouteStep, error) {
 	excluded := append([]int(nil), excludedChannelIDs...)
 	for {
-		channel, step, err := model.SelectChannelWithTrace(group, modelName, retry, excluded)
+		channel, step, err := model.SelectChannelWithDraw(group, modelName, retry, excluded, routing.Draw(c))
 		if err != nil || channel == nil {
 			return channel, step, err
 		}

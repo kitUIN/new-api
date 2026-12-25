@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	selection "github.com/QuantumNous/new-api/internal/routing"
 	"math/rand"
 	"sort"
 	"strconv"
@@ -191,21 +192,24 @@ func GetRandomSatisfiedChannel(group string, model string, retry int) (*Channel,
 }
 
 func GetRandomSatisfiedChannelWithExclusions(group string, model string, retry int, excludedChannelIDs []int) (*Channel, error) {
-	return selectChannel(group, model, retry, excludedChannelIDs, &ChannelRouteStep{})
+	return selectChannel(group, model, retry, excludedChannelIDs, &ChannelRouteStep{}, rand.Intn)
 }
 
 // SelectChannelWithTrace returns a decision for the caller to record only after
 // checking access restrictions. No extra query or random draw is made.
 func SelectChannelWithTrace(group, model string, retry int, excludedChannelIDs []int) (*Channel, ChannelRouteStep, error) {
+	return SelectChannelWithDraw(group, model, retry, excludedChannelIDs, rand.Intn)
+}
+func SelectChannelWithDraw(group, model string, retry int, excludedChannelIDs []int, intn func(int) int) (*Channel, ChannelRouteStep, error) {
 	step := ChannelRouteStep{Group: group, Reason: "priority", PriorityRetry: retry}
-	ch, err := selectChannel(group, model, retry, excludedChannelIDs, &step)
+	ch, err := selectChannel(group, model, retry, excludedChannelIDs, &step, intn)
 	return ch, step, err
 }
 
-func selectChannel(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep) (*Channel, error) {
+func selectChannel(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep, intn func(int) int) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return getChannelWithTrace(group, model, retry, excludedChannelIDs, step)
+		return getChannelWithTrace(group, model, retry, excludedChannelIDs, step, intn)
 	}
 
 	channelSyncLock.RLock()
@@ -276,42 +280,26 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 	for _, id := range channels {
 		ch := channelsIDM[id]
 		if ch.groupPriority(group) == targetPriority {
-			pool = append(pool, channelChoice{id, ch.groupWeight(group)})
+			pool = append(pool, channelChoice{ID: id, Weight: ch.groupWeight(group)})
 		}
 	}
 	step.Priority = targetPriority
-	return channelsIDM[drawChannel(pool, step)], nil
+	return channelsIDM[drawChannel(pool, step, intn)], nil
 }
 
-type channelChoice struct{ id, weight int }
+type channelChoice = selection.Choice
 
-// Both SQL and memory call this with a non-empty, single-priority pool.
-// A zero weight participates only when the entire pool is unweighted.
-func drawChannel(pool []channelChoice, step *ChannelRouteStep) int {
+func drawChannel(pool []channelChoice, step *ChannelRouteStep, intn func(int) int) int {
+	draw := selection.Pick(pool, intn)
 	step.Candidates = len(pool)
-	selected := pool[0]
+	step.Channel = draw.ID
 	if len(pool) > 1 {
-		total := 0
-		for _, ch := range pool {
-			total += ch.weight
-		}
-		if total == 0 {
-			selected = pool[rand.Intn(len(pool))]
-			step.Reason = "uniform"
-		} else {
-			draw := rand.Intn(total)
-			for _, ch := range pool {
-				draw -= ch.weight
-				if draw < 0 {
-					selected = ch
-					break
-				}
-			}
-			step.Reason, step.Weight, step.TotalWeight = "weighted", selected.weight, total
-		}
+		step.Reason = draw.Reason
 	}
-	step.Channel = selected.id
-	return selected.id
+	if draw.Total > 0 {
+		step.TotalWeight, step.Weight = draw.Total, draw.Weight
+	}
+	return draw.ID
 }
 
 func buildExcludedChannelIDSet(excludedChannelIDs []int) map[int]struct{} {

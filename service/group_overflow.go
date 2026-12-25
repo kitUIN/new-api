@@ -2,10 +2,10 @@ package service
 
 import (
 	"errors"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -107,7 +107,7 @@ func (r *groupCombinationRuntime) reserve(c *gin.Context, info *relaycommon.Rela
 	var excluded []int
 	for i := r.SelectedIndex; i < len(r.Members); i++ {
 		group := r.Members[i].Group
-		if ratio_setting.CheckGroupOpenAt(group, time.Now()) != nil {
+		if ratio_setting.CheckGroupOpenAt(group, routing.Now(c)) != nil {
 			continue
 		}
 		for {
@@ -205,7 +205,7 @@ func ReserveGroupRoute(c *gin.Context, info *relaycommon.RelayInfo) (*model.Chan
 	}
 	group := r.Members[route.index].Group
 	r.AdmittedChannelID = route.channel.Id
-	RecordGroupUserRequest(group, time.Now())
+	RecordGroupUserRequest(group, routing.Now(c))
 	if route.channel.Id == r.SelectedChannel.Id && route.index == r.SelectedIndex {
 		return nil, nil
 	}
@@ -237,7 +237,7 @@ func (r *groupCombinationRuntime) claimSessionRoute(c *gin.Context, session *mod
 	// Another request claimed this session first. Recheck eligibility, then
 	// BeginRequestLog atomically rebinds the provisional lease to the winner.
 	idx := slices.IndexFunc(r.Members, func(m ratio_setting.GroupCombinationMember) bool { return m.Group == session.LastGroup })
-	if idx < 0 || ratio_setting.CheckGroupOpenAt(session.LastGroup, time.Now()) != nil || !model.IsChannelEnabledForConcreteGroupModel(session.LastGroup, r.ModelName, session.LastChannelID) {
+	if idx < 0 || ratio_setting.CheckGroupOpenAt(session.LastGroup, routing.Now(c)) != nil || !model.IsChannelEnabledForConcreteGroupModel(session.LastGroup, r.ModelName, session.LastChannelID) {
 		return combinationRoute{}, errors.New("session channel unavailable")
 	}
 	ch, err := model.CacheGetChannel(session.LastChannelID)

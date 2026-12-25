@@ -1218,12 +1218,12 @@ func TestApplyParamOverrideNormalizeThinkingSignatureUnsupported(t *testing.T) {
 
 func TestApplyParamOverrideConditionFromRetryAndLastErrorContext(t *testing.T) {
 	info := &RelayInfo{
-		RetryIndex: 1,
-		LastError: types.WithOpenAIError(types.OpenAIError{
-			Message: "invalid thinking signature",
-			Type:    "invalid_request_error",
-			Code:    "bad_thought_signature",
-		}, 400),
+		AttemptState: AttemptState{RetryIndex: 1,
+			LastError: types.WithOpenAIError(types.OpenAIError{
+				Message: "invalid thinking signature",
+				Type:    "invalid_request_error",
+				Code:    "bad_thought_signature",
+			}, 400)},
 	}
 	ctx := BuildParamOverrideContext(info)
 

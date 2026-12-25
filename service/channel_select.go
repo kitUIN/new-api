@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -76,7 +75,7 @@ func (p *RetryParam) FailoverOpenAIAccount(failed *model.Channel) *model.Channel
 }
 
 func (p *RetryParam) nextChannelWithRetryExclusions(group string) (*model.Channel, error) {
-	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
+	if err := ratio_setting.CheckGroupOpenAt(group, routing.Now(p.Ctx)); err != nil {
 		return nil, err
 	}
 	if id := preferredCodexChannel(p.Ctx, group, p.ModelName); id > 0 && !slices.Contains(p.ExcludedChannelIDs, id) {
@@ -165,7 +164,7 @@ func CacheGetRandomSatisfiedChannel(p *RetryParam) (*model.Channel, string, erro
 	if ch, g, enabled, err := ResolveModelGroupCombinationChannel(c, p.ModelName, p.ExcludedChannelIDs); enabled {
 		return ch, g, err
 	}
-	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
+	if err := ratio_setting.CheckGroupOpenAt(group, routing.Now(c)); err != nil {
 		return nil, group, err
 	}
 	if ratio_setting.IsGroupCombination(group) {
@@ -199,7 +198,7 @@ func chooseMember(c *gin.Context, groups []string, start int, modelName string, 
 	}
 	var closed error
 	ch, candidate, err := routing.First(groups, start, lock, func(item routing.Candidate) (*model.Channel, error) {
-		if err := ratio_setting.CheckGroupOpenAt(item.Group, time.Now()); err != nil {
+		if err := ratio_setting.CheckGroupOpenAt(item.Group, routing.Now(c)); err != nil {
 			if lock != "" {
 				return nil, err
 			}
@@ -258,7 +257,7 @@ func (p *RetryParam) selectAutomatic() (*model.Channel, string, error) {
 		preferred, _ = cachedAffinityChannelID(c)
 		if preferred > 0 && !rule {
 			for i, g := range groups {
-				if ratio_setting.CheckGroupOpenAt(g, time.Now()) != nil || !model.IsChannelEnabledForConcreteGroupModel(g, p.ModelName, preferred) {
+				if ratio_setting.CheckGroupOpenAt(g, routing.Now(c)) != nil || !model.IsChannelEnabledForConcreteGroupModel(g, p.ModelName, preferred) {
 					continue
 				}
 				if ch, err := model.CacheGetChannel(preferred); err == nil && ch != nil && ch.Status == common.ChannelStatusEnabled && !IsChannelBlockedForRequest(c, ch) {

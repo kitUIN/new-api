@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/internal/gateway"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -29,11 +30,19 @@ func NewRelayAttempts(c *gin.Context, info *relaycommon.RelayInfo) *RetryParam {
 	if ctx != nil && selector == "auto" && common.GetContextKeyBool(c, constant.ContextKeyTokenCrossGroupRetry) {
 		members = len(ctx.AutoGroups) - common.GetContextKeyInt(c, constant.ContextKeyAutoGroupIndex)
 	}
-	limit := common.RelayMaxAttempts
+	policy := routing.RetryPolicy{Retries: common.RetryTimes, Limit: common.RelayMaxAttempts, Window: time.Duration(common.RelayRetryWindowSeconds) * time.Second}
+	if ctx != nil {
+		if ctx.Policy == nil {
+			snapshot := policy
+			ctx.Policy = &snapshot
+		}
+		policy = *ctx.Policy
+	}
+	limit := policy.Limit
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) || common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) != "" {
 		limit = 1
 	}
-	budget := routing.NewBudget(time.Now(), common.RetryTimes, members, limit, time.Duration(common.RelayRetryWindowSeconds)*time.Second)
+	budget := routing.NewBudget(routing.Now(c), policy.Retries, members, limit, policy.Window)
 	if ctx != nil {
 		ctx.Decision.MaxAttempts = budget.Limit
 		ctx.Decision.Attempt = 1
@@ -69,12 +78,10 @@ func (p *RetryParam) Failed(info *relaycommon.RelayInfo, channelID int, err *typ
 	breakerFailure := routing.BreakerFailure(err)
 	completed := p.GetRetry() + 1
 	ordinary := completed < p.Budget.Ordinary
-	canRetry := retryable && !info.HasSendResponse() &&
-		!ShouldSkipRetryAfterChannelAffinityFailure(c) && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" &&
-		p.Budget.AllowsNext(completed, time.Now())
-	if info.ClientWs == nil && c.Writer != nil && c.Writer.Written() {
-		canRetry = false
-	}
+	transport := gateway.Transport{ResponseStarted: info.HasSendResponse(), FrameSent: info.UpstreamFrameSent,
+		HTTPWritten: info.ClientWs == nil && c.Writer != nil && c.Writer.Written()}
+	withinBudget := p.Budget.AllowsNext(completed, routing.Now(c))
+	canRetry := transport.CanRetry(retryable, withinBudget, ShouldSkipRetryAfterChannelAffinityFailure(c) || common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) != "")
 	switched := false
 	if !model.SkipRelayHealthStats(c, info, err) {
 		if breakerFailure {
@@ -85,7 +92,7 @@ func (p *RetryParam) Failed(info *relaycommon.RelayInfo, channelID int, err *typ
 		}
 	}
 	if !canRetry {
-		if retryable && !p.Budget.AllowsNext(completed, time.Now()) {
+		if retryable && !withinBudget {
 			routing.Exhausted()
 		}
 		return false

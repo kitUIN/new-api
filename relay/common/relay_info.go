@@ -121,6 +121,41 @@ func (info *RelayInfo) TrafficFeeQuota() money.USD {
 	return info.TrafficFee.Quota
 }
 
+type RequestMetrics struct {
+	upstreamTimingMu     sync.Mutex
+	upstreamWindows      UpstreamWindows
+	preparationDurations map[string]time.Duration
+	isFirstResponse      bool
+}
+type BillingState struct {
+	FinalPreConsumedQuota money.USD // 最终预消耗的配额
+	// Billing 是计费会话，封装了预扣费/结算/退款的统一生命周期。
+	// 免费模型时为 nil。
+	Billing BillingSettler
+	// BillingSource indicates whether this request is billed from wallet quota or subscription.
+	// "" or "wallet" => wallet; "subscription" => subscription
+	DividendCharged money.USD
+	TemporaryDebits types.TemporaryLots
+	BillingSource   string
+	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
+	SubscriptionId int
+	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
+	SubscriptionPreConsumed money.USD
+	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
+	SubscriptionPostDelta money.USD
+	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
+	SubscriptionPlanId    int
+	SubscriptionPlanTitle string
+}
+type AttemptState struct {
+	RetryIndex int
+	LastError  *types.NewAPIError
+}
+type TransportState struct {
+	UpstreamFrameSent     bool
+	SendResponseCount     int
+	ReceivedResponseCount int
+}
 type RelayInfo struct {
 	TrafficFee              *RequestTrafficFee
 	TokenId                 int
@@ -139,10 +174,7 @@ type RelayInfo struct {
 	UpstreamResponseHeaderTime time.Time
 	UpstreamFirstByteTime      time.Time
 	UpstreamRequestEndTime     time.Time
-	upstreamTimingMu           sync.Mutex
-	upstreamWindows            UpstreamWindows
-	preparationDurations       map[string]time.Duration
-	isFirstResponse            bool
+	RequestMetrics
 	//SendLastReasoningResponse bool
 	IsStream               bool
 	IsGeminiBatchEmbedding bool
@@ -177,30 +209,12 @@ type RelayInfo struct {
 	ResponsesWebSocketState       string
 	ResponsesWebSocketLite        bool // Lite selected by the connection's handshake.
 	ResponsesWebSocketWarmup      bool // Whether this round explicitly requested generate: false.
-	SendResponseCount             int
-	ReceivedResponseCount         int
-	FinalPreConsumedQuota         money.USD // 最终预消耗的配额
+	TransportState
+	BillingState
 	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
 	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
 	// 必须在提交前锁定全额。
 	ForcePreConsume bool
-	// Billing 是计费会话，封装了预扣费/结算/退款的统一生命周期。
-	// 免费模型时为 nil。
-	Billing BillingSettler
-	// BillingSource indicates whether this request is billed from wallet quota or subscription.
-	// "" or "wallet" => wallet; "subscription" => subscription
-	DividendCharged money.USD
-	TemporaryDebits types.TemporaryLots
-	BillingSource   string
-	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
-	SubscriptionId int
-	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
-	SubscriptionPreConsumed money.USD
-	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
-	SubscriptionPostDelta money.USD
-	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
-	SubscriptionPlanId    int
-	SubscriptionPlanTitle string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
@@ -208,11 +222,10 @@ type RelayInfo struct {
 	SubscriptionAmountUsedAfterPreConsume money.USD
 	IsClaudeBetaQuery                     bool // /v1/messages?beta=true
 	IsChannelTest                         bool // channel test request
-	RetryIndex                            int
-	LastError                             *types.NewAPIError
-	RuntimeHeadersOverride                map[string]interface{}
-	UseRuntimeHeadersOverride             bool
-	ParamOverrideAudit                    []string
+	AttemptState
+	RuntimeHeadersOverride    map[string]interface{}
+	UseRuntimeHeadersOverride bool
+	ParamOverrideAudit        []string
 
 	PriceData types.PriceData
 
@@ -570,11 +583,11 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		TokenUnlimited: common.GetContextKeyBool(c, constant.ContextKeyTokenUnlimited),
 		TokenGroup:     tokenGroup,
 
-		isFirstResponse: true,
-		RelayMode:       relayconstant.Path2RelayMode(c.Request.URL.Path),
-		RequestURLPath:  c.Request.URL.String(),
-		RequestHeaders:  cloneRequestHeaders(c),
-		IsStream:        isStream,
+		RequestMetrics: RequestMetrics{isFirstResponse: true},
+		RelayMode:      relayconstant.Path2RelayMode(c.Request.URL.Path),
+		RequestURLPath: c.Request.URL.String(),
+		RequestHeaders: cloneRequestHeaders(c),
+		IsStream:       isStream,
 
 		StartTime:               startTime,
 		RequestBodyReceivedTime: common.GetContextKeyTime(c, constant.ContextKeyRequestBodyReceivedTime),
