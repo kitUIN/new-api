@@ -10,6 +10,7 @@ type TaskError struct {
 	Message    string `json:"message"`
 	Data       any    `json:"data"`
 	StatusCode int    `json:"-"`
+	Rejected   bool   `json:"-"` // provider explicitly rejected a submission
 	LocalError bool   `json:"-"`
 	Error      error  `json:"-"`
 }

@@ -252,11 +252,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	c.Header("X-New-Api-Other-Ratios", string(ratiosJSON))
 
 	// 11. 解析响应
-	upstreamTaskID, taskData, taskErr := adaptor.DoResponse(c, resp, info)
+	defer resp.Body.Close()
+	upstreamTaskID, taskData, public, taskErr := adaptor.ParseSubmission(resp, info)
 	if taskErr != nil {
 		recordDetail(true)
 		return nil, taskErr
 	}
+
+	c.JSON(http.StatusOK, public)
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
