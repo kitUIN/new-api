@@ -124,3 +124,39 @@ func SaveProviderQuery(ctx context.Context, base *ChannelProvider, field Provide
 	}
 	return ErrProviderChanged
 }
+func ProviderQuerySourceChannel(provider *ChannelProvider, sourceChannelID int) (*Channel, error) {
+	if provider == nil {
+		return nil, errors.New("供应商不存在")
+	}
+	if sourceChannelID > 0 {
+		channel, err := GetChannelById(sourceChannelID, true)
+		if err != nil {
+			return nil, err
+		}
+		if channel.ProviderID != provider.Id {
+			return nil, errors.New("查询源渠道不属于该供应商")
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return nil, errors.New("多密钥渠道不支持作为供应商查询源")
+		}
+		return channel, nil
+	}
+	var channels []*Channel
+	if err := DB.Where("provider_id = ? AND status = ?", provider.Id, common.ChannelStatusEnabled).Order("id asc").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	for _, channel := range channels {
+		if !channel.ChannelInfo.IsMultiKey {
+			return channel, nil
+		}
+	}
+	if err := DB.Where("provider_id = ?", provider.Id).Order("id asc").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	for _, channel := range channels {
+		if !channel.ChannelInfo.IsMultiKey {
+			return channel, nil
+		}
+	}
+	return nil, errors.New("供应商下没有可用的单密钥查询源渠道")
+}

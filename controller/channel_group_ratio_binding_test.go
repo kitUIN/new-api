@@ -112,11 +112,7 @@ func TestExecuteProviderConfiguredGroupsRunsSub2APIKeyGroupDetection(t *testing.
 	}
 	channel.SetSetting(dto.ChannelSettings{Proxy: "http://127.0.0.1:1"})
 
-	result, configured, err := executeProviderConfiguredGroups(
-		provider,
-		settings,
-		providerGroupQueryExecution{Provider: provider, Channel: channel, Settings: settings},
-	)
+	result, configured, err := providerQueries(provider, channel).RefreshGroups(t.Context())
 
 	require.NoError(t, err)
 	require.True(t, configured)

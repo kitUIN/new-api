@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/upstream"
 	"io"
 	"math"
 	"net/http"
@@ -161,11 +162,14 @@ func resolveChannelQueryProxy(channel *model.Channel, queryProxy string) string 
 }
 
 func getResponseBodyWithBodyAndProxy(method, url string, body string, channel *model.Channel, headers http.Header, queryProxy string) ([]byte, error) {
+	return queryHTTP(context.Background(), method, url, body, channel, headers, queryProxy)
+}
+func queryHTTP(ctx context.Context, method, url, body string, channel *model.Channel, headers http.Header, queryProxy string) ([]byte, error) {
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	req, err := http.NewRequest(method, url, reader)
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -399,12 +403,6 @@ type balanceQueryExecution struct {
 	Settings dto.ChannelOtherSettings
 }
 
-type providerBalanceQueryExecution struct {
-	Provider *model.ChannelProvider
-	Channel  *model.Channel
-	Settings dto.ChannelProviderSettings
-}
-
 type channelLowBalanceNotifyPayload struct {
 	QQ      string `json:"qq"`
 	AdminQQ string `json:"admin_qq"`
@@ -442,10 +440,7 @@ type sub2APIAuthResponse struct {
 	} `json:"data"`
 }
 
-type sub2APIAuthTokens struct {
-	AccessToken  string
-	RefreshToken string
-}
+type sub2APIAuthTokens = upstream.Tokens
 
 func getBalanceQueryIntervalSeconds(config dto.BalanceQuery) int {
 	if config.IntervalSeconds == nil {
@@ -703,15 +698,6 @@ func updateChannelBalanceQueryTokens(channel *model.Channel, settings dto.Channe
 	return settings
 }
 
-func updateProviderQueryTokens(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, tokens sub2APIAuthTokens) dto.ChannelProviderSettings {
-	settings.BalanceQuery.AccessToken = tokens.AccessToken
-	settings.BalanceQuery.RefreshToken = tokens.RefreshToken
-	settings.GroupQuery.AccessToken = tokens.AccessToken
-	settings.GroupQuery.RefreshToken = tokens.RefreshToken
-	provider.SetOtherSettings(settings)
-	return settings
-}
-
 func updateChannelGroupQueryTokens(channel *model.Channel, settings dto.ChannelOtherSettings, tokens sub2APIAuthTokens) dto.ChannelOtherSettings {
 	settings.BalanceQuery.AccessToken = tokens.AccessToken
 	settings.BalanceQuery.RefreshToken = tokens.RefreshToken
@@ -747,30 +733,13 @@ func recoverSub2APIProviderQueryWithProxy(
 		return nil, settings, queryErr
 	}
 
-	tokens, refreshErr := refreshSub2APIQueryTokenWithProxy(channel, refreshToken, queryProxy)
-	if refreshErr == nil {
-		settings = updateProviderQueryTokens(provider, settings, tokens)
-		body, err := retry(tokens)
-		if !isUnauthorizedStatus(err) {
-			return body, settings, err
-		}
-		if !settings.Sub2APIAutoLoginEnabled {
-			return body, settings, err
-		}
-	} else if !settings.Sub2APIAutoLoginEnabled || !isUnauthorizedStatus(refreshErr) {
-		return nil, settings, fmt.Errorf("401 后刷新 token 失败: %w", refreshErr)
-	}
-
-	tokens, loginErr := loginSub2APIQueryTokenWithProxy(channel, settings.Sub2APIEmail, settings.Sub2APIPassword, queryProxy)
-	if loginErr != nil {
-		return nil, settings, fmt.Errorf("刷新 token 后仍为 401，sub2api 登录失败: %w", loginErr)
-	}
-	settings = updateProviderQueryTokens(provider, settings, tokens)
-	body, err := retry(tokens)
-	if isUnauthorizedStatus(err) {
-		return nil, settings, fmt.Errorf("sub2api 登录后查询仍返回 401: %w", err)
-	}
-	return body, settings, err
+	body, updated, err := upstream.RecoverCredentials(settings, func() (upstream.Tokens, error) {
+		return refreshSub2APIQueryTokenWithProxy(channel, refreshToken, queryProxy)
+	}, func() (upstream.Tokens, error) {
+		return loginSub2APIQueryTokenWithProxy(channel, settings.Sub2APIEmail, settings.Sub2APIPassword, queryProxy)
+	}, retry, isUnauthorizedStatus)
+	provider.SetOtherSettings(updated)
+	return body, updated, err
 }
 
 func persistChannelSettingsOnly(channel *model.Channel, settings dto.ChannelOtherSettings) {
@@ -1091,19 +1060,6 @@ func persistBalanceQueryResult(channel *model.Channel, settings dto.ChannelOther
 	}
 }
 
-func persistProviderBalanceQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result dto.BalanceQueryResult, err error) error {
-	settings.BalanceQuery.LastCheckTime = common.GetTimestamp()
-	settings.BalanceQuery.LastResult = &result
-	if err != nil {
-		settings.BalanceQuery.LastError = err.Error()
-	} else if !result.IsValid {
-		settings.BalanceQuery.LastError = result.InvalidMessage
-	} else {
-		settings.BalanceQuery.LastError = ""
-	}
-	return model.SaveProviderQuery(context.Background(), provider, model.ProviderBalance, settings)
-}
-
 func updateChannelConfiguredBalance(channel *model.Channel) (float64, *dto.BalanceQueryResult, bool, error) {
 	settings := channel.GetOtherSettings()
 	config := settings.BalanceQuery
@@ -1128,154 +1084,6 @@ func updateChannelConfiguredBalance(channel *model.Channel) (float64, *dto.Balan
 		execution = balanceQueryExecution{Channel: sourceChannel, Settings: sourceSettings}
 	}
 	return executeChannelConfiguredBalance(channel, settings, execution)
-}
-
-func getProviderQuerySourceChannel(provider *model.ChannelProvider, sourceChannelID int) (*model.Channel, error) {
-	if provider == nil {
-		return nil, errors.New("供应商不存在")
-	}
-	if sourceChannelID > 0 {
-		channel, err := model.GetChannelById(sourceChannelID, true)
-		if err != nil {
-			return nil, err
-		}
-		if channel.ProviderID != provider.Id {
-			return nil, errors.New("查询源渠道不属于该供应商")
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			return nil, errors.New("多密钥渠道不支持作为供应商查询源")
-		}
-		return channel, nil
-	}
-	var channels []*model.Channel
-	if err := model.DB.Where("provider_id = ? AND status = ?", provider.Id, common.ChannelStatusEnabled).Order("id asc").Find(&channels).Error; err != nil {
-		return nil, err
-	}
-	for _, channel := range channels {
-		if !channel.ChannelInfo.IsMultiKey {
-			return channel, nil
-		}
-	}
-	if err := model.DB.Where("provider_id = ?", provider.Id).Order("id asc").Find(&channels).Error; err != nil {
-		return nil, err
-	}
-	for _, channel := range channels {
-		if !channel.ChannelInfo.IsMultiKey {
-			return channel, nil
-		}
-	}
-	return nil, errors.New("供应商下没有可用的单密钥查询源渠道")
-}
-
-func updateProviderConfiguredBalance(provider *model.ChannelProvider) (float64, *dto.BalanceQueryResult, bool, error) {
-	settings, readErr := provider.QuerySettings()
-	if readErr != nil {
-		return 0, nil, true, readErr
-	}
-	config := settings.BalanceQuery
-	if !config.Enabled {
-		return 0, nil, false, nil
-	}
-	sourceChannel, err := getProviderQuerySourceChannel(provider, config.SourceChannelID)
-	if err != nil {
-		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-
-		if saveErr := persistProviderBalanceQueryResult(provider, settings, result, err); saveErr != nil {
-			return 0, nil, true, saveErr
-		}
-		return 0, &result, true, err
-	}
-	return executeProviderConfiguredBalance(provider, settings, providerBalanceQueryExecution{Provider: provider, Channel: sourceChannel, Settings: settings})
-}
-
-func executeProviderConfiguredBalance(provider *model.ChannelProvider, providerSettings dto.ChannelProviderSettings, execution providerBalanceQueryExecution) (float64, *dto.BalanceQueryResult, bool, error) {
-	channel := execution.Channel
-	config := buildBalanceQueryConfig(channel, execution.Settings.BalanceQuery)
-	method := strings.ToUpper(strings.TrimSpace(config.Request.Method))
-	if method == "" {
-		method = http.MethodGet
-	}
-	url := replaceBalanceQueryVars(config.Request.URL, channel, config)
-	if strings.TrimSpace(url) == "" {
-		err := errors.New("余额查询请求地址不能为空")
-		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-
-		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
-			return 0, nil, true, saveErr
-		}
-		return 0, &result, true, err
-	}
-	headers := http.Header{}
-	for key, value := range config.Request.Headers {
-		if strings.TrimSpace(key) == "" {
-			continue
-		}
-		headers.Set(key, replaceBalanceQueryVars(value, channel, config))
-	}
-	requestBody := replaceBalanceQueryVars(config.Request.Body, channel, config)
-	debugInfo := balanceQueryDebugInfo{
-		ChannelID: channel.Id,
-		URL:       url,
-		Method:    method,
-		Headers:   balanceQueryHeadersToMap(headers),
-		Body:      requestBody,
-	}
-	body, err := getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
-	if err != nil {
-		retryWithTokens := func(tokens sub2APIAuthTokens) ([]byte, error) {
-			config.AccessToken = tokens.AccessToken
-			config.RefreshToken = tokens.RefreshToken
-			headers = http.Header{}
-			for key, value := range config.Request.Headers {
-				if strings.TrimSpace(key) == "" {
-					continue
-				}
-				headers.Set(key, replaceBalanceQueryVars(value, channel, config))
-			}
-			requestBody = replaceBalanceQueryVars(config.Request.Body, channel, config)
-			debugInfo.Headers = balanceQueryHeadersToMap(headers)
-			debugInfo.Body = requestBody
-			return getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
-		}
-		candidate := *provider
-		body, providerSettings, err = recoverSub2APIProviderQueryWithProxy(
-			channel,
-			&candidate,
-			providerSettings,
-			config.Template,
-			config.RefreshToken,
-			providerSettings.QueryProxy,
-			err,
-			retryWithTokens,
-		)
-	}
-	if err != nil {
-		debugInfo.Error = err.Error()
-		logBalanceQueryDebug(debugInfo)
-		result := dto.BalanceQueryResult{IsValid: false, InvalidMessage: err.Error(), CheckedAt: common.GetTimestamp()}
-
-		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
-			return 0, nil, true, saveErr
-		}
-		return 0, &result, true, err
-	}
-	debugInfo.Response = string(body)
-	result := extractBalanceQueryResult(body, config.Extractor)
-	if !result.IsValid {
-		err = errors.New(result.InvalidMessage)
-		debugInfo.Error = err.Error()
-		logBalanceQueryDebug(debugInfo)
-
-		if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, err); saveErr != nil {
-			return 0, nil, true, saveErr
-		}
-		return 0, &result, true, err
-	}
-
-	if saveErr := persistProviderBalanceQueryResult(provider, providerSettings, result, nil); saveErr != nil {
-		return 0, nil, true, saveErr
-	}
-	return result.Remaining, &result, true, nil
 }
 
 func executeChannelConfiguredBalance(target *model.Channel, targetSettings dto.ChannelOtherSettings, execution balanceQueryExecution) (float64, *dto.BalanceQueryResult, bool, error) {
@@ -1430,8 +1238,8 @@ func updateChannelBalance(channel *model.Channel) (float64, error) {
 	return balance, nil
 }
 
-func updateProviderBalance(provider *model.ChannelProvider) (float64, error) {
-	if balance, _, configured, err := updateProviderConfiguredBalance(provider); configured {
+func updateProviderBalance(ctx context.Context, provider *model.ChannelProvider) (float64, error) {
+	if balance, _, configured, err := providerQueries(provider, nil).RefreshBalance(ctx, false); configured {
 		return balance, err
 	}
 	return 0, errors.New("供应商未启用余额查询配置")
@@ -1482,7 +1290,7 @@ func UpdateChannelProviderBalance(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	balance, err := updateProviderBalance(provider)
+	balance, err := updateProviderBalance(c.Request.Context(), provider)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1545,27 +1353,7 @@ func updateConfiguredChannelsBalanceDue() error {
 		if !shouldRunProviderBalanceQuery(provider, now) {
 			continue
 		}
-		settings := provider.GetOtherSettings()
-		oldResult := cloneBalanceQueryResult(settings.BalanceQuery.LastResult)
-		balance, err := updateProviderBalance(provider)
-		updated, getErr := model.GetChannelProviderByID(provider.Id)
-		if getErr != nil {
-			common.SysLog(fmt.Sprintf("failed to reload provider after scheduled balance query: provider_id=%d, error=%v", provider.Id, getErr))
-			time.Sleep(common.RequestInterval)
-			continue
-		}
-		newSettings := updated.GetOtherSettings()
-		newResult := cloneBalanceQueryResult(newSettings.BalanceQuery.LastResult)
-		if err == nil && isProviderBalanceLowChanged(oldResult, newResult) {
-			sendProviderLowBalanceChangedNotify(providerBalanceLowBalanceChange{
-				ProviderID: provider.Id,
-				Name:       provider.Name,
-				OldBalance: oldResult.Remaining,
-				NewBalance: newResult.Remaining,
-				PlanName:   balanceQueryDisplayPlanName(newResult),
-				Unit:       balanceQueryDisplayUnit(newResult),
-			})
-		}
+		balance, _, _, err := providerQueries(provider, nil).RefreshBalance(context.Background(), true)
 		if err == nil && balance <= 0 {
 			disableProviderChannelsForBalance(provider.Id)
 		}
@@ -1741,7 +1529,7 @@ func updateConfiguredProviderBalancesDaily() error {
 			continue
 		}
 		previousDailyResult := cloneBalanceQueryResult(settings.BalanceQuery.LastDailyResult)
-		_, err := updateProviderBalance(provider)
+		_, err := updateProviderBalance(context.Background(), provider)
 		updated, getErr := model.GetChannelProviderByID(provider.Id)
 		if getErr != nil {
 			common.SysLog(fmt.Sprintf("failed to reload provider after daily balance query: provider_id=%d, error=%v", provider.Id, getErr))
@@ -1885,7 +1673,7 @@ func updateAllChannelsBalance() error {
 		if provider.Status != common.ChannelStatusEnabled {
 			continue
 		}
-		balance, err := updateProviderBalance(provider)
+		balance, err := updateProviderBalance(context.Background(), provider)
 		if err == nil && balance <= 0 {
 			disableProviderChannelsForBalance(provider.Id)
 		}

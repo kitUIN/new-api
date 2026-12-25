@@ -74,11 +74,7 @@ func TestExecuteProviderConfiguredBalanceUsesQueryProxy(t *testing.T) {
 	channel := &model.Channel{Id: 77, ProviderID: provider.Id, Key: "sk-test", BaseURL: &baseURL}
 	channel.SetSetting(dto.ChannelSettings{Proxy: "http://127.0.0.1:1"})
 
-	balance, result, configured, err := executeProviderConfiguredBalance(
-		provider,
-		settings,
-		providerBalanceQueryExecution{Provider: provider, Channel: channel, Settings: settings},
-	)
+	balance, result, configured, err := providerQueries(provider, channel).RefreshBalance(t.Context(), false)
 
 	require.NoError(t, err)
 	require.True(t, configured)

@@ -36,12 +36,6 @@ type groupQueryExecution struct {
 	Settings dto.ChannelOtherSettings
 }
 
-type providerGroupQueryExecution struct {
-	Provider *model.ChannelProvider
-	Channel  *model.Channel
-	Settings dto.ChannelProviderSettings
-}
-
 type groupQueryDebugInfo struct {
 	ChannelID int               `json:"channel_id"`
 	URL       string            `json:"url"`
@@ -575,23 +569,6 @@ func persistGroupQueryResult(channel *model.Channel, settings dto.ChannelOtherSe
 	}
 }
 
-func persistProviderGroupQueryResult(provider *model.ChannelProvider, settings dto.ChannelProviderSettings, result map[string]dto.GroupQueryItem, queryErr error) error {
-	settings.GroupQuery.LastCheckTime = common.GetTimestamp()
-	if queryErr != nil {
-		settings.GroupQuery.LastError = queryErr.Error()
-	} else {
-		settings.GroupQuery.LastResult = result
-		settings.GroupQuery.LastError = ""
-	}
-	if err := model.SaveProviderQuery(context.Background(), provider, model.ProviderGroups, settings); err != nil {
-		return err
-	}
-	if queryErr == nil {
-		syncUpstreamGroupRatioBindings(ratio_setting.UpstreamGroupRatioBindingSourceProvider, provider.Id, result)
-	}
-	return nil
-}
-
 func updateChannelConfiguredGroups(channel *model.Channel) (map[string]dto.GroupQueryItem, bool, error) {
 	settings := channel.GetOtherSettings()
 	config := settings.GroupQuery
@@ -614,122 +591,6 @@ func updateChannelConfiguredGroups(channel *model.Channel) (map[string]dto.Group
 		execution = groupQueryExecution{Channel: sourceChannel, Settings: sourceSettings}
 	}
 	return executeChannelConfiguredGroups(channel, settings, execution)
-}
-
-func updateProviderConfiguredGroups(provider *model.ChannelProvider) (map[string]dto.GroupQueryItem, bool, error) {
-	settings, readErr := provider.QuerySettings()
-	if readErr != nil {
-		return nil, true, readErr
-	}
-	config := settings.GroupQuery
-	if !config.Enabled {
-		return nil, false, nil
-	}
-	sourceChannel, err := getProviderQuerySourceChannel(provider, config.SourceChannelID)
-	if err != nil {
-
-		if saveErr := persistProviderGroupQueryResult(provider, settings, nil, err); saveErr != nil {
-			return nil, true, saveErr
-		}
-		return nil, true, err
-	}
-	return executeProviderConfiguredGroups(provider, settings, providerGroupQueryExecution{Provider: provider, Channel: sourceChannel, Settings: settings})
-}
-
-func executeProviderConfiguredGroups(provider *model.ChannelProvider, providerSettings dto.ChannelProviderSettings, execution providerGroupQueryExecution) (map[string]dto.GroupQueryItem, bool, error) {
-	channel := execution.Channel
-	config := buildGroupQueryConfig(channel, execution.Settings.GroupQuery)
-	method := strings.ToUpper(strings.TrimSpace(config.Request.Method))
-	if method == "" {
-		method = http.MethodGet
-	}
-	url := replaceGroupQueryVars(config.Request.URL, channel, config)
-	if strings.TrimSpace(url) == "" {
-		err := errors.New("上游分组查询请求地址不能为空")
-
-		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
-			return nil, true, saveErr
-		}
-		return nil, true, err
-	}
-	headers := http.Header{}
-	for key, value := range config.Request.Headers {
-		if strings.TrimSpace(key) == "" {
-			continue
-		}
-		headers.Set(key, replaceGroupQueryVars(value, channel, config))
-	}
-	requestBody := replaceGroupQueryVars(config.Request.Body, channel, config)
-	debugInfo := groupQueryDebugInfo{
-		ChannelID: channel.Id,
-		URL:       url,
-		Method:    method,
-		Headers:   balanceQueryHeadersToMap(headers),
-		Body:      requestBody,
-	}
-	body, err := getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
-	if err != nil {
-		retryWithTokens := func(tokens sub2APIAuthTokens) ([]byte, error) {
-			config.AccessToken = tokens.AccessToken
-			config.RefreshToken = tokens.RefreshToken
-			headers = http.Header{}
-			for key, value := range config.Request.Headers {
-				if strings.TrimSpace(key) == "" {
-					continue
-				}
-				headers.Set(key, replaceGroupQueryVars(value, channel, config))
-			}
-			requestBody = replaceGroupQueryVars(config.Request.Body, channel, config)
-			debugInfo.Headers = balanceQueryHeadersToMap(headers)
-			debugInfo.Body = requestBody
-			return getResponseBodyWithBodyAndProxy(method, url, requestBody, channel, headers, providerSettings.QueryProxy)
-		}
-		candidate := *provider
-		body, providerSettings, err = recoverSub2APIProviderQueryWithProxy(
-			channel,
-			&candidate,
-			providerSettings,
-			config.Template,
-			config.RefreshToken,
-			providerSettings.QueryProxy,
-			err,
-			retryWithTokens,
-		)
-	}
-	if err != nil {
-		debugInfo.Error = err.Error()
-		logGroupQueryDebug(debugInfo)
-
-		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
-			return nil, true, saveErr
-		}
-		return nil, true, err
-	}
-	debugInfo.Response = string(body)
-	result, err := extractGroupQueryResult(body, config.Extractor)
-	if err != nil {
-		debugInfo.Error = err.Error()
-		logGroupQueryDebug(debugInfo)
-
-		if saveErr := persistProviderGroupQueryResult(provider, providerSettings, nil, err); saveErr != nil {
-			return nil, true, saveErr
-		}
-		return nil, true, err
-	}
-	previous := providerSettings.GroupQuery.LastResult
-
-	if saveErr := persistProviderGroupQueryResult(provider, providerSettings, result, nil); saveErr != nil {
-		return nil, true, saveErr
-	}
-	if previous != nil && !reflect.DeepEqual(previous, result) {
-		sendProviderGroupQueryChangedNotify(provider, previous, result)
-	}
-	if normalizeBalanceQueryTemplate(config.Template) == balanceQueryTemplateSub2API {
-		if err := executeChannelAPIKeyGroupDetectionWithProxy(channel, config, providerSettings.QueryProxy); err != nil {
-			common.SysLog(fmt.Sprintf("provider %d channel %d apikey group detection failed: %v", provider.Id, channel.Id, err))
-		}
-	}
-	return result, true, nil
 }
 
 func executeChannelConfiguredGroups(target *model.Channel, targetSettings dto.ChannelOtherSettings, execution groupQueryExecution) (map[string]dto.GroupQueryItem, bool, error) {
@@ -872,7 +733,7 @@ func updateConfiguredChannelsGroupsDue() error {
 		if !shouldRunProviderGroupQuery(provider, now) {
 			continue
 		}
-		_, configured, _ := updateProviderConfiguredGroups(provider)
+		_, configured, _ := providerQueries(provider, nil).RefreshGroups(context.Background())
 		if !configured {
 			continue
 		}
@@ -943,7 +804,7 @@ func updateAllChannelsGroups() error {
 		if provider.Status != common.ChannelStatusEnabled {
 			continue
 		}
-		_, configured, _ := updateProviderConfiguredGroups(provider)
+		_, configured, _ := providerQueries(provider, nil).RefreshGroups(context.Background())
 		if !configured {
 			continue
 		}
@@ -1141,7 +1002,7 @@ func UpdateChannelProviderGroups(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	result, configured, err := updateProviderConfiguredGroups(provider)
+	result, configured, err := providerQueries(provider, nil).RefreshGroups(c.Request.Context())
 	if !configured {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,

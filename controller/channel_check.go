@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/monitoring"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,27 +129,15 @@ func (d channelDetector[R]) updateSchedule(c *gin.Context) {
 // All terminal paths must release this detector's claim, including model
 // removal between scheduling and execution and failures selecting a key.
 func (d channelDetector[R]) run(ch *model.Channel, name string, scheduled, stream bool) {
-	var result R
-	var failure string
-	defer func() {
-		if recover() != nil {
+	monitoring.Run(context.Background(), model.ChannelCheckTimeout, supportsDetectorModel(ch, name), func() (service.ChannelSample, error) {
+		return d.sampler(ch, name, stream)
+	}, d.detect, func(result R, failure string) {
+		if failure == "detector_error" {
 			common.SysError(fmt.Sprintf("%s panicked on channel %d", d.label, ch.Id))
-			failure = "detector_error"
 		}
 		d.finish(ch, name, scheduled, result, failure)
-	}()
-	if !supportsDetectorModel(ch, name) {
-		failure = "invalid_model"
-		return
-	}
-	sample, err := d.sampler(ch, name, stream)
-	if err != nil {
-		failure = "request_error"
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), model.ChannelCheckTimeout)
-	defer cancel()
-	result = d.detect(ctx, sample)
+	})
+
 }
 
 // Pin one enabled key for the whole round without mutating cached channels.
@@ -258,27 +247,21 @@ func (d channelDetector[R]) testDue() {
 		common.SysError("listing channels for " + d.label + " failed: " + err.Error())
 		return
 	}
-	var wg sync.WaitGroup
-	workers := make(chan struct{}, 3)
-	for _, id := range ids {
-		workers <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-workers }()
-			ch, err := model.GetChannelById(id, true)
-			if err == nil {
-				var claimed bool
-				claimed, err = d.claim(ch, true, common.GetTimestamp())
-				if claimed {
-					name, stream := d.config(ch)
-					d.run(ch, name, true, stream)
-				}
+	monitoring.ForEachDue(ids, func(id int) {
+		ch, err := model.GetChannelById(id, true)
+		if err == nil {
+			var claimed bool
+			claimed, err = d.claim(ch, true, common.GetTimestamp())
+			if claimed {
+				name, stream := d.config(ch)
+				d.run(ch, name, true, stream)
 			}
-			if err != nil {
-				common.SysError(fmt.Sprintf("scheduling %s for channel %d failed: %v", d.label, id, err))
-			}
-		})
-	}
-	wg.Wait()
+		}
+		if err != nil {
+			common.SysError(fmt.Sprintf("scheduling %s for channel %d failed: %v", d.label, id, err))
+		}
+	})
+
 }
 
 var channelCheckTasksOnce sync.Once
