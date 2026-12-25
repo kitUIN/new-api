@@ -1,6 +1,7 @@
 package model
 
 import (
+	"gorm.io/gorm"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,10 @@ type GroupRatioHistorySummary struct {
 }
 
 func RecordGroupRatioChanges(previous, current map[string]float64, source string) error {
+	return recordGroupRatioChanges(DB, previous, current, source)
+}
+
+func recordGroupRatioChanges(tx *gorm.DB, previous, current map[string]float64, source string) error {
 	changes := ratio_setting.CompareGroupRatioChanges(previous, current)
 	if len(changes) == 0 {
 		return nil
@@ -69,7 +74,7 @@ func RecordGroupRatioChanges(previous, current map[string]float64, source string
 	if len(records) == 0 {
 		return nil
 	}
-	return DB.Create(&records).Error
+	return tx.Create(&records).Error
 }
 
 func GetGroupRatioHistorySummary(startTs, endTs int64) (GroupRatioHistorySummary, error) {

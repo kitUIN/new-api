@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -372,8 +373,6 @@ func validateOptionCandidate(key, value string) error {
 		if err != nil || n < 0 {
 			return errors.New("invalid retry count")
 		}
-	case "GroupRatio":
-		return ratio_setting.CheckGroupRatio(value)
 	case "UserUsableGroups":
 		return common.UnmarshalJsonStr(value, new(map[string]string))
 	case "GroupGroupRatio":
@@ -401,7 +400,11 @@ func validateOptionCandidate(key, value string) error {
 	}
 	if section, field, ok := strings.Cut(key, "."); ok {
 		if cfg := config.GlobalConfig.Get(section); cfg != nil {
-			candidate := reflect.New(reflect.TypeOf(cfg).Elem()).Interface()
+			typ := reflect.TypeOf(cfg)
+			if typ.Kind() != reflect.Pointer || typ.Elem().Kind() != reflect.Struct {
+				return errors.New("invalid registered config type")
+			}
+			candidate := reflect.New(typ.Elem()).Interface()
 			return config.UpdateConfigFromMap(candidate, map[string]string{field: value})
 		}
 	}
@@ -412,11 +415,15 @@ func commitOption(key, value string) error {
 	if err := validateOptionCandidate(key, value); err != nil {
 		return err
 	}
-	row := Option{Key: key, Value: value}
-	if err := DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&row).Error; err != nil {
+	if err := saveOption(DB, key, value); err != nil {
 		return err
 	}
 	return updateOptionMap(key, value)
+}
+
+func saveOption(tx *gorm.DB, key, value string) error {
+	row := Option{Key: key, Value: value}
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&row).Error
 }
 
 func UpdateGroupRatioOptionWithSource(value string, source string) error {
@@ -429,15 +436,28 @@ func UpdateGroupRatioOptionWithSource(value string, source string) error {
 func commitGroupRatio(value, source string) error {
 	previousRatios := ratio_setting.GetGroupRatioCopy()
 
-	if err := commitOption("GroupRatio", value); err != nil {
+	if err := ratio_setting.CheckGroupRatio(value); err != nil {
 		return err
 	}
-
-	currentRatios := ratio_setting.GetGroupRatioCopy()
-	changes := ratio_setting.CompareGroupRatioChanges(previousRatios, currentRatios)
-	if err := RecordGroupRatioChanges(previousRatios, currentRatios, source); err != nil {
-		common.SysLog("failed to record group ratio changes: " + err.Error())
+	var currentRatios map[string]float64
+	if err := common.UnmarshalJsonStr(value, &currentRatios); err != nil {
+		return err
 	}
+	if currentRatios == nil {
+		return errors.New("group ratios must be an object")
+	}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := saveOption(tx, "GroupRatio", value); err != nil {
+			return err
+		}
+		return recordGroupRatioChanges(tx, previousRatios, currentRatios, source)
+	}); err != nil {
+		return err
+	}
+	if err := updateOptionMap("GroupRatio", value); err != nil {
+		return err
+	}
+	changes := ratio_setting.CompareGroupRatioChanges(previousRatios, currentRatios)
 	changes = ratio_setting.AppendGroupCombinationRatioChanges(changes, ratio_setting.GetGroupCombinationsCopy())
 	changes = ratio_setting.FilterGroupRatioChangesByEnabledGroups(changes, setting.GetUserUsableGroupsCopy())
 	message := ratio_setting.FormatGroupRatioChangeMessage(changes)
