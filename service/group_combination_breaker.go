@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,31 +100,8 @@ func groupCombinationBreakerScopedRedisKey(scope, group string) string {
 	return namespace.FullKey(groupCombinationBreakerScopedStateKey(scope, group))
 }
 
-func groupCombinationMemberConfigSignatures() map[string]string {
-	recordsByGroup := make(map[string][]string)
-	for rootGroup, members := range ratio_setting.GetGroupCombinationsCopy() {
-		for index, member := range members {
-			models := append([]string(nil), member.Models...)
-			sort.Strings(models)
-			recordsByGroup[member.Group] = append(recordsByGroup[member.Group], strings.Join([]string{
-				rootGroup,
-				strconv.Itoa(index),
-				strings.Join(models, "\x00"),
-			}, "\x00"))
-		}
-	}
-
-	signatures := make(map[string]string, len(recordsByGroup))
-	for group, records := range recordsByGroup {
-		sort.Strings(records)
-		signatures[group] = common.Sha1([]byte(strings.Join(records, "\x01")))
-	}
-	return signatures
-}
-
 func groupCombinationMemberConfigSignature(group string) (string, bool) {
-	signature, ok := groupCombinationMemberConfigSignatures()[strings.TrimSpace(group)]
-	return signature, ok
+	return ratio_setting.GroupCombinationMemberSignature(strings.TrimSpace(group))
 }
 
 func IsGroupCombinationCircuitBreakerMember(group string) bool {
@@ -144,10 +120,6 @@ func normalizeGroupCombinationBreakerState(state GroupCombinationBreakerState, g
 		return GroupCombinationBreakerState{}, false
 	}
 	return state, true
-}
-
-func readGroupCombinationBreakerState(group, signature string) (GroupCombinationBreakerState, bool, error) {
-	return readScopedGroupCombinationBreakerState("", group, signature)
 }
 
 func readScopedGroupCombinationBreakerState(scope, group, signature string) (GroupCombinationBreakerState, bool, error) {
@@ -213,29 +185,65 @@ func deleteGroupCombinationBreakerRedisStateIfUnchanged(ctx context.Context, sco
 	return err
 }
 
-func isGroupCombinationMemberSkipped(group string) bool {
-	signature, ok := groupCombinationMemberConfigSignature(group)
-	if !ok {
-		return false
+// Read one batch for the whole candidate list. A stale configuration entry
+// is ignored until normal expiry or the next update. Preview performs no writes.
+func skippedCombinationMembers(c *gin.Context, members []ratio_setting.GroupCombinationMember, scope, signature string) map[string]bool {
+	skipped := make(map[string]bool)
+	if len(members) == 0 {
+		return skipped
 	}
-	state, found, err := readGroupCombinationBreakerState(group, signature)
-	if err != nil {
-		common.SysError(fmt.Sprintf("group combination breaker read failed: group=%s err=%v", group, err))
-		return false
+	var raw []any
+	redisOn := groupCombinationBreakerRedisOn()
+	if redisOn {
+		keys := make([]string, 0, len(members))
+		for _, m := range members {
+			keys = append(keys, groupCombinationBreakerScopedRedisKey(scope, m.Group))
+		}
+		parent := context.Background()
+		if c != nil && c.Request != nil {
+			parent = c.Request.Context()
+		}
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		var err error
+		raw, err = common.RDB.MGet(ctx, keys...).Result()
+		if err != nil {
+			common.SysError("group combination breaker batch read failed: " + err.Error())
+			return skipped
+		}
+	} else {
+		groupCombinationBreakerMemoryMu.Lock()
+		defer groupCombinationBreakerMemoryMu.Unlock()
 	}
-	return found && state.SkippedUntil > groupCombinationBreakerNow().Unix()
-}
-
-func isScopedGroupCombinationMemberSkipped(scope, group, signature string) bool {
-	if strings.TrimSpace(scope) == "" || strings.TrimSpace(signature) == "" {
-		return false
+	now := groupCombinationBreakerNow().Unix()
+	for i, m := range members {
+		var state GroupCombinationBreakerState
+		if redisOn {
+			value, ok := raw[i].(string)
+			if !ok {
+				continue
+			}
+			var err error
+			state, err = (groupCombinationBreakerCodec{}).Decode(value)
+			if err != nil {
+				common.SysError("group combination breaker decode failed: " + err.Error())
+				continue
+			}
+		} else {
+			state = groupCombinationBreakerMemory[groupCombinationBreakerScopedStateKey(scope, m.Group)]
+		}
+		if state.SkippedUntil <= now {
+			continue
+		}
+		expected := signature
+		if scope == "" {
+			expected, _ = groupCombinationMemberConfigSignature(m.Group)
+		}
+		if _, valid := normalizeGroupCombinationBreakerState(state, m.Group, expected, now); valid && expected != "" {
+			skipped[m.Group] = true
+		}
 	}
-	state, found, err := readScopedGroupCombinationBreakerState(scope, group, signature)
-	if err != nil {
-		common.SysError(fmt.Sprintf("group combination breaker read failed: scope=%s group=%s err=%v", scope, group, err))
-		return false
-	}
-	return found && state.SkippedUntil > groupCombinationBreakerNow().Unix()
+	return skipped
 }
 
 func updateGroupCombinationBreakerStateRedis(scope, group, signature string, success bool) (GroupCombinationBreakerState, bool, error) {
@@ -445,7 +453,7 @@ func GetGroupCombinationCircuitBreakerSummary() (GroupCombinationBreakerSummary,
 		CooldownSeconds:  GroupCombinationBreakerCooldownSeconds,
 		Groups:           make([]GroupCombinationBreakerStatus, 0),
 	}
-	signatures := groupCombinationMemberConfigSignatures()
+	signatures := ratio_setting.GroupCombinationSignatures()
 	groups := make([]string, 0, len(signatures))
 	for group := range signatures {
 		groups = append(groups, group)

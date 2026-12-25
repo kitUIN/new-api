@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand"
 	"sort"
@@ -273,61 +272,46 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 	}
 	targetPriority := int64(sortedUniquePriorities[retry])
 
-	// get the priority for the given retry number
-	var sumWeight = 0
-	var targetChannels []*Channel
-	for _, channelId := range channels {
-		if channel, ok := channelsIDM[channelId]; ok {
-			if channel.groupPriority(group) == targetPriority {
-				sumWeight += channel.groupWeight(group)
-				targetChannels = append(targetChannels, channel)
-			}
-		} else {
-			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
+	pool := make([]channelChoice, 0, len(channels))
+	for _, id := range channels {
+		ch := channelsIDM[id]
+		if ch.groupPriority(group) == targetPriority {
+			pool = append(pool, channelChoice{id, ch.groupWeight(group)})
 		}
 	}
+	step.Priority = targetPriority
+	return channelsIDM[drawChannel(pool, step)], nil
+}
 
-	if len(targetChannels) == 0 {
-		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
-	}
+type channelChoice struct{ id, weight int }
 
-	// smoothing factor and adjustment
-	smoothingFactor := 1
-	smoothingAdjustment := 0
-
-	if sumWeight == 0 {
-		// when all channels have weight 0, set sumWeight to the number of channels and set smoothing adjustment to 100
-		// each channel's effective weight = 100
-		sumWeight = len(targetChannels) * 100
-		smoothingAdjustment = 100
-	} else if sumWeight/len(targetChannels) < 10 {
-		// when the average weight is less than 10, set smoothing factor to 100
-		smoothingFactor = 100
-	}
-
-	// Calculate the total weight of all channels up to endIdx
-	totalWeight := sumWeight * smoothingFactor
-
-	// Generate a random value in the range [0, totalWeight)
-	randomWeight := rand.Intn(totalWeight)
-
-	// Find a channel based on its weight
-	for _, channel := range targetChannels {
-		randomWeight -= channel.groupWeight(group)*smoothingFactor + smoothingAdjustment
-		if randomWeight < 0 {
-			step.Channel, step.Priority, step.Candidates = channel.Id, targetPriority, len(targetChannels)
-			if step.Candidates > 1 {
-				if smoothingAdjustment != 0 {
-					step.Reason = "uniform"
-				} else {
-					step.Reason, step.Weight, step.TotalWeight = "weighted", channel.groupWeight(group), sumWeight
+// Both SQL and memory call this with a non-empty, single-priority pool.
+// A zero weight participates only when the entire pool is unweighted.
+func drawChannel(pool []channelChoice, step *ChannelRouteStep) int {
+	step.Candidates = len(pool)
+	selected := pool[0]
+	if len(pool) > 1 {
+		total := 0
+		for _, ch := range pool {
+			total += ch.weight
+		}
+		if total == 0 {
+			selected = pool[rand.Intn(len(pool))]
+			step.Reason = "uniform"
+		} else {
+			draw := rand.Intn(total)
+			for _, ch := range pool {
+				draw -= ch.weight
+				if draw < 0 {
+					selected = ch
+					break
 				}
 			}
-			return channel, nil
+			step.Reason, step.Weight, step.TotalWeight = "weighted", selected.weight, total
 		}
 	}
-	// return null if no channel is not found
-	return nil, errors.New("channel not found")
+	step.Channel = selected.id
+	return selected.id
 }
 
 func buildExcludedChannelIDSet(excludedChannelIDs []int) map[int]struct{} {

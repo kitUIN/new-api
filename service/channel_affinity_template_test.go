@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -267,38 +266,12 @@ func TestShouldSkipRetryAfterChannelAffinityFailureAllowsGroupCombinationFailove
 	require.False(t, ShouldSkipRetryAfterChannelAffinityFailure(ctx))
 }
 
-func TestPrepareAutoGroupAffinityFailoverAdvancesToNextGroup(t *testing.T) {
-	originalAutoGroups := setting.AutoGroups2JsonString()
-	originalUserUsableGroups := setting.UserUsableGroups2JSONString()
-	originalGroupRatio := ratio_setting.GroupRatio2JSONString()
-	t.Cleanup(func() {
-		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
-		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUserUsableGroups))
-		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalGroupRatio))
-	})
-
-	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"g1":"G1","g2":"G2"}`))
-	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"g1":1,"g2":2}`))
-	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["g1","g2"]`))
-
-	ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{
-		RuleName:   "rule-auto",
-		UsingGroup: "auto",
-		ModelName:  "gpt-5",
-	})
-	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "auto")
-	common.SetContextKey(ctx, constant.ContextKeyAutoGroup, "g1")
-
-	retry := 1
-	retryParam := &RetryParam{
-		Ctx:        ctx,
-		TokenGroup: "auto",
-		ModelName:  "gpt-5",
-		Retry:      &retry,
-	}
-
-	require.True(t, PrepareAutoGroupAffinityFailover(ctx, retryParam))
-	require.Equal(t, 0, retryParam.GetRetry())
+func TestAutoGroupAffinityDoesNotResetRetryBudget(t *testing.T) {
+	ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{RuleName: "rule-auto", UsingGroup: "auto", ModelName: "gpt-5"})
+	retry := &RetryParam{Ctx: ctx, TokenGroup: "auto", ModelName: "gpt-5"}
+	retry.IncreaseRetry()
+	SetAutoGroupAffinityIndex(ctx, "g2", 1)
+	require.Equal(t, 1, retry.GetRetry())
 	require.Equal(t, 1, common.GetContextKeyInt(ctx, constant.ContextKeyAutoGroupIndex))
 }
 

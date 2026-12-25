@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
@@ -500,10 +501,7 @@ func (p *pendingUsageLog) admit(c *gin.Context, channelLimit *int, previous *rel
 }
 
 func resolvedLogGroup(c *gin.Context, info *relaycommon.RelayInfo) string {
-	if group := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); group != "" {
-		return group
-	}
-	return info.UsingGroup
+	return routing.ActualGroup(c, info.UsingGroup)
 }
 
 // A retry can change the channel even when the routed group stays the same.

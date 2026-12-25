@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -11,12 +12,16 @@ import (
 func TestUsageLogRouteVisibilityAcrossRetry(t *testing.T) {
 	truncateTables(t)
 	c, info, id := startTestUsageLog(t, "route-visibility")
+	plan := routing.Begin(c, "default", "bundle", "test-model")
+	plan.Decision = routing.RouteDecision{ChannelID: 8, Attempt: 1, MaxAttempts: 2}
 	TraceGroup(c, "combination", "bundle")
 	GroupRouteStep{Reason: "member", Group: "first", Rank: 1}.Record(c)
 	ChannelRouteStep{Reason: "affinity", Group: "first", Channel: 8}.Record(c)
 	info.UsingGroup = "first"
 	require.Nil(t, RebindRelayRoute(c, info, &Channel{Id: 8}))
 	RecordErrorLog(c, 42, 8, "test-model", "", "status_code=503", 7, 1, false, "first", nil)
+	plan.Decision.Attempt = 2
+	plan.Decision.ChannelID = 9
 	TraceGroup(c, "retry", "first")
 	GroupRouteStep{Reason: "member", Group: "second", Rank: 2}.Record(c)
 	ChannelRouteStep{Reason: "weighted", Group: "second", Channel: 9, Priority: 0, Candidates: 2, Weight: 3, TotalWeight: 10}.Record(c)
@@ -32,9 +37,12 @@ func TestUsageLogRouteVisibilityAcrossRetry(t *testing.T) {
 		route := gjson.Get(log.Other, "admin_info.channel_route")
 		if !admin {
 			require.False(t, route.Exists())
+			require.NotContains(t, log.Other, "route_decision")
 			require.NotContains(t, log.Other, "total_weight")
 			return
 		}
+		require.EqualValues(t, 9, gjson.Get(log.Other, "admin_info.route_decision.channel_id").Int())
+		require.EqualValues(t, 2, route.Get("1.attempt").Int())
 		require.Equal(t, "affinity", route.Get("0.reason").String())
 		require.Equal(t, "weighted", route.Get("1.reason").String())
 		require.True(t, route.Get("1.priority").Exists())
@@ -87,15 +95,9 @@ func TestChannelRouteReflectsActualSelectionPool(t *testing.T) {
 		require.Equal(t, ch.Id, step.Channel)
 		require.Equal(t, 2, step.Candidates)
 		require.EqualValues(t, 8, step.Priority)
-		if cached {
-			require.Equal(t, "weighted", step.Reason)
-			require.Equal(t, 10, step.TotalWeight)
-			require.Equal(t, ch.GetWeight(), step.Weight)
-		} else {
-			require.Equal(t, "weighted_db", step.Reason)
-			require.Equal(t, 30, step.TotalWeight)
-			require.Equal(t, ch.GetWeight()+10, step.Weight)
-		}
+		require.Equal(t, "weighted", step.Reason)
+		require.Equal(t, 10, step.TotalWeight)
+		require.Equal(t, ch.GetWeight(), step.Weight)
 		_, step, err = SelectChannelWithTrace("test", "m", 1, []int{ch.Id})
 		require.NoError(t, err)
 		require.Equal(t, ChannelRouteStep{Reason: "priority", Group: "test", Channel: 3, Candidates: 1, PriorityRetry: 1}, step)

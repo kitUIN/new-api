@@ -1,11 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -213,7 +215,7 @@ func GetUserAutoGroup(userGroup string) []string {
 	groups := GetUserUsableGroups(userGroup)
 	autoGroups := make([]string, 0)
 	for _, group := range setting.GetAutoGroups() {
-		if ratio_setting.IsGroupCombination(group) {
+		if group == "auto" || IsRuleAutoGroup(group) || ratio_setting.IsGroupCombination(group) || !ratio_setting.ContainsGroupRatio(group) {
 			continue
 		}
 		if _, ok := groups[group]; ok {
@@ -221,14 +223,7 @@ func GetUserAutoGroup(userGroup string) []string {
 		}
 	}
 	if setting.GetAutoGroupOrderType() == setting.AutoGroupOrderTypeRatioAsc {
-		sort.SliceStable(autoGroups, func(i, j int) bool {
-			leftRatio := GetUserGroupRatio(userGroup, autoGroups[i])
-			rightRatio := GetUserGroupRatio(userGroup, autoGroups[j])
-			if leftRatio != rightRatio {
-				return leftRatio < rightRatio
-			}
-			return autoGroups[i] < autoGroups[j]
-		})
+		sortRuleAutoGroupCandidates(autoGroups, userGroup)
 	}
 	return autoGroups
 }
@@ -273,4 +268,35 @@ func getGroupCombinationRatio(userGroup, group string) (interface{}, *RuleAutoGr
 		Display:      formatRuleAutoGroupRatioRange(minRatio, maxRatio),
 	}
 	return ratioRange.Display, ratioRange
+}
+
+// TokenRouteEntry validates the entry policy for a request-local token copy.
+// It does not choose a member or update cross-request state.
+func TokenRouteEntry(token *model.Token, userGroup string, specified bool) (string, error) {
+	switch {
+	case token.ModelGroupCombinationEnabled:
+		if err := normalizeTokenModelGroupCombination(token, userGroup, true); err != nil {
+			return "", err
+		}
+	case token.SessionGroupFailoverEnabled && !specified:
+		group, err := AccessibleFailoverGroup(token, userGroup)
+		if err != nil {
+			return "", err
+		}
+		token.Group = group
+	case token.Group == "":
+		return userGroup, nil
+	case !GroupInUserUsableGroups(userGroup, token.Group):
+		return "", fmt.Errorf("无权访问 %s 分组", token.Group)
+	case token.Group != "auto" && !IsRuleAutoGroup(token.Group) && !ratio_setting.ContainsGroupRatio(token.Group):
+		return "", fmt.Errorf("分组 %s 已被弃用", token.Group)
+	}
+	return token.Group, nil
+}
+
+func RouteRateLimitGroup(d routing.RouteDecision) string {
+	if _, _, ok := setting.GetGroupRateLimit(d.ActualGroup); !ok && (d.Combination != "" || d.Selector == "auto" || IsRuleAutoGroup(d.Selector)) {
+		return d.Selector
+	}
+	return d.ActualGroup
 }

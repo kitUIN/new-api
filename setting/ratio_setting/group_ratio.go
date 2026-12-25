@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -116,6 +119,7 @@ type GroupCombinationMember struct {
 type GroupCombinationConfig struct {
 	mutex        sync.RWMutex
 	members      map[string][]GroupCombinationMember
+	signatures   map[string]string
 	legacyRoutes map[string]map[string]int
 }
 
@@ -193,10 +197,55 @@ func parseGroupCombinations(jsonStr string) (map[string][]GroupCombinationMember
 	return members, legacyRoutes, nil
 }
 
+func buildMemberSignatures(combinations map[string][]GroupCombinationMember) map[string]string {
+	recordsByGroup := make(map[string][]string)
+	for rootGroup, members := range combinations {
+		for index, member := range members {
+			models := append([]string(nil), member.Models...)
+			sort.Strings(models)
+			recordsByGroup[member.Group] = append(recordsByGroup[member.Group], strings.Join([]string{
+				rootGroup,
+				strconv.Itoa(index),
+				strings.Join(models, "\x00"),
+			}, "\x00"))
+		}
+	}
+
+	signatures := make(map[string]string, len(recordsByGroup))
+	for group, records := range recordsByGroup {
+		sort.Strings(records)
+		signatures[group] = common.Sha1([]byte(strings.Join(records, "\x01")))
+	}
+	return signatures
+}
+
+// Signatures are published with the configuration, never recomputed per request.
+func GroupCombinationMemberSignature(group string) (string, bool) {
+	cfg := groupRatioSetting.GroupCombinations
+	if cfg == nil {
+		return "", false
+	}
+	cfg.mutex.RLock()
+	defer cfg.mutex.RUnlock()
+	signature, ok := cfg.signatures[group]
+	return signature, ok
+}
+
+func GroupCombinationSignatures() map[string]string {
+	cfg := groupRatioSetting.GroupCombinations
+	if cfg == nil {
+		return nil
+	}
+	cfg.mutex.RLock()
+	defer cfg.mutex.RUnlock()
+	return maps.Clone(cfg.signatures)
+}
+
 func (c *GroupCombinationConfig) replace(members map[string][]GroupCombinationMember, legacyRoutes map[string]map[string]int) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.members = cloneGroupCombinationMembers(members)
+	c.signatures = buildMemberSignatures(c.members)
 	c.legacyRoutes = cloneLegacyGroupCombinationRoutes(legacyRoutes)
 }
 

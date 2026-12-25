@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/sjson"
 )
@@ -20,6 +21,7 @@ type GroupRouteStep struct {
 // ChannelRouteStep is admin-only. Capture the actual pool at the draw, not a
 // second query against a possibly changed channel configuration.
 type ChannelRouteStep struct {
+	Attempt       int    `json:"attempt,omitempty"`
 	Reason        string `json:"reason"`
 	Group         string `json:"group"`
 	Channel       int    `json:"channel"`
@@ -81,6 +83,9 @@ func (step ChannelRouteStep) Record(c *gin.Context) {
 		return
 	}
 	trace := requestRoute(c)
+	if r := routing.From(c); r != nil {
+		step.Attempt = max(1, r.Decision.Attempt)
+	}
 	trace.channels = appendRouteStep(trace.channels, step, ChannelRouteStep{Reason: "omitted"})
 }
 
@@ -102,6 +107,9 @@ func appendRouteTrace(c *gin.Context, other map[string]any) map[string]any {
 			admin = make(map[string]any)
 		}
 		admin["channel_route"] = trace.channels
+		if r := routing.From(c); r != nil {
+			admin["route_decision"] = r.Decision
+		}
 		other["admin_info"] = admin
 	}
 	return other
@@ -123,13 +131,22 @@ func (log *Log) refreshRouteTrace(c *gin.Context) {
 // Strip the new selection details at the API boundary, including live rows.
 func hideChannelRoute(logs []*Log) {
 	for _, log := range logs {
-		if !strings.Contains(log.Other, `"channel_route"`) {
+		if !strings.Contains(log.Other, `"channel_route"`) && !strings.Contains(log.Other, `"route_decision"`) {
 			continue
 		}
 		other, err := sjson.Delete(log.Other, "admin_info.channel_route")
+		if err == nil {
+			other, err = sjson.Delete(other, "admin_info.route_decision")
+		}
 		if err != nil {
 			other = ""
 		}
 		log.Other = other
 	}
+}
+
+// AdminRouteTrace returns the same bounded steps that a real request logs.
+func AdminRouteTrace(c *gin.Context) ([]GroupRouteStep, []ChannelRouteStep) {
+	trace := requestRoute(c)
+	return trace.groups, trace.channels
 }

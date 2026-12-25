@@ -74,6 +74,8 @@ function groupReason(
       return t('usageLogs.route.resume')
     case 'retry':
       return t('usageLogs.route.retry')
+    case 'closed':
+      return t('usageLogs.route.closed')
     case 'unavailable':
       return t('usageLogs.route.unavailable')
     case 'auto_session':
@@ -161,6 +163,7 @@ function getGroupStepTone(reason: string): RouteTone {
     case 'unavailable':
     case 'consecutive_failures':
       return 'danger'
+    case 'closed':
     case 'resolution':
     case 'model_mismatch':
     case 'slow_ttft':
@@ -311,6 +314,9 @@ export function RouteSection(
   const channels = props.isAdmin
     ? props.other?.admin_info?.channel_route
     : undefined
+  const decision = props.isAdmin
+    ? props.other?.admin_info?.route_decision
+    : undefined
   const rows: RouteRow[] = []
   if (Array.isArray(groups)) {
     for (const step of groups) {
@@ -340,7 +346,12 @@ export function RouteSection(
         name: step.channel
           ? [`#${step.channel}`, step.group].filter(Boolean).join(' · ')
           : undefined,
-        detail: channelReason(t, step),
+        detail: [
+          step.attempt && t('usageLogs.route.attempt', { n: step.attempt }),
+          channelReason(t, step),
+        ]
+          .filter(Boolean)
+          .join(' · '),
         tone: getChannelStepTone(step, index === validChannels.length - 1),
       })
     })
@@ -382,6 +393,27 @@ export function RouteSection(
               {t('Admin')}
             </Badge>
           </h4>
+          {decision && (
+            <div className='flex flex-wrap gap-1.5'>
+              {decision.session_locked && (
+                <Badge variant='outline'>{t('usageLogs.route.locked')}</Badge>
+              )}
+              {decision.rate_limit_group && (
+                <Badge variant='secondary'>
+                  {t('usageLogs.route.limitGroup', {
+                    group: decision.rate_limit_group,
+                  })}
+                </Badge>
+              )}
+              {decision.max_attempts && (
+                <Badge variant='secondary'>
+                  {t('usageLogs.route.maxAttempts', {
+                    n: decision.max_attempts,
+                  })}
+                </Badge>
+              )}
+            </div>
+          )}
           <Timeline rows={channelRows} />
         </div>
       )}

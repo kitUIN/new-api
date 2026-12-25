@@ -14,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-contrib/sessions"
@@ -386,31 +385,12 @@ func TokenAuth() func(c *gin.Context) {
 			common.SysLog("failed to touch api key group failover state: " + err.Error())
 		}
 
-		userGroup := userCache.Group
-		tokenGroup := token.Group
-		if token.ModelGroupCombinationEnabled {
-			if err := service.NormalizeTokenModelGroupCombination(token, userGroup); err != nil {
-				abortWithOpenAiMessage(c, http.StatusForbidden, err.Error())
-				return
-			}
-			tokenGroup = token.Group
-			userGroup = tokenGroup
-		} else if tokenGroup != "" {
-			// Check concrete groups and rule-based virtual groups against the user's usable groups.
-			if !service.GroupInUserUsableGroups(userGroup, tokenGroup) {
-				abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("无权访问 %s 分组", tokenGroup))
-				return
-			}
-			// check group in common.GroupRatio
-			if !ratio_setting.ContainsGroupRatio(tokenGroup) {
-				if tokenGroup != "auto" && !service.IsRuleAutoGroup(tokenGroup) {
-					abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("分组 %s 已被弃用", tokenGroup))
-					return
-				}
-			}
-			userGroup = tokenGroup
+		group, err := service.TokenRouteEntry(token, userCache.Group, len(parts) > 1)
+		if err != nil {
+			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error())
+			return
 		}
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, userGroup)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
 
 		err = SetupContextForToken(c, token, parts...)
 		if err != nil {

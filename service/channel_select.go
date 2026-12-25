@@ -3,14 +3,16 @@ package service
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -21,7 +23,8 @@ type RetryParam struct {
 	ModelName          string
 	Retry              *int
 	ExcludedChannelIDs []int
-	resetNextTry       bool
+	Budget             routing.Budget
+	lastFailure        *types.NewAPIError
 }
 
 func (p *RetryParam) GetRetry() int {
@@ -36,18 +39,10 @@ func (p *RetryParam) SetRetry(retry int) {
 }
 
 func (p *RetryParam) IncreaseRetry() {
-	if p.resetNextTry {
-		p.resetNextTry = false
-		return
-	}
 	if p.Retry == nil {
 		p.Retry = new(int)
 	}
 	*p.Retry++
-}
-
-func (p *RetryParam) ResetRetryNextTry() {
-	p.resetNextTry = true
 }
 
 func (p *RetryParam) ExcludeChannel(channelID int) {
@@ -72,8 +67,7 @@ func (p *RetryParam) FailoverOpenAIAccount(failed *model.Channel) *model.Channel
 	if err != nil || next == nil || OpenAIAccountExcluded(p.Ctx, next.OpenAIAccountID) {
 		return nil
 	}
-	if v, ok := p.Ctx.Get(ginKeyFixedGroupRoute); ok {
-		r := v.(*groupCombinationRuntime)
+	if r := overflowRuntime(p.Ctx); r != nil && r.Source == "" {
 		if r.AdmittedChannelID == 0 && r.SelectedChannel == failed {
 			r.SelectedChannel = next
 		}
@@ -81,7 +75,7 @@ func (p *RetryParam) FailoverOpenAIAccount(failed *model.Channel) *model.Channel
 	return next
 }
 
-func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*model.Channel, error) {
+func (p *RetryParam) nextChannelWithRetryExclusions(group string) (*model.Channel, error) {
 	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
 		return nil, err
 	}
@@ -89,7 +83,8 @@ func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*m
 		return getGroupMemberChannel(p.Ctx, group, p.ModelName, id, p.ExcludedChannelIDs)
 	}
 	for {
-		channel, err := getRandomChannelForRequest(p.Ctx, group, p.ModelName, retry, p.ExcludedChannelIDs)
+		// Failed channels have already been removed. Always take the best remaining priority.
+		channel, err := getRandomChannelForRequest(p.Ctx, group, p.ModelName, 0, p.ExcludedChannelIDs)
 		if channel != nil || err != nil || len(p.ExcludedChannelIDs) == 0 {
 			return channel, err
 		}
@@ -97,187 +92,219 @@ func (p *RetryParam) nextChannelWithRetryExclusions(group string, retry int) (*m
 	}
 }
 
-// CacheGetRandomSatisfiedChannel tries to get a random channel that satisfies the requirements.
-// 尝试获取一个满足要求的随机渠道。
-//
-// For "auto" tokenGroup with cross-group Retry enabled:
-// 对于启用了跨分组重试的 "auto" tokenGroup：
-//
-//   - Each group will exhaust all its priorities before moving to the next group.
-//     每个分组会用完所有优先级后才会切换到下一个分组。
-//
-//   - Uses ContextKeyAutoGroupIndex to track current group index.
-//     使用 ContextKeyAutoGroupIndex 跟踪当前分组索引。
-//
-//   - Uses ContextKeyAutoGroupRetryIndex to track the global Retry count when current group started.
-//     使用 ContextKeyAutoGroupRetryIndex 跟踪当前分组开始时的全局重试次数。
-//
-//   - priorityRetry = Retry - startRetryIndex, represents the priority level within current group.
-//     priorityRetry = Retry - startRetryIndex，表示当前分组内的优先级级别。
-//
-//   - When GetRandomSatisfiedChannel returns nil (priorities exhausted), moves to next group.
-//     当 GetRandomSatisfiedChannel 返回 nil（优先级用完）时，切换到下一个分组。
-//
-// Example flow (2 groups, each with 2 priorities, RetryTimes=3):
-// 示例流程（2个分组，每个有2个优先级，RetryTimes=3）：
-//
-//	Retry=0: GroupA, priority0 (startRetryIndex=0, priorityRetry=0)
-//	         分组A, 优先级0
-//
-//	Retry=1: GroupA, priority1 (startRetryIndex=0, priorityRetry=1)
-//	         分组A, 优先级1
-//
-//	Retry=2: GroupA exhausted → GroupB, priority0 (startRetryIndex=2, priorityRetry=0)
-//	         分组A用完 → 分组B, 优先级0
-//
-//	Retry=3: GroupB, priority1 (startRetryIndex=2, priorityRetry=1)
-//	         分组B, 优先级1
-func CacheGetRandomSatisfiedChannel(param *RetryParam) (selected *model.Channel, selectedGroup string, selectionErr error) {
-	if lockedRelaySession(param.Ctx) != nil && (param.GetRetry() > 0 || len(param.ExcludedChannelIDs) > 0) {
-		return nil, param.TokenGroup, errSessionChannelUnavailable
+// PlanInitialRoute is shared by the distributor, group limits and the
+// administrator's preview. It never reserves a slot or rotates a credential.
+func PlanInitialRoute(c *gin.Context, modelName string, sessionOverride bool) (*model.Channel, string, error) {
+	selector := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	if routing.From(c) == nil {
+		routing.Begin(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup), selector, modelName)
 	}
-	if err := ratio_setting.CheckGroupOpenAt(param.TokenGroup, time.Now()); err != nil {
-		return nil, param.TokenGroup, err
-	}
-	defer func() {
-		if selected != nil {
-			if err := ratio_setting.CheckGroupOpenAt(selectedGroup, time.Now()); err != nil {
-				selected = nil
-				selectionErr = err
-			}
-		}
-	}()
 	var channel *model.Channel
 	var err error
-	selectGroup := param.TokenGroup
-	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
-
-	if modelCombinationChannel, modelCombinationGroup, enabled, modelCombinationErr := ResolveModelGroupCombinationChannel(param.Ctx, param.ModelName, param.ExcludedChannelIDs); enabled {
-		return modelCombinationChannel, modelCombinationGroup, modelCombinationErr
-	} else if ratio_setting.IsGroupCombination(param.TokenGroup) {
-		common.SetContextKey(param.Ctx, constant.ContextKeyGroupCombination, param.TokenGroup)
-		channel, selectGroup, _, err = resolveGroupCombinationChannelWithContext(param.Ctx, param.TokenGroup, param.ModelName, param.ExcludedChannelIDs)
-		if channel != nil {
-			common.SetContextKey(param.Ctx, constant.ContextKeyUsingGroup, selectGroup)
-		}
-		return channel, selectGroup, err
-	} else if s := lockedRelaySession(param.Ctx); s != nil && (param.TokenGroup == "auto" || IsRuleAutoGroup(param.TokenGroup)) {
-		groups := GetUserAutoGroup(userGroup)
-		if IsRuleAutoGroup(param.TokenGroup) {
-			groups = GetRuleAutoGroupCandidates(userGroup, param.TokenGroup)
-		}
-		index := slices.Index(groups, s.LastGroup)
-		if index < 0 {
-			return nil, s.LastGroup, errSessionChannelUnavailable
-		}
-		SetAutoGroupAffinityIndex(param.Ctx, s.LastGroup, index)
-		channel, err = getGroupMemberChannel(param.Ctx, s.LastGroup, param.ModelName, s.LastChannelID, nil)
-		return channel, s.LastGroup, err
-	} else if IsRuleAutoGroup(param.TokenGroup) {
-		runtime, ok := GetRuleAutoGroupRuntime(param.Ctx)
-		if !ok || runtime.SelectedGroup == "" || runtime.CurrentIndex >= len(runtime.Candidates) {
-			return nil, selectGroup, errors.New("rule auto group has no available candidate")
-		}
-		selectGroup = runtime.SelectedGroup
-		channel, err = param.nextChannelWithRetryExclusions(selectGroup, param.GetRetry())
-		if err != nil {
-			return nil, selectGroup, err
-		}
-		if channel != nil {
-			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, selectGroup)
-			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, runtime.CurrentIndex)
-		}
-	} else if param.TokenGroup == "auto" {
-		if len(setting.GetAutoGroups()) == 0 {
-			return nil, selectGroup, errors.New("auto groups is not enabled")
-		}
-		autoGroups := GetUserAutoGroup(userGroup)
-
-		// startGroupIndex: the group index to start searching from
-		// startGroupIndex: 开始搜索的分组索引
-		startGroupIndex := 0
-		crossGroupRetry := common.GetContextKeyBool(param.Ctx, constant.ContextKeyTokenCrossGroupRetry)
-
-		if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
-			if idx, ok := lastGroupIndex.(int); ok {
-				startGroupIndex = idx
-			}
-		}
-
-		if previous := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup); previous != "" && startGroupIndex < len(autoGroups) && autoGroups[startGroupIndex] != previous {
-			model.TraceGroup(param.Ctx, "retry", previous)
-		}
-		for i := startGroupIndex; i < len(autoGroups); i++ {
-			autoGroup := autoGroups[i]
-			// Calculate priorityRetry for current group
-			// 计算当前分组的 priorityRetry
-			priorityRetry := param.GetRetry()
-			// If moved to a new group, reset priorityRetry and update startRetryIndex
-			// 如果切换到新分组，重置 priorityRetry 并更新 startRetryIndex
-			if i > startGroupIndex {
-				priorityRetry = 0
-			}
-			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
-
-			channel, err = param.nextChannelWithRetryExclusions(autoGroup, priorityRetry)
-			if err != nil {
-				return nil, autoGroup, err
-			}
-			if channel == nil {
-				model.TraceGroup(param.Ctx, "unavailable", autoGroup)
-				// Current group has no available channel for this model, try next group
-				// 当前分组没有该模型的可用渠道，尝试下一个分组
-				logger.LogDebug(param.Ctx, "No available channel in group %s for model %s at priorityRetry %d, trying next group", autoGroup, param.ModelName, priorityRetry)
-				// 重置状态以尝试下一个分组
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, 0)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
-				continue
-			}
-			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, autoGroup)
-			step := model.GroupRouteStep{Reason: "auto_order", Group: autoGroup, Rank: i + 1}
-			if setting.GetAutoGroupOrderType() == setting.AutoGroupOrderTypeRatioAsc {
-				step.Reason = "auto_ratio"
-				step.Ratio = common.GetPointer(GetUserGroupRatio(userGroup, autoGroup))
-			}
-			step.Record(param.Ctx)
-			selectGroup = autoGroup
-			logger.LogDebug(param.Ctx, "Auto selected group: %s", autoGroup)
-
-			// Prepare state for next retry
-			// 为下一次重试准备状态
-			if crossGroupRetry && priorityRetry >= common.RetryTimes {
-				// Current group has exhausted all retries, prepare to switch to next group
-				// This request still uses current group, but next retry will use next group
-				// 当前分组已用完所有重试次数，准备切换到下一个分组
-				// 本次请求仍使用当前分组，但下次重试将使用下一个分组
-				logger.LogDebug(param.Ctx, "Current group %s retries exhausted (priorityRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", autoGroup, priorityRetry, common.RetryTimes)
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
-				param.ResetRetryNextTry()
-			} else {
-				// Stay in current group, save current state
-				// 保持在当前分组，保存当前状态
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i)
-			}
-			break
-		}
+	if !sessionOverride && common.GetContextKeyBool(c, constant.ContextKeyTokenSessionGroupFailoverEnabled) {
+		channel, selector, err = selectFailoverRoute(c, modelName)
 	} else {
-		// Retry counters may reset. Never replace the initial admission or
-		// restore a session preference once a channel has been bound.
-		if lockedRelaySession(param.Ctx) != nil || param.GetRetry() == 0 && len(param.ExcludedChannelIDs) == 0 &&
-			common.GetContextKeyInt(param.Ctx, constant.ContextKeyChannelId) == 0 {
-			channel, err = selectInitialFixedGroupChannel(param.Ctx, param.TokenGroup, param.ModelName)
-		} else {
-			channel, err = param.nextChannelWithRetryExclusions(param.TokenGroup, param.GetRetry())
+		if c.Request != nil {
+			EnsureChannelAffinitySessionKey(c, modelName, selector)
 		}
-		if err != nil {
-			return nil, param.TokenGroup, err
+		if !sessionOverride && common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
+			if _, err = PrepareModelGroupCombination(c, modelName); err != nil {
+				return nil, selector, err
+			}
+		} else if IsRuleAutoGroup(selector) {
+			ApplyRuleAutoGroup(c, modelName)
+		}
+		channel, _, err = CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: selector, ModelName: modelName})
+	}
+	if channel != nil && err == nil {
+		if ratio_setting.IsLegacyGroupCombination(selector) {
+			common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, strconv.Itoa(channel.Id))
+		}
+		CaptureRoute(c, selector, channel)
+	}
+	return channel, selector, err
+}
+
+// CaptureRoute publishes the choice to admission, logging and pricing. Keep
+// Gin's legacy provider fields as an adapter for existing channel implementations.
+func CaptureRoute(c *gin.Context, selector string, ch *model.Channel) {
+	r := routing.From(c)
+	if r == nil || ch == nil {
+		return
+	}
+	d := &r.Decision
+	d.RequestModel = r.Model
+	d.UpstreamModel = ""
+	if selector != "" {
+		d.Selector = selector
+	}
+	d.ActualGroup = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+	if d.ActualGroup == "" {
+		d.ActualGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	}
+	d.Combination = common.GetContextKeyString(c, constant.ContextKeyGroupCombination)
+	if plan, ok := getSessionGroupFailoverContext(c); ok {
+		d.FailoverLevel = common.GetPointer(plan.CurrentLevel)
+	}
+	d.SessionLocked = lockedRelaySession(c) != nil
+	d.ChannelID, d.AccountID = ch.Id, ch.OpenAIAccountID
+	d.KeyIndex = nil
+	if ch.ChannelInfo.IsMultiKey && common.GetContextKeyInt(c, constant.ContextKeyChannelId) == ch.Id {
+		d.KeyIndex = common.GetPointer(common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex))
+	}
+}
+
+// Only ordinary fixed-group retries can recycle an exhausted channel pool.
+// Combinations and automatic plans exhaust their remaining choices first.
+func CacheGetRandomSatisfiedChannel(p *RetryParam) (*model.Channel, string, error) {
+	c, group := p.Ctx, p.TokenGroup
+	if lockedRelaySession(c) != nil && (p.GetRetry() > 0 || len(p.ExcludedChannelIDs) > 0) {
+		return nil, group, errSessionChannelUnavailable
+	}
+	// The first configured model-combination member is only a placeholder.
+	if ch, g, enabled, err := ResolveModelGroupCombinationChannel(c, p.ModelName, p.ExcludedChannelIDs); enabled {
+		return ch, g, err
+	}
+	if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
+		return nil, group, err
+	}
+	if ratio_setting.IsGroupCombination(group) {
+		common.SetContextKey(c, constant.ContextKeyGroupCombination, group)
+		ch, g, _, err := resolveGroupCombinationChannelWithContext(c, group, p.ModelName, p.ExcludedChannelIDs)
+		if ch != nil {
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, g)
+		}
+		return ch, g, err
+	}
+	if group == "auto" || IsRuleAutoGroup(group) {
+		return p.selectAutomatic()
+	}
+	var ch *model.Channel
+	var err error
+	if lockedRelaySession(c) != nil || p.GetRetry() == 0 && len(p.ExcludedChannelIDs) == 0 && common.GetContextKeyInt(c, constant.ContextKeyChannelId) == 0 {
+		ch, err = selectInitialFixedGroupChannel(c, group, p.ModelName)
+	} else {
+		ch, err = p.nextChannelWithRetryExclusions(group)
+	}
+	return ch, group, err
+}
+
+// chooseMember is the common schedule, hard lock, affinity, access and channel
+// selection path for auto, rule, configured and token combinations.
+func chooseMember(c *gin.Context, groups []string, start int, modelName string, preferred int, excluded []int) (*model.Channel, routing.Candidate, error) {
+	lock := ""
+	if s := lockedRelaySession(c); s != nil {
+		lock = s.LastGroup
+		preferred = s.LastChannelID
+	}
+	var closed error
+	ch, candidate, err := routing.First(groups, start, lock, func(item routing.Candidate) (*model.Channel, error) {
+		if err := ratio_setting.CheckGroupOpenAt(item.Group, time.Now()); err != nil {
+			if lock != "" {
+				return nil, err
+			}
+			model.TraceGroup(c, "closed", item.Group)
+			closed = err
+			return nil, nil
+		}
+		channel, e := getGroupMemberChannel(c, item.Group, modelName, preferred, excluded)
+		if e == nil && channel == nil {
+			model.TraceGroup(c, "unavailable", item.Group)
+		}
+		return channel, e
+	})
+	if err == nil && ch == nil {
+		if lock != "" {
+			err = errSessionChannelUnavailable
+		} else {
+			err = closed
 		}
 	}
-	return channel, selectGroup, nil
+	return ch, candidate, err
+}
+
+func (p *RetryParam) selectAutomatic() (*model.Channel, string, error) {
+	c := p.Ctx
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	rule := IsRuleAutoGroup(p.TokenGroup)
+	ctx := routing.From(c)
+	var groups []string
+	var runtime *RuleAutoGroupRuntimeContext
+	start := common.GetContextKeyInt(c, constant.ContextKeyAutoGroupIndex)
+	if rule {
+		if lockedRelaySession(c) != nil {
+			groups = GetRuleAutoGroupCandidates(userGroup, p.TokenGroup)
+		} else {
+			var ok bool
+			runtime, ok = GetRuleAutoGroupRuntime(c)
+			if !ok {
+				return nil, p.TokenGroup, errors.New("rule auto group has no available candidate")
+			}
+			groups, start = runtime.Candidates, runtime.CurrentIndex
+		}
+	} else if ctx != nil && ctx.AutoGroups != nil {
+		groups = ctx.AutoGroups
+	} else {
+		groups = GetUserAutoGroup(userGroup)
+		if ctx != nil {
+			ctx.AutoGroups = groups
+		}
+	}
+	if len(groups) == 0 {
+		return nil, p.TokenGroup, errors.New("auto group has no available candidate")
+	}
+	preferred := 0
+	if lockedRelaySession(c) == nil && len(p.ExcludedChannelIDs) == 0 {
+		preferred, _ = cachedAffinityChannelID(c)
+		if preferred > 0 && !rule {
+			for i, g := range groups {
+				if ratio_setting.CheckGroupOpenAt(g, time.Now()) != nil || !model.IsChannelEnabledForConcreteGroupModel(g, p.ModelName, preferred) {
+					continue
+				}
+				if ch, err := model.CacheGetChannel(preferred); err == nil && ch != nil && ch.Status == common.ChannelStatusEnabled && !IsChannelBlockedForRequest(c, ch) {
+					SetAutoGroupAffinityIndex(c, g, i)
+					model.TraceGroup(c, "auto_session", g)
+					MarkChannelAffinityUsed(c, g, ch.Id)
+					return ch, g, nil
+				}
+			}
+		}
+	}
+	cross := common.GetContextKeyBool(c, constant.ContextKeyTokenCrossGroupRetry)
+	retry := len(p.ExcludedChannelIDs) > 0
+	if retry && (rule || !cross) && start < len(groups) {
+		groups = groups[:start+1]
+	}
+	ch, item, err := chooseMember(c, groups, start, p.ModelName, preferred, p.ExcludedChannelIDs)
+	if err != nil {
+		return nil, p.TokenGroup, err
+	}
+	if ch == nil && retry && start < len(groups) && (rule || !cross) {
+		ch, err = p.nextChannelWithRetryExclusions(groups[start])
+		item = routing.Candidate{Group: groups[start], Index: start}
+	}
+	if ch == nil || err != nil {
+		return nil, p.TokenGroup, err
+	}
+	if previous := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); previous != "" && previous != item.Group {
+		model.TraceGroup(c, "retry", previous)
+	}
+	SetAutoGroupAffinityIndex(c, item.Group, item.Index)
+	if lockedRelaySession(c) == nil {
+		step := model.GroupRouteStep{Reason: "auto_order", Group: item.Group, Rank: item.Index + 1}
+		if runtime != nil {
+			runtime.CurrentIndex, runtime.SelectedGroup = item.Index, item.Group
+			step.Reason = "rule_ratio"
+			if runtime.Mode == RuleAutoGroupModeBalanced {
+				step.Reason = "rule_balanced"
+			}
+		} else if setting.GetAutoGroupOrderType() == setting.AutoGroupOrderTypeRatioAsc {
+			step.Reason = "auto_ratio"
+		}
+		if step.Reason != "auto_order" {
+			step.Ratio = common.GetPointer(GetUserGroupRatio(userGroup, item.Group))
+		}
+		step.Record(c)
+	}
+	return ch, item.Group, nil
 }

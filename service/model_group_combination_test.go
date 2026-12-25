@@ -116,7 +116,10 @@ func TestResolveModelGroupCombinationUsesConfiguredOrderAndAvailability(t *testi
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	model.DB = db
-	require.NoError(t, db.AutoMigrate(&model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Channel{}))
+	for i := 1; i <= 3; i++ {
+		require.NoError(t, db.Create(&model.Channel{Id: i, Status: common.ChannelStatusEnabled, Key: "test"}).Error)
+	}
 	require.NoError(t, db.Create([]model.Ability{
 		{Group: "group-a", Model: "shared-model", ChannelId: 1, Enabled: true},
 		{Group: "group-b", Model: "shared-model", ChannelId: 2, Enabled: true},
@@ -180,7 +183,10 @@ func setupModelGroupCombinationDatabase(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	model.DB = db
-	require.NoError(t, db.AutoMigrate(&model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Channel{}))
+	for i := 1; i <= 3; i++ {
+		require.NoError(t, db.Create(&model.Channel{Id: i, Status: common.ChannelStatusEnabled, Key: "test"}).Error)
+	}
 	require.NoError(t, db.Create(&model.Ability{
 		Group: "group-b", Model: "shared-model", ChannelId: 2, Enabled: true,
 	}).Error)
@@ -263,6 +269,7 @@ func TestModelGroupCombinationUsesSharedFailoverRuntime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, channel.Id)
 	require.Equal(t, "group-a", selectedGroup)
+	recordCombinationFailure(ctx)
 	require.True(t, PrepareGroupCombinationFailover(ctx, retryParam))
 	channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(retryParam)
 	require.NoError(t, err)
@@ -286,7 +293,7 @@ func TestModelGroupCombinationUsesSharedFailoverRuntime(t *testing.T) {
 	require.Equal(t, "group-b", resolvedGroup)
 	require.Equal(t, "group-b", common.GetContextKeyString(nextCtx, constant.ContextKeyTokenGroup))
 	_, runtimePrepared := nextCtx.Get(ginKeyGroupCombinationRuntime)
-	require.False(t, runtimePrepared)
+	require.True(t, runtimePrepared, "route selection must retain the same runtime for admission")
 	_, err = PrepareModelGroupCombination(nextCtx, "shared-model")
 	require.NoError(t, err)
 	channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(&RetryParam{
@@ -306,6 +313,7 @@ func TestModelGroupCombinationUsesSharedFailoverRuntime(t *testing.T) {
 		channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(failureRetryParam)
 		require.NoError(t, err)
 		require.Equal(t, "group-a", selectedGroup)
+		recordCombinationFailure(failureCtx)
 		require.True(t, PrepareGroupCombinationFailover(failureCtx, failureRetryParam))
 	}
 
@@ -337,4 +345,27 @@ func TestModelGroupCombinationUsesSharedFailoverRuntime(t *testing.T) {
 	status, err := ResetModelGroupCombinationCircuitBreaker(token, "group-a")
 	require.NoError(t, err)
 	require.Equal(t, GroupCombinationBreakerStatusHealthy, status.Status)
+}
+
+func TestRuntimeModelCombinationSkipsRevokedMember(t *testing.T) {
+	setupModelGroupCombinationSettings(t)
+	setupModelGroupCombinationDatabase(t)
+	tok := &model.Token{Id: 42, ModelGroupCombinationEnabled: true, ModelGroupCombinationGroups: `[{"group":"removed","models":["private"]},{"group":"group-b","models":["shared-model"]}]`}
+	require.ErrorContains(t, NormalizeTokenModelGroupCombination(tok, ""), "无权访问")
+	group, err := TokenRouteEntry(tok, "", false)
+	require.NoError(t, err)
+	require.Equal(t, "group-b", group)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationEnabled, true)
+	common.SetContextKey(c, constant.ContextKeyTokenModelGroupCombinationGroups, tok.ModelGroupCombinationGroups)
+	members, err := GetModelGroupCombinationMembersFromContext(c)
+	require.NoError(t, err)
+	require.Len(t, members, 1)
+	require.Equal(t, []string{"shared-model"}, members[0].Models)
+	_, _, err = ResolveModelGroupCombination(c, "private")
+	require.Error(t, err)
+	selected, enabled, err := ResolveModelGroupCombination(c, "shared-model")
+	require.NoError(t, err)
+	require.True(t, enabled)
+	require.Equal(t, "group-b", selected)
 }

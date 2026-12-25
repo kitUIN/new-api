@@ -166,7 +166,17 @@ export interface GroupRouteStep {
   ratio?: number
 }
 
+export interface RouteDecision {
+  actual_group: string
+  upstream_model?: string
+  attempt: number
+  max_attempts?: number
+  rate_limit_group?: string
+  session_locked: boolean
+}
+
 export interface ChannelRouteStep {
+  attempt?: number
   reason: string
   group: string
   channel: number
@@ -183,6 +193,7 @@ export interface LogOtherData {
   group_route?: GroupRouteStep[]
   admin_info?: {
     channel_route?: ChannelRouteStep[]
+    route_decision?: RouteDecision
     retry_errors?: Array<{
       channel: number
       status?: UsageLog['status']

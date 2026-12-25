@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -28,6 +30,8 @@ var (
 	groupCombinationSessionCacheOnce sync.Once
 	groupCombinationSessionCache     *cachex.HybridCache[string]
 )
+
+var errNoEligibleMember = errors.New("no eligible group member")
 
 type groupCombinationRuntime struct {
 	RootGroup         string
@@ -75,13 +79,6 @@ func getGroupCombinationSessionCache() *cachex.HybridCache[string] {
 		})
 	})
 	return groupCombinationSessionCache
-}
-
-func isGroupCombinationRuntimeMemberSkipped(source, scope, signature, group string) bool {
-	if source == groupCombinationSourceToken {
-		return isScopedGroupCombinationMemberSkipped(scope, group, signature)
-	}
-	return isGroupCombinationMemberSkipped(group)
 }
 
 func groupCombinationSessionCacheKey(c *gin.Context, group, modelName string, members []ratio_setting.GroupCombinationMember) (string, int, bool) {
@@ -151,13 +148,14 @@ func getGroupCombinationRuntimeForCandidates(c *gin.Context, rootGroup, modelNam
 			ownFallback = !ratio_setting.GroupCombinationMemberSupportsModel(member, modelName)
 		}
 	}
+	skipped := skippedCombinationMembers(c, candidates, breakerScope, configSignature)
 	availableCandidates := make([]ratio_setting.GroupCombinationMember, 0, len(candidates))
 	for _, member := range candidates {
 		if !drawingMemberSupportsResolution(c, member.Group) {
 			model.TraceGroup(c, "resolution", member.Group)
 			continue
 		}
-		if isGroupCombinationRuntimeMemberSkipped(source, breakerScope, configSignature, member.Group) {
+		if skipped[member.Group] {
 			model.TraceGroup(c, "breaker", member.Group)
 			continue
 		}
@@ -229,29 +227,31 @@ func resolveGroupCombinationRuntimeChannel(c *gin.Context, runtime *groupCombina
 	if runtime.CurrentIndex < 0 {
 		return nil, combinationName, errSessionChannelUnavailable
 	}
-	for i := runtime.CurrentIndex; i < len(runtime.Members); i++ {
-		member := runtime.Members[i]
-		runtime.SelectedIndex = i
-		channel, err := getGroupMemberChannel(c, member.Group, modelName, preferredID, excludedChannelIDs)
-		if err != nil {
-			return nil, member.Group, fmt.Errorf("%s 从成员分组 %s 选择渠道失败: %w", combinationName, member.Group, err)
-		}
-		if channel != nil {
-			runtime.SelectedChannel = channel
-			if i > runtime.CurrentIndex {
-				runtime.CurrentIndex = i
-				persistGroupCombinationRuntime(runtime)
-			}
-			if runtime.OwnFallback {
-				model.TraceGroup(c, "own_fallback", member.Group)
-			} else {
-				model.GroupRouteStep{Reason: "member", Group: member.Group, Rank: i + 1}.Record(c)
-			}
-			return channel, member.Group, nil
-		}
-		model.TraceGroup(c, "unavailable", member.Group)
+	groups := make([]string, len(runtime.Members))
+	for i, m := range runtime.Members {
+		groups[i] = m.Group
 	}
-	return nil, "", fmt.Errorf("%s 的成员分组均没有模型 %s 的可用渠道", combinationName, modelName)
+	channel, item, err := chooseMember(c, groups, runtime.CurrentIndex, modelName, preferredID, excludedChannelIDs)
+	if err != nil {
+		return nil, item.Group, err
+	}
+	if channel == nil {
+		return nil, "", fmt.Errorf("%s 的成员分组均没有模型 %s 的可用渠道: %w", combinationName, modelName, errNoEligibleMember)
+	}
+	changed := item.Index > runtime.CurrentIndex || (runtime.SelectedChannel != nil && runtime.SelectedIndex != item.Index)
+	runtime.SelectedIndex, runtime.SelectedChannel = item.Index, channel
+	if changed {
+		runtime.CurrentIndex = item.Index
+		if !routing.IsPreview(c) {
+			persistGroupCombinationRuntime(runtime)
+		}
+	}
+	if runtime.OwnFallback {
+		model.TraceGroup(c, "own_fallback", item.Group)
+	} else {
+		model.GroupRouteStep{Reason: "member", Group: item.Group, Rank: item.Index + 1}.Record(c)
+	}
+	return channel, item.Group, nil
 }
 
 func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID int, excludedChannelIDs []int) (*model.Channel, error) {
@@ -288,7 +288,7 @@ func ResolveGroupCombinationChannelWithExclusions(group, modelName string, exclu
 func resolveGroupCombinationChannelWithContext(c *gin.Context, group, modelName string, excludedChannelIDs []int) (*model.Channel, string, bool, error) {
 	if channelID, configured, routed := ratio_setting.GetGroupCombinationChannelID(group, modelName); configured {
 		if !routed {
-			return nil, group, true, fmt.Errorf("组合分组 %s 未配置模型 %s 的渠道", group, modelName)
+			return nil, group, true, fmt.Errorf("组合分组 %s 未配置模型 %s 的渠道: %w", group, modelName, errNoEligibleMember)
 		}
 		for _, excludedChannelID := range excludedChannelIDs {
 			if excludedChannelID == channelID {
@@ -297,13 +297,13 @@ func resolveGroupCombinationChannelWithContext(c *gin.Context, group, modelName 
 		}
 		channel, err := model.CacheGetChannel(channelID)
 		if err != nil || channel == nil {
-			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 不存在", group, channelID)
+			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 不存在: %w", group, channelID, errNoEligibleMember)
 		}
 		if channel.Status != common.ChannelStatusEnabled {
-			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 已停用", group, channelID)
+			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 已停用: %w", group, channelID, errNoEligibleMember)
 		}
 		if !model.ChannelExposesRequestedModel(channel, modelName) {
-			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 不支持模型 %s", group, channelID, modelName)
+			return nil, group, true, fmt.Errorf("组合分组 %s 配置的渠道 #%d 不支持模型 %s: %w", group, channelID, modelName, errNoEligibleMember)
 		}
 		model.TraceGroup(c, "legacy", group)
 		model.ChannelRouteStep{Reason: "legacy", Group: group, Channel: channel.Id}.Record(c)
@@ -321,7 +321,7 @@ func resolveGroupCombinationChannelWithContext(c *gin.Context, group, modelName 
 }
 
 // PrepareGroupCombinationFailover advances a retryable request to the next
-// configured member and persists that downgrade for the same model/session.
+// configured member. A successful draw persists the change for this session.
 func PrepareGroupCombinationFailover(c *gin.Context, retryParam *RetryParam) bool {
 	if c == nil || retryParam == nil || lockedRelaySession(c) != nil {
 		return false
@@ -349,13 +349,10 @@ func PrepareGroupCombinationFailover(c *gin.Context, retryParam *RetryParam) boo
 	}
 	if runtime.SelectedIndex >= 0 && runtime.SelectedIndex < len(runtime.Members) {
 		model.TraceGroup(c, "retry", runtime.Members[runtime.SelectedIndex].Group)
-		recordGroupCombinationRuntimeMemberFailure(runtime, runtime.Members[runtime.SelectedIndex].Group)
 	}
+	// Persist only after the next draw succeeds. A failed search must not
+	// leave the session pointing at an unavailable member.
 	runtime.CurrentIndex = nextIndex
-	runtime.SelectedIndex = nextIndex
-	persistGroupCombinationRuntime(runtime)
-	retryParam.SetRetry(0)
-	retryParam.ResetRetryNextTry()
 	return true
 }
 

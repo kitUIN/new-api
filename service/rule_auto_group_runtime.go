@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -234,28 +235,9 @@ func ApplyRuleAutoGroup(c *gin.Context, modelName string) bool {
 			model.TraceGroup(c, reason, candidates[state.CandidateIndex])
 		}
 	}
-	for state.CandidateIndex < len(candidates) && !model.HasAvailableChannelForGroupModel(candidates[state.CandidateIndex], modelName) {
-		model.TraceGroup(c, "unavailable", candidates[state.CandidateIndex])
-		state.SwitchReason = ""
-		state.CandidateIndex++
-		state.FailureCount = 0
-		state.SlowTTFTCount = 0
+	if len(candidates) == 0 {
+		return false
 	}
-	if state.CandidateIndex >= len(candidates) {
-		common.SetContextKey(c, constant.ContextKeyRuleAutoGroupRuntime, &RuleAutoGroupRuntimeContext{
-			Selector:      selector,
-			Mode:          mode,
-			Candidates:    candidates,
-			CurrentIndex:  len(candidates),
-			StateKey:      stateKey,
-			TTL:           ttl,
-			SessionScoped: sessionScoped,
-		})
-		return true
-	}
-	state.Candidates = append([]string(nil), candidates...)
-	state.Mode = mode
-	_ = writeRuleAutoGroupState(stateKey, state, ttl)
 	common.SetContextKey(c, constant.ContextKeyRuleAutoGroupRuntime, &RuleAutoGroupRuntimeContext{
 		Selector:      selector,
 		Mode:          mode,
@@ -268,14 +250,6 @@ func ApplyRuleAutoGroup(c *gin.Context, modelName string) bool {
 		TTL:           ttl,
 		SessionScoped: sessionScoped,
 	})
-	selected := candidates[state.CandidateIndex]
-	reason := "rule_ratio"
-	if mode == RuleAutoGroupModeBalanced {
-		reason = "rule_balanced"
-	}
-	model.GroupRouteStep{Reason: reason, Group: selected, Rank: state.CandidateIndex + 1, Ratio: common.GetPointer(GetUserGroupRatio(userGroup, selected))}.Record(c)
-	common.SetContextKey(c, constant.ContextKeyAutoGroup, candidates[state.CandidateIndex])
-	common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, state.CandidateIndex)
 	return true
 }
 
@@ -295,83 +269,53 @@ func RecordRuleAutoGroupResult(c *gin.Context, success bool, breakerFailure bool
 	if !ok || info.StateKey == "" || len(info.Candidates) == 0 || info.CurrentIndex >= len(info.Candidates) {
 		return false
 	}
+	// A completed round may have advanced the persisted candidate for the
+	// next connection. Further rounds on this socket still use its original
+	// upstream and must not report outcomes against the next candidate.
+	if r := routing.From(c); r != nil && r.Decision.ActualGroup != "" && r.Decision.ActualGroup != info.SelectedGroup {
+		return false
+	}
 	lock := getRuleAutoGroupRuntimeLock(info.StateKey)
 	lock.Lock()
 	defer lock.Unlock()
-	if common.RedisEnabled && common.RDB != nil {
-		var resultState RuleAutoGroupState
-		var switched bool
-		var switchReason string
-		err := updateRuleAutoGroupStateWithWatch(context.Background(), info.StateKey, func(state RuleAutoGroupState) (RuleAutoGroupState, error) {
-			if len(state.Candidates) == 0 {
-				state = RuleAutoGroupState{Candidates: append([]string(nil), info.Candidates...), Mode: info.Mode, CandidateIndex: info.CurrentIndex}
-			}
-			state = normalizeRuleAutoGroupState(state, info.Candidates, info.Mode)
-			if state.CandidateIndex > info.CurrentIndex {
-				resultState = state
-				return state, nil
-			}
-			if state.CandidateIndex < info.CurrentIndex {
-				state.CandidateIndex = info.CurrentIndex
-			}
-			state, switched, switchReason = nextRuleAutoGroupState(state, info.Mode, success, breakerFailure, ttftMs, hasTTFT)
-			resultState = state
+	var result RuleAutoGroupState
+	var switched bool
+	var reason string
+	update := func(state RuleAutoGroupState) (RuleAutoGroupState, error) {
+		state = normalizeRuleAutoGroupState(state, info.Candidates, info.Mode)
+		// WATCH may retry this closure after a concurrent advance.
+		if state.CandidateIndex > info.CurrentIndex {
+			result, switched, reason = state, false, ""
 			return state, nil
-		}, info.TTL)
-		if err != nil {
-			common.SysLog("failed to atomically update rule auto group state: " + err.Error())
+		}
+		if state.CandidateIndex < info.CurrentIndex {
+			state.CandidateIndex = info.CurrentIndex
+			state.FailureCount, state.SlowTTFTCount = 0, 0
+		}
+		result, switched, reason = nextRuleAutoGroupState(state, info.Mode, success, breakerFailure, ttftMs, hasTTFT)
+		return result, nil
+	}
+	var err error
+	if common.RedisEnabled && common.RDB != nil {
+		err = updateRuleAutoGroupStateWithWatch(context.Background(), info.StateKey, update, info.TTL)
+	} else {
+		state, _, readErr := readRuleAutoGroupState(info.StateKey)
+		if readErr != nil {
+			common.SysLog("failed to read rule auto group state: " + readErr.Error())
 			return false
 		}
-		info.CurrentIndex = resultState.CandidateIndex
-		info.SelectedGroup = ""
-		if resultState.CandidateIndex < len(resultState.Candidates) {
-			info.SelectedGroup = resultState.Candidates[resultState.CandidateIndex]
-		}
-		info.FailureCount = resultState.FailureCount
-		info.SlowTTFTCount = resultState.SlowTTFTCount
-		info.Switched = switched
-		info.SwitchReason = switchReason
-		common.SetContextKey(c, constant.ContextKeyRuleAutoGroupRuntime, info)
-		if switched {
-			common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, resultState.CandidateIndex)
-			if info.SelectedGroup != "" {
-				common.SetContextKey(c, constant.ContextKeyAutoGroup, info.SelectedGroup)
-			}
-		}
-		return switched
+		_, _ = update(state)
+		err = writeRuleAutoGroupState(info.StateKey, result, info.TTL)
 	}
-	state, found, err := readRuleAutoGroupState(info.StateKey)
-	if err != nil || !found {
-		state = RuleAutoGroupState{Candidates: append([]string(nil), info.Candidates...), Mode: info.Mode, CandidateIndex: info.CurrentIndex}
-	}
-	state = normalizeRuleAutoGroupState(state, info.Candidates, info.Mode)
-	if state.CandidateIndex > info.CurrentIndex {
+	if err != nil {
+		common.SysLog("failed to update rule auto group state: " + err.Error())
 		return false
 	}
-	if state.CandidateIndex < info.CurrentIndex {
-		state.CandidateIndex = info.CurrentIndex
-	}
-	state, switched, reason := nextRuleAutoGroupState(state, info.Mode, success, breakerFailure, ttftMs, hasTTFT)
-	if err := writeRuleAutoGroupState(info.StateKey, state, info.TTL); err != nil {
-		common.SysLog("failed to write rule auto group state: " + err.Error())
-		return false
-	}
-	info.CurrentIndex = state.CandidateIndex
-	info.SelectedGroup = ""
-	if state.CandidateIndex < len(state.Candidates) {
-		info.SelectedGroup = state.Candidates[state.CandidateIndex]
-	}
-	info.FailureCount = state.FailureCount
-	info.SlowTTFTCount = state.SlowTTFTCount
-	info.Switched = switched
-	info.SwitchReason = reason
-	common.SetContextKey(c, constant.ContextKeyRuleAutoGroupRuntime, info)
-	if switched {
-		common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, state.CandidateIndex)
-		if info.SelectedGroup != "" {
-			common.SetContextKey(c, constant.ContextKeyAutoGroup, info.SelectedGroup)
-		}
-	}
+	// The draw publishes the actual group only when the next selection succeeds.
+	info.CurrentIndex = result.CandidateIndex
+	info.SelectedGroup = info.Candidates[info.CurrentIndex]
+	info.FailureCount, info.SlowTTFTCount = result.FailureCount, result.SlowTTFTCount
+	info.Switched, info.SwitchReason = switched, reason
 	return switched
 }
 

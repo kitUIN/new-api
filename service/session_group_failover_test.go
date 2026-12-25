@@ -76,17 +76,17 @@ func TestApiKeyFailoverIgnoresRateLimitsAndInterruptions(t *testing.T) {
 	require.NoError(t, TouchApiKeyGroupFailoverState(token))
 	info := &relaycommon.RelayInfo{}
 	failure := types.NewError(errors.New("internal error"), types.ErrorCodeBadResponse)
-	RecordRelayGroupOutcome(failoverTestContext(t, token), info, failure, true)
-	RecordRelayGroupOutcome(failoverTestContext(t, token), info, types.NewErrorWithStatusCode(errors.New("rate limited"), types.ErrorCodeBadResponse, 429), true)
-	RecordRelayGroupOutcome(failoverTestContext(t, token), info, types.NewErrorWithStatusCode(errors.New("Upstream HTTP/2 stream failed"), types.ErrorCodeBadResponse, 502), true)
+	RecordRelayGroupOutcome(failoverTestContext(t, token), info, failure)
+	RecordRelayGroupOutcome(failoverTestContext(t, token), info, types.NewErrorWithStatusCode(errors.New("rate limited"), types.ErrorCodeBadResponse, 429))
+	RecordRelayGroupOutcome(failoverTestContext(t, token), info, types.NewErrorWithStatusCode(errors.New("Upstream HTTP/2 stream failed"), types.ErrorCodeBadResponse, 502))
 	info.StreamStatus = relaycommon.NewStreamStatus()
 	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, nil)
-	RecordRelayGroupOutcome(failoverTestContext(t, token), info, nil, false)
+	RecordRelayGroupOutcome(failoverTestContext(t, token), info, nil)
 	runtime := GetApiKeyGroupFailoverRuntime(token)
 	require.Equal(t, 0, runtime.CurrentLevel)
 	require.Equal(t, 1, runtime.FailureCount)
 	info.StreamStatus = nil
-	RecordRelayGroupOutcome(failoverTestContext(t, token), info, nil, false)
+	RecordRelayGroupOutcome(failoverTestContext(t, token), info, nil)
 	require.Zero(t, GetApiKeyGroupFailoverRuntime(token).FailureCount)
 }
 
@@ -145,7 +145,10 @@ func TestApplySessionGroupFailoverRestartsAtP0AfterIdle(t *testing.T) {
 		common.SetContextKey(c, constant.ContextKeyTokenSessionGroupFailoverEnabled, true)
 		common.SetContextKey(c, constant.ContextKeyTokenSessionFailoverGroups, token.SessionFailoverGroups)
 		common.SetContextKey(c, constant.ContextKeyTokenSessionFailoverThreshold, token.SessionFailoverThreshold)
-		ApplySessionGroupFailover(c, "")
+		plan, err := failoverPlan(c)
+		require.NoError(t, err)
+		common.SetContextKey(c, constant.ContextKeySessionGroupFailover, plan)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, plan.Groups[plan.CurrentLevel])
 		return c
 	}
 	require.Equal(t, "vip", common.GetContextKeyString(apply(), constant.ContextKeyUsingGroup))
@@ -343,7 +346,7 @@ func TestNextSessionGroupFailoverState(t *testing.T) {
 	require.Equal(t, 1, next.FailureCount)
 }
 
-func TestSelectAvailableSessionFailoverLevelSkipsClosedCurrentGroup(t *testing.T) {
+func TestAccessibleFailoverGroupSkipsRevokedPrimary(t *testing.T) {
 	originalUserUsableGroups := setting.UserUsableGroups2JSONString()
 	originalGroupRatio := ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() {
@@ -354,13 +357,15 @@ func TestSelectAvailableSessionFailoverLevelSkipsClosedCurrentGroup(t *testing.T
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","backup":"Backup"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1,"backup":1}`))
 
-	level, ok := selectAvailableSessionFailoverLevel([]string{"default", "vip", "backup"}, 1, "", "")
-
-	require.True(t, ok)
-	require.Equal(t, 2, level)
+	group, err := AccessibleFailoverGroup(&model.Token{SessionFailoverGroups: `["vip","backup"]`}, "")
+	require.NoError(t, err)
+	require.Equal(t, "backup", group)
 }
 
-func TestSelectAvailableSessionFailoverLevelSkipsGroupWithoutModelChannel(t *testing.T) {
+func TestFailoverDiscoveryAndSelectionWithoutRedis(t *testing.T) {
+	oldEnabled := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldEnabled })
 	originalUserUsableGroups := setting.UserUsableGroups2JSONString()
 	originalGroupRatio := ratio_setting.GroupRatio2JSONString()
 	originalDB := model.DB
@@ -402,8 +407,15 @@ func TestSelectAvailableSessionFailoverLevelSkipsGroupWithoutModelChannel(t *tes
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP","backup":"Backup"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1,"backup":1}`))
 
-	level, ok := selectAvailableSessionFailoverLevel([]string{"default", "vip", "backup"}, 1, "", "gpt-test")
-
-	require.True(t, ok)
-	require.Equal(t, 2, level)
+	require.NoError(t, db.Create(&model.Channel{Id: 1, Key: "test", Status: common.ChannelStatusEnabled}).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(c, constant.ContextKeyTokenSessionFailoverGroups, `["vip","backup"]`)
+	require.NoError(t, db.Create(&model.Ability{Group: "vip", Model: "vip-only", ChannelId: 1, Enabled: true}).Error)
+	names, err := FailoverModels(c)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"vip-only", "gpt-test"}, names)
+	ch, group, err := selectFailoverRoute(c, "gpt-test")
+	require.NoError(t, err)
+	require.Equal(t, "backup", group)
+	require.Equal(t, 1, ch.Id)
 }

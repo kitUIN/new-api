@@ -286,49 +286,40 @@ func GetChannelWithExclusions(group string, model string, retry int, excludedCha
 }
 
 func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []int, step *ChannelRouteStep) (*Channel, error) {
+	// Resolve the same model as the cache, before applying retry exclusions.
+	if normalized := ratio_setting.FormatMatchingModelName(model); normalized != "" && normalized != model {
+		var exact []int
+		err := DB.Model(&Ability{}).Joins("JOIN channels ON channels.id = abilities.channel_id").
+			Where(abilityGroupColumn()+" = ? AND abilities.model = ? AND abilities.enabled = ? AND channels.status = ?", group, model, true, common.ChannelStatusEnabled).
+			Limit(1).Pluck("abilities.channel_id", &exact).Error
+		if err != nil {
+			return nil, err
+		}
+		if len(exact) == 0 {
+			model = normalized
+			step.MatchedModel = normalized
+		}
+	}
+	query, err := getChannelQueryWithExclusions(group, model, retry, excludedChannelIDs)
+	if err != nil {
+		return nil, err
+	}
 	var abilities []Ability
-
-	var err error = nil
-	channelQuery, err := getChannelQueryWithExclusions(group, model, retry, excludedChannelIDs)
-	if err != nil {
+	if err := query.Find(&abilities).Error; err != nil {
 		return nil, err
 	}
-	if common.UsingSQLite || common.UsingPostgreSQL {
-		err = channelQuery.Order("abilities.weight DESC").Find(&abilities).Error
-	} else {
-		err = channelQuery.Order("abilities.weight DESC").Find(&abilities).Error
-	}
-	if err != nil {
-		return nil, err
-	}
-	channel := Channel{}
-	if len(abilities) > 0 {
-		// Randomly choose one
-		weightSum := uint(0)
-		for _, ability_ := range abilities {
-			weightSum += ability_.Weight + 10
-		}
-		// Randomly choose one
-		weight := common.GetRandomInt(int(weightSum))
-		for _, ability_ := range abilities {
-			weight -= int(ability_.Weight) + 10
-			//log.Printf("weight: %d, ability weight: %d", weight, *ability_.Weight)
-			if weight <= 0 {
-				channel.Id = ability_.ChannelId
-				step.Channel, step.Candidates = channel.Id, len(abilities)
-				if ability_.Priority != nil {
-					step.Priority = *ability_.Priority
-				}
-				if step.Candidates > 1 {
-					step.Reason, step.Weight, step.TotalWeight = "weighted_db", int(ability_.Weight)+10, int(weightSum)
-				}
-				break
-			}
-		}
-	} else {
+	if len(abilities) == 0 {
 		return nil, nil
 	}
-	err = DB.First(&channel, "id = ?", channel.Id).Error
+	pool := make([]channelChoice, 0, len(abilities))
+	for _, a := range abilities {
+		pool = append(pool, channelChoice{a.ChannelId, int(a.Weight)})
+	}
+	if priority := abilities[0].Priority; priority != nil {
+		step.Priority = *priority
+	}
+	var channel Channel
+	err = DB.First(&channel, "id = ?", drawChannel(pool, step)).Error
 	return &channel, err
 }
 

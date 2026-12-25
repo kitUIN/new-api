@@ -208,6 +208,7 @@ func TestResolveGroupCombinationChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "premium", selectedGroup)
 	require.Equal(t, 9, channel.Id)
+	recordCombinationFailure(ctx)
 	require.True(t, PrepareGroupCombinationFailover(ctx, retryParam))
 
 	channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(retryParam)
@@ -271,6 +272,7 @@ func TestResolveGroupCombinationChannel(t *testing.T) {
 	channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(fifthFailureRetryParam)
 	require.NoError(t, err)
 	require.Equal(t, "premium", selectedGroup)
+	recordCombinationFailure(fifthFailureCtx)
 	require.True(t, PrepareGroupCombinationFailover(fifthFailureCtx, fifthFailureRetryParam))
 	channel, selectedGroup, err = CacheGetRandomSatisfiedChannel(fifthFailureRetryParam)
 	require.NoError(t, err)

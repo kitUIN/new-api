@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupGroupCombinationBreakerTest(t *testing.T) *time.Time {
+func setupGroupCombinationBreakerTest(t testing.TB) *time.Time {
 	t.Helper()
 	originalCombinations := ratio_setting.GroupCombinations2JSONString()
 	originalRedisEnabled := common.RedisEnabled
@@ -238,7 +238,7 @@ func TestGroupCombinationBreakerCacheFailureIsFailOpen(t *testing.T) {
 	common.RDB = redisClient
 	common.RedisEnabled = true
 
-	require.False(t, isGroupCombinationMemberSkipped("group-a"))
+	require.Empty(t, skippedCombinationMembers(nil, []ratio_setting.GroupCombinationMember{{Group: "group-a"}}, "", ""))
 	_, _, err := updateGroupCombinationBreakerState("group-a", false)
 	require.Error(t, err)
 }
@@ -259,4 +259,36 @@ func requireGroupCombinationBreakerStatus(t *testing.T, summary GroupCombination
 	}
 	t.Fatalf("group %s not found in breaker summary: %+v", group, summary.Groups)
 	return GroupCombinationBreakerStatus{}
+}
+
+func TestRoutingBreakerBatchReadsOneSnapshot(t *testing.T) {
+	setupGroupCombinationBreakerTest(t)
+	server := setupApiKeyFailoverRedis(t)
+	members, _ := ratio_setting.GetGroupCombinationMembers("combo-a")
+	for i := 0; i < GroupCombinationBreakerFailureThreshold; i++ {
+		_, _, err := updateGroupCombinationBreakerState("group-b", false)
+		require.NoError(t, err)
+	}
+	before := server.CommandCount()
+	require.Equal(t, map[string]bool{"group-b": true}, skippedCombinationMembers(nil, members, "", ""))
+	require.Equal(t, before+1, server.CommandCount())
+	require.Empty(t, skippedCombinationMembers(nil, members, "token:45", "sig"))
+	require.NoError(t, ratio_setting.UpdateGroupCombinationsByJSONString(`{"combo-a":[{"group":"group-a","models":["m"]},{"group":"group-b","models":["m"]}]}`))
+	require.Empty(t, skippedCombinationMembers(nil, members, "", ""))
+}
+
+func BenchmarkCombinationBreakerLookup(b *testing.B) {
+	setupGroupCombinationBreakerTest(b)
+	members, _ := ratio_setting.GetGroupCombinationMembers("combo-a")
+	for i := 0; i < GroupCombinationBreakerFailureThreshold; i++ {
+		_, _, err := updateGroupCombinationBreakerState("group-b", false)
+		require.NoError(b, err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !skippedCombinationMembers(nil, members, "", "")["group-b"] {
+			b.Fatal("skipped member missing")
+		}
+	}
 }

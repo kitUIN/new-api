@@ -12,16 +12,15 @@ type InMemoryRateLimiter struct {
 }
 
 func (l *InMemoryRateLimiter) Init(expirationDuration time.Duration) {
-	if l.store == nil {
-		l.mutex.Lock()
-		if l.store == nil {
-			l.store = make(map[string]*[]int64)
-			l.expirationDuration = expirationDuration
-			if expirationDuration > 0 {
-				go l.clearExpiredItems()
-			}
-		}
-		l.mutex.Unlock()
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	if l.store != nil {
+		return
+	}
+	l.store = make(map[string]*[]int64)
+	l.expirationDuration = expirationDuration
+	if expirationDuration > 0 {
+		go l.clearExpiredItems()
 	}
 }
 
@@ -43,6 +42,9 @@ func (l *InMemoryRateLimiter) clearExpiredItems() {
 
 // Request parameter duration's unit is seconds
 func (l *InMemoryRateLimiter) Request(key string, maxRequestNum int, duration int64) bool {
+	if maxRequestNum <= 0 {
+		return true
+	}
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 	// [old <-- new]
@@ -53,8 +55,10 @@ func (l *InMemoryRateLimiter) Request(key string, maxRequestNum int, duration in
 			*queue = append(*queue, now)
 			return true
 		} else {
-			if now-(*queue)[0] >= duration {
-				*queue = (*queue)[1:]
+			// Other groups may have a larger limit in this same user bucket.
+			oldest := len(*queue) - maxRequestNum
+			if now-(*queue)[oldest] >= duration {
+				*queue = (*queue)[oldest+1:]
 				*queue = append(*queue, now)
 				return true
 			} else {
@@ -67,4 +71,18 @@ func (l *InMemoryRateLimiter) Request(key string, maxRequestNum int, duration in
 		*(l.store[key]) = append(*(l.store[key]), now)
 	}
 	return true
+}
+
+// Allows checks completed successes without spending one on a failed request.
+func (l *InMemoryRateLimiter) Allows(key string, limit int, duration int64) bool {
+	if limit <= 0 {
+		return true
+	}
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	queue := l.store[key]
+	if queue == nil || len(*queue) < limit {
+		return true
+	}
+	return time.Now().Unix()-(*queue)[len(*queue)-limit] >= duration
 }

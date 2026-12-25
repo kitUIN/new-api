@@ -274,7 +274,7 @@ func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
 		require.Equal(t, info.UsingGroup, c.GetString("group"))
 		if c.GetHeader("X-Session-ID") != "" {
 			upstream := types.NewErrorWithStatusCode(errors.New("upstream request failed"), types.ErrorCodeBadResponse, 502)
-			require.False(t, shouldRetry(c, upstream, 1))
+			require.False(t, service.NewRelayAttempts(c, info).Failed(info, c.GetInt("channel_id"), upstream))
 			require.False(t, service.PrepareGroupCombinationFailover(c, &service.RetryParam{Ctx: c, TokenGroup: root, ModelName: "m"}))
 		}
 		key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)

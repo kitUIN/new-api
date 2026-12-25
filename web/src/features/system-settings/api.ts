@@ -18,6 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 import type {
+  ChannelRouteStep,
+  GroupRouteStep,
+  RouteDecision,
+} from '@/features/usage-logs/types'
+import type {
   ApplySystemUpdateRequest,
   ChannelGroupBindingsResponse,
   DeleteLogsResponse,
@@ -150,4 +155,29 @@ export async function setGroupChannels(
     }
   )
   if (!res.data.success) throw new Error(res.data.message)
+}
+
+interface RoutePreviewResponse {
+  success: boolean
+  message?: string
+  data?: {
+    route: { model: string; decision: RouteDecision }
+    group_route?: GroupRouteStep[]
+    channel_route?: ChannelRouteStep[]
+    ratio?: { GroupRatio: number }
+  }
+}
+
+export async function previewRoute(input: {
+  token_id: number
+  model: string
+  client: string
+  session_id?: string
+}) {
+  const res = await api.post<RoutePreviewResponse>(
+    '/api/option/routing/preview',
+    input,
+    { skipBusinessError: true } as Record<string, unknown>
+  )
+  return res.data
 }

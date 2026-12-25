@@ -262,6 +262,8 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.GET("/service-probes", controller.GetServiceProbeSettings)
 			optionRoute.PUT("/service-probes", controller.SaveServiceProbeSettings)
 			optionRoute.PUT("/", controller.UpdateOption)
+			optionRoute.POST("/routing/preview", controller.PreviewRoute)
+			optionRoute.GET("/routing/stats", controller.GetRoutingStats)
 			optionRoute.GET("/group_combination_circuit_breakers", controller.GetGroupCombinationCircuitBreakers)
 			optionRoute.POST("/group_combination_circuit_breakers/reset", controller.ResetGroupCombinationCircuitBreaker)
 			optionRoute.GET("/channel_affinity_cache", controller.GetChannelAffinityCacheStats)

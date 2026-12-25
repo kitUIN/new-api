@@ -246,6 +246,19 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	return nil, fmt.Errorf("%w: %v", ErrDatabase, err)
 }
 
+// GetRoutePreviewInputs deliberately omits keys, passwords and quota updates.
+func GetRoutePreviewInputs(tokenID int) (*Token, string, error) {
+	var token Token
+	if err := DB.Select("id", "user_id", "group", "group_revision", "reroute_sessions", "model_limits_enabled", "model_limits", "cross_group_retry", "auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups", "session_group_failover_enabled", "session_failover_groups", "session_failover_threshold").First(&token, "id = ?", tokenID).Error; err != nil {
+		return nil, "", err
+	}
+	var user User
+	if err := DB.Select("id", "group").First(&user, "id = ?", token.UserId).Error; err != nil {
+		return nil, "", err
+	}
+	return &token, user.Group, nil
+}
+
 func GetTokenByIds(id int, userId int) (*Token, error) {
 	if id == 0 || userId == 0 {
 		return nil, errors.New("id 或 userId 为空！")
@@ -283,7 +296,11 @@ func UpdateTokenGroupByIds(id int, userId int, group string) (token *Token, err 
 	}
 	token.ModelGroupCombinationEnabled = false
 	token.ModelGroupCombinationGroups = ""
-	err = token.updateFields("group", "auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups")
+	// The single-group editor replaces the previous routing mode, including P0.
+	token.SessionGroupFailoverEnabled = false
+	token.SessionFailoverGroups = ""
+	token.CrossGroupRetry = false
+	err = token.updateFields("group", "auto_group_mode", "model_group_combination_enabled", "model_group_combination_groups", "session_group_failover_enabled", "session_failover_groups", "cross_group_retry")
 	if err != nil {
 		return nil, err
 	}

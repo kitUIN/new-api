@@ -683,7 +683,7 @@ func ShouldSkipRetryAfterChannelAffinityFailure(c *gin.Context) bool {
 	if lockedRelaySession(c) != nil {
 		return true
 	}
-	if _, ok := c.Get(ginKeyGroupCombinationRuntime); ok {
+	if r := overflowRuntime(c); r != nil && r.Source != "" {
 		return false
 	}
 	v, ok := c.Get(ginKeyChannelAffinitySkipRetry)
@@ -718,6 +718,7 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 	if !ok || meta.SessionKeyOnly {
 		// A persisted session can resume even when affinity rules are disabled.
 		model.TraceGroup(c, "resume", selectedGroup)
+		model.ChannelRouteStep{Reason: "resume", Group: selectedGroup, Channel: channelID}.Record(c)
 		return
 	}
 	model.ChannelRouteStep{Reason: "affinity", Group: selectedGroup, Channel: channelID}.Record(c)
@@ -746,36 +747,6 @@ func SetAutoGroupAffinityIndex(c *gin.Context, selectedGroup string, index int) 
 	common.SetContextKey(c, constant.ContextKeyAutoGroup, selectedGroup)
 	common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, index)
 	common.SetContextKey(c, constant.ContextKeyAutoGroupRetryIndex, 0)
-}
-
-func PrepareAutoGroupAffinityFailover(c *gin.Context, retryParam *RetryParam) bool {
-	if c == nil || retryParam == nil || retryParam.TokenGroup != "auto" {
-		return false
-	}
-	meta, ok := getChannelAffinityMeta(c)
-	if !ok || meta.SessionKeyOnly {
-		return false
-	}
-	currentGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
-	if currentGroup == "" {
-		return false
-	}
-	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	autoGroups := GetUserAutoGroup(userGroup)
-	for index, group := range autoGroups {
-		if group != currentGroup {
-			continue
-		}
-		if index+1 >= len(autoGroups) {
-			return false
-		}
-		common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, index+1)
-		common.SetContextKey(c, constant.ContextKeyAutoGroupRetryIndex, 0)
-		retryParam.SetRetry(0)
-		retryParam.ResetRetryNextTry()
-		return true
-	}
-	return false
 }
 
 func channelAffinitySessionKeyLogInfo(meta channelAffinityMeta) map[string]interface{} {

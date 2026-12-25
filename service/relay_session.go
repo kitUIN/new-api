@@ -12,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -91,7 +93,27 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if stored.GroupRevision > session.GroupRevision || stored.SeenGroupRevision > session.GroupRevision {
+	return restoreSessionRoute(c, stored, session.GroupRevision, modelName)
+}
+
+// PreviewSessionRoute uses an existing session ID from the admin view. It
+// never renews a lock, touches an unclaimed row or acknowledges a group edit.
+func PreviewSessionRoute(c *gin.Context, id, modelName string, token *model.Token) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	stored, err := model.GetRelaySessionForRouting(id)
+	if err != nil || stored.UserID != token.UserId || stored.TokenID != token.Id {
+		return false, errSessionChannelUnavailable
+	}
+	if token.RerouteSessions && setting.SessionRerouteOnTokenGroupChangeEnabled.Load() && stored.SeenGroupRevision < token.GroupRevision && stored.GroupRevision < token.GroupRevision {
+		return false, nil
+	}
+	return restoreSessionRoute(c, stored, token.GroupRevision, modelName)
+}
+
+func restoreSessionRoute(c *gin.Context, stored *model.RelaySession, revision int, modelName string) (bool, error) {
+	if stored.GroupRevision > revision || stored.SeenGroupRevision > revision {
 		return false, errors.New("令牌分组已变更，请重试")
 	}
 	c.Set(relaySessionContextKey, stored)
@@ -102,7 +124,7 @@ func PrepareRelaySession(c *gin.Context, modelName string) (bool, error) {
 			return false, err
 		}
 		model.TraceGroup(c, "manual", target)
-	} else if stored.GroupRevision < session.GroupRevision && stored.LastChannelID > 0 {
+	} else if stored.GroupRevision < revision && stored.LastChannelID > 0 {
 		// Keep the old selector for virtual groups so normal member, model,
 		// opening-hour and breaker checks still apply. For key-specific lists
 		// the old concrete member must remain accessible to this user.
@@ -170,6 +192,9 @@ func ClaimRelaySessionRoute(c *gin.Context) error {
 	}
 	if session.LastChannelID != channelID || session.LastGroup != group {
 		return errSessionChannelUnavailable
+	}
+	if r := routing.From(c); r != nil {
+		r.Decision.SessionLocked = true
 	}
 	return nil
 }

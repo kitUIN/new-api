@@ -114,3 +114,34 @@ test('group popover falls back to the recorded group without exposing admin step
   const admin = await renderRoute(other, true, true)
   assert.match(admin, /backup.*计费分组.*渠道选择.*#24.*亲和性/)
 })
+
+test('keeps route decisions private and explains the attempt budget', async () => {
+  const other: LogOtherData = {
+    group_route: [{ reason: 'closed', group: 'closed-group' }],
+    admin_info: {
+      channel_route: [
+        {
+          reason: 'priority',
+          group: 'backup',
+          priority: 2,
+          channel: 3,
+          attempt: 2,
+        },
+      ],
+      route_decision: {
+        actual_group: 'backup',
+        attempt: 2,
+        max_attempts: 4,
+        session_locked: true,
+        rate_limit_group: 'policy-group',
+      },
+    },
+  }
+  const user = await renderRoute(other, false)
+  assert.match(user, /当前时段未开放/)
+  assert.doesNotMatch(user, /policy-group|最多 4 次|会话已锁定|#3/)
+  assert.match(
+    await renderRoute(other, true),
+    /会话已锁定.*policy-group.*最多 4 次.*第 2 次/
+  )
+})

@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -32,6 +33,8 @@ type distributionRequest struct {
 	request              *ModelRequest
 	selectChannel        bool
 	sessionGroupSelected bool
+	channel              *model.Channel
+	selector             string
 }
 
 const distributionRequestKey = "distribution_request"
@@ -69,6 +72,7 @@ func prepareDistribution(c *gin.Context) *distributionRequest {
 			return nil
 		}
 		group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		routing.Begin(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup), group, modelRequest.Model)
 		switch {
 		case common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled):
 			// token.Group is only the first configured member, not a decision.
@@ -90,182 +94,104 @@ func prepareDistribution(c *gin.Context) *distributionRequest {
 	return prepared
 }
 
+// Group-specific limits may need the initial selection before Distribute.
+// Never draw a second channel or advance affinity to predict that policy.
+func (p *distributionRequest) plan(c *gin.Context) bool {
+	if p.channel != nil {
+		return true
+	}
+	modelName := p.request.Model
+	var err error
+	p.channel, p.selector, err = service.PlanInitialRoute(c, modelName, p.sessionGroupSelected)
+	if err != nil {
+		var closed *ratio_setting.GroupNotOpenError
+		if errors.As(err, &closed) {
+			routing.RejectClosed()
+			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
+			return false
+		}
+		routing.RejectUnavailable()
+		message := i18n.T(c, i18n.MsgDistributorGetChannelFailed, map[string]any{"Group": p.selector, "Model": modelName, "Error": err.Error()})
+		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, message, types.ErrorCodeModelNotFound)
+		return false
+	}
+	if p.channel == nil {
+		routing.RejectUnavailable()
+		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoAvailableChannel, map[string]any{"Group": p.selector, "Model": modelName}), types.ErrorCodeModelNotFound)
+		return false
+	}
+	return true
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		prepared := prepareDistribution(c)
 		if prepared == nil {
 			return
 		}
-		if err := service.CheckRequestGroupOpeningHours(c); err != nil {
-			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
-			return
-		}
 		var channel *model.Channel
 		var selectionGroup string
-		var err error
 		modelRequest := prepared.request
 		if channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId); ok {
-			id, err := strconv.Atoi(channelId.(string))
-			if err != nil {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
-				return
-			}
-			channel, err = model.GetChannelById(id, true)
-			if err != nil {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
-				return
-			}
-			if channel.Status != common.ChannelStatusEnabled {
-				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorChannelDisabled))
-				return
-			}
-			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-			if ratio_setting.IsGroupCombination(usingGroup) && modelRequest.Model != "" {
-				selectedGroup, found := service.ResolveGroupCombinationChannelGroup(usingGroup, modelRequest.Model, channel.Id)
-				if !found {
-					abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("组合分组 %s 的成员分组不包含渠道 #%d", usingGroup, channel.Id))
+			if prepared.channel != nil {
+				// The cached plan may itself be a legacy fixed-channel combination.
+				channel, selectionGroup = prepared.channel, prepared.selector
+			} else {
+				if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
+					if err := service.CheckRequestGroupOpeningHours(c); err != nil {
+						abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
+						return
+					}
+				}
+				id, err := strconv.Atoi(channelId.(string))
+				if err != nil {
+					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
 					return
 				}
-				model.TraceGroup(c, "combination", usingGroup)
-				model.TraceGroup(c, "direct_member", selectedGroup)
-				common.SetContextKey(c, constant.ContextKeyGroupCombination, usingGroup)
-				common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
-			} else if common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) && modelRequest.Model != "" {
-				_, enabled, resolveErr := service.ResolveModelGroupCombinationChannelGroup(c, modelRequest.Model, channel.Id)
-				if enabled && resolveErr != nil {
-					abortWithOpenAiMessage(c, http.StatusForbidden, resolveErr.Error())
+				channel, err = model.GetChannelById(id, true)
+				if err != nil {
+					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
 					return
 				}
-				model.TraceGroup(c, "direct_member", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
-			}
-			model.ChannelRouteStep{Reason: "specified", Group: common.GetContextKeyString(c, constant.ContextKeyUsingGroup), Channel: id}.Record(c)
-		} else {
-			if prepared.selectChannel {
-				var selectGroup string
-				modelCombinationEnabled := false
+				if channel.Status != common.ChannelStatusEnabled {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorChannelDisabled))
+					return
+				}
 				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				if prepared.sessionGroupSelected {
-					service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
-				} else {
-					// check path is /pg/chat/completions
-					if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") {
-						playgroundRequest := &dto.PlayGroundRequest{}
-						err = common.UnmarshalBodyReusable(c, playgroundRequest)
-						if err != nil {
-							abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidPlayground, map[string]any{"Error": err.Error()}))
-							return
-						}
-						if playgroundRequest.Group != "" {
-							if !service.GroupInUserUsableGroups(usingGroup, playgroundRequest.Group) && playgroundRequest.Group != usingGroup {
-								abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
-								return
-							}
-							usingGroup = playgroundRequest.Group
-							common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
-						}
+				if ratio_setting.IsGroupCombination(usingGroup) && modelRequest.Model != "" {
+					selectedGroup, found := service.ResolveGroupCombinationChannelGroup(usingGroup, modelRequest.Model, channel.Id)
+					if !found {
+						abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("组合分组 %s 的成员分组不包含渠道 #%d", usingGroup, channel.Id))
+						return
 					}
-
-					if common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
-						service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
-						modelCombinationEnabled, err = service.PrepareModelGroupCombination(c, modelRequest.Model)
-						if err != nil {
-							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error(), types.ErrorCodeModelNotFound)
-							return
-						}
+					model.TraceGroup(c, "combination", usingGroup)
+					model.TraceGroup(c, "direct_member", selectedGroup)
+					common.SetContextKey(c, constant.ContextKeyGroupCombination, usingGroup)
+					common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
+				} else if common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) && modelRequest.Model != "" {
+					_, enabled, resolveErr := service.ResolveModelGroupCombinationChannelGroup(c, modelRequest.Model, channel.Id)
+					if enabled && resolveErr != nil {
+						abortWithOpenAiMessage(c, http.StatusForbidden, resolveErr.Error())
+						return
 					}
-
-					if !modelCombinationEnabled {
-						if service.IsRuleAutoGroup(usingGroup) {
-							service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
-							service.ApplyRuleAutoGroup(c, modelRequest.Model)
-						} else {
-							service.ApplySessionGroupFailover(c, modelRequest.Model)
-							usingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-							service.EnsureChannelAffinitySessionKey(c, modelRequest.Model, usingGroup)
-						}
-					}
+					model.TraceGroup(c, "direct_member", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
 				}
-
+				model.ChannelRouteStep{Reason: "specified", Group: common.GetContextKeyString(c, constant.ContextKeyUsingGroup), Channel: id}.Record(c)
 				selectionGroup = usingGroup
-				if channel == nil && ratio_setting.IsLegacyGroupCombination(usingGroup) {
-					var enabled bool
-					channel, selectGroup, enabled, err = service.ResolveGroupCombinationChannel(usingGroup, modelRequest.Model)
-					if enabled && err != nil {
-						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, err.Error(), types.ErrorCodeModelNotFound)
-						return
-					}
-					if enabled && channel != nil {
-						common.SetContextKey(c, constant.ContextKeyGroupCombination, usingGroup)
-						model.TraceGroup(c, "legacy", usingGroup)
-						model.ChannelRouteStep{Reason: "legacy", Group: usingGroup, Channel: channel.Id}.Record(c)
-						// Legacy combinations are exact model-to-channel routes and must not retry elsewhere.
-						common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, strconv.Itoa(channel.Id))
-					}
-				}
-
-				// Fixed groups and combinations resolve affinity together with session binding.
-				if channel == nil && !modelCombinationEnabled && (usingGroup == "auto" || service.IsRuleAutoGroup(usingGroup)) {
-					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
-						preferred, err := model.CacheGetChannel(preferredChannelID)
-						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !service.IsChannelBlockedForRequest(c, preferred) {
-							if service.IsRuleAutoGroup(usingGroup) {
-								runtime, runtimeOk := service.GetRuleAutoGroupRuntime(c)
-								if runtimeOk && runtime.SelectedGroup != "" && model.IsChannelEnabledForGroupModel(runtime.SelectedGroup, modelRequest.Model, preferred.Id) {
-									selectGroup = runtime.SelectedGroup
-									service.SetAutoGroupAffinityIndex(c, runtime.SelectedGroup, runtime.CurrentIndex)
-									channel = preferred
-									service.MarkChannelAffinityUsed(c, runtime.SelectedGroup, preferred.Id)
-								}
-							} else {
-								userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-								autoGroups := service.GetUserAutoGroup(userGroup)
-								for idx, g := range autoGroups {
-									if model.IsChannelEnabledForGroupModel(g, modelRequest.Model, preferred.Id) {
-										selectGroup = g
-										service.SetAutoGroupAffinityIndex(c, g, idx)
-										model.TraceGroup(c, "auto_session", g)
-										channel = preferred
-										service.MarkChannelAffinityUsed(c, g, preferred.Id)
-										break
-									}
-								}
-							}
-						}
-					}
-				}
-
-				if channel == nil {
-					channel, selectGroup, err = service.CacheGetRandomSatisfiedChannel(&service.RetryParam{
-						Ctx:        c,
-						ModelName:  modelRequest.Model,
-						TokenGroup: usingGroup,
-						Retry:      common.GetPointer(0),
-					})
-					if err != nil {
-						var closed *ratio_setting.GroupNotOpenError
-						if errors.As(err, &closed) {
-							abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
-							return
-						}
-						showGroup := usingGroup
-						if usingGroup == "auto" || service.IsRuleAutoGroup(usingGroup) {
-							showGroup = fmt.Sprintf("auto(%s)", selectGroup)
-						}
-						message := i18n.T(c, i18n.MsgDistributorGetChannelFailed, map[string]any{"Group": showGroup, "Model": modelRequest.Model, "Error": err.Error()})
-						// 如果错误，但是渠道不为空，说明是数据库一致性问题
-						//if channel != nil {
-						//	common.SysError(fmt.Sprintf("渠道不存在：%d", channel.Id))
-						//	message = "数据库一致性已被破坏，请联系管理员"
-						//}
-						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, message, types.ErrorCodeModelNotFound)
-						return
-					}
-					if channel == nil {
-						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoAvailableChannel, map[string]any{"Group": usingGroup, "Model": modelRequest.Model}), types.ErrorCodeModelNotFound)
-						return
-					}
-				}
 			}
+		} else if prepared.selectChannel {
+			if !prepared.sessionGroupSelected && strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") && modelRequest.Group != "" {
+				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+				if !service.GroupInUserUsableGroups(usingGroup, modelRequest.Group) && modelRequest.Group != usingGroup {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
+					return
+				}
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, modelRequest.Group)
+			}
+			if !prepared.plan(c) {
+				return
+			}
+			channel, selectionGroup = prepared.channel, prepared.selector
 		}
 		if common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime).IsZero() {
 			common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
@@ -274,6 +200,13 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, err.Error(), types.ErrorCodeGroupNotOpen)
 			return
 		}
+		if channel == nil {
+			// Task queries and origin-bound submissions resolve their channel later.
+			c.Set("original_model", modelRequest.Model)
+			c.Next()
+			return
+		}
+		service.CaptureRoute(c, selectionGroup, channel)
 		setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		// A credential can expire between selection and admission. Fail over before
 		// claiming a session or charging, preserving explicit and locked routes.
@@ -287,15 +220,14 @@ func Distribute() func(c *gin.Context) {
 			setupErr = SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		}
 		if setupErr != nil {
-			if channel != nil && channel.OpenAIAccountID > 0 && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
-				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, setupErr.Error(), setupErr.GetErrorCode())
-				return
-			}
+			routing.RejectBinding()
+			status := http.StatusServiceUnavailable
 			switch setupErr.GetErrorCode() {
 			case types.ErrorCodeGroupNotOpen, types.ErrorCodeClaudeCodeNotAllowed, types.ErrorCodeClientNotAllowed, types.ErrorCodeUserNotAllowed:
-				abortWithOpenAiMessage(c, http.StatusForbidden, setupErr.Error(), setupErr.GetErrorCode())
-				return
+				status = http.StatusForbidden
 			}
+			abortWithOpenAiMessage(c, status, setupErr.Error(), setupErr.GetErrorCode())
+			return
 		}
 		if !service.PendingGroupRoute(c) {
 			if err := service.ClaimRelaySessionRoute(c); err != nil {
@@ -587,6 +519,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	case constant.ChannelTypeCoze:
 		c.Set("bot_id", channel.Other)
 	}
+	service.CaptureRoute(c, "", channel)
 	return nil
 }
 

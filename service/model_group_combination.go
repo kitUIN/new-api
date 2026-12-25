@@ -69,9 +69,10 @@ func encodeModelGroupCombinationGroups(members []ratio_setting.GroupCombinationM
 	return string(data), nil
 }
 
-func normalizeModelGroupCombinationMembers(members []ratio_setting.GroupCombinationMember, userGroup string, legacy bool) ([]ratio_setting.GroupCombinationMember, error) {
+func normalizeModelGroupCombinationMembers(members []ratio_setting.GroupCombinationMember, userGroup string, legacy, runtime bool) ([]ratio_setting.GroupCombinationMember, error) {
 	normalized := make([]ratio_setting.GroupCombinationMember, 0, len(members))
 	seenGroups := make(map[string]struct{}, len(members))
+	usable := GetUserUsableGroups(userGroup)
 	for _, member := range members {
 		group := strings.TrimSpace(member.Group)
 		if group == "" {
@@ -86,10 +87,16 @@ func normalizeModelGroupCombinationMembers(members []ratio_setting.GroupCombinat
 		if _, exists := seenGroups[group]; exists {
 			return nil, fmt.Errorf("模型组合分组重复: %s", group)
 		}
-		if !GroupInUserUsableGroups(userGroup, group) {
+		if _, ok := usable[group]; !ok {
+			if runtime {
+				continue
+			}
 			return nil, fmt.Errorf("无权访问 %s 分组", group)
 		}
 		if !ratio_setting.ContainsGroupRatio(group) {
+			if runtime {
+				continue
+			}
 			return nil, fmt.Errorf("分组 %s 已被弃用", group)
 		}
 
@@ -121,13 +128,22 @@ func normalizeModelGroupCombinationMembers(members []ratio_setting.GroupCombinat
 			Models: models,
 		})
 	}
-	if len(normalized) < 2 {
+	if len(normalized) == 0 && runtime {
+		return nil, errors.New("模型组合中没有可访问的分组")
+	}
+	if len(members) < 2 {
 		return nil, errors.New("模型组合至少需要 2 个分组")
 	}
 	return normalized, nil
 }
 
 func NormalizeTokenModelGroupCombination(token *model.Token, userGroup string) error {
+	return normalizeTokenModelGroupCombination(token, userGroup, false)
+}
+
+// Saving a configuration requires all grants. A later revocation only removes
+// that member from this request; it must never appear in discovery or routing.
+func normalizeTokenModelGroupCombination(token *model.Token, userGroup string, runtime bool) error {
 	if token == nil {
 		return errors.New("token is nil")
 	}
@@ -142,12 +158,12 @@ func NormalizeTokenModelGroupCombination(token *model.Token, userGroup string) e
 	if err != nil {
 		return fmt.Errorf("模型组合分组格式错误: %w", err)
 	}
-	members, err = normalizeModelGroupCombinationMembers(members, userGroup, legacy)
+	members, err = normalizeModelGroupCombinationMembers(members, userGroup, legacy, runtime)
 	if err != nil {
 		return err
 	}
 	var encoded string
-	if legacy {
+	if legacy && !runtime {
 		encoded, err = encodeModelGroupCombinationGroups(members)
 	} else {
 		encoded, err = encodeModelGroupCombinationMembers(members)
@@ -370,46 +386,12 @@ func ResolveModelGroupCombinationChannelGroup(c *gin.Context, modelName string, 
 	return "", true, fmt.Errorf("模型组合的成员分组不包含渠道 #%d", channelID)
 }
 
-// ResolveModelGroupCombination selects the current session member, or the next
-// configured member, that explicitly includes the requested model and has an
-// enabled channel for it.
+// ResolveModelGroupCombination uses the very same draw as relay routing.
 func ResolveModelGroupCombination(c *gin.Context, modelName string) (string, bool, error) {
-	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
-		return "", false, nil
+	enabled, err := PrepareModelGroupCombination(c, modelName)
+	if !enabled || err != nil {
+		return "", enabled, err
 	}
-	members, err := GetModelGroupCombinationMembersFromContext(c)
-	if err != nil {
-		return "", true, err
-	}
-	candidates := modelGroupCombinationCandidates(members, modelName)
-	root, scope, signature, err := modelGroupCombinationRuntimeIdentity(
-		common.GetContextKeyInt(c, constant.ContextKeyTokenId),
-		members,
-	)
-	if err != nil {
-		return "", true, err
-	}
-	availableCandidates := make([]ratio_setting.GroupCombinationMember, 0, len(candidates))
-	for _, member := range candidates {
-		if isScopedGroupCombinationMemberSkipped(scope, member.Group, signature) {
-			continue
-		}
-		availableCandidates = append(availableCandidates, member)
-	}
-	_, _, currentIndex, _ := groupCombinationSessionState(c, root, modelName, availableCandidates)
-	for i := currentIndex; i < len(availableCandidates); i++ {
-		member := availableCandidates[i]
-		if model.HasAvailableChannelForGroupModel(member.Group, modelName) {
-			common.SetContextKey(c, constant.ContextKeyUsingGroup, member.Group)
-			common.SetContextKey(c, constant.ContextKeyTokenGroup, member.Group)
-			return member.Group, true, nil
-		}
-	}
-	if len(candidates) == 0 {
-		return "", true, fmt.Errorf("模型组合中没有配置模型 %s", modelName)
-	}
-	if len(availableCandidates) == 0 {
-		return "", true, fmt.Errorf("模型组合中支持模型 %s 的分组当前均已自动跳过", modelName)
-	}
-	return "", true, fmt.Errorf("模型组合中没有支持模型 %s 的可用分组", modelName)
+	_, group, _, err := ResolveModelGroupCombinationChannel(c, modelName, nil)
+	return group, true, err
 }

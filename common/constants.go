@@ -117,6 +117,8 @@ var QuotaRemindThreshold = 1000
 var PreConsumedQuota = 500
 
 var RetryTimes = 0
+var RelayMaxAttempts = 16
+var RelayRetryWindowSeconds = 300
 
 //var RootUserEmail = ""
 

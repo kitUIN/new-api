@@ -5,7 +5,9 @@ import (
 	"sort"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -49,7 +51,9 @@ func ResolveDrawingChannel(c *gin.Context, group, modelName, size string) (*mode
 		return nil, group, fmt.Errorf("分组 %s 不支持 %s 绘图", group, resolution)
 	}
 	model.TraceGroup(c, "drawing", group)
-	return CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: group, ModelName: modelName})
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+	channel, _, err := PlanInitialRoute(c, modelName, false)
+	return channel, routing.ActualGroup(c, group), err
 }
 
 // Exposed separately for request validation without allocating a channel.

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
@@ -258,9 +259,13 @@ func GetRuleAutoGroupAdminInfos(enabledGroups map[string]bool) []RuleAutoGroupIn
 }
 
 func sortRuleAutoGroupCandidates(candidates []string, userGroup string) {
+	now := time.Now()
+	ratios := make(map[string]float64, len(candidates))
+	for _, g := range candidates {
+		ratios[g] = ratio_setting.ResolveGroupRatioAt(userGroup, g, now).GroupRatio
+	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		leftRatio := GetUserGroupRatio(userGroup, candidates[i])
-		rightRatio := GetUserGroupRatio(userGroup, candidates[j])
+		leftRatio, rightRatio := ratios[candidates[i]], ratios[candidates[j]]
 		if leftRatio != rightRatio {
 			return leftRatio < rightRatio
 		}

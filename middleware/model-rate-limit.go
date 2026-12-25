@@ -10,8 +10,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/common/limiter"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -41,7 +43,14 @@ func checkRedisRateLimit(ctx context.Context, rdb *redis.Client, key string, max
 	}
 
 	// 检查时间窗口
-	oldTimeStr, _ := rdb.LIndex(ctx, key, -1).Result()
+	// A different group may have retained a longer history in the same user bucket.
+	oldTimeStr, err := rdb.LIndex(ctx, key, int64(maxCount-1)).Result()
+	if err == redis.Nil {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	oldTime, err := time.Parse(timeFormat, oldTimeStr)
 	if err != nil {
 		return false, err
@@ -123,7 +132,7 @@ func redisRateLimitHandler(c *gin.Context, duration int64, totalMaxCount, succes
 	next()
 
 	// 5. 如果请求成功，记录成功请求
-	if c.Writer.Status() < 400 {
+	if c.Writer.Status() < 400 && !c.IsAborted() && successMaxCount > 0 {
 		recordRedisRequest(ctx, rdb, successKey, successMaxCount)
 	}
 }
@@ -143,9 +152,7 @@ func memoryRateLimitHandler(c *gin.Context, duration int64, totalMaxCount, succe
 	}
 
 	// 2. 检查成功请求数限制
-	// 使用一个临时key来检查限制，这样可以避免实际记录
-	checkKey := successKey + "_check"
-	if !inMemoryRateLimiter.Request(checkKey, successMaxCount, duration) {
+	if !inMemoryRateLimiter.Allows(successKey, successMaxCount, duration) {
 		abortModelRateLimit(c)
 		return
 	}
@@ -154,7 +161,7 @@ func memoryRateLimitHandler(c *gin.Context, duration int64, totalMaxCount, succe
 	next()
 
 	// 4. 如果请求成功，记录到实际的成功请求计数中
-	if c.Writer.Status() < 400 {
+	if c.Writer.Status() < 400 && !c.IsAborted() && successMaxCount > 0 {
 		inMemoryRateLimiter.Request(successKey, successMaxCount, duration)
 	}
 }
@@ -188,20 +195,20 @@ func WithModelRequestRateLimit(c *gin.Context, next func()) {
 		if prepared == nil {
 			return
 		}
-		group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 		if group == "" {
 			group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 		}
-		if prepared.selectChannel && common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) {
-			// Resolve the rate policy without changing the selector used by routing.
-			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-			tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-			service.EnsureChannelAffinitySessionKey(c, prepared.request.Model, usingGroup)
-			if resolved, enabled, err := service.ResolveModelGroupCombination(c, prepared.request.Model); enabled && err == nil {
-				group = resolved
+		_, specified := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
+		dynamic := !prepared.sessionGroupSelected && (common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled) || common.GetContextKeyBool(c, constant.ContextKeyTokenSessionGroupFailoverEnabled))
+		if prepared.selectChannel && !specified && (dynamic || group == "auto" || service.IsRuleAutoGroup(group) || ratio_setting.IsGroupCombination(group)) {
+			if !prepared.plan(c) {
+				return
 			}
-			common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
-			common.SetContextKey(c, constant.ContextKeyTokenGroup, tokenGroup)
+			group = service.RouteRateLimitGroup(routing.From(c).Decision)
+		}
+		if r := routing.From(c); r != nil {
+			r.Decision.RateLimitGroup = group
 		}
 		if total, success, found := setting.GetGroupRateLimit(group); found {
 			totalMaxCount, successMaxCount = total, success

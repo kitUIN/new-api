@@ -161,11 +161,12 @@ func routeSelectionError(err error) *types.NewAPIError {
 }
 
 func overflowRuntime(c *gin.Context) *groupCombinationRuntime {
-	v, ok := c.Get(ginKeyGroupCombinationRuntime)
-	if !ok {
-		v, _ = c.Get(ginKeyFixedGroupRoute)
-	}
+	v, _ := c.Get(ginKeyGroupCombinationRuntime)
 	r, _ := v.(*groupCombinationRuntime)
+	if r == nil {
+		v, _ = c.Get(ginKeyFixedGroupRoute)
+		r, _ = v.(*groupCombinationRuntime)
+	}
 	return r
 }
 
@@ -236,7 +237,7 @@ func (r *groupCombinationRuntime) claimSessionRoute(c *gin.Context, session *mod
 	// Another request claimed this session first. Recheck eligibility, then
 	// BeginRequestLog atomically rebinds the provisional lease to the winner.
 	idx := slices.IndexFunc(r.Members, func(m ratio_setting.GroupCombinationMember) bool { return m.Group == session.LastGroup })
-	if idx < 0 || !model.IsChannelEnabledForConcreteGroupModel(session.LastGroup, r.ModelName, session.LastChannelID) {
+	if idx < 0 || ratio_setting.CheckGroupOpenAt(session.LastGroup, time.Now()) != nil || !model.IsChannelEnabledForConcreteGroupModel(session.LastGroup, r.ModelName, session.LastChannelID) {
 		return combinationRoute{}, errors.New("session channel unavailable")
 	}
 	ch, err := model.CacheGetChannel(session.LastChannelID)

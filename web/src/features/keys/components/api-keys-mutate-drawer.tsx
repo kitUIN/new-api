@@ -542,7 +542,7 @@ export function ApiKeysMutateDrawer({
   const autoGroupMode = form.watch('auto_group_mode') || 'low_ratio'
   const unlimitedQuota = form.watch('unlimited_quota')
   const sessionFailoverEnabled = form.watch('session_group_failover_enabled')
-  const sessionFailoverGroups = form.watch('session_failover_groups') || []
+  const sessionFailoverGroups = form.watch('session_failover_groups')
   const combinationMembers = form.watch('model_group_combination_groups') || []
 
   const combinationStatusQuery = useQuery({
@@ -1085,7 +1085,7 @@ export function ApiKeysMutateDrawer({
                         <ToggleGroupItem
                           value='combination'
                           className='flex-1'
-                          disabled={concreteGroups.length < 2}
+                          disabled={modelCombinationGroupOptions.length < 2}
                         >
                           {t('模型组合')}
                         </ToggleGroupItem>
@@ -1313,9 +1313,7 @@ export function ApiKeysMutateDrawer({
                         })}
                       </div>
                       <FormDescription>
-                        {t(
-                          '请求按成员优先级选择分组；成员请求失败时自动切换并在当前会话保持，连续失败的成员会被暂时跳过。'
-                        )}
+                        {t('routing.modelCombinationHint')}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

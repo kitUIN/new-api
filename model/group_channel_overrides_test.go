@@ -57,12 +57,8 @@ func TestGroupChannelOverrides(t *testing.T) {
 		ch, step, err := SelectChannelWithTrace("second", "m", 0, nil)
 		require.NoError(t, err)
 		require.NotNil(t, ch)
-		if cache {
-			require.Equal(t, 1, ch.Id)
-			require.Equal(t, 9, step.TotalWeight)
-		} else {
-			require.Equal(t, 29, step.TotalWeight) // DB uses weight + 10 per candidate.
-		}
+		require.Equal(t, 1, ch.Id)
+		require.Equal(t, 9, step.TotalWeight)
 	}
 	require.NoError(t, SetGroupChannelBindings("main", []int{1, 2}, map[int]GroupChannelOverride{2: {Priority: common.GetPointer(int64(-5))}}))
 	require.NoError(t, SetGroupChannelBindings("second", []int{1, 2}, map[int]GroupChannelOverride{}))

@@ -80,6 +80,7 @@ import { GroupDrawingResolutionsEditor } from './group-drawing-resolutions-edito
 import { GroupOpeningHoursEditor } from './group-opening-hours-editor'
 import { GroupRatioVisualEditor } from './group-ratio-visual-editor'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
+import { RoutePreviewDialog } from './route-preview-dialog'
 import { useGroupChannelEdits } from './use-group-channel-edits'
 
 type GroupFormValues = {
@@ -163,6 +164,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             {t('Rule-based auto groups')}
           </Label>
         </div>
+        <RoutePreviewDialog />
         <Button variant='outline' size='sm' onClick={() => setGuideOpen(true)}>
           <HelpCircle className='mr-2 h-4 w-4' />
           {t('Usage guide')}

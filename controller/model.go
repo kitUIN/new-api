@@ -127,8 +127,18 @@ func ListModels(c *gin.Context, modelType int) {
 
 	modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
 	combinationEnabled := common.GetContextKeyBool(c, constant.ContextKeyTokenModelGroupCombinationEnabled)
-	if combinationEnabled {
-		members, err := service.GetModelGroupCombinationMembersFromContext(c)
+	if combinationEnabled || common.GetContextKeyBool(c, constant.ContextKeyTokenSessionGroupFailoverEnabled) {
+		var models []string
+		var err error
+		if combinationEnabled {
+			var members []ratio_setting.GroupCombinationMember
+			members, err = service.GetModelGroupCombinationMembersFromContext(c)
+			if err == nil {
+				models = collectModelGroupCombinationModels(members)
+			}
+		} else {
+			models, err = service.FailoverModels(c)
+		}
 		if err != nil {
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
@@ -136,7 +146,6 @@ func ListModels(c *gin.Context, modelType int) {
 			})
 			return
 		}
-		models := collectModelGroupCombinationModels(members)
 		if modelLimitEnable {
 			tokenModelLimit := getTokenModelLimit(c)
 			filtered := make([]string, 0, len(models))
@@ -183,28 +192,7 @@ func ListModels(c *gin.Context, modelType int) {
 		if tokenGroup != "" {
 			group = tokenGroup
 		}
-		var models []string
-		if tokenGroup == "auto" {
-			for _, autoGroup := range service.GetUserAutoGroup(userGroup) {
-				groupModels := model.GetGroupEnabledModels(autoGroup)
-				for _, g := range groupModels {
-					if !common.StringsContains(models, g) {
-						models = append(models, g)
-					}
-				}
-			}
-		} else if service.IsRuleAutoGroup(tokenGroup) {
-			for _, autoGroup := range service.GetRuleAutoGroupCandidates(userGroup, tokenGroup) {
-				groupModels := model.GetGroupEnabledModels(autoGroup)
-				for _, groupModel := range groupModels {
-					if !common.StringsContains(models, groupModel) {
-						models = append(models, groupModel)
-					}
-				}
-			}
-		} else {
-			models = model.GetGroupEnabledModels(group)
-		}
+		models := service.GetUserGroupModels(userGroup, group)
 		userOpenAiModels = buildUserOpenAIModels(models, acceptUnsetRatioModel)
 	}
 

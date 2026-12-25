@@ -69,7 +69,7 @@ func TestRetryParamReleasesOldestExcludedChannelAfterAllCandidatesFailed(t *test
 		ExcludedChannelIDs: []int{1, 2},
 	}
 
-	channel, err := param.nextChannelWithRetryExclusions("default", 0)
+	channel, err := param.nextChannelWithRetryExclusions("default")
 	require.NoError(t, err)
 	require.NotNil(t, channel)
 	require.Equal(t, 1, channel.Id)

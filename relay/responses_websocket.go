@@ -757,7 +757,9 @@ func (s *responsesWebSocketSession) settleRound(usage *dto.Usage) {
 	responsesWebSocketStats.rounds.Add(1)
 	if model.RelayInterruptionStatus(s.c, s.round, nil) == "" {
 		responsesWebSocketStats.successfulRounds.Add(1)
-		service.RecordRelayGroupOutcome(s.c, s.round, nil, false)
+		if s.state != responsesWebSocketStateWarming {
+			service.RecordRelayGroupOutcome(s.c, s.round, nil)
+		}
 	}
 	service.FinishRelay(s.c, s.round, nil, false)
 	s.output = channel.CodexOutput{}
@@ -800,6 +802,9 @@ func (s *responsesWebSocketSession) refundRound() {
 func (s *responsesWebSocketSession) abortRound(apiErr *types.NewAPIError) {
 	if s.round != nil {
 		s.round.MarkUpstreamRequestEnd()
+		if apiErr != nil && s.state != responsesWebSocketStateWarming {
+			service.RecordRelayGroupOutcome(s.c, s.round, apiErr)
+		}
 	}
 	service.FinishRelay(s.c, s.round, apiErr, true)
 	s.output = channel.CodexOutput{}

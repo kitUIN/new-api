@@ -277,7 +277,6 @@ func (s *responsesWebSocketSession) handleSSEFrame(frame responsesWebSocketFrame
 		return s.failSSESteering(pending, apiErr)
 	}
 	if !s.sse.connected {
-		service.RecordGroupCombinationSuccess(s.c)
 		service.RecordChannelAffinity(s.c, s.round.ChannelId)
 		s.sse.connected = true
 	}

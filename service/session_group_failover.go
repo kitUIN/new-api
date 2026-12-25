@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/routing"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -18,7 +19,6 @@ import (
 )
 
 const apiKeyGroupFailoverNamespace = "new-api:api_key_group_failover:v1"
-const apiKeyGroupFailoverUnavailableGroup = "__api_key_group_failover_unavailable__"
 const apiKeyGroupFailoverIdleTimeout = 2 * time.Hour
 
 type SessionGroupFailoverState struct {
@@ -86,8 +86,8 @@ func normalizeSessionFailoverGroupNames(groups []string, userGroup string) ([]st
 		if group == "" {
 			return nil, errors.New("故障转移分组不能为空")
 		}
-		if group == "auto" {
-			return nil, errors.New("API Key 故障转移分组链不支持 auto")
+		if group == "auto" || IsRuleAutoGroup(group) {
+			return nil, errors.New("API Key 故障转移分组链不支持 auto 或规则自动分组")
 		}
 		if _, ok := seen[group]; ok {
 			return nil, fmt.Errorf("故障转移分组重复: %s", group)
@@ -115,35 +115,24 @@ func normalizeSessionFailoverGroups(groups []string, userGroup string) ([]string
 	return normalized, nil
 }
 
-func isSessionFailoverGroupRuntimeAvailable(group string, userGroup string, modelName string) bool {
-	if group == "" {
-		return false
+// AccessibleFailoverGroup is also used for non-relay endpoints. Never expose
+// models from a removed primary while looking for a permitted fallback.
+func AccessibleFailoverGroup(token *model.Token, userGroup string) (string, error) {
+	groups, err := parseSessionFailoverGroups(token.SessionFailoverGroups)
+	if err != nil {
+		return "", err
 	}
-	if _, ok := GetUserSelectableGroups(userGroup)[group]; !ok {
-		return false
+	groups, err = normalizeSessionFailoverGroupNames(groups, userGroup)
+	if err != nil || len(groups) < 2 {
+		return "", errors.New("API Key 故障转移分组无效")
 	}
-	if !ratio_setting.ContainsGroupRatio(group) {
-		return false
-	}
-	if strings.TrimSpace(modelName) == "" {
-		return true
-	}
-	return model.HasAvailableChannelForGroupModel(group, modelName)
-}
-
-func selectAvailableSessionFailoverLevel(groups []string, currentLevel int, userGroup string, modelName string) (int, bool) {
-	if len(groups) == 0 {
-		return 0, false
-	}
-	if currentLevel < 0 || currentLevel >= len(groups) {
-		currentLevel = 0
-	}
-	for i := currentLevel; i < len(groups); i++ {
-		if isSessionFailoverGroupRuntimeAvailable(groups[i], userGroup, modelName) {
-			return i, true
+	allowed := GetUserSelectableGroups(userGroup)
+	for _, g := range groups {
+		if _, ok := allowed[g]; ok && ratio_setting.ContainsGroupRatio(g) {
+			return g, nil
 		}
 	}
-	return currentLevel, false
+	return "", errors.New("没有可访问的故障转移分组")
 }
 
 func NormalizeTokenSessionFailover(token *model.Token, userGroup string) error {
@@ -354,143 +343,178 @@ func getSessionGroupFailoverContext(c *gin.Context) (*SessionGroupFailoverContex
 	return info, true
 }
 
-func ApplySessionGroupFailover(c *gin.Context, modelName string) {
-	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyTokenSessionGroupFailoverEnabled) {
-		return
-	}
-	if !common.RedisEnabled || common.RDB == nil {
-		model.TraceGroup(c, "failover_inactive", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
-		return
-	}
-	rawGroups := common.GetContextKeyString(c, constant.ContextKeyTokenSessionFailoverGroups)
-	groups, err := parseSessionFailoverGroups(rawGroups)
+func failoverPlan(c *gin.Context) (*SessionGroupFailoverContext, error) {
+	groups, err := parseSessionFailoverGroups(common.GetContextKeyString(c, constant.ContextKeyTokenSessionFailoverGroups))
 	if err != nil {
-		common.SysLog("api key group failover groups parse failed: " + err.Error())
-		return
+		return nil, err
 	}
-	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	groups, err = normalizeSessionFailoverGroupNames(groups, userGroup)
+	groups, err = normalizeSessionFailoverGroupNames(groups, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	if err != nil || len(groups) < 2 {
-		if err != nil {
-			common.SysLog("api key group failover groups invalid: " + err.Error())
-		}
-		return
+		return nil, errors.New("API Key 故障转移分组无效")
 	}
-	// An API key can advance for new conversations without migrating locks.
-	if s := lockedRelaySession(c); s != nil {
-		for _, group := range groups {
-			matches := group == s.LastGroup
-			if ratio_setting.IsGroupCombination(group) {
-				member, ok := ResolveGroupCombinationChannelGroup(group, modelName, s.LastChannelID)
-				matches = ok && member == s.LastGroup
-			}
-			if matches && isSessionFailoverGroupRuntimeAvailable(group, userGroup, modelName) {
-				if s.RequestedGroup == groups[0] && group != s.RequestedGroup {
-					if err := s.RememberFailoverGroup(group); err != nil {
-						common.SysError("relay session failover group update failed: " + err.Error())
-					}
-				}
-				common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
-				common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
-				model.TraceGroup(c, "resume", group)
-				return
-			}
-		}
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, apiKeyGroupFailoverUnavailableGroup)
-		return
-	}
+	tokenID := common.GetContextKeyInt(c, constant.ContextKeyTokenId)
 	threshold := common.GetContextKeyInt(c, constant.ContextKeyTokenSessionFailoverThreshold)
 	if threshold < 1 {
 		threshold = 3
 	}
-	tokenID := common.GetContextKeyInt(c, constant.ContextKeyTokenId)
-	if tokenID <= 0 {
-		return
-	}
-	redisKey := apiKeyGroupFailoverRedisKey(tokenID)
-	state, found := readSessionGroupFailoverState(redisKey)
-	if found && !sameFailoverGroups(state.Groups, groups) {
-		found = false
-	}
-	level := 0
-	failureCount := 0
-	if found {
-		level = state.LevelIndex
-		failureCount = state.FailureCount
-	}
-	if level < 0 || level >= len(groups) {
-		level = 0
-		failureCount = 0
-	}
-	selectedLevel, available := selectAvailableSessionFailoverLevel(groups, level, userGroup, modelName)
-	switched := selectedLevel != level
-	if !available {
-		common.SysLog(fmt.Sprintf("api key group failover has no available group for model %s", modelName))
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, apiKeyGroupFailoverUnavailableGroup)
-		common.SetContextKey(c, constant.ContextKeyTokenGroup, apiKeyGroupFailoverUnavailableGroup)
-		common.SetContextKey(c, constant.ContextKeySessionGroupFailover, &SessionGroupFailoverContext{
-			Enabled:       true,
-			Groups:        groups,
-			CurrentLevel:  level,
-			SelectedGroup: "",
-			FailureCount:  failureCount,
-			Threshold:     threshold,
-			Scope:         "api_key",
-			RedisKey:      redisKey,
-			Generation:    state.Generation,
-		})
-		return
-	}
-	if switched {
-		for i := level; i < selectedLevel; i++ {
-			model.TraceGroup(c, "unavailable", groups[i])
+	plan := &SessionGroupFailoverContext{Enabled: true, Groups: groups, Threshold: threshold, Scope: "api_key"}
+	if tokenID > 0 && common.RedisEnabled && common.RDB != nil {
+		plan.RedisKey = apiKeyGroupFailoverRedisKey(tokenID)
+		if state, ok := readSessionGroupFailoverState(plan.RedisKey); ok && sameFailoverGroups(state.Groups, groups) && state.LevelIndex >= 0 && state.LevelIndex < len(groups) {
+			plan.CurrentLevel, plan.FailureCount, plan.Generation = state.LevelIndex, state.FailureCount, state.Generation
 		}
-		level = selectedLevel
-		failureCount = 0
-		_, _, err := updateSessionGroupFailoverState(redisKey, func(current SessionGroupFailoverState, found bool) (SessionGroupFailoverState, bool) {
-			if !found || current.Generation != state.Generation || current.LevelIndex > level {
-				return current, false
-			}
-			current.LevelIndex = level
-			current.FailureCount = 0
-			current.UpdatedAt = common.GetTimestamp()
-			return current, true
-		})
-		if err != nil {
-			common.SysLog("failed to advance api key group failover state after unavailable group: " + err.Error())
-		}
-		common.SysLog(fmt.Sprintf("api key group failover skipped unavailable group and selected P%d(%s) for model %s", level, groups[level], modelName))
 	}
-	selectedGroup := groups[level]
-	// The winning claim must remember the selector that actually routed the
-	// request. A fallback pool can grant access to a non-selectable member.
-	if session := currentRelaySession(c); session != nil {
-		session.RequestedGroup = selectedGroup
-	}
-	model.GroupRouteStep{Reason: "key_failover", Group: selectedGroup, Rank: level + 1}.Record(c)
-	common.SetContextKey(c, constant.ContextKeyUsingGroup, selectedGroup)
-	common.SetContextKey(c, constant.ContextKeyTokenGroup, selectedGroup)
-	common.SetContextKey(c, constant.ContextKeySessionGroupFailover, &SessionGroupFailoverContext{
-		Enabled:       true,
-		Groups:        groups,
-		CurrentLevel:  level,
-		SelectedGroup: selectedGroup,
-		FailureCount:  failureCount,
-		Threshold:     threshold,
-		Switched:      switched,
-		Scope:         "api_key",
-		RedisKey:      redisKey,
-		Generation:    state.Generation,
-	})
+	return plan, nil
 }
 
-// RecordRelayGroupOutcome updates both routing counters for a finished attempt.
-func RecordRelayGroupOutcome(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError, breakerFailure bool) bool {
+// Model discovery includes eligible downstream levels without mutating the
+// key. A model only offered by a fallback is routable on a fresh request.
+func FailoverModels(c *gin.Context) ([]string, error) {
+	plan, err := failoverPlan(c)
+	if err != nil {
+		return nil, err
+	}
+	allowed := GetUserSelectableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	seen := map[string]bool{}
+	var models []string
+	for _, group := range plan.Groups[plan.CurrentLevel:] {
+		if _, ok := allowed[group]; !ok || !ratio_setting.ContainsGroupRatio(group) {
+			continue
+		}
+		for _, name := range model.GetGroupEnabledModels(group) {
+			if !seen[name] {
+				seen[name] = true
+				models = append(models, name)
+			}
+		}
+	}
+	return models, nil
+}
+
+// A channel can be shared by several members. Verify the locked member,
+// instead of inferring it from the first group exposing that channel.
+func combinationContainsLock(root, modelName string, lock *model.RelaySession) bool {
+	if members, ok := ratio_setting.GetGroupCombinationMembers(root); ok {
+		for _, m := range ratio_setting.GroupCombinationMembersForModel(root, modelName, members) {
+			if m.Group == lock.LastGroup {
+				return model.IsChannelEnabledForConcreteGroupModel(m.Group, modelName, lock.LastChannelID)
+			}
+		}
+		return false
+	}
+	return lock.LastGroup == root && model.IsGroupCombinationChannelAvailable(root, modelName, lock.LastChannelID)
+}
+
+// Skipping a group for this request (model, schedule, access, circuit) must
+// never move the entire key. Only outcomes for its active level can do that.
+func selectFailoverRoute(c *gin.Context, modelName string) (*model.Channel, string, error) {
+	plan, err := failoverPlan(c)
+	if err != nil {
+		return nil, "", err
+	}
+	allowed := GetUserSelectableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	locked := lockedRelaySession(c)
+	start := plan.CurrentLevel
+	if locked != nil {
+		start = 0
+	}
+	var closed error
+	ch, chosen, err := routing.First(plan.Groups, start, "", func(candidate routing.Candidate) (*model.Channel, error) {
+		group := candidate.Group
+		if _, ok := allowed[group]; !ok || !ratio_setting.ContainsGroupRatio(group) {
+			model.TraceGroup(c, "unavailable", group)
+			return nil, nil
+		}
+		if locked != nil {
+			// Older locks only stored P0. A verified member can repair those rows.
+			if locked.RequestedGroup != plan.Groups[0] && locked.RequestedGroup != group {
+				return nil, nil
+			}
+			if ratio_setting.IsGroupCombination(group) {
+				if !combinationContainsLock(group, modelName, locked) {
+					return nil, nil
+				}
+			} else if locked.LastGroup != group {
+				return nil, nil
+			}
+		}
+		if err := ratio_setting.CheckGroupOpenAt(group, time.Now()); err != nil {
+			if locked != nil {
+				return nil, err
+			}
+			closed = err
+			model.TraceGroup(c, "closed", group)
+			return nil, nil
+		}
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, group)
+		EnsureChannelAffinitySessionKey(c, modelName, group)
+		// Use the actual channel draw, including member and client restrictions.
+		channel, _, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: group, ModelName: modelName})
+		if locked != nil {
+			return channel, err
+		}
+		var unavailable *ratio_setting.GroupNotOpenError
+		if errors.As(err, &unavailable) {
+			closed = err
+		} else if err != nil && !errors.Is(err, errNoEligibleMember) {
+			return nil, err
+		}
+		if channel == nil || IsChannelBlockedForRequest(c, channel) {
+			model.TraceGroup(c, "unavailable", group)
+			c.Set(ginKeyGroupCombinationRuntime, nil)
+			c.Set(ginKeyFixedGroupRoute, nil)
+			common.SetContextKey(c, constant.ContextKeyGroupCombination, "")
+			return nil, nil
+		}
+		return channel, nil
+	})
+	if err != nil {
+		return nil, chosen.Group, err
+	}
+	if ch == nil {
+		if locked != nil {
+			return nil, "", errSessionChannelUnavailable
+		}
+		if closed != nil {
+			return nil, "", closed
+		}
+		return nil, "", fmt.Errorf("故障转移分组没有模型 %s 的可用渠道", modelName)
+	}
+	if locked != nil {
+		if locked.RequestedGroup != chosen.Group && !routing.IsPreview(c) {
+			if err := locked.RememberFailoverGroup(chosen.Group); err != nil {
+				common.SysError("relay session failover group update failed: " + err.Error())
+			}
+		}
+		model.TraceGroup(c, "resume", chosen.Group)
+	} else if session := currentRelaySession(c); session != nil {
+		session.RequestedGroup = chosen.Group
+	}
+	plan.SelectedGroup = chosen.Group
+	if chosen.Index != plan.CurrentLevel {
+		plan.RedisKey = ""
+	}
+	plan.CurrentLevel = chosen.Index
+	common.SetContextKey(c, constant.ContextKeySessionGroupFailover, plan)
+	model.GroupRouteStep{Reason: "key_failover", Group: chosen.Group, Rank: chosen.Index + 1}.Record(c)
+	return ch, chosen.Group, nil
+}
+
+// RecordRelayGroupOutcome handles a completed HTTP request, task or WS round.
+// A failed retry attempt is handled separately by RetryParam.Failed.
+func RecordRelayGroupOutcome(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) bool {
+	breakerFailure := routing.BreakerFailure(apiErr)
 	if model.SkipRelayHealthStats(c, info, apiErr) {
 		return false
 	}
 	success := apiErr == nil
 	RecordSessionGroupFailoverResult(c, success)
+	if success {
+		RecordGroupCombinationSuccess(c)
+	} else if breakerFailure {
+		recordCombinationFailure(c)
+	}
 	if !success && info != nil && info.HasSendResponse() {
 		return false
 	}
@@ -513,9 +537,8 @@ func RecordSessionGroupFailoverResult(c *gin.Context, success bool) {
 		if !found || state.Generation != info.Generation || !sameFailoverGroups(state.Groups, info.Groups) {
 			return state, false
 		}
-		if state.LevelIndex < 0 || state.LevelIndex >= len(info.Groups) {
-			state.LevelIndex = info.CurrentLevel
-			state.FailureCount = info.FailureCount
+		if state.LevelIndex != info.CurrentLevel {
+			return state, false
 		}
 		state, switched = nextSessionGroupFailoverState(state, *info, success)
 		state.UpdatedAt = common.GetTimestamp()
@@ -528,31 +551,27 @@ func RecordSessionGroupFailoverResult(c *gin.Context, success bool) {
 	if !written {
 		return
 	}
+	// The connection keeps its original level across WS rounds, including
+	// after this result advances the key for future connections.
 	info.Switched = switched
-	info.CurrentLevel = state.LevelIndex
-	info.SelectedGroup = info.Groups[state.LevelIndex]
 	info.FailureCount = state.FailureCount
-	common.SetContextKey(c, constant.ContextKeySessionGroupFailover, info)
 }
 
 func nextSessionGroupFailoverState(state SessionGroupFailoverState, info SessionGroupFailoverContext, success bool) (SessionGroupFailoverState, bool) {
-	switched := false
-	if success {
-		if state.LevelIndex <= info.CurrentLevel {
-			state.LevelIndex = info.CurrentLevel
-			state.FailureCount = 0
-		}
-	} else if state.LevelIndex <= info.CurrentLevel {
-		state.LevelIndex = info.CurrentLevel
-		state.FailureCount++
-		if state.FailureCount >= info.Threshold && state.LevelIndex+1 < len(info.Groups) {
-			state.LevelIndex++
-			state.FailureCount = 0
-			switched = true
-		}
+	if state.LevelIndex != info.CurrentLevel {
+		return state, false
 	}
-	state.Groups = info.Groups
-	return state, switched
+	if success {
+		state.FailureCount = 0
+		return state, false
+	}
+	state.FailureCount++
+	if state.FailureCount >= info.Threshold && state.LevelIndex+1 < len(info.Groups) {
+		state.LevelIndex++
+		state.FailureCount = 0
+		return state, true
+	}
+	return state, false
 }
 
 func AppendSessionGroupFailoverAdminInfo(c *gin.Context, adminInfo map[string]interface{}) {

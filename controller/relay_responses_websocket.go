@@ -119,12 +119,6 @@ func routeResponsesWebSocket(c *gin.Context, client *websocket.Conn, event *dto.
 		return
 	}
 
-	retryParam := &service.RetryParam{
-		Ctx:        c,
-		TokenGroup: info.TokenGroup,
-		ModelName:  info.OriginModelName,
-		Retry:      common.GetPointer(0),
-	}
 	var finalErr *types.NewAPIError
 	if event.Generate == nil || *event.Generate {
 		defer func() { service.FinishRelay(c, info, finalErr, false) }()
@@ -136,19 +130,20 @@ func routeResponsesWebSocket(c *gin.Context, client *websocket.Conn, event *dto.
 		_ = relay.WriteResponsesWebSocketError(c, client, http.StatusServiceUnavailable, string(types.ErrorCodeGetChannelFailed), err)
 		return
 	}
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
-		info.RetryIndex = retryParam.GetRetry()
+	retryParam := service.NewRelayAttempts(c, info)
+	defer retryParam.FinishFailure(info)
+	for {
 		selectedChannel, channelErr := getChannel(c, info, retryParam)
 		if channelErr != nil {
-			finalErr = channelErr
+			finalErr = retryParam.SelectionError(channelErr)
 			break
 		}
 		addUsedChannel(c, selectedChannel.Id)
 		first, dialErr := relay.DialResponsesWebSocketUpstream(c, info, event, firstFrame)
 		if dialErr == nil {
 			finalErr = nil
+			retryParam.DiscardFailure()
 			if info.TargetWs != nil {
-				service.RecordGroupCombinationSuccess(c)
 				service.RecordChannelAffinity(c, selectedChannel.Id)
 			}
 			if runErr := relay.RunResponsesWebSocket(c, info, first); runErr != nil && !websocket.IsCloseError(runErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
@@ -161,22 +156,14 @@ func routeResponsesWebSocket(c *gin.Context, client *websocket.Conn, event *dto.
 		// Invalid first-round input or a configured rejection is not a failed
 		// handshake. Do not record a channel outage or retry it elsewhere.
 		if dialErr.GetErrorCode() != types.ErrorCodeChannelResponsesWebSocketDialFailed {
+			retryParam.DiscardFailure()
 			break
 		}
 		info.LastError = dialErr
 		processChannelError(c, *types.NewChannelError(selectedChannel.Id, selectedChannel.Type, selectedChannel.Name, selectedChannel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), selectedChannel.GetAutoBan()), dialErr, info)
-		shouldRetryNow := shouldRetry(c, dialErr, common.RetryTimes-retryParam.GetRetry())
-		groupCombinationSwitched := false
-		if shouldRetry(c, dialErr, 1) {
-			groupCombinationSwitched = service.PrepareGroupCombinationFailover(c, retryParam)
-		}
-		if !shouldRetryNow && !groupCombinationSwitched {
+		if !retryParam.Failed(info, selectedChannel.Id, dialErr) {
 			break
 		}
-		if !groupCombinationSwitched {
-			service.PrepareAutoGroupAffinityFailover(c, retryParam)
-		}
-		retryParam.ExcludeChannel(selectedChannel.Id)
 	}
 	if finalErr == nil {
 		finalErr = types.NewError(errors.New("no Responses WebSocket channel is available"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
