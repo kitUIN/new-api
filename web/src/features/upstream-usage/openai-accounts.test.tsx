@@ -210,3 +210,107 @@ test('missing, reset and unknown windows never imply full capacity', () => {
   assert.match(stale, /5h 限额 · 未知.*7d 限额 · 未知/)
   assert.doesNotMatch(stale, /role="progressbar"|7d 剩余/)
 })
+
+test('reset cards and credits stay compact, channels have their own row, and footer actions have icons', () => {
+  const client = new QueryClient()
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <OpenAIAccounts
+          accounts={[
+            {
+              ...account,
+              usage,
+              channels: [
+                {
+                  id: 185,
+                  name: '大猫猫新',
+                  status: 1,
+                  concurrency_used: 2,
+                  concurrency_limit: 5,
+                },
+              ],
+              reset: {
+                ...account.reset,
+                snapshot: {
+                  expires_at: [4102444800],
+                  balance: '12',
+                  fetched_at: 1704067200,
+                },
+              },
+            },
+          ]}
+          models={[]}
+          onAuthorize={() => {}}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  assert.match(html, /本地 ID.*#7.*aria-label="访问令牌到期:/)
+  assert.match(html, /重置卡.*1.*点数.*12/)
+  assert.match(html, /Codex 点数余额 12/)
+  assert.match(html, /并发.*2\/5/)
+  assert.match(
+    html,
+    /#185 · 大猫猫新[\s\S]*创建渠道[\s\S]*未绑定分组[\s\S]*绑定分组/
+  )
+  const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? ''
+  assert.doesNotMatch(footer, /创建渠道|bg-primary/)
+  assert.match(
+    footer,
+    /<svg[^>]*>[\s\S]*用量[\s\S]*<svg[^>]*>[\s\S]*刷新凭据[\s\S]*<svg[^>]*>[\s\S]*重新授权/
+  )
+})
+
+test('channel concurrency aggregates bound channels, shows infinity for unlimited, and excludes disabled capacity', () => {
+  const client = new QueryClient()
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <OpenAIAccounts
+          accounts={[
+            {
+              ...account,
+              id: 1,
+              usage,
+              channels: [
+                {
+                  id: 1,
+                  name: 'Active',
+                  status: 1,
+                  concurrency_used: 1,
+                  concurrency_limit: 3,
+                },
+                {
+                  id: 2,
+                  name: 'Paused',
+                  status: 2,
+                  concurrency_used: 2,
+                  concurrency_limit: 9,
+                },
+              ],
+            },
+            {
+              ...account,
+              id: 2,
+              usage,
+              channels: [
+                {
+                  id: 3,
+                  name: 'Unlimited',
+                  status: 1,
+                  concurrency_used: 4,
+                  concurrency_limit: 0,
+                },
+              ],
+            },
+          ]}
+          models={[]}
+          onAuthorize={() => {}}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  assert.match(html, /并发.*3\/3/)
+  assert.match(html, /并发.*4\/∞/)
+})

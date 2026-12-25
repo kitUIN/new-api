@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -48,9 +49,13 @@ type OpenAIAccount struct {
 }
 
 type OpenAIChannelSummary struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	AccountID int    `json:"-" gorm:"column:openai_account_id"`
+	ID                  int    `json:"id"`
+	Name                string `json:"name"`
+	AccountID           int    `json:"-" gorm:"column:openai_account_id"`
+	Status              int    `json:"status" gorm:"column:status"`
+	RawConcurrencyLimit *int   `json:"-" gorm:"column:concurrency_limit"`
+	ConcurrencyLimit    int    `json:"concurrency_limit" gorm:"-"`
+	ConcurrencyUsed     *int64 `json:"concurrency_used" gorm:"-"`
 }
 
 func (a *OpenAIAccount) Available() bool {
@@ -91,11 +96,25 @@ func ListOpenAIAccounts() ([]OpenAIAccount, error) {
 		return nil, err
 	}
 	var channels []OpenAIChannelSummary
-	if err := DB.Model(&Channel{}).Select("id", "name", "openai_account_id").Where("openai_account_id > 0").Order("id").Scan(&channels).Error; err != nil {
+	if err := DB.Model(&Channel{}).Select("id", "name", "status", "concurrency_limit", "openai_account_id").Where("openai_account_id > 0").Order("id").Scan(&channels).Error; err != nil {
 		return nil, err
+	}
+	occupancy := make(map[int]int64, len(channels))
+	for _, ch := range channels {
+		occupancy[ch.ID] = 0
+	}
+	occupancyErr := readChannelOccupancy(occupancy)
+	if occupancyErr != nil {
+		common.SysError("failed to read OpenAI channel occupancy: " + occupancyErr.Error())
 	}
 	links := make(map[int][]OpenAIChannelSummary)
 	for _, ch := range channels {
+		_, _, inherited := setting.RelayConcurrencyLimits("", 0, ch.ID)
+		ch.ConcurrencyLimit = resolveChannelLimit(ch.ID, inherited, ch.RawConcurrencyLimit)
+		if occupancyErr == nil {
+			used := occupancy[ch.ID]
+			ch.ConcurrencyUsed = &used
+		}
 		links[ch.AccountID] = append(links[ch.AccountID], ch)
 	}
 	for i := range accounts {

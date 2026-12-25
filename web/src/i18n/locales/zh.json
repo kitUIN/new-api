@@ -6,6 +6,7 @@
     "openaiReset.scheduled": "一次性预约",
     "openaiReset.available": "可用 {{n}} 张",
     "openaiReset.balance": "Codex 点数余额",
+    "openaiReset.balanceShort": "点数",
     "openaiReset.expiry": "到期时间",
     "openaiReset.autoHint": "任一窗口已用比例达到阈值时自动使用一张。填 0 关闭该窗口，两个都填 0 可关闭自动用卡。",
     "openaiReset.scheduleHint": "按本地时间执行一次，到时直接使用一张，不检查阈值。延迟超过 5 分钟则跳过。清空后保存可取消预约。",

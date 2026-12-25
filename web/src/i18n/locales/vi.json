@@ -6,6 +6,7 @@
     "openaiReset.scheduled": "Đặt lịch một lần",
     "openaiReset.available": "Số thẻ còn lại · {{n}}",
     "openaiReset.balance": "Số dư tín dụng Codex",
+    "openaiReset.balanceShort": "Tín dụng",
     "openaiReset.expiry": "Hết hạn",
     "openaiReset.autoHint": "Dùng một thẻ khi một trong hai mức sử dụng đạt ngưỡng. Nhập 0 để tắt từng khoảng hoặc cả hai để tắt tự động.",
     "openaiReset.scheduleHint": "Dùng một thẻ vào giờ địa phương đã chọn, bất kể ngưỡng. Bỏ qua nếu trễ hơn 5 phút. Xóa giờ rồi lưu để hủy.",

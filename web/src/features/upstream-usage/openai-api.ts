@@ -51,6 +51,14 @@ type AccountUsage = Record<string, unknown> & {
   } | null
   balance?: string | null
 }
+export type OpenAIChannelSummary = {
+  id: number
+  name: string
+  status?: number
+  concurrency_used?: number | null
+  concurrency_limit?: number
+}
+
 export type LocalAccount = {
   id: number
   name: string
@@ -82,7 +90,7 @@ export type LocalAccount = {
     source: 'manual' | 'auto' | 'scheduled' | ''
     snapshot?: { expires_at: number[]; balance?: string; fetched_at: number }
   }
-  channels: { id: number; name: string }[] | null
+  channels: OpenAIChannelSummary[] | null
 }
 type Inventory = { accounts: LocalAccount[]; codex_models: string[] }
 type Result<T> = { success: boolean; message?: string; data: T }

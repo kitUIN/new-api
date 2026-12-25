@@ -6,6 +6,7 @@
     "openaiReset.scheduled": "Planification unique",
     "openaiReset.available": "Cartes disponibles · {{n}}",
     "openaiReset.balance": "Solde de crédits Codex",
+    "openaiReset.balanceShort": "Crédits",
     "openaiReset.expiry": "Expiration",
     "openaiReset.autoHint": "Utiliser une carte dès qu’un seuil est atteint. Saisir 0 pour désactiver une fenêtre, ou les deux pour désactiver le mode automatique.",
     "openaiReset.scheduleHint": "Utilise une carte à l’heure locale choisie, quel que soit le seuil. Annulé après 5 min de retard. Effacer puis enregistrer pour annuler.",

@@ -6,6 +6,7 @@
     "openaiReset.scheduled": "One-time schedule",
     "openaiReset.available": "Available cards · {{n}}",
     "openaiReset.balance": "Codex credit balance",
+    "openaiReset.balanceShort": "Credits",
     "openaiReset.expiry": "Expires",
     "openaiReset.autoHint": "Use a card when either window reaches its usage threshold. Enter 0 to disable a window, or 0 in both to turn off automatic resets.",
     "openaiReset.scheduleHint": "Uses one card at the selected local time regardless of usage. Skips if over 5 minutes late. Clear and save to cancel.",

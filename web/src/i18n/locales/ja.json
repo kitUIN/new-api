@@ -6,6 +6,7 @@
     "openaiReset.scheduled": "1回限りの予約",
     "openaiReset.available": "利用可能 · {{n}} 枚",
     "openaiReset.balance": "Codex クレジット残高",
+    "openaiReset.balanceShort": "クレジット",
     "openaiReset.expiry": "有効期限",
     "openaiReset.autoHint": "どちらかの使用率が設定値に達すると1枚使います。0 でその期間を無効にし、両方を 0 にすると自動使用を停止します。",
     "openaiReset.scheduleHint": "指定した現地時刻に使用率に関係なく1枚使います。5分を超える遅延時は実行しません。空欄で保存すると取り消せます。",
