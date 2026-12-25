@@ -6,8 +6,8 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 
 ## Tech Stack
 
-- **Backend**: Go 1.22+, Gin web framework, GORM v2 ORM
-- **Frontend**: React 18, Vite, Semi Design UI (@douyinfe/semi-ui)
+- **Backend**: Go 1.25.1 or later (see `go.mod`), Gin, GORM v2
+- **Frontend**: React 19, TypeScript, Rsbuild, TanStack Router and Query, Base UI, Tailwind CSS
 - **Databases**: SQLite, MySQL, PostgreSQL (all three must be supported)
 - **Cache**: Redis (go-redis) + in-memory cache
 - **Auth**: JWT, WebAuthn/Passkeys, OAuth (GitHub, Discord, OIDC, etc.)
@@ -15,9 +15,25 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 
 ## Architecture
 
-Layered architecture: Router -> Controller -> Service -> Model
+Keep one Go module and a single default process. `main.go` embeds `web/dist` and handles maintenance commands. `internal/bootstrap` builds the HTTP server, initializes resources, registers each job once and coordinates shutdown. Preserve the existing node roles. Drain requests and stop scheduled work before the final flush and resource close. Give each process its own relay image cache directory.
+
+HTTP, SSE and WebSocket handlers, scheduled jobs and queue consumers share business operations. Keep Gin request parsing, authentication and response writes at the transport boundary. New business packages accept explicit inputs, a context and narrow dependencies supplied by the caller. Keep GORM and Redis access in adapters. Avoid package-level callback injection and direct imports of legacy infrastructure from migrated business packages. Check the direct imports with `python scripts/check-backend-imports.py`.
+
+See [the implementation and rollback notes](docs/backend-modular-monolith-plan.md#9-实施记录) for the migration scope. Use the following entry points when extending existing features.
 
 ```
+internal/
+  bootstrap/   — Process composition, routes, scheduler and resource lifetime
+  upstream/    — Provider refresh, credential recovery and post-commit events
+  monitoring/  — Detector execution and bounded scheduling
+  pricing/     — USD estimates and actual charges from captured prices
+  billing/     — Funding preference and fallback order
+  wallet/      — Temporary lots, debit order and partial refunds
+  payment/     — Cash refund limits at the original payment ratio
+  admission/   — Lease ownership, wait intervals and terminal claim
+  routing/     — Weighted draws from eligible channel pools
+  gateway/     — Whether a transport can legally retry
+  task/        — Drawing worker ownership and completion
 router/        — HTTP routing (API, relay, dashboard, web)
 controller/    — Request handlers
 service/       — Business logic
@@ -30,9 +46,9 @@ common/        — Shared utilities (JSON, crypto, Redis, env, rate-limit, etc.)
 dto/           — Data transfer objects (request/response structs)
 constant/      — Constants (API types, channel types, context keys)
 types/         — Type definitions (relay formats, file sources, errors)
-i18n/          — Backend internationalization (go-i18n, en/zh)
+i18n/          — Backend internationalization (go-i18n, en/zh-CN/zh-TW)
 oauth/         — OAuth provider implementations
-pkg/           — Internal packages (cachex, ionet)
+pkg/           — Shared packages including money, billingexpr, routing, cachex and updatemaint
 web/           — React frontend
   web/src/i18n/  — Frontend internationalization (i18next, zh/en/fr/ru/ja/vi)
 ```
@@ -41,15 +57,35 @@ web/           — React frontend
 
 ### Backend (`i18n/`)
 - Library: `nicksnyder/go-i18n/v2`
-- Languages: en, zh
+- English fallback, Simplified Chinese and Traditional Chinese. See `i18n/locales/{en,zh-CN,zh-TW}.yaml`.
 
 ### Frontend (`web/src/i18n/`)
 - Library: `i18next` + `react-i18next` + `i18next-browser-languagedetector`
-- Languages: zh (fallback), en, fr, ru, ja, vi
-- Translation files: `web/src/i18n/locales/{lang}.json` — flat JSON, keys are Chinese source strings
-- Usage: `useTranslation()` hook, call `t('中文key')` in components
-- Semi UI locale synced via `SemiLocaleWrapper`
-- CLI tools: `bun run i18n:extract`, `bun run i18n:sync`, `bun run i18n:lint`
+- English fallback with en, zh, fr, ru, ja and vi translations under `web/src/i18n/locales/{lang}.json`.
+- Use English source strings under `translation`. Render labels through `useTranslation()` and `t()`. Follow [the frontend conventions](web/AGENTS.md) and run `bun run i18n:sync` in `web` for translation changes.
+
+## Backend change checklist
+
+- **Configuration**. Validate an isolated candidate before committing. Serialize saves and reloads in `model/option.go`. Propagate database errors. Publish snapshots, invalidate caches and notify only after commit. Group ratios and their history share a transaction. Preserve the atomic token and fixed price switch.
+- **Provider queries**. Use `internal/upstream.Queries` for manual and scheduled refreshes. Decode with `ChannelProvider.QuerySettings`. A decode error leaves the original bytes untouched and stops dependent writes. Use `model.SaveProviderQuery` for balance, groups and daily snapshots. Keep the network call outside the write transaction. Merge only owned fields and discard stale results when configuration changes. All writers must advance `settings_revision`.
+- **Relay**. Preserve routing decisions and attempt budgets in `pkg/routing`. Use the actual member for pricing and admission. Rebind on group, channel or upstream account changes. Never replay a started stream or a sent WebSocket round. Keep release, live snapshot removal and the optional terminal event in one Redis Lua operation.
+- **Billing**. Use `money.USD` at the ledger boundary. Apply wallet or subscription and token deltas in the same main-database transaction. Publish the resulting split and invalidate caches after commit. Keep request traffic fees out of retry and duration multipliers. A log replay must never move funds.
+- **Async tasks**. Validate and admit before reserving funds. Keep one public ID through retries. Task adapters implement `ParseSubmission` and return separate private and public data. Return success only after the formal task commits. A timeout or disconnect does not prove rejection. Preserve unknown results for evidence-based reconciliation. Queue terminal billing with the guarded task transition and apply each operation once. See [task recovery](docs/task-recovery.md).
+- **Drawing**. Create the message, task and dispatch row atomically. Treat Redis messages as wakeups. Claim the row and fence the upstream call with the same owner. A stale sending record needs reconciliation before another attempt. Keep worker execution bounded with or without Redis.
+
+## Verification
+
+From a clean checkout, run `bun install --frozen-lockfile` and `bun run build:check` in `web` before compiling the embedded frontend. From the repository root run the checks relevant to the change.
+
+```sh
+python scripts/check-backend-imports.py
+go test -count=1 ./...
+go vet ./...
+go build ./...
+go test -race -count=1 ./internal/... ./controller/... ./service/... ./model/... ./relay/... ./middleware/...
+```
+
+Run the race detector with a supported CGO toolchain. Point `PLAN_TEST_MYSQL` and `PLAN_TEST_POSTGRES` only at disposable test databases. Set `RELAY_TEST_REDIS_ADDR` only for a dedicated empty Redis instance. See [backend CI](.github/workflows/backend.yml) for the isolated services. For release changes use the full linker symbol `github.com/QuantumNous/new-api/common.Version` and check the native executable with `bash scripts/check-version.sh <binary> <version>`.
 
 ## Rules
 
@@ -108,8 +144,8 @@ All database code MUST be fully compatible with all three databases simultaneous
 Use `bun` as the preferred package manager and script runner for the frontend (`web/` directory):
 - `bun install` for dependency installation
 - `bun run dev` for development server
-- `bun run build` for production build
-- `bun run i18n:*` for i18n tooling
+- `bun run build:check` for TypeScript checks and the production build
+- `bun run i18n:sync` for i18n tooling
 
 ### Rule 4: New Channel StreamOptions Support
 

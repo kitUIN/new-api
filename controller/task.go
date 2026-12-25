@@ -110,3 +110,29 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 	}
 	return result
 }
+
+func UnknownDrawingTasks(c *gin.Context) {
+	rows, err := model.UnknownDrawings(c.Request.Context(), c.Query("after"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
+
+func ReconcileDrawingTask(c *gin.Context) {
+	var input struct {
+		Evidence    string `json:"evidence"`
+		Unsubmitted bool   `json:"unsubmitted"`
+		Failure     string `json:"failure"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &input); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.ReconcileDrawing(c.Request.Context(), c.Param("id"), input.Evidence, c.GetInt("id"), input.Unsubmitted, input.Failure); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}

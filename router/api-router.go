@@ -481,6 +481,8 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			taskRoute.POST("/submissions/:id/reconcile", middleware.RootAuth(), controller.ReconcileTaskSubmission)
 			taskRoute.GET("/submissions", middleware.RootAuth(), controller.PendingTaskSubmissions)
+			taskRoute.GET("/drawings/unknown", middleware.RootAuth(), controller.UnknownDrawingTasks)
+			taskRoute.POST("/drawings/:id/reconcile", middleware.RootAuth(), controller.ReconcileDrawingTask)
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
 			taskRoute.GET("/", middleware.AdminAuth(), controller.GetAllTask)
 		}
