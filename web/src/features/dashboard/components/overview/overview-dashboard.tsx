@@ -46,6 +46,7 @@ import {
   CardStaggerItem,
 } from '@/components/page-transition'
 import { getApiKeys } from '@/features/keys/api'
+import { QuickSetupDownload } from '@/features/keys/components/codex-helper-download'
 import type { ApiKey } from '@/features/keys/types'
 import { useDashboardContentVisibility } from '../../hooks/use-status-data'
 import { AnnouncementsPanel } from './announcements-panel'
@@ -222,7 +223,6 @@ function CompactQuickAction(props: { action: QuickAction }) {
 export function OverviewDashboard() {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
-  const setUser = useAuthStore((state) => state.auth.setUser)
   const {
     apiInfo: showApiInfoPanel,
     announcements: showAnnouncementsPanel,
@@ -252,7 +252,7 @@ export function OverviewDashboard() {
     queryFn: async () => {
       const result = await getSelf()
       if (result.success && result.data) {
-        setUser(result.data)
+        useAuthStore.getState().auth.setUser(result.data)
       }
       return result.data ?? null
     },
@@ -381,6 +381,7 @@ export function OverviewDashboard() {
                     </div>
                   </div>
 
+                  <QuickSetupDownload />
                   <ol className='bg-background/45 rounded-2xl border p-2 backdrop-blur'>
                     {startSteps.map((step, index) => (
                       <StartStepItem
@@ -449,6 +450,7 @@ export function OverviewDashboard() {
                 </div>
 
                 <div className='flex flex-wrap items-center gap-2'>
+                  <QuickSetupDownload compact />
                   {visibleQuickActions.map((action) => (
                     <CompactQuickAction key={action.title} action={action} />
                   ))}

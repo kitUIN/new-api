@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/codexhelper"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"log"
 	"os"
@@ -323,6 +324,7 @@ func migrateDB() error {
 	}
 	err := DB.AutoMigrate(
 		&Token{},
+		&codexhelper.Grant{},
 		&User{},
 		&PasskeyCredential{},
 		&Option{},

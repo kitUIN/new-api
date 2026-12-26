@@ -27,6 +27,7 @@ import {
 
 const defaultOperationsSettings: OperationsSettings = {
   RequestClientRules: '[]',
+  CodexHelper: '',
   'relay_asset_setting.cache_mb': 8192,
   'relay_asset_setting.cache_dir': 'data/relay-asset-cache',
   'relay_asset_setting.ttl_seconds': 3600,

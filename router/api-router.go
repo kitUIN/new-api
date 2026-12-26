@@ -14,12 +14,13 @@ import (
 func SetApiRouter(router *gin.Engine) {
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
-	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPaths([]string{"/api/log/events", "/api/log/self/events"})))
+	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPaths([]string{"/api/log/events", "/api/log/self/events", "/api/user/codex-helper/download", "/api/codex-helper/config"})))
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	// Register attachment downloads before the shared API quota: a message page can
 	// contain 200 images. Authentication and a separate per-user quota still apply.
 	apiRouter.GET("/ticket/:id/attachments/:attachment_id", middleware.UserAuth(), middleware.TicketAttachmentRateLimit(), controller.GetTicketImage)
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
+	apiRouter.POST("/codex-helper/config", middleware.DisableCache(), middleware.CriticalRateLimit(), controller.CodexHelperConfig)
 	{
 		serviceProbes := apiRouter.Group("/service-probes", middleware.AdminAuth())
 		serviceProbes.GET("", controller.GetServiceProbes)
@@ -138,6 +139,7 @@ func SetApiRouter(router *gin.Engine) {
 			selfRoute.Use(middleware.UserAuth())
 			{
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
+				selfRoute.POST("/codex-helper/download", middleware.DisableCache(), middleware.CriticalRateLimit(), controller.DownloadCodexHelper)
 				selfRoute.GET("/group-upstream-usage", controller.GetUserGroupUpstreamUsage)
 				selfRoute.GET("/self", controller.GetSelf)
 				selfRoute.GET("/models", controller.GetUserModels)

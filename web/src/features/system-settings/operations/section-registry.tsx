@@ -20,6 +20,7 @@ import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
+import { CodexHelperSection } from '../maintenance/codex-helper-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
 import { RelayAssetSection } from '../maintenance/relay-asset-section'
@@ -37,6 +38,16 @@ const OPERATIONS_SECTIONS = [
       <RequestClientSettingsSection
         key={settings.RequestClientRules}
         value={settings.RequestClientRules}
+      />
+    ),
+  },
+  {
+    id: 'codex-helper',
+    titleKey: 'ChatGPT setup assistant',
+    build: (settings: OperationsSettings) => (
+      <CodexHelperSection
+        key={settings.CodexHelper}
+        value={settings.CodexHelper}
       />
     ),
   },

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { isHelperFile, type HelperArch } from './lib/codex-helper'
 import type {
   ApiKey,
   ApiResponse,
@@ -31,6 +32,37 @@ import type {
 // ============================================================================
 // API Key Management
 // ============================================================================
+
+export async function downloadCodexHelper(
+  apiURL: string,
+  arch: HelperArch
+): Promise<void> {
+  const res = await api.post<Blob>(
+    '/api/user/codex-helper/download',
+    { quick_setup: true, arch, url: apiURL },
+    {
+      responseType: 'blob',
+      validateStatus: () => true,
+    }
+  )
+  if (
+    !(await isHelperFile(
+      res.status,
+      String(res.headers['content-type']),
+      res.data
+    ))
+  ) {
+    if (res.status === 409) throw new Error('key_limit_reached')
+    if (res.status === 403) throw new Error('access_denied')
+    throw new Error('download_failed')
+  }
+  const link = document.createElement('a')
+  const url = URL.createObjectURL(res.data)
+  link.href = url
+  link.download = 'ChatGPTHelper.exe'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
 
 // Get paginated API keys list
 export async function getApiKeys(

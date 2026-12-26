@@ -86,6 +86,13 @@ export interface ApiResponse {
 // ============================================================================
 
 export interface SystemStatus {
+  codex_helper?: {
+    url: string
+    model: string
+    grant_ttl_seconds: number
+    full_access: boolean
+    quick_setup?: boolean
+  } | null
   request_clients?: import('@/features/usage-logs/lib/request-client').RequestClientDisplay[]
   success?: boolean
   message?: string
