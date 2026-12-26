@@ -370,6 +370,52 @@ func TestCalculateTextQuotaSummaryAppliesOpenAIFastModeMultiplier(t *testing.T) 
 	require.Equal(t, 8*standardSummary.Quota, ultrafastSummary.Quota)
 }
 
+func TestCodexResponsesServiceTierSettlement(t *testing.T) {
+	const expr = `len <= 272000 ? tier("standard", p * 8 + c * 40 + cr * 0.4) : tier("long_context", p * 16 + c * 80 + cr * 0.8)`
+	usage := &dto.Usage{
+		PromptTokens:        295589,
+		PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 292495},
+		CompletionTokens:    224,
+	}
+	for _, tc := range []struct {
+		name, tier string
+		allow      bool
+		wantTier   string
+		multiplier float64
+		wantUSD    string
+	}{
+		{"priority", "priority", true, "fast", 2.5, "0.075355"},
+		{"fast", "fast", true, "fast", 2.5, "0.075355"},
+		{"ultrafast", "ultrafast", true, "ultrafast", 8, "0.241136"},
+		{"filtered", "priority", false, "default", 1, "0.030142"},
+		{"absent", "", true, "default", 1, "0.030142"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+			common.SetContextKey(ctx, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+			common.SetContextKey(ctx, constant.ContextKeyChannelOpenAIAccountID, 1)
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allow})
+			info := relaycommon.GenRelayInfoResponses(ctx, &dto.OpenAIResponsesRequest{ServiceTier: tc.tier})
+			info.InitChannelMeta(ctx)
+			info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+				BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr),
+				ExprVersion: billingexpr.ExprVersion(expr), GroupRatio: 0.1,
+			}
+			summary := textQuotaSummary{GroupRatio: 0.1}
+			result := applyTieredTextQuota(info, &summary, usage)
+			require.NotNil(t, result)
+			require.Equal(t, "long_context", result.MatchedTier)
+			require.Equal(t, tc.wantUSD, summary.Quota.String())
+
+			other := map[string]any{}
+			appendBillingInfo(info, other)
+			require.Equal(t, tc.wantTier, other["service_tier"])
+			require.Equal(t, tc.multiplier, other["service_tier_multiplier"])
+		})
+	}
+}
+
 func TestCalculateTextQuotaSummaryResponsesSearchCalls(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	usage := &dto.Usage{PromptTokens: 120, CompletionTokens: 7, TotalTokens: 127}

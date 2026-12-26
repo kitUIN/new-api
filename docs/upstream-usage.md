@@ -38,7 +38,8 @@
 - `X-Codex-Routing-Hint` 由最终模型和允许发送的服务层级生成。缺少 `X-Codex-Beta-Features` 时补充 `remote_compaction_v2`，带 `compaction_trigger` 时确保包含该特性。安装 ID 按已有隔离规则转换，WS 握手还会转换客户端提供的 `X-Client-Request-Id`。
 - HTTP、SSE 及 HTTP 转 WS 可将成功响应的 `X-Codex-Turn-State` 交给客户端。服务端只缓存摘要和归属，保留一小时。请求头和 `client_metadata` 中的状态必须匹配本站用户、令牌、分组和本地账号，换号或来源未知时丢弃。原生 WS 的下游握手先完成，无法再补发上游握手响应头。
 - 从账号卡片新建的渠道与普通新渠道一样，默认关闭定时自动测试，HTTP 请求体默认使用 [zstd 压缩](request-compression.md)。托管账号的上游 WS 独立协商 `permessage-deflate`，包括原生和桥接连接。对端不支持时继续使用未压缩的 JSON。
-- 托管渠道默认允许透传 `service_tier`，已有渠道未保存该字段时也生效。客户端传入 `fast` 会转为 `priority`，普通请求不会自动升级。管理员可在渠道编辑页关闭该字段透传。全局或渠道请求体透传仍遵循原有优先级。服务层级可能增加上游额度消耗，本次不改变本站计费倍率。
+- 托管渠道默认允许透传 `service_tier`，已有渠道未保存该字段时也生效。客户端传入 `fast` 会转为 `priority`，普通请求不会自动升级。管理员可在渠道编辑页关闭该字段透传。全局或渠道请求体透传仍遵循原有优先级。
+- Codex 与 OpenAI 渠道采用相同的服务层级计费规则。允许透传时，`fast` 和 `priority` 按 2.5 倍计费，`ultrafast` 按 8 倍计费。未指定或被过滤的请求按 1 倍计费。预扣和结算各自只应用一次倍率，消费日志记录计费档位 `service_tier` 和倍率 `service_tier_multiplier`。
 - 对缺少基础指令、以用户消息开头的普通请求，按最终模型补充一条 Codex developer 消息，位置在前置工具与配置项之后。已包含开发者或系统指令、非空 `instructions`、会话引用、增量续接、WS 预热及 Compact 不会再插入。内置模板取自 [Codex CLI 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs)，不会跟随 UA 版本自动更新。未匹配的模型保持原输入。
 
 ### 从 sub2api 切换到本站托管

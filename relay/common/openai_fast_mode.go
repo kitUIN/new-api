@@ -16,6 +16,10 @@ const (
 	OpenAIUltrafastModeBillingMultiplier = 8.0
 )
 
+func SupportsOpenAIServiceTierBilling(channelType int) bool {
+	return channelType == constant.ChannelTypeOpenAI || channelType == constant.ChannelTypeCodex
+}
+
 func normalizeServiceTier(tier string) string {
 	return strings.ToLower(strings.TrimSpace(tier))
 }
@@ -76,7 +80,7 @@ func (info *RelayInfo) RefreshOpenAIFastModeBilling(c *gin.Context) {
 		channelSetting.PassThroughBodyEnabled || channelOtherSetting.AllowServiceTier
 
 	channelType := rootcommon.GetContextKeyInt(c, constant.ContextKeyChannelType)
-	if channelType != constant.ChannelTypeOpenAI || !info.ServiceTierPassthroughEnabled {
+	if !SupportsOpenAIServiceTierBilling(channelType) || !info.ServiceTierPassthroughEnabled {
 		return
 	}
 	switch OpenAIBillingServiceTier(info.ServiceTier) {

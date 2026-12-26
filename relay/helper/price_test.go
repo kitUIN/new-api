@@ -267,22 +267,33 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 	})
 
 	modelName := "tiered-fast-mode-test-model"
-	expr := `tier("base", p * 1) * (param("service_tier") == "fast" ? 2 : (param("service_tier") == "ultrafast" ? 8 : 1))`
+	expr := `tier("base", p * 1) * (param("service_tier") == "ultrafast" ? 8 : (param("service_tier") == "fast" || param("service_tier") == "priority" ? 2 : 1))`
 	updateBillingSettingForTest(t, map[string]string{
 		modelName: billing_setting.BillingModeTieredExpr,
 	}, map[string]string{
 		modelName: expr,
 	})
 
-	for tier, multiplier := range map[string]float64{"fast": 2.5, "ultrafast": 8} {
-		t.Run(tier, func(t *testing.T) {
-			body, err := common.Marshal(map[string]string{"service_tier": tier})
+	for _, tc := range []struct {
+		channelType int
+		tier        string
+		multiplier  float64
+	}{
+		{constant.ChannelTypeOpenAI, "fast", 2.5},
+		{constant.ChannelTypeOpenAI, "ultrafast", 8},
+		{constant.ChannelTypeCodex, "priority", 2.5},
+		{constant.ChannelTypeCodex, "ultrafast", 8},
+	} {
+		t.Run(constant.GetChannelTypeName(tc.channelType)+"/"+tc.tier, func(t *testing.T) {
+			body, err := common.Marshal(map[string]string{"service_tier": tc.tier})
 			require.NoError(t, err)
+			ctx := newOpenAIFastPricingContext(body)
+			common.SetContextKey(ctx, constant.ContextKeyChannelType, tc.channelType)
 			info := &relaycommon.RelayInfo{
 				OriginModelName: modelName,
 				UserGroup:       "default",
 				UsingGroup:      "default",
-				ServiceTier:     tier,
+				ServiceTier:     tc.tier,
 				RequestHeaders: map[string]string{
 					"Content-Type": "application/json",
 				},
@@ -290,7 +301,7 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 
 			const promptTokens = 1000
 			priceData, err := ModelPriceHelper(
-				newOpenAIFastPricingContext(body),
+				ctx,
 				info,
 				promptTokens,
 				&types.TokenCountMeta{},
@@ -300,7 +311,7 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 			require.False(t, gjson.GetBytes(info.BillingRequestInput.Body, "service_tier").Exists())
 			require.NotNil(t, info.TieredBillingSnapshot)
 
-			expectedBeforeGroup := float64(promptTokens) / 1_000_000 * multiplier
+			expectedBeforeGroup := float64(promptTokens) / 1_000_000 * tc.multiplier
 			require.InDelta(t, expectedBeforeGroup, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup, 0.000001)
 			require.Equal(
 				t,
