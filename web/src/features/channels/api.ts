@@ -117,8 +117,13 @@ export async function searchChannels(
 /**
  * Get single channel by ID
  */
-export async function getChannel(id: number): Promise<GetChannelResponse> {
-  const res = await api.get(`/api/channel/${id}`)
+export async function getChannel(
+  id: number,
+  history?: ChannelDetector
+): Promise<GetChannelResponse> {
+  const res = await api.get(`/api/channel/${id}`, {
+    params: history ? { detector_history: history } : undefined,
+  })
   return res.data
 }
 

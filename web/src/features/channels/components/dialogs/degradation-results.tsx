@@ -22,7 +22,8 @@ import { ArrowRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { StatusBadge } from '@/components/status-badge'
-import type { Channel, DegradationResult } from '../../types'
+import { detectorDecision } from '../../lib/detector-history'
+import type { DegradationResult } from '../../types'
 
 function renderHighlightedReply(reply: string, expected: string) {
   if (!expected) return { node: reply, matchCount: 0 }
@@ -44,7 +45,7 @@ function renderHighlightedReply(reply: string, expected: string) {
   }
 }
 
-function Result({
+export function DegradationResultCard({
   tag,
   result,
 }: {
@@ -53,40 +54,7 @@ function Result({
 }) {
   const { t } = useTranslation()
 
-  const decisionMeta = (() => {
-    switch (result.decision) {
-      case 'passed':
-        return {
-          summary: t('channels.degradation.passed'),
-          badge: t('channels.degradation.status.passed'),
-          variant: 'success' as const,
-        }
-      case 'mismatch':
-        return {
-          summary: t('channels.degradation.mismatch'),
-          badge: t('channels.degradation.status.mismatch'),
-          variant: 'danger' as const,
-        }
-      case 'invalid_model':
-        return {
-          summary: t('channels.fingerprint.invalidModel'),
-          badge: t('channels.degradation.status.error'),
-          variant: 'danger' as const,
-        }
-      case 'request_error':
-        return {
-          summary: t('channels.fingerprint.requestError'),
-          badge: t('channels.degradation.status.error'),
-          variant: 'danger' as const,
-        }
-      default:
-        return {
-          summary: t('channels.degradation.detectorError'),
-          badge: t('channels.degradation.status.error'),
-          variant: 'danger' as const,
-        }
-    }
-  })()
+  const decisionMeta = detectorDecision(result, t)
 
   const checkMeta = {
     passed: {
@@ -125,7 +93,7 @@ function Result({
       <div className='flex items-center justify-between gap-2'>
         <span
           className={cn(
-            'truncate text-sm font-medium',
+            'text-sm font-medium wrap-anywhere',
             result.decision === 'mismatch' && 'text-destructive'
           )}
         >
@@ -196,34 +164,6 @@ function Result({
             )
           })}
         </div>
-      )}
-    </div>
-  )
-}
-
-export function DegradationResults(props: { state: Channel['degradation'] }) {
-  const { t } = useTranslation()
-  const state = props.state
-  if (!state?.manual && !state?.scheduled) {
-    return (
-      <div className='text-muted-foreground rounded-lg border border-dashed px-4 py-6 text-center text-xs'>
-        {t('channels.detector.empty')}
-      </div>
-    )
-  }
-  return (
-    <div aria-live='polite' className='grid min-w-0 gap-2.5'>
-      {state.manual && (
-        <Result
-          tag={t('channels.detector.manualTag')}
-          result={state.manual}
-        />
-      )}
-      {state.scheduled && (
-        <Result
-          tag={t('channels.detector.scheduledTag')}
-          result={state.scheduled}
-        />
       )}
     </div>
   )

@@ -10,13 +10,14 @@ import (
 // GORM tracks create/update permissions by Go field name, even on embedded
 // structs. Keep these names distinct from ChannelFingerprint and Channel.
 type ChannelDegradation struct {
-	ModelName       string             `json:"model" gorm:"column:model;->;type:varchar(255);default:''"`
-	EveryMinutes    int                `json:"interval_minutes" gorm:"column:interval_minutes;->;default:0"`
-	NextCheckAt     int64              `json:"next_run_at" gorm:"column:next_run_at;->;default:0;index:idx_channels_degradation_next_run_at"`
-	LeaseUntil      int64              `json:"running_until" gorm:"column:running_until;->;default:0"`
-	Streaming       *bool              `json:"stream,omitempty" gorm:"column:stream;->"`
-	ManualResult    *DegradationResult `json:"manual" gorm:"column:manual;->;type:text"`
-	ScheduledResult *DegradationResult `json:"scheduled" gorm:"column:scheduled;->;type:text"`
+	ModelName       string                                `json:"model" gorm:"column:model;->;type:varchar(255);default:''"`
+	EveryMinutes    int                                   `json:"interval_minutes" gorm:"column:interval_minutes;->;default:0"`
+	NextCheckAt     int64                                 `json:"next_run_at" gorm:"column:next_run_at;->;default:0;index:idx_channels_degradation_next_run_at"`
+	LeaseUntil      int64                                 `json:"running_until" gorm:"column:running_until;->;default:0"`
+	Streaming       *bool                                 `json:"stream,omitempty" gorm:"column:stream;->"`
+	ManualResult    *DegradationResult                    `json:"manual" gorm:"column:manual;->;type:text"`
+	ScheduledResult *DegradationResult                    `json:"scheduled" gorm:"column:scheduled;->;type:text"`
+	History         []CheckHistoryItem[DegradationResult] `json:"history,omitempty" gorm:"-"`
 }
 
 type DegradationResult struct {

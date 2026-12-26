@@ -35,7 +35,7 @@ func TestOpenAIAccountOAuthToChannel(t *testing.T) {
 	t.Setenv("CODEX_CLIENT_VERSION", "0.180.0")
 	setupRelayRouterTestDB(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}, &model.UpstreamWindowSnapshot{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelCheckRecord{}, &model.ChannelProvider{}, &model.OpenAIAccount{}, &model.UpstreamProxy{}, &model.UpstreamWindowSnapshot{}, &model.Log{}))
 	oldSecret, oldCache := common.CryptoSecret, common.MemoryCacheEnabled
 	common.CryptoSecret, common.MemoryCacheEnabled = "account-test", false
 	t.Cleanup(func() { common.CryptoSecret, common.MemoryCacheEnabled = oldSecret, oldCache })

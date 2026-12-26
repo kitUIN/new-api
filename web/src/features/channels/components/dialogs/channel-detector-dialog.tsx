@@ -60,8 +60,7 @@ import {
   parseModelsList,
 } from '../../lib'
 import type { Channel, ChannelDetector } from '../../types'
-import { DegradationResults } from './degradation-results'
-import { FingerprintResults } from './fingerprint-results'
+import { DetectorHistory } from './detector-history'
 
 const schema = z.object({
   model: z.string(),
@@ -90,8 +89,8 @@ export function ChannelDetectorDialog(props: Props) {
   const degradation = props.kind === 'degradation'
   const Icon = degradation ? Brain : Fingerprint
   const detail = useQuery({
-    queryKey: channelsQueryKeys.detail(id),
-    queryFn: () => getChannel(id),
+    queryKey: [...channelsQueryKeys.detail(id), props.kind],
+    queryFn: () => getChannel(id, props.kind),
     refetchOnMount: 'always',
     refetchInterval: (query) =>
       running(props.kind, query.state.data?.data) ? 2500 : 30000,
@@ -101,7 +100,7 @@ export function ChannelDetectorDialog(props: Props) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent className='max-h-[90dvh] overflow-hidden sm:max-w-xl'>
+      <DialogContent className='max-h-[90dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl lg:max-w-[980px]'>
         <DialogHeader className='pr-6'>
           <DialogTitle className='flex min-w-0 items-center gap-2'>
             <Icon className='size-4 shrink-0' />
@@ -121,7 +120,7 @@ export function ChannelDetectorDialog(props: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className='max-h-[68dvh] space-y-4 overflow-y-auto py-1 pr-1'>
+        <div className='space-y-4 overflow-y-auto py-1 pr-1'>
           {detail.isLoading && (
             <div className='flex items-center justify-center py-8'>
               <Loader2 className='text-muted-foreground size-5 animate-spin' />
@@ -245,199 +244,194 @@ function DetectorForm(props: Pick<Props, 'channel' | 'kind'>) {
         </Alert>
       )}
 
-      <div className='space-y-2'>
-        <Label htmlFor='detector-model'>{t('Model')}</Label>
-        <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2'>
-          <Controller
-            control={form.control}
-            name='model'
-            render={({ field }) => (
-              <Combobox
-                items={models}
-                value={field.value || null}
-                onValueChange={(value) => field.onChange(value ?? '')}
-              >
-                <ComboboxInput
-                  id='detector-model'
-                  placeholder={t('Model')}
-                  className='w-full'
-                />
-                <ComboboxContent>
-                  <ComboboxEmpty>{t('No models found')}</ComboboxEmpty>
-                  <ComboboxList>
-                    {(item: string) => (
-                      <ComboboxItem key={item} value={item}>
-                        <span className='truncate font-mono text-xs'>
-                          {item}
-                        </span>
-                      </ComboboxItem>
-                    )}
-                  </ComboboxList>
-                </ComboboxContent>
-              </Combobox>
-            )}
-          />
-          <Button
-            className='px-4'
-            disabled={!channelEnabled || busy || !valid}
-            onClick={() => test.mutate()}
-          >
-            {busy && <Loader2 className='size-4 animate-spin' />}
-            {busy ? t('Testing...') : t('channels.fingerprint.run')}
-          </Button>
-        </div>
-        {!valid && (
-          <p className='text-destructive text-xs'>
-            {t('channels.fingerprint.invalidModel')}
-          </p>
-        )}
-      </div>
-
-      <form
-        className='divide-border divide-y overflow-hidden rounded-lg border'
-        onSubmit={form.handleSubmit((data) => save.mutate(data))}
-      >
-        <div className='flex items-center justify-between gap-4 px-4 py-3'>
-          <div className='min-w-0 space-y-0.5'>
-            <Label htmlFor='detector-stream' className='cursor-pointer'>
-              {t('channels.fingerprint.stream')}
-            </Label>
-            <p className='text-muted-foreground text-xs'>
-              {t('channels.detector.streamHint')}
-            </p>
-          </div>
-          <Controller
-            control={form.control}
-            name='stream'
-            render={({ field }) => (
-              <Switch
-                id='detector-stream'
-                checked={field.value}
-                onCheckedChange={field.onChange}
-              />
-            )}
-          />
-        </div>
-
-        <div className='flex items-center justify-between gap-4 px-4 py-3'>
-          <div className='min-w-0 space-y-0.5'>
-            <Label htmlFor='detector-enabled' className='cursor-pointer'>
-              {t('channels.fingerprint.schedule')}
-            </Label>
-            <p className='text-muted-foreground text-xs'>
-              {enabled ? t('channels.detector.offset') : t('Disabled')}
-            </p>
-          </div>
-          <Controller
-            control={form.control}
-            name='enabled'
-            render={({ field }) => (
-              <Switch
-                id='detector-enabled'
-                checked={field.value}
-                onCheckedChange={(checked) => {
-                  field.onChange(checked)
-                  if (!checked) form.resetField('minutes')
-                }}
-              />
-            )}
-          />
-        </div>
-
-        {enabled && (
-          <div className='bg-muted/20 space-y-2.5 px-4 py-3'>
-            <div className='flex items-center justify-between gap-3'>
-              <Label htmlFor='detector-minutes' className='text-sm'>
-                {t('channels.fingerprint.interval')}
-              </Label>
-              <Input
-                id='detector-minutes'
-                type='number'
-                min={1}
-                max={10080}
-                required
-                className='w-24 text-right tabular-nums'
-                {...form.register('minutes', { valueAsNumber: true })}
-              />
-            </div>
-            <div className='flex flex-wrap items-center gap-1.5'>
-              {INTERVAL_PRESETS.map((preset) => {
-                const active = minutes === preset.minutes
-                const label =
-                  preset.unit === 'm'
-                    ? t('channels.detector.minutesShort', {
-                        count: preset.count,
-                      })
-                    : t('channels.detector.hoursShort', { count: preset.count })
-                return (
-                  <Button
-                    key={preset.minutes}
-                    type='button'
-                    size='xs'
-                    variant={active ? 'secondary' : 'outline'}
-                    className={cn(
-                      'tabular-nums',
-                      active && 'border-foreground/20 font-medium'
-                    )}
-                    onClick={() =>
-                      form.setValue('minutes', preset.minutes, {
-                        shouldDirty: true,
-                        shouldValidate: true,
-                      })
-                    }
-                  >
-                    {label}
-                  </Button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        <div className='bg-muted/35 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5'>
-          <span className='text-muted-foreground flex min-w-0 items-center gap-2 text-xs tabular-nums'>
-            <span
-              className={cn(
-                'size-1.5 shrink-0 rounded-full',
-                hasSchedule && channelEnabled
-                  ? 'bg-success'
-                  : hasSchedule
-                    ? 'bg-warning'
-                    : 'bg-muted-foreground/40'
+      <div className='grid items-start gap-4 lg:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] lg:grid-rows-[auto_1fr] lg:gap-x-5'>
+        <div className='min-w-0 space-y-2'>
+          <Label htmlFor='detector-model'>{t('Model')}</Label>
+          <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2'>
+            <Controller
+              control={form.control}
+              name='model'
+              render={({ field }) => (
+                <Combobox
+                  items={models}
+                  value={field.value || null}
+                  onValueChange={(value) => field.onChange(value ?? '')}
+                >
+                  <ComboboxInput
+                    id='detector-model'
+                    placeholder={t('Model')}
+                    className='w-full'
+                  />
+                  <ComboboxContent>
+                    <ComboboxEmpty>{t('No models found')}</ComboboxEmpty>
+                    <ComboboxList>
+                      {(item: string) => (
+                        <ComboboxItem key={item} value={item}>
+                          <span className='truncate font-mono text-xs'>
+                            {item}
+                          </span>
+                        </ComboboxItem>
+                      )}
+                    </ComboboxList>
+                  </ComboboxContent>
+                </Combobox>
               )}
             />
-            <span className='truncate'>
-              {hasSchedule && channelEnabled && state?.next_run_at
-                ? t('channels.fingerprint.next', {
-                    model: state.model,
-                    time: dayjs.unix(state.next_run_at).format('MM-DD HH:mm'),
-                  })
-                : isDirty
-                  ? t('channels.detector.unsaved')
-                  : t('Disabled')}
-            </span>
-          </span>
-          <Button
-            type='submit'
-            variant={isDirty ? 'default' : 'outline'}
-            size='sm'
-            disabled={save.isPending || (enabled && !valid)}
-          >
-            {save.isPending && <Loader2 className='size-3.5 animate-spin' />}
-            {t('channels.fingerprint.save')}
-          </Button>
+            <Button
+              className='px-4'
+              disabled={!channelEnabled || busy || !valid}
+              onClick={() => test.mutate()}
+            >
+              {busy && <Loader2 className='size-4 animate-spin' />}
+              {busy ? t('Testing...') : t('channels.fingerprint.run')}
+            </Button>
+          </div>
+          {!valid && (
+            <p className='text-destructive text-xs'>
+              {t('channels.fingerprint.invalidModel')}
+            </p>
+          )}
         </div>
-      </form>
 
-      <div className='space-y-2.5'>
-        <div className='text-sm font-medium'>
-          {t('channels.detector.results')}
-        </div>
-        {props.kind === 'degradation' ? (
-          <DegradationResults state={channel.degradation} />
-        ) : (
-          <FingerprintResults state={channel.fingerprint} />
-        )}
+        <DetectorHistory state={state} key={test.submittedAt} />
+
+        <form
+          className='divide-border min-w-0 divide-y overflow-hidden rounded-lg border'
+          onSubmit={form.handleSubmit((data) => save.mutate(data))}
+        >
+          <div className='flex items-center justify-between gap-4 px-4 py-3'>
+            <div className='min-w-0 space-y-0.5'>
+              <Label htmlFor='detector-stream' className='cursor-pointer'>
+                {t('channels.fingerprint.stream')}
+              </Label>
+              <p className='text-muted-foreground text-xs'>
+                {t('channels.detector.streamHint')}
+              </p>
+            </div>
+            <Controller
+              control={form.control}
+              name='stream'
+              render={({ field }) => (
+                <Switch
+                  id='detector-stream'
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                />
+              )}
+            />
+          </div>
+
+          <div className='flex items-center justify-between gap-4 px-4 py-3'>
+            <div className='min-w-0 space-y-0.5'>
+              <Label htmlFor='detector-enabled' className='cursor-pointer'>
+                {t('channels.fingerprint.schedule')}
+              </Label>
+              <p className='text-muted-foreground text-xs'>
+                {enabled ? t('channels.detector.offset') : t('Disabled')}
+              </p>
+            </div>
+            <Controller
+              control={form.control}
+              name='enabled'
+              render={({ field }) => (
+                <Switch
+                  id='detector-enabled'
+                  checked={field.value}
+                  onCheckedChange={(checked) => {
+                    field.onChange(checked)
+                    if (!checked) form.resetField('minutes')
+                  }}
+                />
+              )}
+            />
+          </div>
+
+          {enabled && (
+            <div className='bg-muted/20 space-y-2.5 px-4 py-3'>
+              <div className='flex items-center justify-between gap-3'>
+                <Label htmlFor='detector-minutes' className='text-sm'>
+                  {t('channels.fingerprint.interval')}
+                </Label>
+                <Input
+                  id='detector-minutes'
+                  type='number'
+                  min={1}
+                  max={10080}
+                  required
+                  className='w-24 text-right tabular-nums'
+                  {...form.register('minutes', { valueAsNumber: true })}
+                />
+              </div>
+              <div className='flex flex-wrap items-center gap-1.5'>
+                {INTERVAL_PRESETS.map((preset) => {
+                  const active = minutes === preset.minutes
+                  const label =
+                    preset.unit === 'm'
+                      ? t('channels.detector.minutesShort', {
+                          count: preset.count,
+                        })
+                      : t('channels.detector.hoursShort', {
+                          count: preset.count,
+                        })
+                  return (
+                    <Button
+                      key={preset.minutes}
+                      type='button'
+                      size='xs'
+                      variant={active ? 'secondary' : 'outline'}
+                      className={cn(
+                        'tabular-nums',
+                        active && 'border-foreground/20 font-medium'
+                      )}
+                      onClick={() =>
+                        form.setValue('minutes', preset.minutes, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    >
+                      {label}
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className='bg-muted/35 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5'>
+            <span className='text-muted-foreground flex min-w-0 items-center gap-2 text-xs tabular-nums'>
+              <span
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  hasSchedule && channelEnabled
+                    ? 'bg-success'
+                    : hasSchedule
+                      ? 'bg-warning'
+                      : 'bg-muted-foreground/40'
+                )}
+              />
+              <span className='truncate'>
+                {hasSchedule && channelEnabled && state?.next_run_at
+                  ? t('channels.fingerprint.next', {
+                      model: state.model,
+                      time: dayjs.unix(state.next_run_at).format('MM-DD HH:mm'),
+                    })
+                  : isDirty
+                    ? t('channels.detector.unsaved')
+                    : t('Disabled')}
+              </span>
+            </span>
+            <Button
+              type='submit'
+              variant={isDirty ? 'default' : 'outline'}
+              size='sm'
+              disabled={save.isPending || (enabled && !valid)}
+            >
+              {save.isPending && <Loader2 className='size-3.5 animate-spin' />}
+              {t('channels.fingerprint.save')}
+            </Button>
+          </div>
+        </form>
       </div>
     </>
   )

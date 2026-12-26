@@ -412,6 +412,12 @@ func GetChannel(c *gin.Context) {
 		return
 	}
 	if channel != nil {
+		if kind := c.Query("detector_history"); kind != "" {
+			if err := channel.LoadCheckHistory(kind); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
 		channel.JuiceTestEligible = isJuiceTestEligible(channel)
 		channel.JuiceTestEnabled = channel.IsJuiceTestEnabled()
 		clearChannelInfo(channel)

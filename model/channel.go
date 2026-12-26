@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Channel struct {
@@ -515,6 +516,9 @@ func deleteChannels(tx *gorm.DB, ids []int) error {
 		if err := tx.Where("channel_id IN ?", chunk).Delete(&ChannelDetectorState{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("channel_id IN ?", chunk).Delete(&ChannelCheckRecord{}).Error; err != nil {
+			return err
+		}
 		if err := removeChannelRelations(tx, chunk); err != nil {
 			return err
 		}
@@ -873,10 +877,26 @@ func updateChannelUsedQuota(id int, quota money.USD) {
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {
-	return deleteChannelStatuses([]int64{status})
+	return deleteChannelsByStatus(status)
 }
+
 func DeleteDisabledChannel() (int64, error) {
-	return deleteChannelStatuses([]int64{common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled})
+	return deleteChannelsByStatus(common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled)
+}
+
+func deleteChannelsByStatus(statuses ...int64) (int64, error) {
+	var ids []int
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Channel{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("status IN ?", statuses).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		return deleteChannels(tx, ids)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(ids)), nil
 }
 
 func GetPaginatedTags(offset int, limit int) ([]*string, error) {

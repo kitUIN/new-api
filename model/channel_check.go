@@ -1,9 +1,11 @@
 package model
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,7 +20,36 @@ const (
 	degradationColumns      checkColumns = "degradation_"
 	MaxCheckIntervalMinutes              = 7 * 24 * 60
 	ChannelCheckTimeout                  = 8 * time.Minute
+	checkHistoryLimit                    = 20
 )
+
+// Keep reply history out of channel lists, the relay cache and ordinary saves.
+type ChannelCheckRecord struct {
+	ID        int64  `gorm:"primaryKey;index:idx_channel_check_history,priority:4"`
+	ChannelID int    `gorm:"index:idx_channel_check_history,priority:1"`
+	Kind      string `gorm:"size:16;index:idx_channel_check_history,priority:2"`
+	Scheduled bool   `gorm:"index:idx_channel_check_history,priority:3"`
+	Result    string `gorm:"type:text;not null"`
+}
+
+type CheckHistoryItem[R any] struct {
+	ID        int64 `json:"id"`
+	Scheduled bool  `json:"scheduled"`
+	Result    R     `json:"result" gorm:"type:text"`
+}
+
+func (ch *Channel) LoadCheckHistory(kind string) error {
+	query := DB.Model(&ChannelCheckRecord{}).Select("id", "scheduled", "result").
+		Where("channel_id = ? AND kind = ?", ch.Id, kind).Order("id ASC")
+	switch kind {
+	case "fingerprint":
+		return query.Find(&ch.Fingerprint.History).Error
+	case "degradation":
+		return query.Find(&ch.Degradation.History).Error
+	default:
+		return errors.New("invalid channel detector")
+	}
+}
 
 func nextCheckRunAt(now int64, minutes int) int64 {
 	// Offset each round by 60 to 120 seconds, including the first one.
@@ -92,11 +123,56 @@ func (cols checkColumns) claim(id int, scheduled bool, now int64, name string, m
 }
 
 func (cols checkColumns) finish(id int, until int64, scheduled bool, result driver.Valuer) error {
+	if until <= 0 {
+		return nil
+	}
 	p := string(cols)
 	column := p + "manual"
 	if scheduled {
 		column = p + "scheduled"
 	}
-	return DB.Table("channels").Where("id = ? AND "+p+"running_until = ?", id, until).
-		Updates(map[string]any{column: result, p + "running_until": 0}).Error
+	data, err := common.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Acquire the row with the lease guard before reading the old snapshot.
+		// Neither the release nor a new record is visible until both writes commit.
+		release := tx.Table("channels").Where("id = ? AND "+p+"running_until = ?", id, until).
+			Update(p+"running_until", 0)
+		if release.Error != nil || release.RowsAffected != 1 {
+			return release.Error
+		}
+		kind := strings.TrimSuffix(p, "_")
+		var ids []int64
+		if err := tx.Model(&ChannelCheckRecord{}).
+			Where("channel_id = ? AND kind = ? AND scheduled = ?", id, kind, scheduled).
+			Order("id DESC").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		add := func(snapshot string) error {
+			return tx.Create(&ChannelCheckRecord{ChannelID: id, Kind: kind, Scheduled: scheduled, Result: snapshot}).Error
+		}
+		if len(ids) == 0 {
+			// Preserve the last pre-upgrade result on the first run of each source.
+			var previous sql.NullString
+			if err := tx.Table("channels").Select(column).Where("id = ?", id).Row().Scan(&previous); err != nil {
+				return err
+			}
+			if previous.Valid && previous.String != "" {
+				if err := add(previous.String); err != nil {
+					return err
+				}
+			}
+		}
+		if err := add(string(data)); err != nil {
+			return err
+		}
+		if len(ids) >= checkHistoryLimit {
+			if err := tx.Delete(&ChannelCheckRecord{}, ids[checkHistoryLimit-1:]).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Table("channels").Where("id = ?", id).Update(column, string(data)).Error
+	})
 }

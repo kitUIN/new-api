@@ -21,11 +21,15 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Progress } from '@/components/ui/progress'
 import { StatusBadge } from '@/components/status-badge'
-import type { Channel, FingerprintResult } from '../../types'
+import {
+  detectorDecision,
+  fingerprintMismatch,
+} from '../../lib/detector-history'
+import type { FingerprintResult } from '../../types'
 
 const TOTAL_SAMPLES = 3
 
-function Result({
+export function FingerprintResultCard({
   tag,
   result,
 }: {
@@ -34,86 +38,8 @@ function Result({
 }) {
   const { t, i18n } = useTranslation()
 
-  const hasPrediction =
-    (result.decision === 'scored' || result.decision === 'partial') &&
-    Boolean(result.prediction)
-  const isModelMismatch =
-    hasPrediction &&
-    result.prediction!.trim().toLowerCase() !==
-      result.model.trim().toLowerCase()
-
-  const decisionMeta = (() => {
-    switch (result.decision) {
-      case 'scored':
-        return isModelMismatch
-          ? {
-              summary: t('channels.fingerprint.closest', {
-                model: result.prediction,
-              }),
-              badge: t('channels.fingerprint.status.mismatch'),
-              variant: 'danger' as const,
-            }
-          : {
-              summary: t('channels.fingerprint.closest', {
-                model: result.prediction,
-              }),
-              badge: t('channels.fingerprint.status.scored'),
-              variant: 'success' as const,
-            }
-      case 'partial':
-        return isModelMismatch
-          ? {
-              summary: t('channels.fingerprint.closest', {
-                model: result.prediction,
-              }),
-              badge: t('channels.fingerprint.status.mismatch'),
-              variant: 'danger' as const,
-            }
-          : {
-              summary: t('channels.fingerprint.closest', {
-                model: result.prediction,
-              }),
-              badge: t('channels.fingerprint.status.partial'),
-              variant: 'warning' as const,
-            }
-      case 'not_model':
-        return {
-          summary: t('channels.fingerprint.notModel'),
-          badge: t('channels.fingerprint.status.notModel'),
-          variant: 'danger' as const,
-        }
-      case 'unscorable':
-        return {
-          summary: t('channels.fingerprint.unscorable'),
-          badge: t('channels.fingerprint.status.error'),
-          variant: 'warning' as const,
-        }
-      case 'invalid_model':
-        return {
-          summary: t('channels.fingerprint.invalidModel'),
-          badge: t('channels.fingerprint.status.error'),
-          variant: 'danger' as const,
-        }
-      case 'reference_error':
-        return {
-          summary: t('channels.fingerprint.referenceError'),
-          badge: t('channels.fingerprint.status.error'),
-          variant: 'danger' as const,
-        }
-      case 'request_error':
-        return {
-          summary: t('channels.fingerprint.requestError'),
-          badge: t('channels.fingerprint.status.error'),
-          variant: 'danger' as const,
-        }
-      default:
-        return {
-          summary: t('channels.fingerprint.detectorError'),
-          badge: t('channels.fingerprint.status.error'),
-          variant: 'danger' as const,
-        }
-    }
-  })()
+  const decisionMeta = detectorDecision(result, t)
+  const isModelMismatch = fingerprintMismatch(result)
 
   const usedOutputs = Math.max(0, Math.min(TOTAL_SAMPLES, result.used_outputs))
   const probabilityPercent =
@@ -164,7 +90,7 @@ function Result({
       </div>
 
       {isModelMismatch && (
-        <div className='text-destructive/90 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+        <div className='text-destructive/90 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere'>
           <span>
             {t('channels.fingerprint.expectedModel')}:{' '}
             <code className='font-mono'>{result.model}</code>
@@ -238,37 +164,6 @@ function Result({
             </div>
           )}
         </div>
-      )}
-    </div>
-  )
-}
-
-export function FingerprintResults({
-  state,
-}: {
-  state: Channel['fingerprint']
-}) {
-  const { t } = useTranslation()
-  if (!state?.manual && !state?.scheduled) {
-    return (
-      <div className='text-muted-foreground rounded-lg border border-dashed px-4 py-6 text-center text-xs'>
-        {t('channels.detector.empty')}
-      </div>
-    )
-  }
-  return (
-    <div aria-live='polite' className='grid min-w-0 gap-2.5'>
-      {state.manual && (
-        <Result
-          tag={t('channels.detector.manualTag')}
-          result={state.manual}
-        />
-      )}
-      {state.scheduled && (
-        <Result
-          tag={t('channels.detector.scheduledTag')}
-          result={state.scheduled}
-        />
       )}
     </div>
   )

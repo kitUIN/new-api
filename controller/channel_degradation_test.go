@@ -128,6 +128,30 @@ func TestChannelDegradationAPI(t *testing.T) {
 	require.NoError(t, model.DB.Table("channels").Where("id = ?", ch.Id).Update("model_mapping", "").Error)
 	runDue()
 	require.Equal(t, "invalid_model", load().ScheduledResult.Decision)
+	router.GET("/:id", GetChannel)
+	history := func(query string) []model.CheckHistoryItem[model.DegradationResult] {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/1"+query, nil))
+		require.Equal(t, 200, w.Code)
+		require.NotContains(t, w.Body.String(), "off\\nactive")
+		var res struct {
+			Success bool          `json:"success"`
+			Data    model.Channel `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
+		require.True(t, res.Success)
+		return res.Data.Degradation.History
+	}
+	require.Empty(t, history(""))
+	require.Empty(t, history("?detector_history=fingerprint"))
+	items := history("?detector_history=degradation")
+	require.Len(t, items, 3)
+	require.False(t, items[0].Scheduled)
+	require.Equal(t, *manual.ManualResult, items[0].Result)
+	require.True(t, items[1].Scheduled)
+	require.Equal(t, *scheduled.ScheduledResult, items[1].Result)
+	require.Equal(t, "invalid_model", items[2].Result.Decision)
+	require.Greater(t, items[2].ID, items[1].ID)
 	require.True(t, call("PUT", "/1/schedule", `{"interval_minutes":0,"stream":false}`))
 	require.False(t, load().IsStream())
 	require.Zero(t, load().NextCheckAt)

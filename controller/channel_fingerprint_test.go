@@ -30,7 +30,7 @@ func setupChannelTestDB(t *testing.T) {
 		model.DB, common.LogConsumeEnabled, common.RedisEnabled = original, logging, redis
 		require.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelDetectorState{}, &model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelDetectorState{}, &model.ChannelCheckRecord{}, &model.User{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "admin", Group: "default"}).Error)
 }
 

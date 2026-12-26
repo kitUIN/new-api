@@ -10,13 +10,14 @@ import (
 // The columns belong to the detector. Ordinary channel creates, copies and
 // saves (including stale cached channels) must never write them.
 type ChannelFingerprint struct {
-	Model           string             `json:"model" gorm:"->;type:varchar(255);default:''"`
-	IntervalMinutes int                `json:"interval_minutes" gorm:"->;default:0"`
-	NextRunAt       int64              `json:"next_run_at" gorm:"->;default:0;index"`
-	RunningUntil    int64              `json:"running_until" gorm:"->;default:0"`
-	Stream          *bool              `json:"stream,omitempty" gorm:"->"`
-	Manual          *FingerprintResult `json:"manual" gorm:"->;type:text"`
-	Scheduled       *FingerprintResult `json:"scheduled" gorm:"->;type:text"`
+	Model           string                                `json:"model" gorm:"->;type:varchar(255);default:''"`
+	IntervalMinutes int                                   `json:"interval_minutes" gorm:"->;default:0"`
+	NextRunAt       int64                                 `json:"next_run_at" gorm:"->;default:0;index"`
+	RunningUntil    int64                                 `json:"running_until" gorm:"->;default:0"`
+	Stream          *bool                                 `json:"stream,omitempty" gorm:"->"`
+	Manual          *FingerprintResult                    `json:"manual" gorm:"->;type:text"`
+	Scheduled       *FingerprintResult                    `json:"scheduled" gorm:"->;type:text"`
+	History         []CheckHistoryItem[FingerprintResult] `json:"history,omitempty" gorm:"-"`
 }
 
 // Only persist the summary. The replies and upstream errors can contain

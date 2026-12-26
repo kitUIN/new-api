@@ -285,6 +285,7 @@ func InitLogDB() (err error) {
 func migrateChannelTables(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&Channel{},
+		&ChannelCheckRecord{},
 		&ChannelProvider{},
 		&Ability{},
 		&ChannelGroup{},

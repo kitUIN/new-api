@@ -84,6 +84,16 @@ const fingerprintResultSchema = detectorResultSchema.extend({
 
 export type FingerprintResult = z.infer<typeof fingerprintResultSchema>
 
+function detectorStateSchema<R extends z.ZodType>(result: R) {
+  return detectorScheduleSchema.extend({
+    manual: result.nullable(),
+    scheduled: result.nullable(),
+    history: z
+      .array(z.object({ id: z.number(), scheduled: z.boolean(), result }))
+      .optional(),
+  })
+}
+
 export const channelSchema = z.object({
   id: z.number(),
   openai_account_id: z.number().optional(),
@@ -108,18 +118,8 @@ export const channelSchema = z.object({
   juice_test_error: z.string().default(''),
   juice_test_eligible: z.boolean().default(false),
   juice_test_enabled: z.boolean().default(false),
-  fingerprint: detectorScheduleSchema
-    .extend({
-      manual: fingerprintResultSchema.nullable(),
-      scheduled: fingerprintResultSchema.nullable(),
-    })
-    .optional(),
-  degradation: detectorScheduleSchema
-    .extend({
-      manual: degradationResultSchema.nullable(),
-      scheduled: degradationResultSchema.nullable(),
-    })
-    .optional(),
+  fingerprint: detectorStateSchema(fingerprintResultSchema).optional(),
+  degradation: detectorStateSchema(degradationResultSchema).optional(),
   base_url: z.string().nullish(),
   other: z.string().default(''),
   balance: z.number().default(0), // in USD
