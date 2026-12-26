@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -9,6 +10,49 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestGroupModelBatchAndAvailabilityQueries(t *testing.T) {
+	truncateTables(t)
+	original := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = original })
+	groups := make([]string, 501)
+	for i := range groups {
+		groups[i] = fmt.Sprintf("batch-%d", i)
+	}
+	require.NoError(t, DB.Create(&[]Ability{
+		{Group: groups[0], Model: "gpt-4o-gizmo-*", ChannelId: 1, Enabled: true},
+		{Group: groups[0], Model: "gpt-4o-gizmo-*", ChannelId: 2, Enabled: true},
+		{Group: groups[0], Model: "gpt-4o-gizmo-abc", ChannelId: 3, Enabled: false},
+		{Group: groups[500], Model: "other", ChannelId: 1, Enabled: true},
+		{Group: "private", Model: "hidden", ChannelId: 1, Enabled: true},
+	}).Error)
+	queries := 0
+	callback := DB.Callback().Query()
+	require.NoError(t, callback.After("gorm:query").Register(t.Name(), func(tx *gorm.DB) {
+		if tx.Statement.Table == "abilities" {
+			queries++
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, callback.Remove(t.Name())) })
+	models, err := GetEnabledModelsByGroup(nil)
+	require.NoError(t, err)
+	require.Empty(t, models)
+	require.Zero(t, queries)
+	models, err = GetEnabledModelsByGroup(append(groups, groups[0]))
+	require.NoError(t, err)
+	require.Equal(t, 2, queries)
+	require.Len(t, models, len(groups))
+	require.Equal(t, []string{"gpt-4o-gizmo-*"}, models[groups[0]])
+	require.Equal(t, []string{}, models[groups[1]])
+	require.Equal(t, []string{"other"}, models[groups[500]])
+	require.NotContains(t, models, "private")
+	queries = 0
+	require.True(t, HasAvailableChannelForGroupModel(groups[0], "gpt-4o-gizmo-abc"))
+	require.True(t, IsChannelEnabledForGroupModel(groups[0], "gpt-4o-gizmo-abc", 2))
+	require.False(t, IsChannelEnabledForGroupModel(groups[0], "gpt-4o-gizmo-abc", 3))
+	require.Equal(t, 3, queries)
+}
 
 func TestSetGroupChannelsPreservesOtherMemberships(t *testing.T) {
 	truncateTables(t)

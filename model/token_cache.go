@@ -70,14 +70,17 @@ func cacheSetTokenField(key string, field string, value string) error {
 
 // CacheGetTokenByKey 从缓存中获取 token，如果缓存中不存在，则从数据库中获取
 func cacheGetTokenByKey(key string) (*Token, error) {
-	hmacKey := common.GenerateHMAC(key)
 	if !common.RedisEnabled {
 		return nil, fmt.Errorf("redis is not enabled")
 	}
+	hmacKey := common.GenerateHMAC(key)
 	var token Token
 	err := common.RedisHGetObj(fmt.Sprintf("usd:token:%s", hmacKey), &token)
 	if err != nil {
 		return nil, err
+	}
+	if token.Id <= 0 || token.UserId <= 0 {
+		return nil, fmt.Errorf("incomplete token cache")
 	}
 	token.Key = key
 	return &token, nil

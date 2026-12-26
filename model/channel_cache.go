@@ -1,11 +1,11 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	selection "github.com/QuantumNous/new-api/internal/routing"
 	"math/rand"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	selection "github.com/QuantumNous/new-api/internal/routing"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/go-redis/redis/v8"
 )
@@ -54,6 +55,12 @@ func publishChannelChange(id int) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = common.RDB.Publish(ctx, channelTopic, usageLogNodeID+":"+strconv.Itoa(id)).Err()
+}
+
+func sortChannelIDs(ids []int, group string, channels map[int]*Channel) {
+	slices.SortFunc(ids, func(a, b int) int {
+		return cmp.Or(cmp.Compare(channels[b].groupPriority(group), channels[a].groupPriority(group)), cmp.Compare(a, b))
+	})
 }
 
 func ReloadChannelCache(ctx context.Context, id int) (err error) {
@@ -115,15 +122,8 @@ func ReloadChannelCache(ctx context.Context, id int) (err error) {
 
 	// sort by priority
 	for group, model2channels := range newGroup2model2channels {
-		for model, channels := range model2channels {
-			sort.Slice(channels, func(i, j int) bool {
-				a, b := newChannelId2channel[channels[i]].groupPriority(group), newChannelId2channel[channels[j]].groupPriority(group)
-				if a == b {
-					return channels[i] < channels[j]
-				}
-				return a > b
-			})
-			newGroup2model2channels[group][model] = channels
+		for _, ids := range model2channels {
+			sortChannelIDs(ids, group, newChannelId2channel)
 		}
 	}
 
@@ -228,62 +228,51 @@ func selectChannel(group, model string, retry int, excludedChannelIDs []int, ste
 	if len(channels) == 0 {
 		return nil, nil
 	}
-
-	excludedSet := buildExcludedChannelIDSet(excludedChannelIDs)
-	candidateIDs := make([]int, 0, len(channels))
-	for _, channelID := range channels {
-		channel, ok := channelsIDM[channelID]
-		if !ok {
-			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelID)
-		}
-		if channel.Status != common.ChannelStatusEnabled {
-			continue
-		}
-		if _, excluded := excludedSet[channelID]; excluded {
-			continue
-		}
-		candidateIDs = append(candidateIDs, channelID)
-	}
-	channels = candidateIDs
-	if len(channels) == 0 {
-		return nil, nil
-	}
-
 	if len(channels) == 1 {
-		if channel, ok := channelsIDM[channels[0]]; ok {
-			step.Channel, step.Priority, step.Candidates = channel.Id, channel.groupPriority(group), 1
-			return channel, nil
+		id := channels[0]
+		ch := channelsIDM[id]
+		if ch == nil {
+			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", id)
 		}
-		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channels[0])
-	}
-
-	uniquePriorities := make(map[int]bool)
-	for _, channelId := range channels {
-		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.groupPriority(group))] = true
-		} else {
-			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
+		if ch.Status != common.ChannelStatusEnabled || slices.Contains(excludedChannelIDs, id) {
+			return nil, nil
 		}
+		step.Channel, step.Priority, step.Candidates = id, ch.groupPriority(group), 1
+		return ch, nil
 	}
-	var sortedUniquePriorities []int
-	for priority := range uniquePriorities {
-		sortedUniquePriorities = append(sortedUniquePriorities, priority)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
+	return drawCachedChannelPool(group, channels, retry, excludedChannelIDs, step, intn)
+}
 
-	if retry >= len(uniquePriorities) {
-		retry = len(uniquePriorities) - 1
-	}
-	targetPriority := int64(sortedUniquePriorities[retry])
-
-	pool := make([]channelChoice, 0, len(channels))
+// The caller holds channelSyncLock for the entire draw. Keep the pool
+// allocation off the single-channel path.
+func drawCachedChannelPool(group string, channels []int, retry int, excludedChannelIDs []int, step *ChannelRouteStep, intn func(int) int) (*Channel, error) {
+	excludedSet := buildExcludedChannelIDSet(excludedChannelIDs)
+	// The snapshot is ordered by group priority. Count only non-empty
+	// tiers and keep the last one when retry exceeds the available tiers.
+	var local [16]channelChoice
+	pool := local[:0]
 	for _, id := range channels {
 		ch := channelsIDM[id]
-		if ch.groupPriority(group) == targetPriority {
-			pool = append(pool, channelChoice{ID: id, Weight: ch.groupWeight(group)})
+		if ch == nil {
+			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", id)
 		}
+		if _, excluded := excludedSet[id]; excluded || ch.Status != common.ChannelStatusEnabled {
+			continue
+		}
+		priority := ch.groupPriority(group)
+		if len(pool) > 0 && priority != step.Priority {
+			if retry <= 0 {
+				break
+			}
+			retry--
+			pool = pool[:0]
+		}
+		step.Priority = priority
+		pool = append(pool, channelChoice{ID: id, Weight: ch.groupWeight(group)})
 	}
-	step.Priority = targetPriority
+	if len(pool) == 0 {
+		return nil, nil
+	}
 	return channelsIDM[drawChannel(pool, step, intn)], nil
 }
 
@@ -381,5 +370,20 @@ func CacheUpdateChannel(channel *Channel) {
 	if channel == nil {
 		return
 	}
+	old := channelsIDM[channel.Id]
 	channelsIDM[channel.Id] = channel
+	if old == nil {
+		return
+	}
+	// A partial refresh can carry a different priority from the snapshot.
+	for group, models := range group2model2channels {
+		if old.groupPriority(group) == channel.groupPriority(group) {
+			continue
+		}
+		for _, ids := range models {
+			if slices.Contains(ids, channel.Id) {
+				sortChannelIDs(ids, group, channelsIDM)
+			}
+		}
+	}
 }

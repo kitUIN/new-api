@@ -17,7 +17,7 @@ func IsChannelEnabledForGroupModel(group string, modelName string, channelID int
 
 func isChannelEnabledForConcreteGroupModel(group string, modelName string, channelID int) bool {
 	if !common.MemoryCacheEnabled {
-		return isChannelEnabledForGroupModelDB(group, modelName, channelID)
+		return channelID > 0 && hasEnabledAbility(group, modelName, channelID)
 	}
 
 	channelSyncLock.RLock()
@@ -82,7 +82,7 @@ func HasAvailableChannelForConcreteGroupModel(group, modelName string) bool {
 
 func hasAvailableChannelForConcreteGroupModel(group string, modelName string) bool {
 	if !common.MemoryCacheEnabled {
-		return hasAvailableChannelForGroupModelDB(group, modelName)
+		return hasEnabledAbility(group, modelName, 0)
 	}
 
 	channelSyncLock.RLock()
@@ -99,44 +99,20 @@ func hasAvailableChannelForConcreteGroupModel(group string, modelName string) bo
 	return normalized != "" && normalized != modelName && len(group2model2channels[group][normalized]) > 0
 }
 
-func isChannelEnabledForGroupModelDB(group string, modelName string, channelID int) bool {
-	groupCol := channelSatisfyGroupCol()
-	var count int64
-	err := DB.Model(&Ability{}).
-		Where(groupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, modelName, channelID, true).
-		Count(&count).Error
-	if err == nil && count > 0 {
-		return true
+// An availability probe only needs one match. Exact and normalized names
+// are alternatives here; the draw still gives exact names precedence.
+func hasEnabledAbility(group, modelName string, channelID int) bool {
+	query := DB.Model(&Ability{}).Where(channelSatisfyGroupCol()+" = ? AND enabled = ?", group, true)
+	if channelID > 0 {
+		query = query.Where("channel_id = ?", channelID)
 	}
-	normalized := ratio_setting.FormatMatchingModelName(modelName)
-	if normalized == "" || normalized == modelName {
-		return false
+	if normalized := ratio_setting.FormatMatchingModelName(modelName); normalized != "" && normalized != modelName {
+		query = query.Where("model IN ?", []string{modelName, normalized})
+	} else {
+		query = query.Where("model = ?", modelName)
 	}
-	count = 0
-	err = DB.Model(&Ability{}).
-		Where(groupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, normalized, channelID, true).
-		Count(&count).Error
-	return err == nil && count > 0
-}
-
-func hasAvailableChannelForGroupModelDB(group string, modelName string) bool {
-	groupCol := channelSatisfyGroupCol()
-	var count int64
-	err := DB.Model(&Ability{}).
-		Where(groupCol+" = ? and model = ? and enabled = ?", group, modelName, true).
-		Count(&count).Error
-	if err == nil && count > 0 {
-		return true
-	}
-	normalized := ratio_setting.FormatMatchingModelName(modelName)
-	if normalized == "" || normalized == modelName {
-		return false
-	}
-	count = 0
-	err = DB.Model(&Ability{}).
-		Where(groupCol+" = ? and model = ? and enabled = ?", group, normalized, true).
-		Count(&count).Error
-	return err == nil && count > 0
+	var ids []int
+	return query.Limit(1).Pluck("channel_id", &ids).Error == nil && len(ids) > 0
 }
 
 func isChannelIDInList(list []int, channelID int) bool {

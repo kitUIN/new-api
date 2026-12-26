@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/routing"
 	"github.com/QuantumNous/new-api/setting"
@@ -196,10 +197,29 @@ func GetUserGroupModels(userGroup, group string) []string {
 	} else if IsRuleAutoGroup(group) {
 		groups = GetRuleAutoGroupCandidates(userGroup, group)
 	}
+	models, err := GetGroupModelUnion(groups)
+	if err != nil {
+		common.SysError("failed to list group models: " + err.Error())
+		return []string{}
+	}
+	return models
+}
+
+// GetGroupModelUnion expects the caller to supply only accessible groups.
+func GetGroupModelUnion(groups []string) ([]string, error) {
+	byGroup, err := model.GetEnabledModelsByGroup(groups)
+	if err != nil {
+		return nil, err
+	}
+	if len(groups) == 1 {
+		models := byGroup[groups[0]]
+		sort.Strings(models)
+		return models, nil
+	}
 	models := make([]string, 0)
 	seen := make(map[string]bool)
 	for _, candidate := range groups {
-		for _, name := range model.GetGroupEnabledModels(candidate) {
+		for _, name := range byGroup[candidate] {
 			if !seen[name] {
 				seen[name] = true
 				models = append(models, name)
@@ -207,7 +227,7 @@ func GetUserGroupModels(userGroup, group string) []string {
 		}
 	}
 	sort.Strings(models)
-	return models
+	return models, nil
 }
 
 // GetUserAutoGroup 根据用户分组获取自动分组设置

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 
@@ -170,10 +171,57 @@ func GetGroupEnabledModels(group string) []string {
 	if ratio_setting.IsGroupCombination(group) {
 		return GetGroupCombinationEnabledModels(group)
 	}
-	var models []string
-	// Find distinct models
-	DB.Table("abilities").Where(channelSatisfyGroupCol()+" = ? and enabled = ?", group, true).Distinct("model").Pluck("model", &models)
+	models, err := concreteGroupModels(group)
+	if err != nil {
+		common.SysError("failed to list group models: " + err.Error())
+	}
 	return models
+}
+
+func concreteGroupModels(group string) ([]string, error) {
+	models := make([]string, 0)
+	err := DB.Model(&Ability{}).Where(channelSatisfyGroupCol()+" = ? AND enabled = ?", group, true).
+		Distinct("model").Pluck("model", &models).Error
+	return models, err
+}
+
+// GetEnabledModelsByGroup batches concrete groups. A virtual group's visible
+// models still come from its member restrictions or legacy channel routes.
+func GetEnabledModelsByGroup(groups []string) (map[string][]string, error) {
+	result := make(map[string][]string, len(groups))
+	concrete := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if _, seen := result[group]; seen {
+			continue
+		}
+		if ratio_setting.IsGroupCombination(group) {
+			result[group] = GetGroupCombinationEnabledModels(group)
+			continue
+		}
+		result[group] = []string{}
+		concrete = append(concrete, group)
+	}
+	for batch := range slices.Chunk(concrete, 500) {
+		if len(batch) == 1 {
+			models, err := concreteGroupModels(batch[0])
+			if err != nil {
+				return nil, err
+			}
+			result[batch[0]] = models
+			continue
+		}
+		var rows []struct{ Group, Model string }
+		err := DB.Model(&Ability{}).Distinct("group", "model").
+			Where(channelSatisfyGroupCol()+" IN ? AND enabled = ?", batch, true).
+			Find(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			result[row.Group] = append(result[row.Group], row.Model)
+		}
+	}
+	return result, nil
 }
 
 func GetEnabledModels() []string {
@@ -306,7 +354,7 @@ func getChannelWithTrace(group, model string, retry int, excludedChannelIDs []in
 		return nil, err
 	}
 	var abilities []Ability
-	if err := query.Find(&abilities).Error; err != nil {
+	if err := query.Select("abilities.channel_id", "abilities.weight", "abilities.priority").Find(&abilities).Error; err != nil {
 		return nil, err
 	}
 	if len(abilities) == 0 {

@@ -294,16 +294,21 @@ func SearchUsers(keyword string, group string, startIdx int, num int) ([]*User, 
 }
 
 func GetUserById(id int, selectAll bool) (*User, error) {
+	query := DB
+	if !selectAll {
+		query = query.Omit("password")
+	}
+	return loadUserByID(query, id)
+}
+
+// Projections must include next_quota_expiry. Only a due wallet needs to
+// load and decode its lots, under the lock in refreshTemporaryQuota.
+func loadUserByID(query *gorm.DB, id int) (*User, error) {
 	if id == 0 {
 		return nil, errors.New("id 为空！")
 	}
 	user := User{Id: id}
-	var err error = nil
-	if selectAll {
-		err = DB.First(&user, "id = ?", id).Error
-	} else {
-		err = DB.Omit("password").First(&user, "id = ?", id).Error
-	}
+	err := query.First(&user).Error
 	if err == nil && user.quotaDue(common.GetTimestamp()) {
 		err = refreshTemporaryQuota(&user)
 	}

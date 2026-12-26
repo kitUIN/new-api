@@ -82,45 +82,39 @@ func updateUserCache(user User) error {
 }
 
 // GetUserCache gets complete user cache from hash
-func GetUserCache(userId int) (userCache *UserBase, err error) {
-	var user *User
-	var fromDB bool
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) && user != nil {
-			gopool.Go(func() {
-				if err := updateUserCache(*user); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
-				}
-			})
+func GetUserCache(userId int) (*UserBase, error) {
+	if common.RedisEnabled {
+		cached, err := cacheGetUserBase(userId)
+		if err == nil && (cached.NextQuotaExpiry == 0 || cached.NextQuotaExpiry > common.GetTimestamp()) {
+			return cached, nil
 		}
-	}()
-
-	// Try getting from Redis first
-	userCache, err = cacheGetUserBase(userId)
-	if err == nil && (userCache.NextQuotaExpiry == 0 || userCache.NextQuotaExpiry > common.GetTimestamp()) {
-		return userCache, nil
 	}
 
-	// If Redis fails, get from DB
-	fromDB = true
-	user, err = GetUserById(userId, false)
+	// Keep this projection in sync with User.ToBaseUser.
+	query := DB.Select("id", "group", "email", "quota", "dividend_quota", "next_quota_expiry",
+		"status", "username", "qq_id", "setting", "concurrency_limit")
+	user, err := loadUserByID(query, userId)
 	if err != nil {
-		return nil, err // Return nil and error if DB lookup fails
+		return nil, err
 	}
-
+	if common.RedisEnabled {
+		gopool.Go(func() {
+			if err := updateUserCache(*user); err != nil {
+				common.SysLog("failed to update user cache: " + err.Error())
+			}
+		})
+	}
 	return user.ToBaseUser(), nil
 }
 
 func cacheGetUserBase(userId int) (*UserBase, error) {
-	if !common.RedisEnabled {
-		return nil, fmt.Errorf("redis is not enabled")
-	}
 	var userCache UserBase
-	// Try getting from Redis first
 	err := common.RedisHGetObj(getUserCacheKey(userId), &userCache)
 	if err != nil {
 		return nil, err
+	}
+	if userCache.Id <= 0 || userCache.Id != userId {
+		return nil, fmt.Errorf("incomplete user cache")
 	}
 	return &userCache, nil
 }
