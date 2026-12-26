@@ -63,15 +63,6 @@ type Release struct {
 	signingKey                      ed25519.PrivateKey
 }
 
-func env(name string) string { return strings.TrimSpace(os.Getenv("CODEX_HELPER_" + name)) }
-func Origin() string         { return env("ORIGIN") }
-func TrustedURLs() []string {
-	if env("API_URLS") == "" {
-		return []string{Origin() + "/v1"}
-	}
-	return strings.Split(env("API_URLS"), ",")
-}
-
 func validSHA(pin string) bool { v, err := hex.DecodeString(pin); return err == nil && len(v) == 32 }
 
 // Match the helper's canonical HTTPS origin check before signing a download.
@@ -105,37 +96,6 @@ func validConfigOrigin(origin string) bool {
 	return !numericLabel.MatchString(labels[len(labels)-1])
 }
 
-func Load() (Release, error) {
-	r := Release{Repo: env("REPOSITORY"), Version: env("VERSION"), Pin: strings.ToLower(env("MANIFEST_SHA256")), Dir: env("CACHE"), Signer: env("SIGNER")}
-	if r.Dir == "" {
-		r.Dir = filepath.Join("data", "codex-helper")
-	}
-	r.Keys = h.Keyring{Origin: Origin(), Keys: make(map[string][]byte)}
-	if !validConfigOrigin(r.Keys.Origin) || !repoPattern.MatchString(r.Repo) || !versionPattern.MatchString(r.Version) || len(r.Version) > 64 || !validSHA(r.Pin) || (r.Signer != "" && !filepath.IsAbs(r.Signer)) {
-		return r, errors.New("invalid ChatGPT helper release, origin, manifest pin or signing adapter")
-	}
-	seed, err := base64.StdEncoding.Strict().DecodeString(env("SIGNING_SEED"))
-	if err != nil || len(seed) != ed25519.SeedSize || bytes.Equal(seed, make([]byte, ed25519.SeedSize)) {
-		return r, errors.New("invalid or missing CODEX_HELPER_SIGNING_SEED")
-	}
-	for _, pair := range strings.Split(env("KEYS"), ",") {
-		id, encoded, ok := strings.Cut(pair, ":")
-		key, err := base64.StdEncoding.DecodeString(encoded)
-		if !ok || err != nil || len(key) != 32 || !keyIDPattern.MatchString(id) || r.Keys.Keys[id] != nil {
-			return r, errors.New("invalid ChatGPT helper keyring")
-		}
-		if bytes.Equal(key, seed) {
-			return r, errors.New("ChatGPT helper signing and grant keys must be independent")
-		}
-		if r.Keys.Active == "" {
-			r.Keys.Active = id
-		}
-		r.Keys.Keys[id] = key
-	}
-	r.signingKey = ed25519.NewKeyFromSeed(seed)
-	return r, nil
-}
-
 var client = &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 	host := req.URL.Hostname()
 	if len(via) > 4 || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Port() != "" || (host != "github.com" && host != "release-assets.githubusercontent.com" && host != "objects.githubusercontent.com") {
@@ -161,17 +121,7 @@ func readFile(path string, limit int64) ([]byte, error) {
 	return readBounded(f, limit)
 }
 
-// Cache only content-addressed, verified Release assets. Recheck on every use.
-func (r Release) fetch(ctx context.Context, name, pin string, limit int64) ([]byte, error) {
-	if !validSHA(pin) {
-		return nil, h.ErrUnavailable
-	}
-	dst := filepath.Join(r.Dir, pin)
-	downloadLock.Lock()
-	defer downloadLock.Unlock()
-	if b, err := readFile(dst, limit); err == nil && h.Digest(b) == pin {
-		return b, nil
-	}
+func (r Release) download(ctx context.Context, name string, limit int64) ([]byte, error) {
 	url := fmt.Sprintf("https://github.com/%s/releases/download/v%s/%s", r.Repo, r.Version, name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -185,30 +135,52 @@ func (r Release) fetch(ctx context.Context, name, pin string, limit int64) ([]by
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ChatGPT helper Release %s returned %d", name, res.StatusCode)
 	}
-	b, err := readBounded(res.Body, limit)
-	if err != nil || h.Digest(b) != pin {
+	return readBounded(res.Body, limit)
+}
+
+// Cache only content-addressed, verified Release assets. Recheck on every use.
+func (r Release) fetch(ctx context.Context, name, pin string, limit int64) ([]byte, error) {
+	if !validSHA(pin) {
+		return nil, h.ErrUnavailable
+	}
+	dst := filepath.Join(r.Dir, pin)
+	downloadLock.Lock()
+	defer downloadLock.Unlock()
+	if b, err := readFile(dst, limit); err == nil && h.Digest(b) == pin {
+		return b, nil
+	}
+	b, err := r.download(ctx, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	if h.Digest(b) != pin {
 		return nil, errors.New("ChatGPT helper Release integrity check failed")
 	}
-	if err = os.MkdirAll(r.Dir, 0700); err != nil {
+	if err = r.cache(pin, b); err != nil {
 		return nil, err
+	}
+	return b, nil
+}
+
+// Callers hold downloadLock and supply the SHA-256 of b.
+func (r Release) cache(pin string, b []byte) error {
+	if err := os.MkdirAll(r.Dir, 0700); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(r.Dir, "download-")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(b)
 	closeErr := tmp.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if closeErr != nil {
-		return nil, closeErr
+		return closeErr
 	}
-	if err = os.Rename(tmp.Name(), dst); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return os.Rename(tmp.Name(), filepath.Join(r.Dir, pin))
 }
 
 func (r Release) template(ctx context.Context, arch string) ([]byte, Asset, error) {
@@ -221,7 +193,7 @@ func (r Release) template(ctx context.Context, arch string) ([]byte, Asset, erro
 		m.ID != h.ResourceID || m.Capacity != h.ResourceSize || (arch != "x64" && arch != "arm64") {
 		return nil, Asset{}, errors.New("ChatGPT helper manifest does not match this deployment")
 	}
-	if len(r.signingKey) != ed25519.PrivateKeySize || m.PublicKey != base64.StdEncoding.EncodeToString(r.signingKey.Public().(ed25519.PublicKey)) {
+	if len(r.signingKey) != ed25519.PrivateKeySize || m.PublicKey != r.PublicKey() {
 		return nil, Asset{}, errors.New("ChatGPT helper template public key does not match the signing key")
 	}
 	asset := m.Assets[arch]

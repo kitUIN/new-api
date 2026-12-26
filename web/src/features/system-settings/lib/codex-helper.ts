@@ -30,7 +30,21 @@ const quickSetup = z.object({
   quota_usd: z.number().min(0.000000001).max(1_000_000_000).nullable(),
 })
 
+const deployment = z.object({
+  origin: z.string().trim(),
+  api_urls: z.string().trim(),
+  repository: z.string().trim(),
+  version: z.string().trim(),
+  cache: z.string().trim(),
+  signer: z.string().trim(),
+})
+
 export const helperSchema = z.object({
+  deployment,
+  public_key: z.string(),
+  resolved_version: z.string(),
+  signing_seed: z.string().trim(),
+  keys: z.string().trim(),
   config_revision: z.number().int().nonnegative(),
   enabled: z.boolean(),
   grant_ttl_seconds: z.number().int().positive().max(9223372036),
@@ -57,12 +71,39 @@ export const helperSchema = z.object({
 
 export type HelperSettings = z.infer<typeof helperSchema>
 
-export const savedHelperSchema = helperSchema.extend({
-  quick_setup: quickSetup.default({
-    enabled: true,
-    name: 'Codex Helper',
-    group: '',
-    lifetime_days: 0,
-    quota_usd: null,
-  }),
-})
+export const savedHelperSchema = helperSchema
+  .omit({ signing_seed: true, keys: true })
+  .extend({
+    deployment: deployment.default({
+      origin: '',
+      api_urls: '',
+      repository: '',
+      version: '',
+      cache: '',
+      signer: '',
+    }),
+    public_key: z.string().default(''),
+    resolved_version: z.string().default(''),
+    quick_setup: quickSetup.default({
+      enabled: true,
+      name: 'Codex Helper',
+      group: '',
+      lifetime_days: 0,
+      quota_usd: null,
+    }),
+  })
+  .transform((value) => ({
+    ...value,
+    signing_seed: '',
+    keys: '',
+  }))
+
+export function helperPayload(values: HelperSettings): string {
+  return JSON.stringify({
+    ...values,
+    public_key: undefined,
+    resolved_version: undefined,
+    signing_seed: values.signing_seed || undefined,
+    keys: values.keys || undefined,
+  })
+}

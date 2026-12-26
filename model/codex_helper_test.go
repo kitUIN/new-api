@@ -2,14 +2,109 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
+	"github.com/QuantumNous/new-api/pkg/helperrelease"
 	"github.com/stretchr/testify/require"
 )
+
+func helperJSON(cfg any) string { b, _ := common.Marshal(cfg); return string(b) }
+
+func helperTestSecrets(t *testing.T) {
+	t.Helper()
+	old, previous := common.OptionMap, common.CryptoSecret
+	common.OptionMap = map[string]string{}
+	common.CryptoSecret = "test-helper-secret"
+	t.Cleanup(func() { common.OptionMap, common.CryptoSecret = old, previous })
+}
+
+func TestCodexHelperLegacySettings(t *testing.T) {
+	db := setupInvitationTestDB(t)
+	require.NoError(t, db.AutoMigrate(&Option{}))
+	helperTestSecrets(t)
+	legacy := h.Defaults("https://example.org")
+	legacy.Enabled, legacy.Revision = true, 7
+	raw := helperJSON(legacy)
+	require.NoError(t, db.Create(&Option{Key: h.OptionKey, Value: raw}).Error)
+	require.NoError(t, updateOptionMap(h.OptionKey, raw))
+	var view HelperSettings
+	require.NoError(t, common.UnmarshalJsonStr(common.OptionMap[h.OptionKey], &view))
+	require.False(t, view.Enabled)
+	require.Equal(t, legacy.URL, view.URL)
+	require.Equal(t, legacy.Revision, view.Revision)
+	require.Empty(t, view.PublicKey)
+	view.Deployment.Origin = "https://example.org"
+	view.Deployment.Version = "v1.2.3"
+	view.ResolvedVersion = "9.9.9"
+	view.PublicKey = "client-supplied"
+	require.NoError(t, UpdateOption(h.OptionKey, helperJSON(view)))
+	row, err := readHelper(db)
+	require.NoError(t, err)
+	require.Equal(t, "1.2.3", row.Deployment.Version)
+	require.Empty(t, row.ResolvedVersion)
+	require.NotEqual(t, view.PublicKey, row.PublicKey)
+	require.Equal(t, legacy.Revision+1, row.Revision)
+	require.Equal(t, legacy.URL, row.URL)
+}
+
+func TestCodexHelperPrivateSettings(t *testing.T) {
+	db := setupInvitationTestDB(t)
+	require.NoError(t, db.AutoMigrate(&Option{}))
+	helperTestSecrets(t)
+	cfg := HelperSettings{Settings: h.Defaults(""), Deployment: helperrelease.Deployment{Origin: "https://example.org"}}
+	require.NoError(t, UpdateOption(h.OptionKey, helperJSON(cfg)))
+	read := func() (helperRecord, helperrelease.Credentials) {
+		row, err := readHelper(db)
+		require.NoError(t, err)
+		keys, err := row.credentials()
+		require.NoError(t, err)
+		require.NotEmpty(t, row.PublicKey)
+		for _, secret := range []string{keys.SigningSeed, keys.Keys, "sealed_credentials", row.Sealed} {
+			require.NotContains(t, common.OptionMap[h.OptionKey], secret)
+		}
+		return row, keys
+	}
+	row, keys := read()
+	require.Equal(t, "https://example.org/v1", row.URL)
+	require.NotEqual(t, keys.SigningSeed, strings.TrimPrefix(keys.Keys, "k1:"))
+	require.NoError(t, UpdateOption(h.OptionKey, common.OptionMap[h.OptionKey]))
+	saved, preserved := read()
+	require.Equal(t, keys, preserved)
+	require.Equal(t, row.PublicKey, saved.PublicKey)
+	require.NotEqual(t, row.Sealed, saved.Sealed)
+	var option Option
+	require.NoError(t, db.Take(&option).Error)
+	require.NotContains(t, option.Value, keys.Keys)
+	require.NotContains(t, option.Value, keys.SigningSeed)
+	delete(common.OptionMap, h.OptionKey)
+	require.NoError(t, updateOptionMap(h.OptionKey, option.Value))
+	read()
+	input := struct {
+		HelperSettings
+		helperrelease.Credentials
+	}{HelperSettings: saved.HelperSettings}
+	input.Keys = "k1:" + keys.SigningSeed
+	require.Error(t, UpdateOption(h.OptionKey, helperJSON(input)))
+	input.Keys = "new:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))) + "," + keys.Keys
+	require.NoError(t, UpdateOption(h.OptionKey, helperJSON(input)))
+	rotated, updated := read()
+	require.Equal(t, keys.SigningSeed, updated.SigningSeed)
+	require.Equal(t, input.Keys, updated.Keys)
+	require.ErrorIs(t, UpdateOption(h.OptionKey, helperJSON(input)), errHelperChanged)
+	before := common.OptionMap[h.OptionKey]
+	common.CryptoSecret = "different-secret"
+	require.Error(t, UpdateOption(h.OptionKey, before))
+	require.Equal(t, before, common.OptionMap[h.OptionKey])
+	unchanged, err := readHelper(db)
+	require.NoError(t, err)
+	require.Equal(t, rotated, unchanged)
+}
 
 func TestCodexGrantConcurrentBinding(t *testing.T) {
 	db := setupInvitationTestDB(t)
@@ -38,19 +133,22 @@ func TestCodexGrantConcurrentBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.Bind(ctx, "grant", g.Instance, 123))
 	require.ErrorIs(t, s.Bind(ctx, "grant", g.Instance, 1234), h.ErrExpired)
-	old := common.OptionMap
-	common.OptionMap = map[string]string{}
-	t.Cleanup(func() { common.OptionMap = old })
+	helperTestSecrets(t)
 	cfg := h.Defaults("https://example.org")
-	require.NoError(t, UpdateOption(h.OptionKey, helperJSON(cfg)))
+	input := cfg
+	input.URL = "https://example.org/"
+	require.NoError(t, UpdateOption(h.OptionKey, helperJSON(input)))
 	saved, err := s.Current(ctx)
 	require.NoError(t, err)
+	require.Equal(t, cfg.URL, saved.URL)
 	require.EqualValues(t, 1, saved.Revision)
 	require.Error(t, UpdateOption(h.OptionKey, helperJSON(cfg)))
 	saved.ProviderID = "bad.id"
 	require.Error(t, UpdateOption(h.OptionKey, helperJSON(saved)))
 	cfg.Revision = 1
-	require.Equal(t, helperJSON(cfg), common.OptionMap[h.OptionKey])
+	var view HelperSettings
+	require.NoError(t, common.UnmarshalJsonStr(common.OptionMap[h.OptionKey], &view))
+	require.Equal(t, cfg, view.Settings)
 	user := User{Id: 7, Username: "tester", Group: "default", Status: common.UserStatusEnabled}
 	require.NoError(t, db.Create(&user).Error)
 	token := Token{Id: 11, UserId: 7, Key: "test", UnlimitedQuota: true, Status: common.TokenStatusEnabled, ExpiredTime: -1}
@@ -69,8 +167,7 @@ func TestCodexHelperKeyAndGrantCommitTogether(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&h.Grant{}, &Option{}, &Token{}))
 	user := User{Username: "helper", Group: "default", Status: common.UserStatusEnabled}
 	require.NoError(t, db.Create(&user).Error)
-	cfg := h.Defaults("https://example.org")
-	t.Setenv("CODEX_HELPER_API_URLS", cfg.URL)
+	cfg := HelperSettings{Settings: h.Defaults("https://example.org"), Deployment: helperrelease.Deployment{Origin: "https://example.org", Repository: "org/test", Version: "1.0.0"}}
 	cfg.Enabled, cfg.Revision = true, 3
 	require.NoError(t, db.Create(&Option{Key: h.OptionKey, Value: helperJSON(cfg)}).Error)
 	now := time.Now().Unix()

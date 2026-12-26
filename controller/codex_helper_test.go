@@ -12,6 +12,7 @@ import (
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/helperrelease"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -30,7 +31,28 @@ func (c *captureGrant) Publish(_ context.Context, _, grant string) ([]byte, erro
 	return []byte("fixture"), nil
 }
 
-func helperTestDB(t *testing.T) (*gorm.DB, h.Settings, model.User) {
+// Save a real encrypted draft, then bypass only the external template download.
+func enableTestHelper(t *testing.T, db *gorm.DB, cfg *model.HelperSettings) {
+	t.Helper()
+	cfg.Enabled = false
+	raw, err := common.Marshal(cfg)
+	require.NoError(t, err)
+	require.NoError(t, model.UpdateOption(h.OptionKey, string(raw)))
+	require.NoError(t, common.UnmarshalJsonStr(common.OptionMap[h.OptionKey], cfg))
+	var row model.Option
+	require.NoError(t, db.Where(&model.Option{Key: h.OptionKey}).Take(&row).Error)
+	var stored map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(row.Value, &stored))
+	stored["enabled"] = true
+	stored["resolved_version"] = "1.0.0"
+	stored["manifest_sha256"] = strings.Repeat("a", 64)
+	enabled, err := common.Marshal(stored)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&row).Update("value", string(enabled)).Error)
+	cfg.Enabled = true
+}
+
+func helperTestDB(t *testing.T) (*gorm.DB, model.HelperSettings, model.User) {
 	t.Helper()
 	previous := model.DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -41,19 +63,15 @@ func helperTestDB(t *testing.T) (*gorm.DB, h.Settings, model.User) {
 	model.DB = db
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Ability{}, &model.Option{}, &h.Grant{}))
 	const site = "https://api.example.org"
-	for key, val := range map[string]string{
-		"ORIGIN": site, "API_URLS": site + "/v1", "REPOSITORY": "example/test", "VERSION": "1.0.0",
-		"SIGNER": "", "SIGNING_SEED": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("s", 32))),
-		"KEYS": "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)), "MANIFEST_SHA256": strings.Repeat("a", 64),
-	} {
-		t.Setenv("CODEX_HELPER_"+key, val)
-	}
-	cfg := h.Defaults(site)
-	cfg.Enabled = true
+	old, secret := common.OptionMap, common.CryptoSecret
+	common.OptionMap = map[string]string{}
+	common.CryptoSecret = "test-credential-key"
+	t.Cleanup(func() { common.OptionMap, common.CryptoSecret = old, secret })
+	cfg := model.HelperSettings{Settings: h.Defaults(site), Deployment: helperrelease.Deployment{
+		Origin: site, APIURLs: "https://other.org, https://api.example.org/", Repository: "example/test", Version: "1.0.0",
+	}}
 	cfg.FullAccess = true
-	raw, err := common.Marshal(cfg)
-	require.NoError(t, err)
-	require.NoError(t, db.Create(&model.Option{Key: h.OptionKey, Value: string(raw)}).Error)
+	enableTestHelper(t, db, &cfg)
 	user := model.User{Username: "helper", Status: common.UserStatusEnabled, Group: "helper-group"}
 	require.NoError(t, db.Create(&user).Error)
 	return db, cfg, user
@@ -64,11 +82,11 @@ func TestCodexHelperConfigProtocol(t *testing.T) {
 	token := model.Token{UserId: user.Id, Status: common.TokenStatusEnabled, Key: "private-test-key", UnlimitedQuota: true, ExpiredTime: -1, ModelLimitsEnabled: true, ModelLimits: cfg.Model}
 	require.NoError(t, db.Create(&token).Error)
 	require.NoError(t, db.Create(&model.Ability{Group: user.Group, Model: cfg.Model, ChannelId: 1, Enabled: true}).Error)
-	s, err := service.CodexHelper("127.0.0.1")
+	s, err := service.CodexHelper(context.Background(), "127.0.0.1")
 	require.NoError(t, err)
 	captured := new(captureGrant)
 	s.Publisher = captured
-	_, err = s.Issue(context.Background(), user.Id, h.Download{TokenID: token.Id, Arch: "x64", URL: cfg.URL, AllowFullAccess: true})
+	_, err = s.Issue(context.Background(), user.Id, h.Download{TokenID: token.Id, Arch: "x64", URL: "https://api.example.org", AllowFullAccess: true})
 	require.NoError(t, err)
 	router := gin.New()
 	router.POST("/api/codex-helper/config", middleware.DisableCache(), CodexHelperConfig)
@@ -91,6 +109,11 @@ func TestCodexHelperConfigProtocol(t *testing.T) {
 	require.NotContains(t, check.Body.String(), token.Key)
 	apply := call("apply")
 	require.Equal(t, 200, apply.Code)
+	for _, private := range []string{"deployment", "signing_seed", "sealed_credentials", "public_key", "example/test"} {
+		require.NotContains(t, apply.Body.String(), private)
+	}
+
+	require.Contains(t, apply.Body.String(), `"url":"https://api.example.org/v1"`)
 	require.Contains(t, apply.Body.String(), `"apikey":"sk-private-test-key"`)
 	require.Contains(t, apply.Body.String(), `"full_access":true`)
 	require.NoError(t, db.Model(&token).Update("model_limits", "denied").Error)
@@ -113,20 +136,19 @@ func TestCodexHelperQuickSetup(t *testing.T) {
 	operation_setting.GetTokenSetting().MaxUserTokens = 1
 	quota := 125 * money.Dollar / 100
 	cfg.QuickSetup = &h.QuickSetup{Enabled: true, Name: "Quick key", Group: "codex-test", LifetimeDays: 7, QuotaUSD: &quota}
+	ctx := context.Background()
+	captured := new(captureGrant)
+	var s h.Service
 	save := func() {
-		cfg.Revision++
-		raw, err := common.Marshal(cfg)
+		enableTestHelper(t, db, &cfg)
+		var err error
+		s, err = service.CodexHelper(ctx, "127.0.0.1")
 		require.NoError(t, err)
-		require.NoError(t, db.Model(&model.Option{}).Where(&model.Option{Key: h.OptionKey}).Update("value", string(raw)).Error)
+		s.Publisher = captured
 	}
 	save()
-	ctx := context.Background()
-	s, err := service.CodexHelper("127.0.0.1")
-	require.NoError(t, err)
-	captured := new(captureGrant)
-	s.Publisher = captured
 	d := h.Download{QuickSetup: true, URL: cfg.URL, Arch: "arm64"}
-	_, err = s.Issue(ctx, user.Id, d)
+	_, err := s.Issue(ctx, user.Id, d)
 	require.ErrorIs(t, err, h.ErrDenied, "model not available in selected group")
 	for i, group := range []string{"codex-test", "other"} {
 		require.NoError(t, db.Create(&model.Ability{Group: group, Model: cfg.Model, ChannelId: i + 1, Enabled: true}).Error)

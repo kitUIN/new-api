@@ -36,7 +36,7 @@ func DownloadCodexHelper(c *gin.Context) {
 		helperError(c, h.ErrInput)
 		return
 	}
-	svc, err := service.CodexHelper(c.ClientIP())
+	svc, err := service.CodexHelper(c.Request.Context(), c.ClientIP())
 	if err != nil {
 		helperError(c, err)
 		return
@@ -64,7 +64,7 @@ func CodexHelperConfig(c *gin.Context) {
 		helperError(c, h.ErrInvalid)
 		return
 	}
-	svc, err := service.CodexHelper(c.ClientIP())
+	svc, err := service.CodexHelper(c.Request.Context(), c.ClientIP())
 	if err != nil {
 		helperError(c, err)
 		return

@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/codexhelper"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
-	"github.com/QuantumNous/new-api/pkg/helperrelease"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -43,7 +42,8 @@ func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
 	common.OptionMap["RequestClientRules"] = common.DefaultRequestClientRules
-	common.OptionMap[codexhelper.OptionKey] = helperJSON(codexhelper.Defaults(helperrelease.Origin()))
+	defaultHelper, _ := common.Marshal(HelperSettings{Settings: codexhelper.Defaults("")})
+	common.OptionMap[codexhelper.OptionKey] = string(defaultHelper)
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -538,6 +538,12 @@ func updateGroupSpecialUsableGroupOption(value string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
+	if key == codexhelper.OptionKey {
+		value, err = helperView(value)
+		if err != nil {
+			return err
+		}
+	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
 	if key == "RequestClientRules" {

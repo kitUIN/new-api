@@ -26,28 +26,35 @@ var testKey = ed25519.NewKeyFromSeed([]byte("0123456789abcdef0123456789abcdef"))
 func TestLoadSigningConfig(t *testing.T) {
 	seed := base64.StdEncoding.EncodeToString(testKey.Seed())
 	grantKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
-	for name, value := range map[string]string{
-		"ORIGIN": "https://example.org", "REPOSITORY": "org/helper", "VERSION": "1.0.0",
-		"MANIFEST_SHA256": strings.Repeat("a", 64), "KEYS": "k1:" + grantKey, "SIGNER": "",
-	} {
-		t.Setenv("CODEX_HELPER_"+name, value)
-	}
+	d := Deployment{Origin: "https://example.org", Repository: "org/helper", Version: "1.0.0"}
+	c := Credentials{Keys: "k1:" + grantKey}
 	for _, invalid := range []string{"", "invalid", "YWJj", base64.StdEncoding.EncodeToString(make([]byte, 32)), grantKey} {
-		t.Setenv("CODEX_HELPER_SIGNING_SEED", invalid)
-		_, err := Load()
+		c.SigningSeed = invalid
+		_, err := Load(d, c, true)
 		require.Error(t, err)
 	}
-	t.Setenv("CODEX_HELPER_SIGNING_SEED", seed)
-	r, err := Load()
+	c.SigningSeed = seed
+	r, err := Load(d, c, true)
 	require.NoError(t, err)
 	require.Empty(t, r.Signer)
 	require.Equal(t, testKey, r.signingKey)
-	t.Setenv("CODEX_HELPER_SIGNER", "relative-signer")
-	_, err = Load()
-	require.Error(t, err)
-	t.Setenv("CODEX_HELPER_SIGNER", filepath.Join(t.TempDir(), "signer"))
-	_, err = Load()
-	require.NoError(t, err)
+	require.Equal(t, filepath.Join("data", "codex-helper"), r.Dir)
+	for _, path := range []string{"../bad", "data/../bad", filepath.Join(t.TempDir(), "signer"), "cmd /c"} {
+		d.Signer = path
+		require.Error(t, d.Validate(false))
+		d.Signer = ""
+		d.Cache = path
+		require.Error(t, d.Validate(false))
+		d.Cache = ""
+	}
+	d.Signer = "sign.ps1"
+	require.NoError(t, d.Validate(false))
+	d.Signer = ""
+	d.APIURLs = "https://other.org/, https://example.org/proxy"
+	require.NoError(t, d.Validate(true))
+	require.Equal(t, []string{"https://other.org/v1", "https://example.org/proxy/v1"}, d.TrustedURLs())
+	d.APIURLs = "http://example.org"
+	require.Error(t, d.Validate(false))
 }
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { helperSchema, savedHelperSchema } from './codex-helper'
+import { helperPayload, helperSchema, savedHelperSchema } from './codex-helper'
 
 const legacy = {
   config_revision: 8,
@@ -74,4 +74,47 @@ test('invalid key defaults cannot become unlimited keys', () => {
       false
     )
   }
+})
+
+test('helper deployment defaults and write-only keys stay out of round trips', () => {
+  const current = savedHelperSchema.parse({
+    ...legacy,
+    public_key: 'build-key',
+    resolved_version: '1.2.3',
+    manifest_sha256: 'ignored',
+    signing_seed: 'must-not-be-restored',
+    keys: 'must-not-be-restored',
+    sealed_credentials: 'hidden',
+  })
+  assert.equal(current.deployment.origin, '')
+  assert.equal(current.deployment.version, '')
+  assert.equal(current.resolved_version, '1.2.3')
+  assert.equal('manifest_sha256' in JSON.parse(helperPayload(current)), false)
+  assert.equal('resolved_version' in JSON.parse(helperPayload(current)), false)
+  assert.equal(current.signing_seed, '')
+  assert.equal(current.keys, '')
+  assert.equal(current.public_key, 'build-key')
+  const saved = JSON.parse(helperPayload(current))
+  for (const key of [
+    'keys',
+    'signing_seed',
+    'public_key',
+    'sealed_credentials',
+  ]) {
+    assert.equal(key in saved, false)
+  }
+  const draft = helperSchema.parse({
+    ...current,
+    deployment: {
+      ...current.deployment,
+      origin: ' https://example.org ',
+      repository: 'org/helper',
+    },
+    keys: ' k2:replacement ',
+  })
+  const payload = JSON.parse(helperPayload(draft))
+  assert.equal(payload.deployment.origin, 'https://example.org')
+  assert.equal(payload.deployment.repository, 'org/helper')
+  assert.equal(payload.keys, 'k2:replacement')
+  assert.equal('signing_seed' in payload, false)
 })

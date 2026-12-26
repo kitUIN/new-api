@@ -72,7 +72,25 @@ func OriginOK(raw string) bool {
 	return e == nil && u.Scheme == "https" && u.Hostname() != "" && raw == "https://"+u.Host && !strings.ContainsAny(u.Host, "\\%")
 }
 
-func (s Settings) Validate(trusted []string) error {
+// NormalizeAPIURL returns an empty string for an invalid inference endpoint.
+func NormalizeAPIURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || !OriginOK("https://"+u.Host) || raw != "https://"+u.Host+u.Path {
+		return ""
+	}
+	path := strings.TrimSuffix(u.Path, "/")
+	if !strings.HasSuffix(path, "/v1") {
+		path += "/v1"
+	}
+	if !safePath.MatchString(path) {
+		return ""
+	}
+	return "https://" + u.Host + path
+}
+
+// Validate sets URL to the trusted, canonical API endpoint on success.
+func (s *Settings) Validate(trusted []string) error {
 	q := s.KeyDefaults()
 	if strings.TrimSpace(q.Name) == "" || len(q.Name) > 50 || strings.ContainsAny(q.Name, "\r\n\x00") ||
 		q.Group != strings.TrimSpace(q.Group) || len(q.Group) > 255 || strings.ContainsAny(q.Group, "\r\n\x00") ||
@@ -92,10 +110,13 @@ func (s Settings) Validate(trusted []string) error {
 	if !s.Enabled && s.URL == "" {
 		return nil
 	}
-	u, e := url.Parse(s.URL)
-	if e != nil || !OriginOK("https://"+u.Host) || s.URL != "https://"+u.Host+u.Path || !safePath.MatchString(u.Path) || (s.Enabled && !slices.Contains(trusted, s.URL)) {
+	apiURL := NormalizeAPIURL(s.URL)
+	if apiURL == "" || (s.Enabled && !slices.ContainsFunc(trusted, func(raw string) bool {
+		return NormalizeAPIURL(raw) == apiURL
+	})) {
 		return errors.New("untrusted ChatGPT helper API URL")
 	}
+	s.URL = apiURL
 	return nil
 }
 
@@ -248,7 +269,7 @@ func (s Service) Issue(ctx context.Context, user int, d Download) ([]byte, error
 	if !cfg.Enabled {
 		return nil, ErrDenied
 	}
-	if d.URL != cfg.URL {
+	if target := NormalizeAPIURL(d.URL); target == "" || target != cfg.URL {
 		return nil, ErrChanged
 	}
 	var writer GrantWriter = s.Store
@@ -278,7 +299,7 @@ func (s Service) Issue(ctx context.Context, user int, d Download) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if !latest.Enabled || cfg.URL != latest.URL || (d.QuickSetup && cfg.Revision != latest.Revision) {
+	if !latest.Enabled || cfg.URL != latest.URL || cfg.Revision != latest.Revision {
 		return nil, ErrChanged
 	}
 	if s.Clock().Unix() >= grant.ExpiresAt {

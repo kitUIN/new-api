@@ -9,12 +9,20 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/pkg/helperrelease"
 )
 
 type helperStore struct {
 	model.HelperStore
-	ip string
+	ip       string
+	revision int64
+}
+
+func (s helperStore) Current(ctx context.Context) (h.Settings, error) {
+	cfg, err := s.HelperStore.Current(ctx)
+	if err == nil && s.revision != cfg.Revision {
+		return h.Settings{}, h.ErrChanged
+	}
+	return cfg, err
 }
 
 func (s helperStore) Credential(ctx context.Context, user, tokenID int, name string, now int64) (string, error) {
@@ -76,12 +84,12 @@ func (s helperStore) PrepareKey(ctx context.Context, user int, cfg h.Settings) (
 	return model.HelperKey{Token: token, UserGroup: group, Revision: cfg.Revision}, nil
 }
 
-func CodexHelper(ip string) (h.Service, error) {
-	release, err := helperrelease.Load()
+func CodexHelper(ctx context.Context, ip string) (h.Service, error) {
+	release, revision, err := model.HelperRelease(ctx)
 	if err != nil {
 		return h.Service{}, err
 	}
-	return h.Service{Store: helperStore{ip: ip}, Publisher: release, Keys: release.Keys, Clock: time.Now, Version: release.Version}, nil
+	return h.Service{Store: helperStore{ip: ip, revision: revision}, Publisher: release, Keys: release.Keys, Clock: time.Now, Version: release.Version}, nil
 }
 
 func PrepareCodexHelper(ctx context.Context) {
@@ -89,7 +97,7 @@ func PrepareCodexHelper(ctx context.Context) {
 	if err != nil || !cfg.Enabled {
 		return
 	}
-	release, err := helperrelease.Load()
+	release, _, err := model.HelperRelease(ctx)
 	if err == nil {
 		err = release.Prepare(ctx)
 	}
@@ -100,8 +108,8 @@ func PrepareCodexHelper(ctx context.Context) {
 
 // Called with OptionMapRWMutex held by the status handler.
 func CodexHelperPreview(raw string) any {
-	var s h.Settings
-	if common.UnmarshalJsonStr(raw, &s) != nil || !s.Enabled || s.Validate(helperrelease.TrustedURLs()) != nil {
+	var s model.HelperSettings
+	if common.UnmarshalJsonStr(raw, &s) != nil || !s.Enabled || s.PublicKey == "" || s.Settings.Validate(s.Deployment.TrustedURLs()) != nil {
 		return nil
 	}
 	return map[string]any{"url": s.URL, "model": s.Model, "grant_ttl_seconds": s.TTL, "full_access": s.FullAccess, "quick_setup": s.KeyDefaults().Enabled}

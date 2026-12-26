@@ -126,6 +126,35 @@ func TestTrustedDeployment(t *testing.T) {
 	require.Error(t, cfg.Validate([]string{cfg.URL}))
 }
 
+func TestHelperAPIURL(t *testing.T) {
+	const site = "https://example.org"
+	for _, tc := range []struct{ input, trusted, want string }{
+		{site, site + "/v1", site + "/v1"},
+		{site + "/", site, site + "/v1"},
+		{site + "/v1", site + "/", site + "/v1"},
+		{site + "/v1/", site + "/v1", site + "/v1"},
+		{site + "/proxy", site + "/proxy/v1", site + "/proxy/v1"},
+		{site + "/proxy/", " " + site + "/proxy ", site + "/proxy/v1"},
+		{site + "/proxy/v1/", site + "/proxy", site + "/proxy/v1"},
+	} {
+		cfg := Defaults(site)
+		cfg.Enabled, cfg.URL = true, tc.input
+		require.NoError(t, cfg.Validate([]string{"https://other.org", tc.trusted}), tc.input)
+		require.Equal(t, tc.want, cfg.URL)
+		require.NoError(t, cfg.Validate([]string{tc.want}))
+		require.Equal(t, tc.want, cfg.URL)
+	}
+	for _, raw := range []string{"", "http://example.org", "https://a@example.org", site + "/?", site + "#", site + "//", site + "/../", site + "/%76%31"} {
+		cfg := Defaults(site)
+		cfg.Enabled, cfg.URL = true, raw
+		require.Error(t, cfg.Validate([]string{raw}), raw)
+	}
+	cfg := Defaults(site)
+	cfg.Enabled, cfg.URL = true, site
+	require.Error(t, cfg.Validate([]string{"https://other.org", site + "/proxy"}))
+	require.Equal(t, site, cfg.URL)
+}
+
 func TestQuickSetupPolicy(t *testing.T) {
 	ctx := context.Background()
 	site := "https://example.org"

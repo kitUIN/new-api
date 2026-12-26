@@ -16,18 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
   helperSchema,
+  helperPayload,
   savedHelperSchema,
   type HelperSettings,
 } from '../lib/codex-helper'
+import { HelperDeployment } from './helper-deployment'
 import { QuickSetupSettings } from './quick-setup-settings'
 
 export function CodexHelperSection(props: { value: string }) {
@@ -49,6 +53,38 @@ function Editor(props: { initial: HelperSettings }) {
   })
   const { register, watch, formState } = form
   const remote = watch('remote_compaction')
+  const latest = watch('enabled') && !watch('deployment.version').trim()
+  const saveLabel = latest ? t('Save and check for updates') : t('Save')
+  const [confirm, setConfirm] = useState(false)
+  const { dirtyFields } = formState
+  const save = (values: HelperSettings) => {
+    setConfirm(false)
+    update.mutate(
+      { key: 'CodexHelper', value: helperPayload(values) },
+      {
+        onSuccess(data) {
+          if (data.success) {
+            form.resetField('signing_seed')
+            form.resetField('keys')
+          }
+        },
+      }
+    )
+  }
+  const submit = form.handleSubmit((values) => {
+    if (
+      values.signing_seed ||
+      values.keys ||
+      dirtyFields.deployment ||
+      dirtyFields.enabled ||
+      latest ||
+      dirtyFields.url
+    ) {
+      setConfirm(true)
+      return
+    }
+    save(values)
+  })
   return (
     <SettingsSection title={t('ChatGPT setup assistant')}>
       <p className='text-muted-foreground text-sm'>
@@ -56,23 +92,20 @@ function Editor(props: { initial: HelperSettings }) {
           'Enabling downloads verifies the GitHub Release templates and their Ed25519 key. Windows code signing is optional.'
         )}
       </p>
-      <form
-        className='max-w-3xl space-y-5 text-sm'
-        onSubmit={form.handleSubmit((values) =>
-          update.mutate({ key: 'CodexHelper', value: JSON.stringify(values) })
-        )}
-      >
+      <form className='max-w-3xl space-y-5 text-sm' onSubmit={submit}>
         <label className='flex items-center gap-2'>
           <input type='checkbox' {...register('enabled')} />
           {t('Enable Windows downloads')}
         </label>
+        <HelperDeployment form={form} />
         <div className='grid gap-4 sm:grid-cols-2'>
           <label className='grid gap-2'>
             {t('API URL')}
             <Input
               type='url'
-              placeholder='https://example.com/v1'
-              required={watch('enabled')}
+              placeholder={
+                watch('deployment.origin') || 'https://example.com/v1'
+              }
               {...register('url')}
             />
           </label>
@@ -130,10 +163,27 @@ function Editor(props: { initial: HelperSettings }) {
             {t('Invalid ChatGPT helper settings')}
           </p>
         )}
-        <Button type='submit' disabled={update.isPending || !formState.isDirty}>
-          {update.isPending ? t('Saving...') : t('Save')}
+        <Button
+          type='submit'
+          disabled={
+            update.isPending ||
+            (!formState.isDirty && !!props.initial.public_key && !latest)
+          }
+        >
+          {update.isPending ? t('Saving...') : saveLabel}
         </Button>
       </form>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={t('Confirm Changes')}
+        desc={t(
+          'Check the API addresses and template source. Replacing keys or changing the origin can invalidate existing downloads.'
+        )}
+        confirmText={t('Save changes')}
+        handleConfirm={() => void form.handleSubmit(save)()}
+        isLoading={update.isPending}
+      />
     </SettingsSection>
   )
 }

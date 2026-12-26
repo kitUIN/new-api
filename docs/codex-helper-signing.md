@@ -2,29 +2,36 @@
 
 默认由 new-api 在内存中用 Ed25519 签署每份下载的配置。Linux 和 Windows 节点都能直接签发，用户无需安装证书。助手在发出授权请求前验证签名。**这只保护签名覆盖的配置，无法证明整个 EXE 的发布者身份。** 请通过受信任的 HTTPS 站点分发。没有 Authenticode 时，Windows 仍可能提示未知发布者或阻止运行。
 
-## 1. 生成部署专用密钥
+## 1. 在后台配置
 
-在安全的管理环境中，从 new-api 仓库根目录运行一次。输出文件应位于仓库外，仅允许部署账号访问。在 Windows 上请事先限制目录的访问权限。
+new-api 运行时从数据库读取助手设置，无需配置任何助手环境变量。使用超级管理员账号打开「系统设置 → 运维 → ChatGPT 配置助手」。保存后本节点立即更新，其他节点按现有配置同步机制刷新展示，签发和兑换直接读取已提交的配置。无需重启。
 
-```powershell
-go run ./scripts/codex-helper-keygen.go "$HOME/codex-helper-signing.env"
-```
+1. 先关闭 Windows 下载，填写配置服务地址，如 `https://gateway.example.com`，只填 HTTPS 源，不带路径或末尾斜杠。API URL 留空时使用该地址下的 `/v1`。若推理使用其他站点，同时填写 API URL 和 API 地址白名单。
+2. 首次保存会自动生成互相独立的 Ed25519 签名种子和授权加密密钥。已有密钥的部署应先在「密钥导入、缓存与代码签名」中填入原值。以后留空表示保留。私钥字段只写，服务端用应用已有的加密密钥加密后与配置一起保存。设置接口只返回模板构建公钥。
+3. 复制页面上的公钥，用它构建下节的两套模板。填入 GitHub 发布仓库，如 `owner/codex-helper`。模板版本留空表示启用或保存时查询最新正式版，也可填 `1.0.0` 或 `v1.0.0` 固定版本。
+4. 启用 Windows 下载并保存。校验成功后页面显示实际生效版本。查询、下载、校验或签名器检查失败时保留原配置。留空的版本不会被实际版本回填，后续可点击「保存并检查更新」升级。
 
-- 终端只显示 `CODEX_HELPER_PUBLIC_KEY`。将等号后的完整值填入 codex-helper 仓库的 GitHub Actions **Variables**，变量名为 `CODEX_HELPER_PUBLIC_KEY`。本地构建时把它设为同名环境变量。
-- 输出文件仅包含 `CODEX_HELPER_SIGNING_SEED`。通过密钥管理系统将它注入每台 new-api 节点，保留 Base64 末尾的 `=`。工具拒绝覆盖已有文件。私钥禁止进入仓库、模板、构建环境或可读的管理设置。
-- `CODEX_HELPER_KEYS` 继续用于 AES-GCM 授权加密。每项使用独立随机的 32 字节，格式为 `k2:<标准 Base64>,k1:<标准 Base64>`。首项签发，后续项可解密未过期授权。勿复用签名种子。
+后台 API URL 和白名单中每个地址都可省略 `/v1`，如 `https://api.example.com/proxy/` 会补齐为 `https://api.example.com/proxy/v1`。白名单用英文逗号分隔，留空只信任配置服务地址下的 `/v1`。启用时推理地址必须与补齐后的白名单条目完全一致。
 
-## 2. 构建并固定模板
+### 旧部署迁移与备份
 
-1. 在 codex-helper 中更新 Cargo 版本和锁文件，使用对应的 `vX.Y.Z` 标签触发发布。标签构建必须提供公钥，PR 的测试公钥及其产物禁止用于生产。流水线检查 x64 和 Arm64 模板中编入的公钥，并将其记录在 `manifest.json` 的 `ed25519_public_key` 中。
-2. 按 [环境变量示例](../.env.example) 配置仓库、版本号（不带 `v`）、配置服务 HTTPS 源、允许的推理地址和缓存路径。将受信 CI 运行摘要中的 `CODEX_HELPER_MANIFEST_SHA256` 固定在所有节点。不要从同一下载渠道同时信任文件和摘要。
-3. 无 Windows 证书时留空 `CODEX_HELPER_SIGNER`。重启节点，进入「系统设置 → 运维 → ChatGPT 配置助手」启用 Windows 助手下载。启用时检查两套模板和密钥配对。下载时只修改已经验证的内存副本，签发成功后才创建授权记录。
+服务端不再读取旧的助手环境变量，未迁移的旧配置暂停下载。旧设置中的推理地址、模型、分组和密钥默认值会保留。将原来的配置服务地址、API 白名单、仓库、版本填到同名字段，并导入原来的签名种子和授权加密密钥。确认公钥与模板一致后再启用。沿用原配置源、推理地址和授权密钥可让未过期的授权继续兑换。
 
-同一签名方可以为多个配置源复用模板。独立运营方应各自生成密钥并构建模板。升级到资源格式 3 或轮换签名密钥时，先准备新模板，再同步切换所有节点的版本、清单摘要和签名种子。旧版资源不能用于新下载。保留旧授权加密密钥和原配置源，可让已下载的合法助手在有效期内继续兑换。
+- 签名种子为 32 字节的标准 Base64 编码。请勿将其提交到代码仓库、构建环境或日志。独立运营方应使用独立密钥和模板。
+- 授权加密密钥格式为 `k2:<标准 Base64>,k1:<标准 Base64>`。每项使用独立的 32 字节随机值。首项用于签发，其余项可解密旧授权。导入时替换整个列表。需要自行管理轮换的部署应妥善备份导入的密钥。
+- 备份并限制访问数据库及应用的加密密钥，多节点须使用一致的应用加密密钥。默认随数据库内的会话密钥保存。如果部署已显式指定应用加密密钥或会话密钥，恢复时也要恢复原值。解密失败会阻止签发和覆盖保存。
+
+## 2. 构建与发布模板
+
+1. 只将页面上显示的公钥填入独立的 codex-helper 仓库 GitHub Actions **Variables**，变量名为 `CODEX_HELPER_PUBLIC_KEY`。这是模板编译输入，new-api 节点无需配置。切勿使用测试公钥发布生产模板。
+2. 更新 codex-helper 的 Cargo 版本和锁文件，使用对应的 `vX.Y.Z` 标签触发发布。流水线检查 x64 和 Arm64 模板中编入的公钥，并将其记录在 `manifest.json` 的 `ed25519_public_key` 中。资源版本必须为 3。
+3. 确保服务端可以访问 GitHub Releases API 和公开发布文件。服务端从 `https://github.com/<仓库>/releases/download/v<版本号>/` 读取 `manifest.json`、`ChatGPTHelper-x64.exe` 和 `ChatGPTHelper-arm64.exe`。默认缓存目录为 `data/codex-helper`，可在页面填写 `data/<目录名>`。
+
+服务端从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases) 获取清单资产的 SHA-256。旧资产缺少摘要时，根据该标签下的清单原始字节计算。服务端校验清单、公钥、两个 EXE 的摘要、架构和资源结构后，将实际版本和清单摘要与配置一起提交。**清单与摘要来自同一发布方，应严格控制仓库和发布流水线的写入权限。** 仅在启用或保存时查询版本。节点启动和用户下载时复用已提交版本，重新校验缓存，缺失或损坏时重新下载对应文件。下载时只修改内存副本。
 
 ## 3. 设置引导中的一键傻瓜包
 
-在 `/system-settings/operations/codex-helper` 配置推理地址、默认模型和推理强度，再设置「一键傻瓜包」的开关、密钥名称、分组、消费上限和有效期。已启用 Windows 下载的旧配置默认显示该入口。默认密钥名为 `Codex Helper`，分组跟随用户账号，消费上限留空表示不单独限制密钥额度，密钥有效期为 0 表示永不过期。助手短期授权到期不会撤销已创建的密钥。
+在 `/system-settings/operations/codex-helper` 配置推理地址、默认模型和推理强度，再设置「一键傻瓜包」的开关、密钥名称、分组、消费上限和有效期。已启用 Windows 下载的配置默认显示该入口。默认密钥名为 `Codex Helper`，分组跟随用户账号，消费上限留空表示不单独限制密钥额度，密钥有效期为 0 表示永不过期。助手短期授权到期不会撤销已创建的密钥。
 
 用户在控制台设置引导中点击「一键傻瓜包」即可下载。浏览器优先读取 CPU 架构提示，其次检查平台及用户代理，无法识别时使用 x64。API 密钥列表用于管理和撤销密钥，不再显示下载按钮。
 
@@ -32,6 +39,6 @@ go run ./scripts/codex-helper-keygen.go "$HOME/codex-helper-signing.env"
 
 ## 4. 可选的 Windows 代码签名
 
-有正式证书时，将 `CODEX_HELPER_SIGNER` 设为签名适配器的绝对路径。Windows 可使用 codex-helper 的 `scripts/sign.ps1`、`scripts/resource.ps1` 和由 `scripts/signer.example.psd1` 创建的 `signer.psd1`。将它们放入限制写入的目录，配置 SignTool、签名账号证书指纹、时间戳服务、受限工作目录、可信清单、清单摘要及 `AllowedOrigins`。Linux 可使用连接隔离签名机的客户端。
+有正式证书时，在每台节点的服务端可执行文件旁建立仅运维人员可写的 `codex-helper-signers` 目录，安装适配器后在后台填写文件名，如 `sign.ps1`。留空则只签署助手配置。后台不接受任意程序路径或命令。Windows 可使用 codex-helper 的 `scripts/sign.ps1`、`scripts/resource.ps1` 和由 `scripts/signer.example.psd1` 创建的 `signer.psd1`。将它们放入限制写入的目录，配置 SignTool、签名账号证书指纹、时间戳服务、受限工作目录、可信清单、清单摘要及 `AllowedOrigins`。Linux 可使用连接隔离签名机的客户端。
 
 适配器依次支持 `check <manifest-sha256> <origin>`、`sign <file> <arch>`、`verify <file> <arch>`。服务端把双签要求写入 Ed25519 签名内容，签名器校验模板和允许的配置源，再签署 EXE 并验签。任一步失败都终止下载。助手还会调用 Windows 的 WinVerifyTrust，移除代码签名将导致验证失败。

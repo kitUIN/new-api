@@ -6,74 +6,19 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
-	"github.com/QuantumNous/new-api/pkg/helperrelease"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-func helperJSON(cfg h.Settings) string { b, _ := common.Marshal(cfg); return string(b) }
 func parseHelper(raw string) (h.Settings, error) {
-	var s h.Settings
-	if common.UnmarshalJsonStr(raw, &s) != nil {
-		return s, errors.New("invalid ChatGPT helper settings")
+	var cfg HelperSettings
+	if common.UnmarshalJsonStr(raw, &cfg) != nil {
+		return h.Settings{}, errors.New("invalid ChatGPT helper settings")
 	}
-	return s, s.Validate(helperrelease.TrustedURLs())
-}
-
-// Download and verify the templates before acquiring the option writer lock.
-func saveHelper(raw string) error {
-	cfg, err := parseHelper(raw)
-	if err != nil {
-		return err
-	}
-	if cfg.Enabled {
-		q := cfg.KeyDefaults()
-		if q.Enabled && q.Group != "" && q.Group != "auto" && !constant.IsRuleAutoGroup(q.Group) && !ratio_setting.ContainsGroupRatio(q.Group) {
-			return errors.New("unknown ChatGPT helper key group")
-		}
-		release, err := helperrelease.Load()
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		defer cancel()
-		if err = release.Prepare(ctx); err != nil {
-			return err
-		}
-	}
-	optionUpdateMutex.Lock()
-	defer optionUpdateMutex.Unlock()
-	var encoded string
-	err = DB.Transaction(func(tx *gorm.DB) error {
-		var row Option
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&Option{Key: h.OptionKey}).Take(&row).Error
-		var old h.Settings
-		switch {
-		case err == nil:
-			if common.UnmarshalJsonStr(row.Value, &old) != nil {
-				return errors.New("invalid saved ChatGPT helper settings")
-			}
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			return err
-		}
-		if old.Revision != cfg.Revision {
-			return errors.New("ChatGPT helper settings changed, reload before saving")
-		}
-		cfg.Revision++
-		encoded = helperJSON(cfg)
-		if row.Key == "" {
-			return tx.Create(&Option{Key: h.OptionKey, Value: encoded}).Error
-		}
-		return saveOption(tx, h.OptionKey, encoded)
-	})
-	if err != nil {
-		return err
-	}
-	return updateOptionMap(h.OptionKey, encoded)
+	err := cfg.validate()
+	return cfg.Settings, err
 }
 
 type HelperStore struct{}
