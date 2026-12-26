@@ -452,6 +452,13 @@ func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*we
 			return nil, nil, fmt.Errorf("create websocket proxy client failed: %w", proxyErr)
 		}
 		if transport, ok := proxyClient.Transport.(*http.Transport); ok && transport != nil {
+			// Clone synchronizes with net/http's lazy HTTP/2 setup and copies
+			// the TLS config. Gorilla writes both CONNECT and Upgrade as HTTP/1.1.
+			transport = transport.Clone()
+			if transport.TLSClientConfig == nil {
+				transport.TLSClientConfig = &tls.Config{}
+			}
+			transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 			dialer.Proxy = transport.Proxy
 			dialer.NetDialContext = transport.DialContext
 			dialer.TLSClientConfig = transport.TLSClientConfig

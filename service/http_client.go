@@ -48,7 +48,8 @@ func newRelayTransport() *http.Transport {
 		IdleConnTimeout:       time.Duration(common.GetEnvOrDefault("RELAY_IDLE_TIMEOUT", 90)) * time.Second,
 	}
 	if common.TLSInsecureSkipVerify {
-		transport.TLSClientConfig = common.InsecureTLSConfig
+		// net/http initializes ALPN on each transport's TLS config in place.
+		transport.TLSClientConfig = common.InsecureTLSConfig.Clone()
 	}
 	return transport
 }

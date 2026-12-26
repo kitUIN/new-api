@@ -83,7 +83,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
 		t.Run(scheme, func(t *testing.T) {
 			var connects atomic.Int32
-			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/management" {
 					assert.Contains(t, r.UserAgent(), "Firefox/")
 					assert.Equal(t, "application/json", r.Header.Get("Accept"))
@@ -103,6 +103,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 				assert.NotEmpty(t, r.Header.Get("X-Codex-Installation-Id"))
 				assert.NotEqual(t, "local-install", r.Header.Get("X-Codex-Installation-Id"))
 				if websocket.IsWebSocketUpgrade(r) {
+					assert.Equal(t, "HTTP/1.1", r.Proto)
 					assert.Contains(t, r.Header.Get("Sec-WebSocket-Extensions"), "permessage-deflate")
 					assert.Equal(t, "responses_websockets=2026-02-06", r.Header.Get("OpenAI-Beta"))
 					assert.NotEmpty(t, r.Header.Get("X-Client-Request-Id"))
@@ -130,6 +131,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 					return
 				}
 				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "HTTP/2.0", r.Proto)
 				assert.Empty(t, r.Header.Get("X-Client-Request-Id"))
 				assert.Equal(t, "model=gpt-test;tier=priority", r.Header.Get("X-Codex-Routing-Hint"))
 				assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
@@ -144,6 +146,8 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 				_, _ = fmt.Fprint(w, "data: "+completedResponse+"\n\n")
 			}))
+			upstream.EnableHTTP2 = true
+			upstream.StartTLS()
 			defer upstream.Close()
 			proxyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !assert.Equal(t, http.MethodConnect, r.Method) || !assert.Equal(t, upstream.Listener.Addr().String(), r.Host) {
@@ -209,7 +213,9 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 				h.Set("X-Client-Request-Id", "main")
 			}
 			const raw = `{"model":"gpt-test","input":"hi","store":true,"stream":false,"stream_options":{},"parallel_tool_calls":false,"service_tier":"priority","client_metadata":{"installation_id":"local-install"}}`
-			for _, ws := range []bool{false, true} {
+			// A normal request initializes HTTP/2 on the shared proxy transport.
+			// New WebSocket handshakes must work both before and after that.
+			for _, ws := range []bool{true, false, true} {
 				for _, stream := range []bool{false, true} {
 					c, info, adaptor := bridgeTestInfo(t, upstream.URL, constant.ChannelTypeCodex, stream)
 					info.OpenAIAccountID = 7
@@ -245,6 +251,7 @@ func TestManagedCodexProxyTransports(t *testing.T) {
 			require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream":true,"input":[{"role":"user","content":"hi"}]}`)))
 			_, _, err = conn.ReadMessage()
 			require.NoError(t, err)
+			require.Contains(t, client.Transport.(*http.Transport).TLSClientConfig.NextProtos, "h2")
 			// The HTTP transport can reuse one CONNECT. Each WS opens its own tunnel.
 			require.GreaterOrEqual(t, connects.Load(), int32(4))
 		})
