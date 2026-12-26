@@ -113,7 +113,7 @@ func DueOpenAIQuotaAccounts(scheduled bool, limit int) ([]int, error) {
 		q = q.Where("reset_scheduled_at > 0 AND reset_scheduled_at <= ?", now).Order("reset_scheduled_at").Limit(limit)
 	} else {
 		q = q.Where("reauth_required = ? AND retry_after <= ? AND (reset_scheduled_at = 0 OR reset_scheduled_at > ?)", false, now, now).
-			Where("reset_five_hour > 0 OR reset_seven_day > 0 OR (groups_json <> '' AND groups_json <> ? AND fetched_at <= ?)", "[]", now-300)
+			Where(DB.Where("reset_five_hour > 0 OR reset_seven_day > 0").Or(DB.Where("usage_probe_after <= ?", now).Where(openAIProbeTargets())))
 	}
 	err := q.Order("id").Pluck("id", &ids).Error
 	return ids, err

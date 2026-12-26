@@ -183,6 +183,8 @@ func consumeOpenAIReset(ctx context.Context, id int, cardID string) OpenAIResetR
 			a.WindowID = "codex-" + uuid.NewString()
 			a.WindowPendingUntil = now + 7*86400
 			a.WindowEnd, a.FetchedAt, a.UsageJSON = 0, now, ""
+			a.QuotaRetryUntil = 0
+			a.UsageProbeAfter = 0
 			a.LimitedUntil = a.PolicyUntil
 			return nil, nil
 		})

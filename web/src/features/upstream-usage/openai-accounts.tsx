@@ -27,6 +27,7 @@ import {
   LogIn,
   Network,
   RefreshCw,
+  SlidersHorizontal,
   ShieldAlert,
   ShieldCheck,
   Ticket,
@@ -63,6 +64,7 @@ import {
 } from './openai-api'
 import { OpenAIChannelDialog } from './openai-channel-dialog'
 import { AccountProxyDialog } from './openai-proxy-choice'
+import { OpenAIQuotaDialog } from './openai-quota-dialog'
 import { OpenAIResetDialog } from './openai-reset-dialog'
 import { UsageBattery } from './usage-battery'
 import {
@@ -104,6 +106,7 @@ export function OpenAIAccounts(props: {
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState<LocalAccount>()
   const [binding, setBinding] = useState<LocalAccount>()
+  const [quota, setQuota] = useState<LocalAccount>()
   const [resetting, setResetting] = useState<LocalAccount>()
   const [deleting, setDeleting] = useState<LocalAccount>()
   const [changingProxy, setChangingProxy] = useState<LocalAccount>()
@@ -204,6 +207,8 @@ export function OpenAIAccounts(props: {
             const expired = account.expires_at <= nowSec
             const cooling = account.retry_after > nowSec
             const limited = account.limited_until > nowSec
+            const blockingNew =
+              !limited && (account.new_sessions_blocked_until ?? 0) > nowSec
             const snapshot = localAccountUsage(
               account.usage,
               now,
@@ -372,6 +377,14 @@ export function OpenAIAccounts(props: {
                     </div>
                   )}
 
+                  {blockingNew && (
+                    <p
+                      role='status'
+                      className='text-xs text-amber-800 dark:text-amber-300'
+                    >
+                      {t('openaiQuota.blockNew')} · {t('openaiQuota.continue')}
+                    </p>
+                  )}
                   <SubscriptionExpiry
                     expiresAt={account.subscription_expires_at}
                     now={now}
@@ -463,6 +476,7 @@ export function OpenAIAccounts(props: {
                         >
                           <span className='truncate' title={chTitle}>
                             #{ch.id} · {ch.name}
+                            {!disabled && limited && ` · ${t('Rate Limited')}`}
                           </span>
                         </Badge>
                       )
@@ -531,6 +545,14 @@ export function OpenAIAccounts(props: {
                   <Button
                     size='sm'
                     variant='ghost'
+                    onClick={() => setQuota(account)}
+                  >
+                    <SlidersHorizontal aria-hidden='true' />
+                    {t('openaiQuota.title')} · {account.quota_percent ?? 100}%
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='ghost'
                     disabled={busy || proxyDisabled || account.reauth_required}
                     onClick={() => refresh.mutate(account.id)}
                   >
@@ -575,6 +597,12 @@ export function OpenAIAccounts(props: {
         <AccountGroupsDialog
           account={binding}
           onClose={() => setBinding(undefined)}
+        />
+      )}
+      {quota && (
+        <OpenAIQuotaDialog
+          account={quota}
+          onClose={() => setQuota(undefined)}
         />
       )}
       {resetting && (

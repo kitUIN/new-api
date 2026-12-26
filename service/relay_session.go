@@ -190,6 +190,11 @@ func ClaimRelaySessionRoute(c *gin.Context) error {
 			return err
 		}
 	}
+	if session.LastGroup == group && session.LastChannelID != channelID && c.GetInt(quotaRotationKey) == channelID && !routing.IsPreview(c) {
+		if err := session.RotateQuotaChannel(channelID); err != nil {
+			return err
+		}
+	}
 	if session.LastChannelID != channelID || session.LastGroup != group {
 		return errSessionChannelUnavailable
 	}

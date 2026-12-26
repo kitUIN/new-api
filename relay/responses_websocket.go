@@ -837,8 +837,14 @@ func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 	round.StartTime = time.Now()
 	round.FirstResponseTime = round.StartTime.Add(-time.Second)
 	round.InitChannelMeta(c)
-	if roundNumber > 1 && round.OpenAIAccountID > 0 && model.OpenAIAccountBlocked(round.OpenAIAccountID) {
-		return nil, nil, types.NewErrorWithStatusCode(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	if roundNumber > 1 && round.OpenAIAccountID > 0 {
+		blocked, limit := model.OpenAIAccountRestriction(round.OpenAIAccountID, true)
+		if limit.Until > 0 {
+			return nil, nil, types.NewErrorWithStatusCode(&service.OAuthQuotaError{Limit: limit}, types.ErrorCodeOAuthQuotaLimit, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+		}
+		if blocked {
+			return nil, nil, types.NewErrorWithStatusCode(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
 	}
 	if roundNumber == 1 {
 		round.RetryIndex, round.LastError = connectionInfo.RetryIndex, connectionInfo.LastError

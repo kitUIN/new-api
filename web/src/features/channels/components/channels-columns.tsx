@@ -1274,6 +1274,21 @@ export function useChannelsColumns(): ColumnDef<ChannelRow>[] {
           const channelCount =
             provider.channel_count || provider.children.length
           const active = enabledCount > 0
+          const limitedCount = provider.children.filter(
+            (channel) =>
+              channel.status === 1 &&
+              (channel.oauth_limited_until ?? 0) > Date.now() / 1000
+          ).length
+          if (limitedCount > 0) {
+            return (
+              <StatusBadge
+                label={`${t('Rate Limited')} ${limitedCount}/${channelCount}`}
+                variant='warning'
+                size='sm'
+                copyable={false}
+              />
+            )
+          }
           return (
             <StatusBadge
               label={
@@ -1332,6 +1347,36 @@ export function useChannelsColumns(): ColumnDef<ChannelRow>[] {
           isMultiKey && keySize > 0
             ? `${t(config.label)} (${enabledCount}/${keySize})`
             : t(config.label)
+
+        if (status === 1 && channel.openai_account_id) {
+          const now = Date.now() / 1000
+          const limited = (channel.oauth_limited_until ?? 0) > now
+          const until = limited
+            ? channel.oauth_limited_until
+            : channel.oauth_new_sessions_blocked_until
+          if (until && until > now) {
+            return (
+              <span
+                title={
+                  limited
+                    ? t('openaiAccount.limitedUntil', {
+                        time: formatTimestampToDate(until),
+                      })
+                    : t('openaiQuota.continue')
+                }
+              >
+                <StatusBadge
+                  label={
+                    limited ? t('Rate Limited') : t('openaiQuota.blockNew')
+                  }
+                  variant='warning'
+                  size='sm'
+                  copyable={false}
+                />
+              </span>
+            )
+          }
+        }
 
         // Auto-disabled: show reason and time tooltip
         if (status === 3) {

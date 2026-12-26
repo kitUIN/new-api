@@ -79,6 +79,9 @@ export type LocalAccount = {
   privacy_mode: string
   retry_after: number
   limited_until: number
+  quota_percent?: number
+  new_session_percent?: number
+  new_sessions_blocked_until?: number
   concurrency_limit: number | null
   reauth_required: boolean
   groups: string[]
@@ -169,6 +172,16 @@ export async function redeemResetCredit(id: number, version: number) {
     { timeout: 150000 }
   )
   return unwrap(response.data)
+}
+
+export async function configureAccountQuota(
+  id: number,
+  config: {
+    quota_percent: number
+    new_session_percent: number
+  }
+) {
+  unwrap((await api.put<Result<null>>(`${path}/${id}/quota`, config)).data)
 }
 
 export async function saveResetConfig(id: number, config: ResetConfig) {

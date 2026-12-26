@@ -80,16 +80,28 @@ func IsChannelBlockedForRequest(c *gin.Context, channel *model.Channel) bool {
 	if channel == nil {
 		return false
 	}
-	if channel.OpenAIAccountID > 0 && (OpenAIAccountExcluded(c, channel.OpenAIAccountID) || model.OpenAIAccountBlocked(channel.OpenAIAccountID)) {
-		return true
-	}
+	blocked, _ := channelRestriction(c, channel)
+	return blocked
+}
+
+func channelRestriction(c *gin.Context, channel *model.Channel) (blocked, quota bool) {
 	// Eligibility checks (including preview) are read-only. GetOtherSettings
 	// also repairs malformed channel records, which must not happen here.
 	var settings dto.ChannelOtherSettings
 	if channel.OtherSettings != "" && common.UnmarshalJsonStr(channel.OtherSettings, &settings) != nil {
-		return true
+		return true, false
 	}
-	return !channel.HasEnabledKey() || ChannelAccessDenial(c, settings) != ""
+	if !channel.HasEnabledKey() || ChannelAccessDenial(c, settings) != "" || OpenAIAccountExcluded(c, channel.OpenAIAccountID) {
+		return true, false
+	}
+	if channel.OpenAIAccountID <= 0 {
+		return false, false
+	}
+	blocked, limit := model.OpenAIAccountRestriction(channel.OpenAIAccountID, ExistingOAuthSession(c, channel.Id))
+	if limit.Until > 0 {
+		recordQuotaLimit(c, limit)
+	}
+	return blocked, limit.Until > 0
 }
 
 // ChannelAccessDenial is shared by candidate selection and fixed routes. Only

@@ -258,15 +258,34 @@ func getGroupMemberChannel(c *gin.Context, group, modelName string, preferredID 
 	session := lockedRelaySession(c)
 	if session == nil && preferredID <= 0 {
 		preferredID = preferredCodexChannel(c, group, modelName)
+		if preferredID > 0 {
+			c.Set(codexContinuationKey, preferredID)
+		}
 	}
 	if session != nil && (session.LastGroup != group || session.LastChannelID != preferredID) {
 		return nil, errSessionChannelUnavailable
 	}
 	if preferredID > 0 && !slices.Contains(excludedChannelIDs, preferredID) && model.IsChannelEnabledForConcreteGroupModel(group, modelName, preferredID) {
 		channel, err := model.CacheGetChannel(preferredID)
-		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled && !IsChannelBlockedForRequest(c, channel) {
-			MarkChannelAffinityUsed(c, group, channel.Id)
-			return channel, nil
+		if err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled {
+			blocked, quota := channelRestriction(c, channel)
+			if !blocked {
+				MarkChannelAffinityUsed(c, group, channel.Id)
+				return channel, nil
+			}
+			if session != nil && quota && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" {
+				// Only an exhausted account may displace a durable lock. Search
+				// the same concrete group and defer the CAS until binding succeeds.
+				next, err := getRandomChannelForRequest(c, group, modelName, 0, []int{channel.Id})
+				if err != nil {
+					return nil, err
+				}
+				if next != nil {
+					c.Set(quotaRotationKey, next.Id)
+					return next, nil
+				}
+				return nil, quotaSelectionError(c)
+			}
 		}
 	}
 	if session != nil {

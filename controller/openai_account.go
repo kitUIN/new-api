@@ -225,6 +225,27 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"id": channels[0].Id})
 }
 
+func ConfigureOpenAIQuota(c *gin.Context) {
+	id := localAccountID(c)
+	if id == 0 {
+		return
+	}
+	var input struct {
+		Limit       *int `json:"quota_percent"`
+		NewSessions *int `json:"new_session_percent"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if common.DecodeJson(c.Request.Body, &input) != nil || input.Limit == nil || input.NewSessions == nil {
+		common.ApiErrorMsg(c, "请提交完整的账号用量限制")
+		return
+	}
+	if err := model.ConfigureOpenAIQuota(id, *input.Limit, *input.NewSessions); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func SetOpenAIAccountConcurrency(c *gin.Context) {
 	id := localAccountID(c)
 	if id == 0 {

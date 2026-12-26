@@ -104,6 +104,11 @@ func (p *distributionRequest) plan(c *gin.Context) bool {
 	var err error
 	p.channel, p.selector, err = service.PlanInitialRoute(c, modelName, p.sessionGroupSelected)
 	if err != nil {
+		var quota *service.OAuthQuotaError
+		if errors.As(err, &quota) {
+			abortWithOpenAiMessage(c, http.StatusTooManyRequests, quota.Error(), types.ErrorCodeOAuthQuotaLimit)
+			return false
+		}
 		var closed *ratio_setting.GroupNotOpenError
 		if errors.As(err, &closed) {
 			routing.RejectClosed()
@@ -211,7 +216,7 @@ func Distribute() func(c *gin.Context) {
 		// A credential can expire between selection and admission. Fail over before
 		// claiming a session or charging, preserving explicit and locked routes.
 		retry := &service.RetryParam{Ctx: c, TokenGroup: selectionGroup, ModelName: modelRequest.Model}
-		for setupErr != nil && setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey && channel != nil && channel.OpenAIAccountID > 0 && selectionGroup != "" && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" && !service.ShouldSkipRetryAfterChannelAffinityFailure(c) && c.Request.Context().Err() == nil {
+		for setupErr != nil && (setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey || setupErr.GetErrorCode() == types.ErrorCodeOAuthQuotaLimit) && channel != nil && channel.OpenAIAccountID > 0 && selectionGroup != "" && common.GetContextKeyString(c, constant.ContextKeyTokenSpecificChannelId) == "" && !service.ShouldSkipRetryAfterChannelAffinityFailure(c) && c.Request.Context().Err() == nil {
 			next := retry.FailoverOpenAIAccount(channel)
 			if next == nil {
 				break
@@ -223,6 +228,8 @@ func Distribute() func(c *gin.Context) {
 			routing.RejectBinding()
 			status := http.StatusServiceUnavailable
 			switch setupErr.GetErrorCode() {
+			case types.ErrorCodeOAuthQuotaLimit:
+				status = http.StatusTooManyRequests
 			case types.ErrorCodeGroupNotOpen, types.ErrorCodeClaudeCodeNotAllowed, types.ErrorCodeClientNotAllowed, types.ErrorCodeUserNotAllowed:
 				status = http.StatusForbidden
 			}
@@ -480,8 +487,12 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	}
 	if channel.OpenAIAccountID > 0 {
 		var err error
-		key, channelSettings.Proxy, err = service.OpenAIChannelKey(service.CodexRequestContext(c.Request), channel)
+		key, channelSettings.Proxy, err = service.OpenAIChannelKeyForSession(service.CodexRequestContext(c.Request), channel, service.ExistingOAuthSession(c, channel.Id))
 		if err != nil {
+			var quota *service.OAuthQuotaError
+			if errors.As(err, &quota) {
+				return types.NewErrorWithStatusCode(quota, types.ErrorCodeOAuthQuotaLimit, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			}
 			return types.NewError(errors.New("OpenAI account unavailable"), types.ErrorCodeChannelNoAvailableKey)
 		}
 	}

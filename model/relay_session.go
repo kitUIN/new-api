@@ -231,6 +231,33 @@ func (session *RelaySession) ClaimRoute(group string, channelID int) error {
 	return nil
 }
 
+// RotateQuotaChannel keeps the existing group and fences concurrent session edits.
+// A competing request may already have selected the same replacement.
+func (session *RelaySession) RotateQuotaChannel(channelID int) error {
+	if channelID <= 0 || session.LastChannelID <= 0 {
+		return gorm.ErrInvalidData
+	}
+	result := DB.Model(&RelaySession{}).
+		Where("id = ? AND created_at = ? AND group_revision = ? AND seen_group_revision = ?", session.ID, session.CreatedAt, session.GroupRevision, session.SeenGroupRevision).
+		Where("last_group = ? AND last_channel_id = ? AND override_group = ?", session.LastGroup, session.LastChannelID, session.OverrideGroup).
+		Where(liveRelaySession(time.Now().Unix())).
+		UpdateColumn("last_channel_id", channelID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		stored, err := GetRelaySessionForRouting(session.ID)
+		if err != nil {
+			return err
+		}
+		if stored.LastChannelID != channelID || stored.LastGroup != session.LastGroup || stored.OverrideGroup != session.OverrideGroup || stored.CreatedAt != session.CreatedAt || stored.GroupRevision != session.GroupRevision || stored.SeenGroupRevision != session.SeenGroupRevision {
+			return errors.New("会话已变更，请重试")
+		}
+	}
+	session.LastChannelID = channelID
+	return nil
+}
+
 func DeleteExpiredRelaySessions() error {
 	return DB.Where("NOT ?", liveRelaySession(time.Now().Unix())).
 		Delete(&RelaySession{}).Error

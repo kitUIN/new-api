@@ -58,7 +58,7 @@ func LimitOpenAIAccount(id int, until int64) error {
 func UpdateOpenAIUsage(id int, observe func(*OpenAIAccount) (*UpstreamWindowSnapshot, error)) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var a OpenAIAccount
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "usage_json", "window_id", "window_end", "window_pending_until", "fetched_at", "limited_until", "policy_until",
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "usage_json", "window_id", "window_end", "window_pending_until", "fetched_at", "limited_until", "policy_until", "quota_retry_until", "usage_probe_after", "quota_percent", "new_session_percent",
 			"reset_five_hour", "reset_seven_day", "reset_auto_hold", "reset_last_at", "reset_version", "reset_busy_until").First(&a, "id = ?", id).Error; err != nil {
 			return err
 		}
@@ -72,7 +72,7 @@ func UpdateOpenAIUsage(id int, observe func(*OpenAIAccount) (*UpstreamWindowSnap
 			}
 		}
 		return tx.Model(&a).UpdateColumns(map[string]any{"usage_json": a.UsageJSON, "window_id": a.WindowID, "window_end": a.WindowEnd,
-			"window_pending_until": a.WindowPendingUntil, "fetched_at": a.FetchedAt, "limited_until": a.LimitedUntil, "policy_until": a.PolicyUntil}).Error
+			"window_pending_until": a.WindowPendingUntil, "fetched_at": a.FetchedAt, "limited_until": a.LimitedUntil, "policy_until": a.PolicyUntil, "quota_retry_until": a.QuotaRetryUntil, "usage_probe_after": a.UsageProbeAfter}).Error
 	})
 }
 
@@ -160,13 +160,14 @@ func BoundOpenAIUsage(role int) (UpstreamUsageProvider, error) {
 		columns = append(columns, "name", "plan_type")
 	}
 	if role >= common.RoleAdminUser {
-		columns = append(columns, "email", "subscription_expires_at", "limited_until", "retry_after", "reauth_required")
+		columns = append(columns, "email", "subscription_expires_at", "limited_until", "quota_percent", "quota_retry_until", "retry_after", "reauth_required")
 	}
 	var rows []OpenAIAccount
 	err := DB.Select(columns).Where("groups_json <> '' AND groups_json <> ?", "[]").Order("id").Find(&rows).Error
 	for _, a := range rows {
 		status := ""
 		if role >= common.RoleAdminUser {
+			a.applyQuotaStatus(time.Now().Unix())
 			status = "active"
 			if a.ReauthRequired {
 				status = "error"

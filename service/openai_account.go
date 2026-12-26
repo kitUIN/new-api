@@ -190,6 +190,10 @@ func currentOpenAIAccount(ctx context.Context, id int) (*model.OpenAIAccount, *o
 
 // Never send the refresh token to the relay or cache it on a channel.
 func OpenAIChannelKey(ctx context.Context, ch *model.Channel) (string, string, error) {
+	return OpenAIChannelKeyForSession(ctx, ch, false)
+}
+
+func OpenAIChannelKeyForSession(ctx context.Context, ch *model.Channel, existing bool) (string, string, error) {
 	if !ch.ValidOpenAIAccountChannel() {
 		return "", "", errors.New("OpenAI 渠道与账号不匹配")
 	}
@@ -197,7 +201,11 @@ func OpenAIChannelKey(ctx context.Context, ch *model.Channel) (string, string, e
 	if err != nil {
 		return "", "", err
 	}
-	if a.LimitedUntil > time.Now().Unix() {
+	now := time.Now().Unix()
+	if limit := a.QuotaLimit(now, existing); limit.Until > 0 {
+		return "", "", &OAuthQuotaError{Limit: limit}
+	}
+	if a.LimitedUntil > now {
 		return "", "", errors.New("OpenAI 账号暂时限流")
 	}
 	data, err := common.Marshal(CodexOAuthKey{AccessToken: key.AccessToken, AccountID: a.AccountID, Type: "codex"})
@@ -223,7 +231,7 @@ func openAIAccountUsage(ctx context.Context, id int, afterReset bool) (int, []by
 			return 0, nil, errors.New("获取 OpenAI 用量失败")
 		}
 		if status == http.StatusOK {
-			source := codexObservation{version: &a.Reset.Version, afterReset: afterReset}
+			source := codexObservation{version: &a.Reset.Version, afterReset: afterReset, previous: a}
 			saveCodexWindows(id, time.Now().Unix(), source, parseCodexWindows(body, false)...)
 		}
 		if status == http.StatusUnauthorized {

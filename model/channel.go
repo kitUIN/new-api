@@ -72,6 +72,9 @@ type Channel struct {
 	// cache info
 	Keys     []string                `json:"-" gorm:"-"`
 	Provider *ChannelProviderSummary `json:"provider,omitempty" gorm:"-"`
+
+	OAuthLimitedUntil            int64 `json:"oauth_limited_until,omitempty" gorm:"-"`
+	OAuthNewSessionsBlockedUntil int64 `json:"oauth_new_sessions_blocked_until,omitempty" gorm:"-"`
 }
 
 type ChannelInfo struct {

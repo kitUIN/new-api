@@ -18,6 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+export const quotaInput = z
+  .object({
+    quota_percent: z.number().int().min(1).max(100),
+    new_session_percent: z.number().int().min(0).max(99),
+  })
+  .refine((value) => value.new_session_percent < value.quota_percent, {
+    path: ['new_session_percent'],
+  })
+export type QuotaInput = z.infer<typeof quotaInput>
+
 export function validProxy(value: string): boolean {
   if (!/^(https?|socks5h?):\/\/[^\s/?#]+\/?$/i.test(value)) return false
   try {

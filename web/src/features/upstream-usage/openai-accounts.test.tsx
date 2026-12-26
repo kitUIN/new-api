@@ -100,7 +100,8 @@ const disabledProxy: UpstreamProxy = {
 function render(
   snapshot?: LocalAccount['usage'],
   proxy?: UpstreamProxy,
-  totals?: LocalAccount['usage']
+  totals?: LocalAccount['usage'],
+  overrides?: Partial<LocalAccount>
 ) {
   const client = new QueryClient()
   if (proxy) client.setQueryData(proxiesKey, [proxy])
@@ -113,6 +114,7 @@ function render(
           accounts={[
             {
               ...account,
+              ...overrides,
               usage: snapshot,
               has_proxy: Boolean(proxy),
               proxy_id: proxy?.id ?? 0,
@@ -125,6 +127,24 @@ function render(
     </I18nextProvider>
   )
 }
+
+test('quota limits distinguish existing sessions from a full pause', () => {
+  const limits = {
+    quota_percent: 95,
+    new_session_percent: 80,
+    new_sessions_blocked_until: 4102444800,
+  }
+  const soft = render(usage, undefined, undefined, limits)
+  assert.match(soft, /用量限制 · 95%/)
+  assert.match(soft, /禁止新会话/)
+  assert.doesNotMatch(soft, /账号限流/)
+  const hard = render(usage, undefined, undefined, {
+    ...limits,
+    limited_until: 4102444800,
+  })
+  assert.match(hard, /账号限流/)
+  assert.doesNotMatch(hard, /禁止新会话/)
+})
 
 test('a disabled proxy pauses its linked account and keeps the binding visible', () => {
   const html = render(usage, disabledProxy)

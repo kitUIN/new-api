@@ -121,6 +121,12 @@ func PlanInitialRoute(c *gin.Context, modelName string, sessionOverride bool) (*
 		}
 		CaptureRoute(c, selector, channel)
 	}
+	var closed *ratio_setting.GroupNotOpenError
+	if channel == nil && (err == nil || errors.Is(err, errNoEligibleMember) || errors.Is(err, errNoFailoverChannel) || errors.As(err, &closed)) {
+		if quota := quotaSelectionError(c); quota != nil {
+			err = quota
+		}
+	}
 	return channel, selector, err
 }
 

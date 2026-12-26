@@ -417,6 +417,11 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	if info != nil && info.ChannelMeta != nil && info.OpenAIAccountID > 0 && (status == 401 || status == 403 || status == 429) {
 		service.ExcludeOpenAIAccount(c, info.OpenAIAccountID)
 		service.RecordCodexFailure(info, status, string(err.GetErrorCode()), err.ResponseBody)
+		if status == http.StatusTooManyRequests {
+			if _, limit := model.OpenAIAccountRestriction(info.OpenAIAccountID, true); limit.Until > 0 {
+				err.ResponseMessage = (&service.OAuthQuotaError{Limit: limit}).Error()
+			}
+		}
 	} else if !interrupted && service.ShouldDisableChannel(err) && channelError.AutoBan {
 		gopool.Go(func() {
 			service.DisableChannel(channelError, err.ErrorWithStatusCode())

@@ -119,10 +119,18 @@ func checkOpenAIQuota(id int, scheduled bool) {
 		_, err = runOpenAIReset(ctx, a, resetScheduled)
 	case a.Reset.ScheduledAt > 0 && a.Reset.ScheduledAt <= time.Now().Unix():
 		return
-	case a.Reset.FiveHour > 0 || a.Reset.SevenDay > 0:
+	case (a.Reset.FiveHour > 0 || a.Reset.SevenDay > 0) && !(a.Reset.AutoHold && a.Reset.Result == "unknown"):
 		_, err = runOpenAIReset(ctx, a, resetAuto)
-	case a.GroupsJSON != "" && a.GroupsJSON != "[]":
-		_, _, err = OpenAIAccountUsage(ctx, id)
+	default:
+		var claimed bool
+		claimed, err = model.ClaimOpenAIUsageProbe(id)
+		if claimed && err == nil {
+			var status int
+			status, _, err = OpenAIAccountUsage(ctx, id)
+			if err == nil && status != 200 {
+				err = fmt.Errorf("usage status %d", status)
+			}
+		}
 	}
 	if err != nil && !errors.Is(err, model.ErrOpenAIResetChanged) {
 		common.SysError(fmt.Sprintf("检查 OpenAI 账号 #%d 用量失败", id))

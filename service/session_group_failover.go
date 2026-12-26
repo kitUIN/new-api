@@ -405,6 +405,8 @@ func combinationContainsLock(root, modelName string, lock *model.RelaySession) b
 	return lock.LastGroup == root && model.IsGroupCombinationChannelAvailable(root, modelName, lock.LastChannelID)
 }
 
+var errNoFailoverChannel = errors.New("故障转移分组没有可用渠道")
+
 // Skipping a group for this request (model, schedule, access, circuit) must
 // never move the entire key. Only outcomes for its active level can do that.
 func selectFailoverRoute(c *gin.Context, modelName string) (*model.Channel, string, error) {
@@ -479,7 +481,7 @@ func selectFailoverRoute(c *gin.Context, modelName string) (*model.Channel, stri
 		if closed != nil {
 			return nil, "", closed
 		}
-		return nil, "", fmt.Errorf("故障转移分组没有模型 %s 的可用渠道", modelName)
+		return nil, "", fmt.Errorf("%w: %s", errNoFailoverChannel, modelName)
 	}
 	if locked != nil {
 		if locked.RequestedGroup != chosen.Group && !routing.IsPreview(c) {

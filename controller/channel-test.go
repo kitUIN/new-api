@@ -1262,6 +1262,10 @@ func finishChannelTestRun() {
 }
 
 func evaluateChannelTestResult(channel *model.Channel, result testResult, milliseconds int64, wasChannelEnabled bool) {
+	// OAuth quota is temporary and shared. Never convert it to channel auto-ban.
+	if channel.OpenAIAccountID > 0 && result.newAPIError.IsRateLimited() {
+		return
+	}
 	if result.skipHealthStats && !result.newAPIError.IsRateLimited() {
 		return
 	}

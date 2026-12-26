@@ -40,6 +40,7 @@ func SetApiRouter(router *gin.Engine) {
 		openAIAccounts.POST("/oauth/complete", controller.CompleteOpenAIAccountOAuth)
 		openAIAccounts.POST("/:id/refresh", controller.RefreshOpenAIAccount)
 		openAIAccounts.PUT("/:id/proxy", controller.SetOpenAIAccountProxy)
+		openAIAccounts.PUT("/:id/quota", controller.ConfigureOpenAIQuota)
 		openAIAccounts.PUT("/:id/concurrency", controller.SetOpenAIAccountConcurrency)
 		openAIAccounts.GET("/:id/usage", controller.GetOpenAIAccountUsage)
 		openAIAccounts.GET("/:id/models", controller.GetOpenAIAccountModels)

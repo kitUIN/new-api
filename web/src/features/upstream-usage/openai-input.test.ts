@@ -24,8 +24,26 @@ import {
   splitModels,
   proxyFormSchema,
   proxyLines,
+  quotaInput,
   resetInput,
 } from './openai-input'
+
+test('OAuth session cutoff must be disabled or below the hard limit', () => {
+  const valid = (quota_percent: number, new_session_percent: number) =>
+    quotaInput.safeParse({ quota_percent, new_session_percent }).success
+  assert.ok(valid(100, 0))
+  assert.ok(valid(90, 80))
+  for (const [limit, cutoff] of [
+    [101, 0],
+    [0, 0],
+    [80, 80],
+    [70, 80],
+    [100, -1],
+    [80.5, 40],
+  ]) {
+    assert.equal(valid(limit, cutoff), false)
+  }
+})
 
 test('Reset card thresholds and one-time schedule require an explicit valid choice', () => {
   const disabled = { five_hour: 0, seven_day: 0, scheduled: '' }

@@ -46,6 +46,12 @@ type OpenAIAccount struct {
 	Revision              int64                  `json:"-"`
 	RefreshUntil          int64                  `json:"-"`
 	Channels              []OpenAIChannelSummary `json:"channels" gorm:"-"`
+
+	QuotaPercent            int   `json:"quota_percent" gorm:"not null;default:100"`
+	NewSessionPercent       int   `json:"new_session_percent" gorm:"not null;default:0"`
+	QuotaRetryUntil         int64 `json:"-" gorm:"not null;default:0"`
+	UsageProbeAfter         int64 `json:"-" gorm:"not null;default:0"`
+	NewSessionsBlockedUntil int64 `json:"new_sessions_blocked_until" gorm:"-"`
 }
 
 type OpenAIChannelSummary struct {
@@ -72,17 +78,8 @@ func RejectOpenAICredential(a *OpenAIAccount, revoked bool) error {
 }
 
 func OpenAIAccountBlocked(id int) bool {
-	var a OpenAIAccount
-	err := DB.Select("retry_after", "reauth_required", "limited_until", "refresh_failed", "expires_at", "updated_at", "proxy_id").First(&a, "id = ?", id).Error
-	now := time.Now().Unix()
-	if err != nil || a.ReauthRequired || a.RetryAfter > now || a.LimitedUntil > now || (a.RefreshFailed && (a.ExpiresAt <= now || a.RetryAfter > 0) && now-a.UpdatedAt < 60) {
-		return true
-	}
-	if a.ProxyID > 0 {
-		var p UpstreamProxy
-		return DB.Select("enabled").First(&p, "id = ?", a.ProxyID).Error != nil || !p.Enabled
-	}
-	return false
+	blocked, _ := OpenAIAccountRestriction(id, true)
+	return blocked
 }
 
 func UpdateOpenAIAccountDetails(a *OpenAIAccount) error {
@@ -120,6 +117,7 @@ func ListOpenAIAccounts() ([]OpenAIAccount, error) {
 	for i := range accounts {
 		accounts[i].Channels = links[accounts[i].ID]
 		accounts[i].Usage = accounts[i].usageSnapshot()
+		accounts[i].applyQuotaStatus(time.Now().Unix())
 		if raw := accounts[i].Reset.SnapshotJSON; raw != "" {
 			var snapshot OpenAICardSnapshot
 			if common.UnmarshalJsonStr(raw, &snapshot) == nil && snapshot.Expires != nil {
@@ -182,6 +180,7 @@ func SaveOpenAIAccount(a *OpenAIAccount) error {
 		// Scheduling and window data may have changed during code exchange.
 		a.LimitedUntil, a.UsageJSON, a.FetchedAt = old.LimitedUntil, old.UsageJSON, old.FetchedAt
 		a.ConcurrencyLimit, a.WindowID, a.WindowEnd = old.ConcurrencyLimit, old.WindowID, old.WindowEnd
+		a.QuotaPercent, a.NewSessionPercent = old.QuotaPercent, old.NewSessionPercent
 		result := tx.Model(&OpenAIAccount{}).Where("id = ? AND revision = ?", old.ID, old.Revision).
 			Select("name", "account_id", "user_id", "email", "plan_type", "subscription_expires_at", "expires_at",
 				"has_proxy", "proxy_id", "refresh_failed", "retry_after", "reauth_required", "disable_training",

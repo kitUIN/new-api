@@ -87,6 +87,8 @@ export type FingerprintResult = z.infer<typeof fingerprintResultSchema>
 export const channelSchema = z.object({
   id: z.number(),
   openai_account_id: z.number().optional(),
+  oauth_limited_until: z.number().optional(),
+  oauth_new_sessions_blocked_until: z.number().optional(),
   provider_id: z.number().default(0),
   provider: channelProviderSummarySchema.optional(),
   type: z.number(),

@@ -46,6 +46,7 @@ type codexObservation struct {
 	relay      bool
 	version    *int64
 	afterReset bool
+	previous   *model.OpenAIAccount
 }
 
 // Relative reset counters can vary slightly across relay nodes. Normalize
@@ -99,8 +100,11 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 		if a.UsageJSON != "" {
 			_ = common.UnmarshalJsonStr(a.UsageJSON, &data)
 		}
-		// An earlier probe may complete after another node has spent a card.
-		if a.FetchedAt > now || (source.version != nil && *source.version != a.Reset.Version) ||
+		// Don't let a slow management probe undo a newer relay observation,
+		// an explicit quota error, or a reset performed by another node.
+		stale := source.previous != nil && !source.afterReset &&
+			(source.previous.UsageJSON != a.UsageJSON || source.previous.QuotaRetryUntil != a.QuotaRetryUntil)
+		if a.FetchedAt > now || stale || (source.version != nil && *source.version != a.Reset.Version) ||
 			(!source.afterReset && a.Reset.BusyUntil > now && !source.relay) {
 			active = a.ActiveWindows(&data, now)
 			return nil, nil
@@ -152,7 +156,12 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 			data.SevenDay = week
 		}
 		active = a.ActiveWindows(&data, now)
+		if a.QuotaRetryUntil > 0 && !source.relay && fiveHour != nil && fiveHour.Utilization != nil && week != nil && week.Utilization != nil &&
+			*fiveHour.Utilization < 100 && *week.Utilization < 100 {
+			released = true
+		}
 		if released {
+			a.QuotaRetryUntil = 0
 			a.LimitedUntil = a.PolicyUntil
 			for _, w := range []*UpstreamUsageWindow{data.FiveHour, data.SevenDay} {
 				if w != nil && w.Utilization != nil && *w.Utilization >= 100 {
@@ -167,6 +176,8 @@ func saveCodexWindows(id int, now int64, source codexObservation, windows ...cod
 			return nil, err
 		}
 		a.UsageJSON = string(raw)
+		complete := fiveHour != nil && fiveHour.Utilization != nil && week != nil && week.Utilization != nil
+		a.ScheduleUsageProbe(&data, now, !source.relay || complete)
 		if week == nil {
 			return nil, nil
 		}
@@ -281,6 +292,17 @@ func RecordCodexFailure(info *relaycommon.RelayInfo, status int, code, body stri
 			detail = gjson.Parse(body)
 		}
 		reset := codexWindow{reset: detail.Get("resets_at").Int(), after: detail.Get("resets_in_seconds").Int()}.end(now)
+		if reset > 0 && (code == "usage_limit_reached" || detail.Get("type").String() == "usage_limit_reached" || detail.Get("code").String() == "usage_limit_reached") {
+			if err := model.UpdateOpenAIUsage(id, func(a *model.OpenAIAccount) (*model.UpstreamWindowSnapshot, error) {
+				a.QuotaRetryUntil = max(a.QuotaRetryUntil, reset)
+				a.LimitedUntil = max(a.LimitedUntil, reset)
+				a.UsageProbeAfter = min(a.UsageProbeAfter, now+60)
+				return nil, nil
+			}); err != nil {
+				common.SysError("保存 OpenAI 账号用量限制失败")
+			}
+			return
+		}
 		if reset == 0 {
 			// Do not extend an explicit short Retry-After with a fallback.
 			if model.OpenAIAccountBlocked(id) {

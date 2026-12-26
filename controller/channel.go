@@ -150,6 +150,7 @@ func GetAllChannels(c *gin.Context) {
 	}
 
 	setChannelJuiceTestEligibility(channelData)
+	model.AttachOpenAIQuotaStatus(channelData)
 	if enableProviderMode && !enableTagMode {
 		for _, datum := range channelData {
 			clearChannelInfo(datum)
@@ -349,6 +350,7 @@ func SearchChannels(c *gin.Context) {
 	}
 
 	setChannelJuiceTestEligibility(channelData)
+	model.AttachOpenAIQuotaStatus(channelData)
 	if enableProviderMode && !enableTagMode {
 		for _, datum := range channelData {
 			clearChannelInfo(datum)
@@ -428,6 +430,7 @@ func GetChannel(c *gin.Context) {
 		channel.JuiceTestEnabled = channel.IsJuiceTestEnabled()
 		clearChannelInfo(channel)
 		model.AttachChannelProviderSummaries([]*model.Channel{channel})
+		model.AttachOpenAIQuotaStatus([]*model.Channel{channel})
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
