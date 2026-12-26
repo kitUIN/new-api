@@ -368,6 +368,7 @@
     "channels.requestBodyCompression.zstd": "zstd 圧縮",
     "usageLogs.compaction": "コンテキスト圧縮",
     "usageLogs.compactionV2": "コンテキスト圧縮 V2",
+    "usageLogs.webSearch": "Web 検索",
     "usageLogs.cacheHitRate": "キャッシュヒット率",
     "playground.parameters.title": "チャットパラメーター",
     "playground.parameters.description": "有効なパラメーターのみ送信します。温度は初期状態では無効で、モデルの既定値を使用します。対応するパラメーターはモデルにより異なります。",

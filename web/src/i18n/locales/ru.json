@@ -368,6 +368,7 @@
     "channels.requestBodyCompression.zstd": "Сжатие zstd",
     "usageLogs.compaction": "Сжатие контекста",
     "usageLogs.compactionV2": "Сжатие контекста V2",
+    "usageLogs.webSearch": "Веб-поиск",
     "usageLogs.cacheHitRate": "Доля попаданий в кэш",
     "playground.parameters.title": "Параметры чата",
     "playground.parameters.description": "Отправляются только включённые параметры. Температура по умолчанию отключена: используется значение модели. Поддержка параметров зависит от модели.",

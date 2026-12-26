@@ -523,7 +523,7 @@ function formatUnitPrice(amount: number | undefined | null): string {
 }
 
 export function buildDetailSegments(
-  log: UsageLog,
+  log: Pick<UsageLog, 'type' | 'status' | 'quota'>,
   other: LogOtherData | null,
   t: (key: string, opts?: Record<string, unknown>) => string
 ): DetailSegment[] {
@@ -574,7 +574,10 @@ export function buildDetailSegments(
   let acceleratedTierLabel: string | undefined
   if (serviceTier === 'ultrafast') acceleratedTierLabel = t('Ultrafast')
   if (serviceTier === 'fast') acceleratedTierLabel = t('Fast')
-  if (isTieredExpr) {
+  // Regular model requests can also report web_search as a tool call.
+  if (other.request_path === '/v1/alpha/search') {
+    segments.push({ text: t('usageLogs.webSearch') })
+  } else if (isTieredExpr) {
     if (tieredSummary) {
       const baseEntries = tieredSummary.priceEntries
         .filter((entry) => ['inputPrice', 'outputPrice'].includes(entry.field))
