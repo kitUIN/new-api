@@ -320,26 +320,7 @@ export async function testDeploymentConnection(): Promise<{
 /**
  * Test deployment connection with optional api_key (allow test before saving)
  */
-export async function testDeploymentConnectionWithKey(
-  apiKey?: string
-): Promise<{
-  success: boolean
-  message?: string
-}> {
-  const payload =
-    typeof apiKey === 'string' && apiKey.trim()
-      ? { api_key: apiKey.trim() }
-      : {}
-  const config = { skipErrorHandler: true } as unknown as Parameters<
-    typeof api.post
-  >[2]
-  const res = await api.post(
-    '/api/deployments/settings/test-connection',
-    payload,
-    config
-  )
-  return res.data
-}
+export { testDeploymentConnectionWithKey } from '@/lib/deployment-connection'
 
 /**
  * List deployments

@@ -24,14 +24,12 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCcw,
-  Search,
   Users,
   X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -43,6 +41,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { EmptyState } from '@/components/empty-state'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 import { auditMoney } from '../lib'
 import type { DividendPlan } from '../types'
@@ -272,36 +271,21 @@ export function DividendTable({
           </div>
         </div>
 
-        <div className='relative w-full sm:w-64'>
-          <Search
-            className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2'
-            aria-hidden='true'
-          />
-          <Input
-            type='search'
-            className='h-9 pr-8 pl-8 text-sm'
-            aria-label={t('dividend.search')}
-            placeholder={t('dividend.search')}
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value)
-              setPage(1)
-            }}
-          />
-          {search && (
-            <button
-              type='button'
-              aria-label={t('dividend.clearFilters')}
-              onClick={() => {
-                setSearch('')
-                setPage(1)
-              }}
-              className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-sm p-0.5 transition-colors'
-            >
-              <X className='size-3.5' aria-hidden='true' />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          aria-label={t('dividend.search')}
+          placeholder={t('dividend.search')}
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            setPage(1)
+          }}
+          className='h-9 w-full sm:w-64'
+          onClear={() => {
+            setSearch('')
+            setPage(1)
+          }}
+          clearLabel={t('dividend.clearFilters')}
+        />
       </div>
 
       {/* Excluded users quick-manage strip */}

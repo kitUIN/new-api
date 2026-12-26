@@ -17,11 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
+import { AccountGroupBindings } from './account-group-bindings'
 import { AccountGroupsDialog } from './account-groups-dialog'
 import type { UsageAccount, UsageProvider } from './types'
 import { UsageBattery } from './usage-battery'
@@ -49,8 +48,7 @@ export function AccountGrid(props: { provider: UsageProvider }) {
   return (
     <>
       <div className='flex flex-wrap items-center gap-3'>
-        <Input
-          type='search'
+        <SearchInput
           value={search}
           placeholder={t('upstreamUsage.search')}
           aria-label={t('upstreamUsage.search')}
@@ -64,27 +62,12 @@ export function AccountGrid(props: { provider: UsageProvider }) {
           {t('upstreamUsage.accountCount', { count: accounts.length })}
         </span>
         {pages > 1 && (
-          <div className='ml-auto flex items-center gap-2 text-xs tabular-nums'>
-            <Button
-              variant='outline'
-              size='icon-sm'
-              disabled={current === 1}
-              aria-label={t('Previous page')}
-              onClick={() => setPage(current - 1)}
-            >
-              <ChevronLeft />
-            </Button>
-            {current} / {pages}
-            <Button
-              variant='outline'
-              size='icon-sm'
-              disabled={current === pages}
-              aria-label={t('Next page')}
-              onClick={() => setPage(current + 1)}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
+          <CompactPagination
+            className='ml-auto'
+            page={current}
+            pageCount={pages}
+            onPageChange={setPage}
+          />
         )}
       </div>
       {!accounts.length && (
@@ -115,31 +98,10 @@ export function AccountGrid(props: { provider: UsageProvider }) {
               <div className='flex-1 px-4 py-3.5'>
                 <UsageDetails account={account} variant='embedded' />
               </div>
-              <footer className='flex items-center justify-between gap-2 border-t px-4 py-2'>
-                <div className='flex min-w-0 flex-wrap gap-1'>
-                  {account.groups.map((group) => (
-                    <Badge
-                      key={group}
-                      variant='secondary'
-                      className='max-w-full font-normal'
-                    >
-                      <span className='truncate'>{group}</span>
-                    </Badge>
-                  ))}
-                  {!account.groups.length && (
-                    <span className='text-muted-foreground text-xs'>
-                      {t('upstreamUsage.noBinding')}
-                    </span>
-                  )}
-                </div>
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  onClick={() => setEditing(account)}
-                >
-                  {t('upstreamUsage.bindGroups')}
-                </Button>
-              </footer>
+              <AccountGroupBindings
+                groups={account.groups}
+                onBind={() => setEditing(account)}
+              />
             </section>
           ))}
       </div>

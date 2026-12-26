@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t } from 'i18next'
+
 export function getUserDisplayName(
   displayName?: string,
   username?: string,
@@ -23,7 +25,7 @@ export function getUserDisplayName(
 ) {
   const nickname = displayName?.trim()
   const trimmed = username?.trim()
-  return nickname || trimmed || (userId ? `#${userId}` : 'Unknown')
+  return nickname || trimmed || (userId ? `#${userId}` : t('Unknown') || '—')
 }
 
 export function formatUserSecondary(
@@ -33,8 +35,8 @@ export function formatUserSecondary(
 ) {
   const nickname = displayName?.trim()
   const trimmed = username?.trim()
-  const usernameLabel = trimmed && trimmed !== nickname ? trimmed : ''
-  const idLabel = userId ? `#${userId}` : ''
+  const usernameLabel = nickname && trimmed !== nickname ? trimmed : ''
+  const idLabel = userId && (nickname || trimmed) ? `#${userId}` : ''
   return [usernameLabel, idLabel].filter(Boolean).join(' / ')
 }
 

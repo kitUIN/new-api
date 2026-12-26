@@ -30,7 +30,6 @@ import {
 } from 'react'
 import { ChevronDown, Copy, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -52,6 +51,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { CopyButton } from '@/components/copy-button'
 import {
   BILLING_EXTRA_VARS,
   COMMON_TIMEZONES,
@@ -365,14 +365,7 @@ function DraftNumberInput({
   onMouseUp,
   ...props
 }: DraftNumberInputProps) {
-  const [draft, setDraft] = useState(() => formatNumberDraft(value))
-  const [focused, setFocused] = useState(false)
-
-  useEffect(() => {
-    if (!focused) {
-      setDraft(formatNumberDraft(value))
-    }
-  }, [focused, value])
+  const [draft, setDraft] = useState<string | null>(null)
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const nextDraft = event.target.value
@@ -381,7 +374,7 @@ function DraftNumberInput({
   }
 
   const handleFocus = (event: FocusEvent<HTMLInputElement>) => {
-    setFocused(true)
+    setDraft(event.currentTarget.value)
     onFocus?.(event)
     if (selectZeroOnFocus && isZeroDraft(event.currentTarget.value)) {
       event.currentTarget.select()
@@ -398,8 +391,7 @@ function DraftNumberInput({
 
   const handleBlur = (event: FocusEvent<HTMLInputElement>) => {
     const normalized = parseNumberDraft(event.currentTarget.value)
-    setFocused(false)
-    setDraft(String(normalized))
+    setDraft(null)
     onValueChange(normalized)
     onBlur?.(event)
   }
@@ -408,7 +400,7 @@ function DraftNumberInput({
     <Input
       {...props}
       type='number'
-      value={draft}
+      value={draft ?? formatNumberDraft(value)}
       onChange={handleChange}
       onFocus={handleFocus}
       onMouseUp={handleMouseUp}
@@ -651,11 +643,8 @@ function VisualTierCard({
     const fieldKey = variable.tierField as keyof VisualTier
     return unitCostToPrice((tier[fieldKey] as number | undefined) ?? 0) > 0
   })
-  const [mediaOpen, setMediaOpen] = useState(hasMediaPricing)
-
-  useEffect(() => {
-    if (hasMediaPricing) setMediaOpen(true)
-  }, [hasMediaPricing])
+  const [mediaExpanded, setMediaExpanded] = useState<boolean | null>(null)
+  const mediaOpen = mediaExpanded ?? hasMediaPricing
 
   const renderPriceVariable = (
     variable: (typeof BILLING_EXTRA_VARS)[number]
@@ -804,7 +793,8 @@ function VisualTierCard({
           variant='ghost'
           size='sm'
           className='h-7 px-2 text-xs'
-          onClick={() => setMediaOpen((prev) => !prev)}
+          aria-expanded={mediaOpen}
+          onClick={() => setMediaExpanded(!mediaOpen)}
         >
           <ChevronDown
             className={cn(
@@ -1653,15 +1643,6 @@ function LlmPromptHelper({ modelName }: LlmPromptHelperProps) {
     return LLM_PROMPT_TEMPLATE
   }, [modelName])
 
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(prompt)
-      toast.success(t('Copied to clipboard'))
-    } catch {
-      toast.error(t('Failed to copy'))
-    }
-  }, [prompt, t])
-
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger
@@ -1680,15 +1661,15 @@ function LlmPromptHelper({ modelName }: LlmPromptHelperProps) {
                 'Copy this prompt and send it to an LLM (e.g. ChatGPT / Claude) to help design your billing expression.'
               )}
             </p>
-            <Button
+            <CopyButton
               variant='outline'
               size='sm'
-              className='ml-3 shrink-0'
-              onClick={handleCopy}
+              className='ml-3'
+              value={prompt}
+              notify
             >
-              <Copy className='mr-1.5 h-3 w-3' />
               {t('Copy prompt')}
-            </Button>
+            </CopyButton>
           </div>
           <Textarea
             value={prompt}

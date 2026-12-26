@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/auth-store'
 import dayjs from '@/lib/dayjs'
@@ -42,6 +42,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { CompactDateTimeRangePicker } from '@/components/compact-date-time-range-picker'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
 import {
   getUpstreamWindowStats,
   type WindowQuery,
@@ -224,8 +226,7 @@ export default function WindowStats() {
           value={username}
           onChange={(event) => setUsername(event.target.value)}
         />
-        <Input
-          type='search'
+        <SearchInput
           className='w-full sm:ml-auto sm:w-72'
           aria-label={t('dashboardWindows.search')}
           placeholder={t('dashboardWindows.search')}
@@ -341,27 +342,13 @@ function WindowResults(props: { userId?: number; filters: WindowQuery }) {
         </Table>
       )}
       {pages > 1 && (
-        <div className='flex items-center justify-end gap-2 border-t px-4 py-2 text-xs tabular-nums'>
-          <Button
-            variant='outline'
-            size='icon-sm'
-            aria-label={t('Previous page')}
-            disabled={query.isPlaceholderData || current === 1}
-            onClick={() => setPage(current - 1)}
-          >
-            <ChevronLeft />
-          </Button>
-          {current} / {pages}
-          <Button
-            variant='outline'
-            size='icon-sm'
-            aria-label={t('Next page')}
-            disabled={query.isPlaceholderData || current === pages}
-            onClick={() => setPage(current + 1)}
-          >
-            <ChevronRight />
-          </Button>
-        </div>
+        <CompactPagination
+          className='justify-end border-t px-4 py-2'
+          page={current}
+          pageCount={pages}
+          disabled={query.isPlaceholderData}
+          onPageChange={setPage}
+        />
       )}
     </div>
   )

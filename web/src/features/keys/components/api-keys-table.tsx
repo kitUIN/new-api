@@ -34,6 +34,7 @@ import { useDebounce } from '@/hooks'
 import { Database } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
@@ -61,22 +62,17 @@ import {
   API_KEY_STATUSES,
   ERROR_MESSAGES,
 } from '../constants'
+import { useGroupMetadata } from '../hooks/use-group-metadata'
 import {
   parseModelGroupCombinationGroups,
   parseSessionFailoverGroups,
 } from '../lib'
 import { type ApiKey } from '../types'
 import { ApiKeyCell } from './api-keys-cells'
-import {
-  FailoverGroupsCell,
-  ModelCombinationGroupsCell,
-  useGroupMetadata,
-  useApiKeysColumns,
-  useGroupRatios,
-} from './api-keys-columns'
-import { useApiKeys } from './api-keys-provider'
+import { useApiKeysColumns } from './api-keys-columns'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { DataTableRowActions } from './data-table-row-actions'
+import { KeyGroupList } from './key-group-list'
 
 const route = getRouteApi('/_authenticated/keys/')
 
@@ -115,7 +111,6 @@ function ApiKeysMobileList({
   isLoading: boolean
 }) {
   const { t } = useTranslation()
-  const groupRatios = useGroupRatios()
   const groupMetadata = useGroupMetadata()
   const rows = table.getRowModel().rows
 
@@ -148,7 +143,8 @@ function ApiKeysMobileList({
         const statusConfig = API_KEY_STATUSES[apiKey.status]
         const total = apiKey.used_quota + apiKey.remain_quota
         const group = apiKey.group || ''
-        const ratio = group && group !== 'auto' ? groupRatios[group] : undefined
+        const ratio =
+          group && group !== 'auto' ? groupMetadata[group]?.ratio : undefined
         const groupInfo = groupMetadata[group]
         const failoverGroups = parseSessionFailoverGroups(
           apiKey.session_failover_groups
@@ -220,16 +216,16 @@ function ApiKeysMobileList({
               <div className='no-scrollbar min-w-0 flex-1 overflow-x-auto text-right'>
                 <div className='ml-auto flex w-max justify-end'>
                   {showCombinationGroups ? (
-                    <ModelCombinationGroupsCell
-                      members={combinationMembers}
-                      groupRatios={groupRatios}
+                    <KeyGroupList
+                      groups={combinationMembers.map((member) => member.group)}
+                      metadata={groupMetadata}
                       compact
                     />
                   ) : showFailoverGroups ? (
-                    <FailoverGroupsCell
-                      failoverGroups={failoverGroups}
+                    <KeyGroupList
+                      groups={failoverGroups}
                       currentLevel={currentLevel}
-                      groupRatios={groupRatios}
+                      metadata={groupMetadata}
                       compact
                     />
                   ) : group === 'auto' ? (
@@ -283,8 +279,8 @@ function ApiKeysMobileList({
 }
 
 export function ApiKeysTable() {
+  const user = useAuthStore((state) => state.auth.user)
   const { t } = useTranslation()
-  const { refreshTrigger } = useApiKeys()
   const columns = useApiKeysColumns()
   const [rowSelection, setRowSelection] = useState({})
   const [sorting, setSorting] = useState<SortingState>([])
@@ -337,24 +333,31 @@ export function ApiKeysTable() {
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
       'keys',
+      user?.id,
+      user?.role,
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
       tokenFilter,
-      refreshTrigger,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const result = shouldSearch
-        ? await searchApiKeys({
-            keyword: globalFilter,
-            token: tokenFilter,
-            p: pagination.pageIndex + 1,
-            size: pagination.pageSize,
-          })
-        : await getApiKeys({
-            p: pagination.pageIndex + 1,
-            size: pagination.pageSize,
-          })
+        ? await searchApiKeys(
+            {
+              keyword: globalFilter,
+              token: tokenFilter,
+              p: pagination.pageIndex + 1,
+              size: pagination.pageSize,
+            },
+            signal
+          )
+        : await getApiKeys(
+            {
+              p: pagination.pageIndex + 1,
+              size: pagination.pageSize,
+            },
+            signal
+          )
 
       if (!result.success) {
         toast.error(

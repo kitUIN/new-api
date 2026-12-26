@@ -17,15 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { type Row } from '@tanstack/react-table'
-import { MoreHorizontal, Pencil, Power, PowerOff } from 'lucide-react'
+import { Pencil, Power, PowerOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { RowMenuTrigger } from '@/components/data-table/action-button'
 import type { PlanRecord } from '../types'
 import { useSubscriptions } from './subscriptions-provider'
 
@@ -39,11 +38,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button variant='ghost' className='h-8 w-8 p-0' />}
-      >
-        <MoreHorizontal className='h-4 w-4' />
-      </DropdownMenuTrigger>
+      <RowMenuTrigger />
       <DropdownMenuContent align='end'>
         <DropdownMenuItem
           onClick={() => {

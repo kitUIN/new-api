@@ -37,10 +37,10 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { SectionPageLayout } from '@/components/layout'
+import { SearchInput } from '@/components/search-input'
 import { getProbes } from './api'
 import { BeeCard } from './bee-card'
 import { ProbeHint } from './hint'
@@ -99,7 +99,7 @@ export function ServiceProbes() {
       <SectionPageLayout.Content>
         <div className='flex flex-col gap-3'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <Input
+            <SearchInput
               className='w-full sm:w-64'
               value={search}
               onChange={(event) => setSearch(event.target.value)}

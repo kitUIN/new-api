@@ -21,8 +21,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   Add01Icon,
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
   CustomerSupportIcon,
   RefreshIcon,
 } from '@hugeicons/core-free-icons'
@@ -45,6 +43,7 @@ import {
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CompactPagination } from '@/components/compact-pagination'
 import { SectionPageLayout } from '@/components/layout'
 import { getTickets, sendTicketMessage } from './api'
 import { MessageComposer } from './components/message-composer'
@@ -175,31 +174,12 @@ function TicketList() {
           </ul>
           <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-3 text-sm'>
             <span>{t('tickets.total', { count: total })}</span>
-            <div className='flex items-center gap-3'>
-              <Button
-                size='icon'
-                variant='outline'
-                disabled={page <= 1 || query.isFetching}
-                onClick={() => setPage(page - 1)}
-                aria-label={t('tickets.previous')}
-                title={t('tickets.previous')}
-              >
-                <HugeiconsIcon icon={ArrowLeft01Icon} />
-              </Button>
-              <span>
-                {page} / {Math.max(1, Math.ceil(total / 20))}
-              </span>
-              <Button
-                size='icon'
-                variant='outline'
-                disabled={page * 20 >= total || query.isFetching}
-                onClick={() => setPage(page + 1)}
-                aria-label={t('tickets.next')}
-                title={t('tickets.next')}
-              >
-                <HugeiconsIcon icon={ArrowRight01Icon} />
-              </Button>
-            </div>
+            <CompactPagination
+              page={page}
+              pageCount={Math.max(1, Math.ceil(total / 20))}
+              disabled={query.isFetching}
+              onPageChange={setPage}
+            />
           </div>
         </div>
         <Dialog

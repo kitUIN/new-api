@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useState, useEffect, type FormEvent } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ExternalLinkIcon,
   Loader2Icon,
@@ -47,7 +48,6 @@ import {
 import { applySystemUpdate, checkSystemUpdate } from '../api'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import type { SystemUpdateInfo } from '../types'
 
 const DEFAULT_GITHUB_REPOSITORY = 'Calcium-Ion/new-api'
 const AUTO_CHECK_INTERVAL_MS = 15 * 60 * 1000
@@ -100,18 +100,52 @@ function delay(milliseconds: number) {
 export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const [checking, setChecking] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [updateInfo, setUpdateInfo] = useState<SystemUpdateInfo | null>(null)
-  const [checkError, setCheckError] = useState<string | null>(null)
-  const [repositoryInput, setRepositoryInput] = useState(
-    props.githubRepository || DEFAULT_GITHUB_REPOSITORY
+  const client = useQueryClient()
+  const savedRepository = props.githubRepository || DEFAULT_GITHUB_REPOSITORY
+  const [repositoryInput, setRepositoryInput] = useState(savedRepository)
+  const [repository, setRepository] = useState(() =>
+    normalizeGitHubRepository(savedRepository)
   )
-  const [activeRepository, setActiveRepository] = useState(
-    props.githubRepository || DEFAULT_GITHUB_REPOSITORY
-  )
+
+  const infoOptions = (repo: string) => ({
+    queryKey: ['system-update', repo],
+    queryFn: async () => {
+      const response = await checkSystemUpdate(repo)
+      if (!response.success || !response.data) throw new Error(response.message)
+      return response.data
+    },
+    retry: false,
+    meta: { background: true },
+  })
+  const {
+    data: updateInfo,
+    error,
+    isFetching: checking,
+  } = useQuery({
+    ...infoOptions(repository ?? ''),
+    enabled: !!repository,
+    // A manual preview must not move the automatic check to an unsaved repository.
+    refetchInterval:
+      repository === normalizeGitHubRepository(savedRepository)
+        ? AUTO_CHECK_INTERVAL_MS
+        : false,
+    refetchOnWindowFocus: false,
+  })
+  const checkError =
+    error && (error.message || t('Failed to check for updates'))
+  // After previewing an unsaved repository, resume polling the saved one.
+  useEffect(() => {
+    const saved = normalizeGitHubRepository(savedRepository)
+    if (!saved || saved === repository) return
+    const timer = window.setTimeout(
+      () => setRepository(saved),
+      AUTO_CHECK_INTERVAL_MS
+    )
+    return () => window.clearTimeout(timer)
+  }, [repository, savedRepository])
 
   const {
     open: verificationOpen,
@@ -123,12 +157,6 @@ export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
     setCode: setVerificationCode,
     switchMethod: switchVerificationMethod,
   } = useSecureVerification()
-
-  useEffect(() => {
-    const repository = props.githubRepository || DEFAULT_GITHUB_REPOSITORY
-    setRepositoryInput(repository)
-    setActiveRepository(repository)
-  }, [props.githubRepository])
 
   const uptime = props.startTime
     ? formatTimestamp(props.startTime)
@@ -149,76 +177,52 @@ export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
     [repositoryInput, t]
   )
 
-  const checkForUpdates = useCallback(
-    async (repository: string, showFeedback = false) => {
-      setChecking(true)
-      try {
-        const response = await checkSystemUpdate(repository)
-        if (!response.success || !response.data) {
-          throw new Error(response.message || t('Failed to check for updates'))
-        }
-
-        setUpdateInfo(response.data)
-        setCheckError(null)
-        if (showFeedback) {
-          if (response.data.update_available) {
-            toast.success(
-              t('New version available: {{version}}', {
-                version: response.data.latest_version,
-              })
-            )
-          } else {
-            toast.success(
-              t('You are running the latest version ({{version}}).', {
-                version: response.data.current_version,
-              })
-            )
-          }
-        }
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : t('Failed to check for updates')
-        setCheckError(message)
-        if (showFeedback) toast.error(message)
-      } finally {
-        setChecking(false)
+  const checkForUpdates = async (repo: string) => {
+    setRepository(repo)
+    try {
+      const data = await client.fetchQuery({
+        ...infoOptions(repo),
+        staleTime: 0,
+      })
+      if (data.update_available) {
+        toast.success(
+          t('New version available: {{version}}', {
+            version: data.latest_version,
+          })
+        )
+      } else {
+        toast.success(
+          t('You are running the latest version ({{version}}).', {
+            version: data.current_version,
+          })
+        )
       }
-    },
-    [t]
-  )
-
-  useEffect(() => {
-    const repository = normalizeGitHubRepository(activeRepository)
-    if (!repository) return
-
-    setUpdateInfo(null)
-    setCheckError(null)
-    void checkForUpdates(repository, false)
-    const timer = window.setInterval(() => {
-      void checkForUpdates(repository, false)
-    }, AUTO_CHECK_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [activeRepository, checkForUpdates])
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : t('Failed to check for updates')
+      )
+    }
+  }
 
   const handleSaveRepository = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const repository = getNormalizedRepository()
     if (!repository) return
 
-    const response = await updateOption.mutateAsync({
-      key: 'GitHubUpdateRepository',
-      value: repository,
-    })
-    if (!response.success) return
-
-    setRepositoryInput(repository)
-    if (normalizeGitHubRepository(activeRepository) === repository) {
-      await checkForUpdates(repository, false)
-    } else {
-      setActiveRepository(repository)
-    }
+    updateOption.mutate(
+      { key: 'GitHubUpdateRepository', value: repository },
+      {
+        onSuccess: () => {
+          setRepositoryInput(repository)
+          setRepository(repository)
+          void client.invalidateQueries({
+            queryKey: infoOptions(repository).queryKey,
+          })
+        },
+      }
+    )
   }
 
   const waitForRestart = useCallback(
@@ -295,7 +299,10 @@ export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
 
   const latestVersion = updateInfo?.latest_version || t('Not checked')
   const canInstallUpdate = Boolean(
-    updateInfo?.update_available && updateInfo.can_update
+    !checking &&
+    !checkError &&
+    updateInfo?.update_available &&
+    updateInfo.can_update
   )
 
   return (
@@ -373,7 +380,7 @@ export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
               variant='secondary'
               onClick={() => {
                 const repository = getNormalizedRepository()
-                if (repository) void checkForUpdates(repository, true)
+                if (repository) void checkForUpdates(repository)
               }}
               disabled={checking || updating}
             >

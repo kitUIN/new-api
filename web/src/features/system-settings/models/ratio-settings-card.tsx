@@ -504,8 +504,8 @@ export function RatioSettingsCard({
         const request = updates.includes('ModelPrice')
           ? combinedPriceUpdate(value, normalized.ModelPrice)
           : { key: 'ModelTokenPrices', value }
-        const result = await updateOption.mutateAsync(request)
-        if (!result.success) return
+        const result = await updateOption.mutateAsync(request).catch(() => null)
+        if (!result) return
       }
       for (const key of updates) {
         if (
@@ -514,7 +514,10 @@ export function RatioSettingsCard({
         )
           continue
         const apiKey = apiKeyMap[key as string] || (key as string)
-        await updateOption.mutateAsync({ key: apiKey, value: normalized[key] })
+        const result = await updateOption
+          .mutateAsync({ key: apiKey, value: normalized[key] })
+          .catch(() => null)
+        if (!result) return
       }
     },
     [t, updateOption]
@@ -594,12 +597,8 @@ export function RatioSettingsCard({
         })
         if (!response.success) throw new Error(response.message)
       }
-
-      if (updates.length > 0) {
-        queryClient.invalidateQueries({ queryKey: ['user-groups'] })
-      }
     },
-    [queryClient, updateOption]
+    [updateOption]
   )
 
   const handleResetRatios = useCallback(() => {

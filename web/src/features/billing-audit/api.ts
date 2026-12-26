@@ -60,27 +60,34 @@ export async function saveBillingExcludedGroups(input: {
   )
 }
 
-export async function getBillingTopUps(month: string, page: number) {
-  const result = await api.get<
-    Response<{ items: BillingTopUp[]; total: number }>
-  >('/api/billing-audit/topups', { params: { month, page, page_size: 20 } })
-  return unwrap(result.data)
+export const TOP_UP_PAGE_SIZE = 20
+
+export type TopUpRows = {
+  topups: BillingTopUp
+  'user-topups': BillingUserTopUp
+  'daily-topups': BillingDailyTopUp
 }
 
-export async function getBillingUserTopUps(month: string, page: number) {
-  const result = await api.get<
-    Response<{ items: BillingUserTopUp[]; total: number }>
-  >('/api/billing-audit/topups', {
-    params: { month, page, page_size: 20, view: 'users' },
-  })
-  return unwrap(result.data)
+const topUpViews = {
+  topups: undefined,
+  'user-topups': 'users',
+  'daily-topups': 'days',
 }
 
-export async function getBillingDailyTopUps(month: string, page: number) {
+export async function getBillingTopUps<View extends keyof TopUpRows>(
+  view: View,
+  month: string,
+  page: number
+) {
   const result = await api.get<
-    Response<{ items: BillingDailyTopUp[]; total: number }>
+    Response<{ items: TopUpRows[View][]; total: number }>
   >('/api/billing-audit/topups', {
-    params: { month, page, page_size: 20, view: 'days' },
+    params: {
+      month,
+      page,
+      page_size: TOP_UP_PAGE_SIZE,
+      view: topUpViews[view],
+    },
   })
   return unwrap(result.data)
 }

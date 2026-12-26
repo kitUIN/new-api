@@ -21,13 +21,13 @@ import { OperationsSettings } from '@/features/system-settings/operations'
 import {
   OPERATIONS_DEFAULT_SECTION,
   OPERATIONS_SECTION_IDS,
-} from '@/features/system-settings/operations/section-registry.tsx'
+} from '@/features/system-settings/operations/section-meta'
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/operations/$section'
 )({
   beforeLoad: ({ params }) => {
-    const validSections = OPERATIONS_SECTION_IDS as unknown as string[]
+    const validSections = OPERATIONS_SECTION_IDS as readonly string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/system-settings/operations/$section',

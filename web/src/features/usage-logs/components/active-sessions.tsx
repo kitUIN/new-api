@@ -19,12 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState } from 'react'
 import dayjs from 'dayjs'
 import { useQuery } from '@tanstack/react-query'
-import {
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
-  RefreshIcon,
-  PencilEdit02Icon,
-} from '@hugeicons/core-free-icons'
+import { RefreshIcon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -34,7 +29,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import {
   Table,
@@ -49,6 +43,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
 import { getLogUserName } from '../lib/utils'
 import {
   getRelaySessions,
@@ -138,7 +134,7 @@ export function ActiveSessions() {
             setChecked(new Map())
           }}
         >
-          <Input
+          <SearchInput
             aria-label={t('usageLogs.sessions.search')}
             placeholder={t('usageLogs.sessions.search')}
             value={searchInput}
@@ -445,29 +441,13 @@ export function ActiveSessions() {
           </TableBody>
         </Table>
       )}
-      <div className='flex items-center justify-end gap-2'>
-        <Button
-          variant='outline'
-          size='icon'
-          aria-label={t('Previous page')}
-          disabled={page <= 1 || query.isFetching}
-          onClick={() => setPage((value) => value - 1)}
-        >
-          <HugeiconsIcon icon={ArrowLeft01Icon} />
-        </Button>
-        <span className='min-w-16 text-center text-sm tabular-nums'>
-          {page} / {pages}
-        </span>
-        <Button
-          variant='outline'
-          size='icon'
-          aria-label={t('Next page')}
-          disabled={page >= pages || query.isFetching}
-          onClick={() => setPage((value) => value + 1)}
-        >
-          <HugeiconsIcon icon={ArrowRight01Icon} />
-        </Button>
-      </div>
+      <CompactPagination
+        className='justify-end'
+        page={page}
+        pageCount={pages}
+        disabled={query.isFetching}
+        onPageChange={setPage}
+      />
       {isAdmin && editing.length > 0 && (
         <SessionChannelDialog
           sessions={editing}

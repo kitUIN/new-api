@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -42,48 +42,48 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
-import { Textarea } from '@/components/ui/textarea'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  editTagChannels,
-  getTagModels,
-  getAllModels,
-  getGroups,
-} from '../../api'
-import { channelsQueryKeys } from '../../lib'
+import { editTagChannels, getGroups } from '../../api'
+import { channelsQueryKeys, validateModelMappingJson } from '../../lib'
+import { channelModelOptions, tagModelOptions } from '../../lib/model-options'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
+import { ModelMappingEditor } from '../model-mapping-editor'
 
 type EditTagDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
-  const { t } = useTranslation()
+export function EditTagDialog(props: EditTagDialogProps) {
   const { currentTag } = useChannels()
+  if (!props.open || !currentTag) return null
+  return <TagEditor key={currentTag} {...props} currentTag={currentTag} />
+}
+
+function TagEditor({
+  currentTag,
+  open,
+  onOpenChange,
+}: EditTagDialogProps & { currentTag: string }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
 
   // Form state
-  const [newTag, setNewTag] = useState('')
-  const [selectedModels, setSelectedModels] = useState<string[]>([])
+  const [newTag, setNewTag] = useState(currentTag)
+  const [modelDraft, setSelectedModels] = useState<string[]>()
   const [customModel, setCustomModel] = useState('')
   const [modelMapping, setModelMapping] = useState('')
   const [selectedGroups, setSelectedGroups] = useState<string[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Fetch tag models
-  const { data: tagModelsData, isLoading: isLoadingTagModels } = useQuery({
-    queryKey: ['tag-models', currentTag],
-    queryFn: () => (currentTag ? getTagModels(currentTag) : null),
-    enabled: open && !!currentTag,
-  })
-
+  const tagModels = useQuery(tagModelOptions(currentTag))
+  const isLoadingTagModels = tagModels.isPending
   // Fetch all available models
   const { data: allModelsData } = useQuery({
-    queryKey: ['all-models'],
-    queryFn: getAllModels,
+    ...channelModelOptions,
     enabled: open,
   })
 
@@ -98,23 +98,8 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
     allModelsData?.data?.map((m) => m.id).filter(Boolean) || []
   const availableGroups = groupsData?.data || []
 
-  // Initialize form when tag changes
-  useEffect(() => {
-    if (open && currentTag) {
-      setNewTag(currentTag)
-      setModelMapping('')
-      setSelectedGroups([])
-      setCustomModel('')
-
-      // Load tag models
-      if (tagModelsData?.data) {
-        const models = tagModelsData.data.split(',').filter(Boolean)
-        setSelectedModels(models)
-      } else {
-        setSelectedModels([])
-      }
-    }
-  }, [open, currentTag, tagModelsData])
+  const selectedModels =
+    modelDraft ?? tagModels.data?.split(',').filter(Boolean) ?? []
 
   const handleAddCustomModel = () => {
     if (!customModel.trim()) return
@@ -146,22 +131,12 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
     )
   }
 
-  const validateForm = () => {
-    // Validate model mapping if provided
-    if (modelMapping.trim()) {
-      try {
-        JSON.parse(modelMapping)
-      } catch {
-        toast.error(t('Model mapping must be valid JSON'))
-        return false
-      }
-    }
-    return true
-  }
-
   const handleSubmit = async () => {
-    if (!currentTag) return
-    if (!validateForm()) return
+    const validation = validateModelMappingJson(modelMapping)
+    if (!validation.valid) {
+      toast.error(t(validation.error ?? 'Model mapping must be valid JSON'))
+      return
+    }
 
     // Check if anything changed
     const hasChanges =
@@ -202,6 +177,10 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
       if (response.success) {
         toast.success(t('Tag updated successfully'))
         queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+        void queryClient.invalidateQueries({
+          queryKey: tagModelOptions(currentTag).queryKey,
+          refetchType: 'none',
+        })
         onOpenChange(false)
       } else {
         toast.error(response.message || t('Failed to update tag'))
@@ -216,10 +195,8 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
   }
 
   const handleClose = () => {
-    onOpenChange(false)
+    if (!isSubmitting) onOpenChange(false)
   }
-
-  if (!currentTag) return null
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -264,6 +241,15 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
                 </span>
               </Label>
 
+              {tagModels.isError && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  onClick={() => void tagModels.refetch()}
+                >
+                  {t('Failed to load tag data')} · {t('Retry')}
+                </Button>
+              )}
               {isLoadingTagModels ? (
                 <div className='flex items-center gap-2 py-4'>
                   <Loader2 className='h-4 w-4 animate-spin' />
@@ -355,37 +341,20 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
             {/* Model Mapping */}
             <div className='space-y-2'>
-              <Label htmlFor='model-mapping'>
+              <Label>
                 {t('Model Mapping (JSON)')}
                 <span className='text-muted-foreground ml-2 text-xs'>
                   {t('(Optional: redirect model names)')}
                 </span>
               </Label>
-              <Textarea
-                id='model-mapping'
+              <ModelMappingEditor
                 value={modelMapping}
-                onChange={(e) => setModelMapping(e.target.value)}
-                placeholder={'{\n  "gpt-3.5-turbo": "gpt-3.5-turbo-0125"\n}'}
-                rows={4}
-                className='font-mono text-sm'
+                onChange={setModelMapping}
+                disabled={isSubmitting}
+                sourceModelOptions={selectedModels}
+                targetModelOptions={availableModels}
               />
               <div className='flex gap-2'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={() =>
-                    setModelMapping(
-                      JSON.stringify(
-                        { 'gpt-3.5-turbo': 'gpt-3.5-turbo-0125' },
-                        null,
-                        2
-                      )
-                    )
-                  }
-                >
-                  {t('Example')}
-                </Button>
                 <Button
                   type='button'
                   variant='outline'
@@ -432,10 +401,17 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
         </ScrollArea>
 
         <DialogFooter>
-          <Button variant='outline' onClick={handleClose}>
+          <Button
+            variant='outline'
+            onClick={handleClose}
+            disabled={isSubmitting}
+          >
             {t('Cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
+          <Button
+            onClick={handleSubmit}
+            disabled={isSubmitting || isLoadingTagModels || tagModels.isError}
+          >
             {isSubmitting && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
             {t('Save Changes')}
           </Button>

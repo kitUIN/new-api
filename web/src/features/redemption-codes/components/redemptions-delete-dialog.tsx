@@ -19,16 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { deleteRedemption } from '../api'
 import { SUCCESS_MESSAGES } from '../constants'
 import { useRedemptions } from './redemptions-provider'
@@ -49,38 +40,29 @@ export function RedemptionsDeleteDialog() {
         setOpen(null)
         triggerRefresh()
       }
+    } catch {
+      // The API interceptor displays request errors. Keep the dialog open.
     } finally {
       setIsDeleting(false)
     }
   }
 
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={open === 'delete'}
       onOpenChange={(open) => !open && setOpen(null)}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('Are you sure?')}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t('This will permanently delete redemption code')}{' '}
-            <span className='font-semibold'>{currentRow?.name}</span>
-            {t('. This action cannot be undone.')}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={isDeleting}>
-            {t('Cancel')}
-          </AlertDialogCancel>
-          <AlertDialogAction
-            onClick={handleDelete}
-            disabled={isDeleting}
-            className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-          >
-            {isDeleting ? t('Deleting...') : t('Delete')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      title={t('Are you sure?')}
+      desc={
+        <>
+          {t('This will permanently delete redemption code')}{' '}
+          <span className='font-semibold'>{currentRow?.name}</span>
+          {t('. This action cannot be undone.')}
+        </>
+      }
+      destructive
+      isLoading={isDeleting}
+      handleConfirm={handleDelete}
+      confirmText={isDeleting ? t('Deleting...') : t('Delete')}
+    />
   )
 }

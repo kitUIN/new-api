@@ -50,7 +50,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -64,12 +63,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { DateTimeRangePopover } from '@/components/date-time-range-popover'
 import { GroupTypeIcon } from '@/components/group-type-icon'
+import { MetricCell } from '@/components/metric-cell'
 import {
   formatRatioLabel,
   RatioBadge,
   type TimedRatioMember,
 } from '@/components/ratio-badge'
+import { SearchInput } from '@/components/search-input'
 import {
   getGroupRatioHistory,
   getPerfGroupHealth,
@@ -246,16 +248,6 @@ function getPresetRatioHistoryRange(
     }
   }
   return getDefaultRatioHistoryRange()
-}
-
-function toInputValue(ts: number): string {
-  return dayjs.unix(ts).format('YYYY-MM-DDTHH:mm')
-}
-
-function parseInputTs(value: string): number | null {
-  if (!value) return null
-  const parsed = dayjs(value)
-  return parsed.isValid() ? parsed.unix() : null
 }
 
 function formatRatioHistoryRangeLabel(range: RatioHistoryRange): string {
@@ -642,20 +634,13 @@ function GroupHealthToolbar(props: {
   return (
     <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
       <div className='flex flex-wrap items-center gap-2'>
-        <div className='relative w-full sm:w-64'>
-          <Search
-            className='text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4'
-            aria-hidden='true'
-          />
-          <Input
-            type='search'
-            placeholder={t('Search groups...')}
-            aria-label={t('Search groups...')}
-            value={props.searchText}
-            onChange={(event) => props.onSearchTextChange(event.target.value)}
-            className='pl-8'
-          />
-        </div>
+        <SearchInput
+          placeholder={t('Search groups...')}
+          aria-label={t('Search groups...')}
+          value={props.searchText}
+          onChange={(event) => props.onSearchTextChange(event.target.value)}
+          className='w-full sm:w-64'
+        />
         <div className='flex items-center gap-2 rounded-md border px-3 py-1.5'>
           <Switch
             id='group-ratio-history-toggle'
@@ -754,36 +739,9 @@ function RatioHistoryRangePicker(props: {
   onChange: (range: RatioHistoryRange) => void
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const [draftStart, setDraftStart] = useState(
-    toInputValue(props.range.startTs)
-  )
-  const [draftEnd, setDraftEnd] = useState(toInputValue(props.range.endTs))
-
   const handlePreset = (mode: Exclude<RatioHistoryRangeMode, 'custom'>) => {
     props.onChange(getPresetRatioHistoryRange(mode))
   }
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      setDraftStart(toInputValue(props.range.startTs))
-      setDraftEnd(toInputValue(props.range.endTs))
-    }
-    setOpen(nextOpen)
-  }
-
-  const applyCustomRange = () => {
-    const startTs = parseInputTs(draftStart)
-    const endTs = parseInputTs(draftEnd)
-    if (!startTs || !endTs || startTs >= endTs) return
-    props.onChange({
-      mode: 'custom',
-      startTs,
-      endTs,
-    })
-    setOpen(false)
-  }
-
   return (
     <div className='flex flex-wrap items-center gap-1.5'>
       <Button
@@ -810,64 +768,33 @@ function RatioHistoryRangePicker(props: {
       >
         {t('Ratio range: this month')}
       </Button>
-      <Popover open={open} onOpenChange={handleOpenChange}>
-        <PopoverTrigger
-          render={
-            <Button
-              type='button'
-              variant={props.range.mode === 'custom' ? 'default' : 'outline'}
-              size='sm'
-              className='max-w-full'
-            />
-          }
-        >
-          <CalendarDays data-icon='inline-start' aria-hidden='true' />
-          <span className='truncate'>
-            {props.range.mode === 'custom'
-              ? formatRatioHistoryRangeLabel(props.range)
-              : t('Custom')}
-          </span>
-        </PopoverTrigger>
-        <PopoverContent
-          align='start'
-          className='w-[min(520px,calc(100vw-2rem))] p-3'
-        >
-          <div className='space-y-3'>
-            <div className='grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end'>
-              <div className='space-y-1.5'>
-                <div className='text-muted-foreground text-xs'>
-                  {t('Start Time')}
-                </div>
-                <Input
-                  type='datetime-local'
-                  value={draftStart}
-                  onChange={(event) => setDraftStart(event.target.value)}
-                  className='h-8 text-sm leading-5 tabular-nums'
-                />
-              </div>
-              <span className='text-muted-foreground hidden pb-2 text-xs sm:block'>
-                ~
-              </span>
-              <div className='space-y-1.5'>
-                <div className='text-muted-foreground text-xs'>
-                  {t('End Time')}
-                </div>
-                <Input
-                  type='datetime-local'
-                  value={draftEnd}
-                  onChange={(event) => setDraftEnd(event.target.value)}
-                  className='h-8 text-sm leading-5 tabular-nums'
-                />
-              </div>
-            </div>
-            <div className='flex justify-end'>
-              <Button size='sm' className='h-8' onClick={applyCustomRange}>
-                {t('Confirm')}
-              </Button>
-            </div>
-          </div>
-        </PopoverContent>
-      </Popover>
+      <DateTimeRangePopover
+        start={dayjs.unix(props.range.startTs).toDate()}
+        end={dayjs.unix(props.range.endTs).toDate()}
+        requireOrderedRange
+        onChange={({ start, end }) => {
+          if (!start || !end) return
+          const startTs = dayjs(start).unix()
+          const endTs = dayjs(end).unix()
+          if (!startTs || !endTs || startTs >= endTs) return
+          props.onChange({ mode: 'custom', startTs, endTs })
+        }}
+        trigger={
+          <Button
+            type='button'
+            variant={props.range.mode === 'custom' ? 'default' : 'outline'}
+            size='sm'
+            className='max-w-full'
+          >
+            <CalendarDays data-icon='inline-start' aria-hidden='true' />
+            <span className='truncate'>
+              {props.range.mode === 'custom'
+                ? formatRatioHistoryRangeLabel(props.range)
+                : t('Custom')}
+            </span>
+          </Button>
+        }
+      />
     </div>
   )
 }
@@ -1000,16 +927,19 @@ function GroupHealthCard(props: {
       <div className='flex flex-col gap-3 px-4 py-3'>
         <div className='grid grid-cols-3 gap-2'>
           <MetricCell
+            variant='compact'
             icon={Timer}
             label={t('Average first-token latency')}
             value={formatLatency(group.avg_ttft_ms)}
           />
           <MetricCell
+            variant='compact'
             icon={Activity}
             label={t('Average latency')}
             value={formatLatency(group.avg_latency_ms)}
           />
           <MetricCell
+            variant='compact'
             icon={Gauge}
             label={t('Average token/s')}
             value={formatThroughput(group.avg_tps)}
@@ -1017,6 +947,7 @@ function GroupHealthCard(props: {
         </div>
         <div className='grid grid-cols-3 gap-2'>
           <MetricCell
+            variant='compact'
             icon={HeartPulse}
             label={t('7d success rate')}
             value={
@@ -1030,6 +961,7 @@ function GroupHealthCard(props: {
             )}
           />
           <MetricCell
+            variant='compact'
             icon={HeartPulse}
             label={t('24h success rate')}
             value={hasSamples ? formatUptimePct(group.success_rate) : '—'}
@@ -1039,6 +971,7 @@ function GroupHealthCard(props: {
             )}
           />
           <MetricCell
+            variant='compact'
             icon={HeartPulse}
             label={t('10m success rate')}
             value={
@@ -1288,26 +1221,6 @@ function RatioHistoryChart(props: {
           />
         </LineChart>
       </ChartContainer>
-    </div>
-  )
-}
-
-function MetricCell(props: {
-  icon: React.ComponentType<{ className?: string }>
-  label: string
-  value: string
-  valueClassName?: string
-}) {
-  const Icon = props.icon
-  return (
-    <div className='bg-metric-tile min-w-0 rounded-md px-2.5 py-2'>
-      <div className='text-foreground/75 flex items-center gap-1 text-[10px] font-medium'>
-        <Icon className='size-3 shrink-0' aria-hidden='true' />
-        <span className='truncate'>{props.label}</span>
-      </div>
-      <div className='mt-1 truncate font-mono text-xs font-semibold tabular-nums'>
-        <span className={props.valueClassName}>{props.value}</span>
-      </div>
     </div>
   )
 }

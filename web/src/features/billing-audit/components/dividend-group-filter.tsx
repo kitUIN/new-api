@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 
 interface DividendGroupFilterProps {
@@ -112,8 +112,7 @@ export function DividendGroupFilter({
 
       <div className='px-4 py-3.5 sm:px-5 sm:py-4'>
         {groups.length > 12 && (
-          <Input
-            type='search'
+          <SearchInput
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className='mb-3 max-w-xs'

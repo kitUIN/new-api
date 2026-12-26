@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Loader2, Plus, Search } from 'lucide-react'
+import { Loader2, Plus, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
@@ -36,7 +36,8 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 import { getMissingModels } from '../../api'
 import { DEFAULT_PAGE_SIZE } from '../../constants'
@@ -145,19 +146,16 @@ export function MissingModelsDialog({
                 {t('Showing')} {displayStart}-{displayEnd} {t('of')}{' '}
                 {totalItems}
               </div>
-              <div className='relative w-48'>
-                <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
-                <Input
-                  value={searchTerm}
-                  onChange={(event) => {
-                    setSearchTerm(event.target.value)
-                    setCurrentPage(1)
-                  }}
-                  placeholder={t('Search models...')}
-                  className='pl-9'
-                  aria-label={t('Search missing models')}
-                />
-              </div>
+              <SearchInput
+                value={searchTerm}
+                onChange={(event) => {
+                  setSearchTerm(event.target.value)
+                  setCurrentPage(1)
+                }}
+                placeholder={t('Search models...')}
+                aria-label={t('Search missing models')}
+                className='w-48'
+              />
             </div>
 
             {filteredModels.length === 0 ? (
@@ -193,48 +191,24 @@ export function MissingModelsDialog({
                         onClick={() => handleConfigureModel(modelName)}
                       >
                         <Plus className='h-4 w-4' />
-                        Configure
+                        {t('Configure')}
                       </Button>
                     </div>
                   ))}
                 </div>
 
-                <div className='bg-muted/40 flex items-center justify-between border-t px-3 py-2 text-sm'>
-                  <div className='text-muted-foreground text-sm'>
-                    {t('Page {{current}} of {{total}}', {
+                <div className='bg-muted/40 flex items-center justify-end border-t px-3 py-2 text-sm'>
+                  {showPagination ? (
+                    <CompactPagination
+                      page={currentPage}
+                      pageCount={totalPages}
+                      onPageChange={setCurrentPage}
+                    />
+                  ) : (
+                    t('Page {{current}} of {{total}}', {
                       current: currentPage,
                       total: totalPages,
-                    })}
-                  </div>
-                  {showPagination && (
-                    <div className='flex items-center gap-2'>
-                      <Button
-                        variant='outline'
-                        size='icon'
-                        className='h-8 w-8'
-                        onClick={() =>
-                          setCurrentPage((prev) => Math.max(1, prev - 1))
-                        }
-                        disabled={currentPage === 1}
-                        aria-label={t('Previous page')}
-                      >
-                        <ChevronLeft className='h-4 w-4' />
-                      </Button>
-                      <Button
-                        variant='outline'
-                        size='icon'
-                        className='h-8 w-8'
-                        onClick={() =>
-                          setCurrentPage((prev) =>
-                            Math.min(totalPages, prev + 1)
-                          )
-                        }
-                        disabled={currentPage === totalPages}
-                        aria-label={t('Next page')}
-                      >
-                        <ChevronRight className='h-4 w-4' />
-                      </Button>
-                    </div>
+                    })
                   )}
                 </div>
               </div>

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useEffect } from 'react'
 import { SSE } from 'sse.js'
 import { getCommonHeaders } from '@/lib/api'
 import { API_ENDPOINTS, ERROR_MESSAGES } from '../constants'
@@ -145,6 +145,8 @@ export function useStreamRequest() {
     sseSourceRef.current = null
     source?.close()
   }, [])
+
+  useEffect(() => stopStream, [stopStream])
 
   return {
     sendStreamRequest,

@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Crown, CalendarClock, Package } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { formatQuota } from '@/lib/format'
+import { submitPaymentForm } from '@/lib/payment-form'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -40,7 +41,6 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { GroupBadge } from '@/components/group-badge'
-import { submitPaymentForm } from '@/features/wallet/lib/payment'
 import {
   paySubscriptionStripe,
   paySubscriptionCreem,
@@ -69,17 +69,18 @@ interface Props {
 }
 
 export function SubscriptionPurchaseDialog(props: Props) {
+  if (!props.open || !props.plan) return null
+  return <PurchaseOptions {...props} key={props.plan.plan.id} />
+}
+
+function PurchaseOptions(props: Props) {
   const { t } = useTranslation()
   const [paying, setPaying] = useState(false)
-  const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
-
-  useEffect(() => {
-    if (props.open && props.epayMethods && props.epayMethods.length > 0) {
-      setSelectedEpayMethod(props.epayMethods[0].type)
-    } else if (!props.open) {
-      setSelectedEpayMethod('')
-    }
-  }, [props.open, props.epayMethods])
+  const [selection, setSelectedEpayMethod] = useState('')
+  const selectedEpayMethod =
+    props.epayMethods?.find((method) => method.type === selection)?.type ??
+    props.epayMethods?.[0]?.type ??
+    ''
 
   const plan = props.plan?.plan
   if (!plan) return null

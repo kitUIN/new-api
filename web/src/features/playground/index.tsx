@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useState } from 'react'
 import { Eraser } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useAuthStore } from '@/stores/auth-store'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { ParameterSettings } from './components/parameter-settings'
@@ -30,6 +31,11 @@ import { createUserMessage, createLoadingAssistantMessage } from './lib'
 import type { Message as MessageType } from './types'
 
 export function Playground() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  return userId ? <AccountPlayground key={userId} userId={userId} /> : null
+}
+
+function AccountPlayground({ userId }: { userId: number }) {
   const { t } = useTranslation()
   const {
     config,
@@ -39,7 +45,7 @@ export function Playground() {
     clearMessages,
     updateConfig,
     updateParameters,
-  } = usePlaygroundState()
+  } = usePlaygroundState(userId)
   const options = usePlaygroundOptions(config)
 
   const { sendChat, stopGeneration, isGenerating } = useChatHandler({

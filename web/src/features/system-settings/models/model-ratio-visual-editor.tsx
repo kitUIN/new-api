@@ -1098,7 +1098,7 @@ export const ModelRatioVisualEditor = memo(
           </div>
         </div>
 
-        <DataTableBulkActions table={table} entityName={t('model')}>
+        <DataTableBulkActions table={table} entityName={t('Models')}>
           <Button size='sm' disabled={!editData} onClick={handleBatchCopy}>
             <Copy data-icon='inline-start' />
             {editData

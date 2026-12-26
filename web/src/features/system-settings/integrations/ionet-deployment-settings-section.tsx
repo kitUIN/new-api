@@ -24,6 +24,7 @@ import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
+import { testDeploymentConnectionWithKey } from '@/lib/deployment-connection'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,7 +38,6 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { testDeploymentConnectionWithKey } from '@/features/models/api'
 import {
   SettingsForm,
   SettingsSwitchContent,

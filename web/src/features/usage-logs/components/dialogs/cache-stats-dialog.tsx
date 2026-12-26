@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { getAffinityUsageCache } from './api'
+import { getAffinityUsageCache } from '../../api'
 
 function formatRate(hit: number, total: number): string {
   if (!total || total <= 0) return '-'

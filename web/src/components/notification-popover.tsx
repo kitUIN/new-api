@@ -24,13 +24,6 @@ import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import { Markdown } from '@/components/ui/markdown'
 import {
   Popover,
@@ -42,6 +35,7 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EmptyState } from '@/components/empty-state'
 
 interface AnnouncementItem {
   type?: string
@@ -130,31 +124,6 @@ function AnnouncementDot({ type }: { type?: string }) {
 }
 
 /**
- * Empty state component
- */
-function EmptyState({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode
-  title: string
-  description?: string
-}) {
-  return (
-    <Empty className='min-h-48 border-0 p-4'>
-      <EmptyHeader>
-        <EmptyMedia variant='icon'>{icon}</EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        {description ? (
-          <EmptyDescription>{description}</EmptyDescription>
-        ) : null}
-      </EmptyHeader>
-    </Empty>
-  )
-}
-
-/**
  * Notice tab content
  */
 function NoticeContent({
@@ -169,7 +138,8 @@ function NoticeContent({
   if (loading) {
     return (
       <EmptyState
-        icon={<Bell />}
+        className='min-h-48 border-0 p-4'
+        icon={Bell}
         title={t('Loading...')}
         description={t('Latest platform updates and notices')}
       />
@@ -178,7 +148,11 @@ function NoticeContent({
 
   if (!notice) {
     return (
-      <EmptyState icon={<Bell />} title={t('No announcements at this time')} />
+      <EmptyState
+        className='min-h-48 border-0 p-4'
+        icon={Bell}
+        title={t('No announcements at this time')}
+      />
     )
   }
 
@@ -204,7 +178,8 @@ function AnnouncementsContent({
   if (loading) {
     return (
       <EmptyState
-        icon={<Megaphone />}
+        className='min-h-48 border-0 p-4'
+        icon={Megaphone}
         title={t('Loading...')}
         description={t('Latest platform updates and notices')}
       />
@@ -213,7 +188,11 @@ function AnnouncementsContent({
 
   if (announcements.length === 0) {
     return (
-      <EmptyState icon={<Megaphone />} title={t('No system announcements')} />
+      <EmptyState
+        className='min-h-48 border-0 p-4'
+        icon={Megaphone}
+        title={t('No system announcements')}
+      />
     )
   }
 

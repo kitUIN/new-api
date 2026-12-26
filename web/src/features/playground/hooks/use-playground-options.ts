@@ -18,7 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/auth-store'
-import { getUserGroups, getUserModels } from '../api'
+import { userGroupsQueryOptions } from '@/lib/group-queries'
+import { getUserModels } from '../api'
 import {
   resolvePlaygroundGroup,
   resolvePlaygroundModel,
@@ -28,8 +29,14 @@ import type { PlaygroundConfig } from '../types'
 export function usePlaygroundOptions(config: PlaygroundConfig) {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const groupsQuery = useQuery({
-    queryKey: ['playground-groups', userId],
-    queryFn: getUserGroups,
+    ...userGroupsQueryOptions(),
+    select: (result) =>
+      Object.entries(result.data ?? {}).map(([value, info]) => ({
+        label: info.label || value,
+        value,
+        desc: info.desc,
+        ratio: info.ratio,
+      })),
     refetchInterval: 60_000,
   })
   const groups = groupsQuery.data ?? []

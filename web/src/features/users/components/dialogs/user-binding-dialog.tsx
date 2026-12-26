@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Mail,
   Globe,
@@ -31,7 +32,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { SiGithub, SiDiscord } from 'react-icons/si'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -55,9 +56,7 @@ import {
   getUserOAuthBindings,
   adminClearUserBinding,
   adminUnbindCustomOAuth,
-  type OAuthBinding,
 } from '../../api'
-import type { User } from '../../types'
 
 interface Props {
   open: boolean
@@ -172,62 +171,42 @@ function CustomProviderIcon(props: { iconUrl?: string }) {
 }
 
 export function UserBindingDialog(props: Props) {
+  if (!props.open || !props.userId) return null
+  return <BindingEditor key={props.userId} {...props} userId={props.userId} />
+}
+
+function BindingEditor(props: Props & { userId: number }) {
   const { t } = useTranslation()
-  const [user, setUser] = useState<User | null>(null)
-  const [oauthBindings, setOauthBindings] = useState<OAuthBinding[]>([])
-  const [statusInfo, setStatusInfo] = useState<StatusInfo>({})
-  const [loading, setLoading] = useState(false)
+  const {
+    data,
+    isFetching: loading,
+    refetch: fetchData,
+  } = useQuery({
+    queryKey: ['user-bindings', props.userId],
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const [user, oauth] = await Promise.all([
+        getUser(props.userId),
+        getUserOAuthBindings(props.userId).catch(() => null),
+      ])
+      return {
+        user: user.success ? user.data : null,
+        oauthBindings: oauth?.success ? oauth.data : undefined,
+      }
+    },
+  })
+  const user = data?.user
+  const { status } = useStatus()
+  const statusInfo = useMemo(() => (status ?? {}) as StatusInfo, [status])
   const [showBoundOnly, setShowBoundOnly] = useState(true)
   const [unbindTarget, setUnbindTarget] = useState<BindingItem | null>(null)
   const [unbinding, setUnbinding] = useState(false)
 
-  const fetchData = useCallback(async () => {
-    if (!props.userId) return
-    setLoading(true)
-    try {
-      const [userRes, oauthRes, statusRes] = await Promise.all([
-        getUser(props.userId),
-        getUserOAuthBindings(props.userId).catch(() => ({
-          success: false,
-          data: [],
-        })),
-        api
-          .get('/api/status')
-          .then((r) => r.data)
-          .catch(() => ({
-            success: false,
-            data: {},
-          })),
-      ])
-      if (userRes.success && userRes.data) {
-        setUser(userRes.data)
-      }
-      if (oauthRes.success && oauthRes.data) {
-        setOauthBindings(oauthRes.data as OAuthBinding[])
-      }
-      if (statusRes.success && statusRes.data) {
-        setStatusInfo(statusRes.data as StatusInfo)
-      }
-    } catch {
-      toast.error(t('Failed to load'))
-    } finally {
-      setLoading(false)
-    }
-  }, [props.userId, t])
-
-  useEffect(() => {
-    if (props.open && props.userId) {
-      setShowBoundOnly(true)
-      fetchData()
-    } else {
-      setUser(null)
-      setOauthBindings([])
-      setStatusInfo({})
-    }
-  }, [props.open, props.userId, fetchData])
-
   const allBindings = useMemo<BindingItem[]>(() => {
     const items: BindingItem[] = []
+    const oauthBindings = data?.oauthBindings ?? []
 
     for (const field of BUILTIN_BINDINGS) {
       const value = user
@@ -286,7 +265,7 @@ export function UserBindingDialog(props: Props) {
     }
 
     return items
-  }, [user, oauthBindings, statusInfo])
+  }, [user, data?.oauthBindings, statusInfo])
 
   const displayedBindings = showBoundOnly
     ? allBindings.filter((b) => b.isBound)

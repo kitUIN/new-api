@@ -18,9 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, ExternalLink, Loader2, RefreshCcw } from 'lucide-react'
+import { ExternalLink, Loader2, RefreshCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { Button } from '@/components/ui/button'
 import {
@@ -36,6 +35,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
+import { CopyButton } from '@/components/copy-button'
 import { getDeployment, listDeploymentContainers } from '../../api'
 
 export function ViewDetailsDialog({
@@ -92,16 +92,6 @@ export function ViewDetailsDialog({
       .filter(Boolean) as string[]
   }, [details])
 
-  const handleCopyId = async () => {
-    if (deploymentId === null || deploymentId === undefined) return
-    try {
-      await navigator.clipboard.writeText(String(deploymentId))
-      toast.success(t('Copied'))
-    } catch {
-      toast.error(t('Copy failed'))
-    }
-  }
-
   const handleRefresh = () => {
     refetchDetails()
     refetchContainers()
@@ -130,10 +120,14 @@ export function ViewDetailsDialog({
               <span className='font-mono'>{deploymentId}</span>
             </div>
             <div className='grid grid-cols-2 gap-2 sm:flex sm:items-center'>
-              <Button variant='outline' size='sm' onClick={handleCopyId}>
-                <Copy className='mr-2 h-4 w-4' />
+              <CopyButton
+                variant='outline'
+                size='sm'
+                value={String(deploymentId ?? '')}
+                notify
+              >
                 {t('Copy')}
-              </Button>
+              </CopyButton>
               <Button
                 variant='outline'
                 size='sm'

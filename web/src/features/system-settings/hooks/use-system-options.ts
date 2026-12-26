@@ -16,15 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { getSystemOptions } from '../api'
 
+export const systemOptionsQueryOptions = queryOptions({
+  queryKey: ['system-options'],
+  queryFn: getSystemOptions,
+  staleTime: 5 * 60 * 1000,
+})
+
 export function useSystemOptions() {
-  return useQuery({
-    queryKey: ['system-options'],
-    queryFn: getSystemOptions,
-    staleTime: 5 * 60 * 1000,
-  })
+  return useQuery(systemOptionsQueryOptions)
 }
 
 type ParseResult<T> =

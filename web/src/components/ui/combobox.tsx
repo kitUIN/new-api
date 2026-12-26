@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import * as React from 'react'
+import type * as React from 'react'
 import { Combobox as ComboboxPrimitive } from '@base-ui/react'
 import {
   ArrowDown01Icon,
@@ -24,12 +24,9 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import {
-  ComboboxInput as LegacyComboboxInput,
-  type ComboboxInputOption,
-} from '@/components/ui/combobox-input'
 import {
   InputGroup,
   InputGroupAddon,
@@ -37,44 +34,7 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 
-type LegacyComboboxProps = {
-  options: ComboboxInputOption[]
-  value?: string
-  onValueChange?: (value: string | null) => void
-  placeholder?: string
-  searchPlaceholder?: string
-  emptyText?: string
-  allowCustomValue?: boolean
-  className?: string
-  id?: string
-}
-
-function Combobox(props: LegacyComboboxProps): React.ReactElement
-function Combobox<Value, Multiple extends boolean | undefined = false>(
-  props: ComboboxPrimitive.Root.Props<Value, Multiple>
-): React.ReactElement
-function Combobox(
-  props:
-    | ComboboxPrimitive.Root.Props<unknown, boolean | undefined>
-    | LegacyComboboxProps
-) {
-  if ('options' in props) {
-    return (
-      <LegacyComboboxInput
-        id={props.id}
-        options={props.options}
-        value={props.value ?? ''}
-        onValueChange={(value) => props.onValueChange?.(value)}
-        placeholder={props.searchPlaceholder ?? props.placeholder}
-        emptyText={props.emptyText}
-        className={props.className}
-        allowCustomValue={props.allowCustomValue}
-      />
-    )
-  }
-
-  return <ComboboxPrimitive.Root {...props} />
-}
+const Combobox = ComboboxPrimitive.Root
 
 function ComboboxValue({ ...props }: ComboboxPrimitive.Value.Props) {
   return <ComboboxPrimitive.Value data-slot='combobox-value' {...props} />
@@ -85,9 +45,11 @@ function ComboboxTrigger({
   children,
   ...props
 }: ComboboxPrimitive.Trigger.Props) {
+  const { t } = useTranslation()
   return (
     <ComboboxPrimitive.Trigger
       data-slot='combobox-trigger'
+      aria-label={t('Expand')}
       className={cn("[&_svg:not([class*='size-'])]:size-4", className)}
       {...props}
     >
@@ -102,9 +64,11 @@ function ComboboxTrigger({
 }
 
 function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
+  const { t } = useTranslation()
   return (
     <ComboboxPrimitive.Clear
       data-slot='combobox-clear'
+      aria-label={t('Clear')}
       render={<InputGroupButton variant='ghost' size='icon-xs' />}
       className={cn(className)}
       {...props}
@@ -140,6 +104,7 @@ function ComboboxInput({
           <InputGroupButton
             size='icon-xs'
             variant='ghost'
+            nativeButton
             render={<ComboboxTrigger />}
             data-slot='input-group-button'
             className='group-has-data-[slot=combobox-clear]/input-group:hidden data-pressed:bg-transparent'
@@ -180,7 +145,7 @@ function ComboboxContent({
           data-slot='combobox-content'
           data-chips={!!anchor}
           className={cn(
-            'dark group/combobox-content bg-popover text-popover-foreground ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg shadow-md ring-1 duration-100 data-[chips=true]:min-w-(--anchor-width) *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:shadow-none',
+            'group/combobox-content bg-popover text-popover-foreground ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg shadow-md ring-1 duration-100 data-[chips=true]:min-w-(--anchor-width) *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:shadow-none',
             className
           )}
           {...props}
@@ -309,10 +274,13 @@ function ComboboxChip({
   className,
   children,
   showRemove = true,
+  removeLabel,
   ...props
 }: ComboboxPrimitive.Chip.Props & {
   showRemove?: boolean
+  removeLabel?: string
 }) {
+  const { t } = useTranslation()
   return (
     <ComboboxPrimitive.Chip
       data-slot='combobox-chip'
@@ -328,6 +296,7 @@ function ComboboxChip({
           render={<Button variant='ghost' size='icon-xs' />}
           className='-ml-1 opacity-50 hover:opacity-100'
           data-slot='combobox-chip-remove'
+          aria-label={removeLabel ?? t('Remove')}
         >
           <HugeiconsIcon
             icon={Cancel01Icon}
@@ -353,10 +322,6 @@ function ComboboxChipsInput({
   )
 }
 
-function useComboboxAnchor() {
-  return React.useRef<HTMLDivElement | null>(null)
-}
-
 export {
   Combobox,
   ComboboxInput,
@@ -373,5 +338,4 @@ export {
   ComboboxChipsInput,
   ComboboxTrigger,
   ComboboxValue,
-  useComboboxAnchor,
 }

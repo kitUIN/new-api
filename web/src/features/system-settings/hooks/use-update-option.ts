@@ -19,11 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { toast } from 'sonner'
+import { userGroupsKey } from '@/lib/group-queries'
 import { updateSystemOption } from '../api'
 import type { UpdateOptionRequest } from '../types'
 
 // Configuration keys that require status refresh
 const STATUS_RELATED_KEYS = [
+  'SystemName',
+  'Logo',
+  'Footer',
+  'ServerAddress',
+  'Chats',
+  'DemoSiteEnabled',
+  'DefaultUseAutoGroup',
   'RequestClientRules',
   'CodexHelper',
   'theme.frontend',
@@ -43,54 +51,66 @@ const STATUS_RELATED_KEYS = [
   'console_setting.api_info_enabled',
 ]
 
-export function useUpdateOption() {
+export function useUpdateOption({ notify = true } = {}) {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (request: UpdateOptionRequest) => updateSystemOption(request),
-    onSuccess: (data, variables) => {
-      if (data.success) {
-        // Always refresh system-options
-        queryClient.invalidateQueries({ queryKey: ['system-options'] })
+    onSuccess: (_, variables) => {
+      // Always refresh system-options
+      queryClient.invalidateQueries({ queryKey: ['system-options'] })
 
-        if (
-          variables.key.startsWith('group_ratio_setting.') ||
-          [
-            'ModelPricing',
-            'ModelTokenPrices',
-            'ModelPrice',
-            'billing_setting.billing_mode',
-            'billing_setting.billing_expr',
-            'GroupRatio',
-            'GroupGroupRatio',
-            'GroupTypes',
-            'UserUsableGroups',
-          ].includes(variables.key)
-        ) {
-          queryClient.invalidateQueries({ queryKey: ['pricing'] })
-        }
-
-        if (variables.key === 'RuleAutoGroupsEnabled') {
-          queryClient.invalidateQueries({ queryKey: ['user-groups'] })
-        }
-
-        // If updating frontend-display-related config, also refresh status
-        if (STATUS_RELATED_KEYS.includes(variables.key)) {
-          queryClient.invalidateQueries({ queryKey: ['status'] })
-          try {
-            window.localStorage.removeItem('status')
-          } catch {
-            /* empty */
-          }
-        }
-
-        toast.success(i18next.t('Setting updated successfully'))
-      } else {
-        toast.error(data.message || i18next.t('Failed to update setting'))
+      if (
+        variables.key.startsWith('group_ratio_setting.') ||
+        [
+          'ModelPricing',
+          'ModelTokenPrices',
+          'ModelPrice',
+          'billing_setting.billing_mode',
+          'billing_setting.billing_expr',
+          'GroupRatio',
+          'GroupGroupRatio',
+          'GroupTypes',
+          'UserUsableGroups',
+        ].includes(variables.key)
+      ) {
+        queryClient.invalidateQueries({ queryKey: ['pricing'] })
       }
+
+      if (
+        variables.key.startsWith('group_ratio_setting.') ||
+        [
+          'GroupRatio',
+          'GroupGroupRatio',
+          'GroupTypes',
+          'UserUsableGroups',
+          'AutoGroups',
+          'RuleAutoGroupsEnabled',
+          'DefaultUseAutoGroup',
+          'AutoGroupOrderType',
+        ].includes(variables.key)
+      ) {
+        void queryClient.invalidateQueries({ queryKey: userGroupsKey })
+      }
+
+      // If updating frontend-display-related config, also refresh status
+      if (
+        STATUS_RELATED_KEYS.includes(variables.key) ||
+        variables.key.startsWith('console_setting.')
+      ) {
+        queryClient.invalidateQueries({ queryKey: ['status'] })
+        try {
+          window.localStorage.removeItem('status')
+        } catch {
+          /* empty */
+        }
+      }
+
+      if (notify) toast.success(i18next.t('Setting updated successfully'))
     },
     onError: (error: Error) => {
-      toast.error(error.message || i18next.t('Failed to update setting'))
+      if (notify)
+        toast.error(error.message || i18next.t('Failed to update setting'))
     },
   })
 }

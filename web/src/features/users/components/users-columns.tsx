@@ -18,15 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { formatQuota, formatTimestamp } from '@/lib/format'
 import { concurrencyFormValue } from '@/lib/relay-concurrency'
 import { cn } from '@/lib/utils'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Progress } from '@/components/ui/progress'
 import {
@@ -36,9 +30,10 @@ import {
 } from '@/components/ui/tooltip'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
-import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
+import { TruncatedText } from '@/components/truncated-text'
+import { UserAvatar } from '@/components/user-identity'
 import { USER_STATUSES, USER_ROLES, isUserDeleted } from '../constants'
 import { type User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -96,46 +91,33 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const username = row.getValue('username') as string
         const displayName = row.original.display_name
         const remark = row.original.remark
-        const avatarName = displayName || username
-        const avatarUrl = getQQAvatarUrl(row.original.qq_id)
-        const avatarFallback = getUserAvatarFallback(avatarName)
-        const avatarFallbackStyle = getUserAvatarStyle(avatarName)
-
         return (
           <div className='flex min-w-[190px] items-center gap-3'>
-            <Avatar className='size-9'>
-              {avatarUrl && <AvatarImage src={avatarUrl} alt={avatarName} />}
-              <AvatarFallback
-                className='text-xs font-semibold text-white'
-                style={avatarFallbackStyle}
-              >
-                {avatarFallback}
-              </AvatarFallback>
-            </Avatar>
+            <UserAvatar
+              displayName={displayName}
+              username={username}
+              qqId={row.original.qq_id}
+              className='size-9'
+            />
             <div className='flex min-w-0 flex-col gap-1'>
               <div className='flex items-center gap-2'>
-                <LongText className='max-w-[140px] font-medium'>
-                  {username}
-                </LongText>
+                <TruncatedText
+                  maxWidth='max-w-[140px]'
+                  className='font-medium'
+                  text={username}
+                />
                 {remark && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <StatusBadge variant='success' copyable={false} />
-                      }
-                    >
-                      <LongText className='max-w-[80px]'>{remark}</LongText>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p className='text-xs'>{remark}</p>
-                    </TooltipContent>
-                  </Tooltip>
+                  <StatusBadge variant='success' copyable={false}>
+                    <TruncatedText maxWidth='max-w-[80px]' text={remark} />
+                  </StatusBadge>
                 )}
               </div>
               {displayName && displayName !== username && (
-                <LongText className='text-muted-foreground max-w-[180px] text-xs'>
-                  {displayName}
-                </LongText>
+                <TruncatedText
+                  className='text-muted-foreground text-xs'
+                  maxWidth='max-w-[180px]'
+                  text={displayName}
+                />
               )}
             </div>
           </div>

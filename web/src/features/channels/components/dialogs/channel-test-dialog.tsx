@@ -27,11 +27,10 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Check, Copy, Info, Loader2, Settings } from 'lucide-react'
+import { Info, Loader2, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -76,6 +75,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { CopyButton } from '@/components/copy-button'
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { DataTablePagination } from '@/components/data-table/pagination'
 import {
@@ -893,7 +893,6 @@ function FailureDetailsSheet({
 }) {
   const { t } = useTranslation()
   const isMobile = useIsMobile()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
 
   return (
     <Sheet open={Boolean(details)} onOpenChange={onOpenChange}>
@@ -938,18 +937,14 @@ function FailureDetailsSheet({
               </section>
             </div>
             <SheetFooter className={sideDrawerFooterClassName('sm:px-5')}>
-              <Button
+              <CopyButton
                 variant='outline'
+                size='default'
                 className='w-full sm:w-auto'
-                onClick={() => copyToClipboard(details.details)}
+                value={details.details}
               >
-                {copiedText === details.details ? (
-                  <Check className='mr-2 h-4 w-4 text-green-600' />
-                ) : (
-                  <Copy className='mr-2 h-4 w-4' />
-                )}
                 {t('Copy')}
-              </Button>
+              </CopyButton>
             </SheetFooter>
           </>
         )}
@@ -977,7 +972,7 @@ function TestModelsBulkActions({
       : t('Test selected models')
 
   return (
-    <BulkActionsToolbar table={table} entityName='model'>
+    <BulkActionsToolbar table={table} entityName={t('Models')}>
       <Tooltip>
         <TooltipTrigger
           render={

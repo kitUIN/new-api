@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import * as React from 'react'
 import { useState, type ReactNode } from 'react'
 import { type Table } from '@tanstack/react-table'
 import { ChevronDown, Loader2, X as Cross2Icon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/search-input'
 import { DataTableFacetedFilter } from './faceted-filter'
 import { DataTableViewOptions } from './view-options'
 
@@ -148,25 +147,20 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
 
   const placeholder = props.searchPlaceholder ?? t('Filter...')
 
-  const searchInput = props.searchKey ? (
-    <Input
+  const column = props.searchKey
+    ? props.table.getColumn(props.searchKey)
+    : undefined
+  const searchValue = props.searchKey
+    ? column?.getFilterValue()
+    : props.table.getState().globalFilter
+  const searchInput = (
+    <SearchInput
       placeholder={placeholder}
-      value={
-        (props.table.getColumn(props.searchKey)?.getFilterValue() as string) ??
-        ''
-      }
-      onChange={(event) =>
-        props.table
-          .getColumn(props.searchKey!)
-          ?.setFilterValue(event.target.value)
-      }
-      className='w-full sm:w-[200px] lg:w-[240px]'
-    />
-  ) : (
-    <Input
-      placeholder={placeholder}
-      value={props.table.getState().globalFilter ?? ''}
-      onChange={(event) => props.table.setGlobalFilter(event.target.value)}
+      value={String(searchValue ?? '')}
+      onChange={(event) => {
+        if (props.searchKey) column?.setFilterValue(event.target.value)
+        else props.table.setGlobalFilter(event.target.value)
+      }}
       className='w-full sm:w-[200px] lg:w-[240px]'
     />
   )

@@ -21,13 +21,13 @@ import { SecuritySettings } from '@/features/system-settings/security'
 import {
   SECURITY_DEFAULT_SECTION,
   SECURITY_SECTION_IDS,
-} from '@/features/system-settings/security/section-registry.tsx'
+} from '@/features/system-settings/security/section-meta'
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/security/$section'
 )({
   beforeLoad: ({ params }) => {
-    const validSections = SECURITY_SECTION_IDS as unknown as string[]
+    const validSections = SECURITY_SECTION_IDS as readonly string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/system-settings/security/$section',

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Gauge, HeartPulse, Timer, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -30,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { GroupBadge } from '@/components/group-badge'
+import { MetricCell } from '@/components/metric-cell'
 import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
   formatLatency,
@@ -44,37 +45,13 @@ import {
   summarizePerformance,
 } from '../lib/model-performance'
 import type { PricingModel } from '../types'
-import { PerformanceTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
 
-function StatCard(props: {
-  icon: React.ComponentType<{ className?: string }>
-  label: string
-  value: string
-  title?: string
-  className?: string
-}) {
-  const Icon = props.icon
-  return (
-    <div
-      className='bg-background flex min-w-0 flex-col gap-1 rounded-lg border p-3'
-      title={props.title}
-    >
-      <span className='text-muted-foreground inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase'>
-        <Icon className='size-3 shrink-0' />
-        {props.label}
-      </span>
-      <span
-        className={cn(
-          'text-foreground mt-auto font-mono text-base font-semibold tabular-nums @2xl/details:text-lg',
-          props.className
-        )}
-      >
-        {props.value}
-      </span>
-    </div>
-  )
-}
+const PerformanceTrendChart = lazy(() =>
+  import('./model-details-charts').then((m) => ({
+    default: m.PerformanceTrendChart,
+  }))
+)
 
 export function ModelDetailsPerformance(props: {
   model: PricingModel
@@ -102,28 +79,32 @@ export function ModelDetailsPerformance(props: {
   return (
     <div className='flex flex-col gap-4'>
       <div className='grid grid-cols-2 gap-2 @xl/details:grid-cols-4'>
-        <StatCard
+        <MetricCell
+          variant='outlined'
           icon={Gauge}
           label='TPS'
           title={t('Sustained tokens per second')}
           value={formatThroughput(summary.avg_tps)}
         />
-        <StatCard
+        <MetricCell
+          variant='outlined'
           icon={Zap}
           label='TTFT'
           title={t('Average first-token latency')}
           value={formatLatency(summary.avg_ttft_ms ?? Number.NaN)}
         />
-        <StatCard
+        <MetricCell
+          variant='outlined'
           icon={Timer}
           label={t('Average latency')}
           value={formatLatency(summary.avg_latency_ms)}
         />
-        <StatCard
+        <MetricCell
+          variant='outlined'
           icon={HeartPulse}
           label={t('Success rate')}
           value={validRate ? formatUptimePct(rate) : '—'}
-          className={cn(
+          valueClassName={cn(
             validRate && rate < 99 && 'text-amber-600 dark:text-amber-400',
             validRate &&
               rate >= 99.9 &&
@@ -212,7 +193,11 @@ function PerformanceBreakdown(props: { data: ModelPerformanceData }) {
           description={t('Average TTFT')}
           minutes={minutes}
         />
-        <PerformanceTrendChart buckets={buckets} metric='ttft' />
+        <Suspense
+          fallback={<div className='bg-muted h-48 animate-pulse rounded-lg' />}
+        >
+          <PerformanceTrendChart buckets={buckets} metric='ttft' />
+        </Suspense>
       </section>
 
       <section>
@@ -229,7 +214,11 @@ function PerformanceBreakdown(props: { data: ModelPerformanceData }) {
           }
           minutes={minutes}
         />
-        <PerformanceTrendChart buckets={buckets} metric='successRate' />
+        <Suspense
+          fallback={<div className='bg-muted h-48 animate-pulse rounded-lg' />}
+        >
+          <PerformanceTrendChart buckets={buckets} metric='successRate' />
+        </Suspense>
       </section>
     </>
   )

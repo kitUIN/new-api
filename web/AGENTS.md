@@ -84,6 +84,13 @@
 - **Props 使用**：组件 props 非必要不要解构，直接使用 `props.xxx` 访问属性，保持代码清晰（详见 [3.2 代码风格与类型](#32-代码风格与类型)）。
 - 单文件超过约 200 行时考虑拆分子组件或将逻辑抽到自定义 Hooks；类型定义可与组件同文件或放在同模块的 `types` 中。
 
+#### 复用与检查
+
+- 开发环境启动 `bun run dev` 后，访问 `/__components` 可用本地示例数据检查控件。该入口只在开发构建中启用。
+- 基础交互复用 `src/components/ui`，跨模块组合控件放在 `src/components`。搜索框用 `SearchInput`，仅选或允许自由输入的下拉框用 `OptionCombobox`，普通文本用 `Input`。复杂选项和多选保留各自的业务渲染。
+- 紧凑翻页用 `CompactPagination`，完整表格分页用 `DataTablePagination`。常规确认、表单抽屉、复制和用户展示分别用 `ConfirmDialog`、`FormDrawer`、`CopyButton` 和 `UserIdentity`。仅在一个功能内复用的控件与功能放在一起。
+- 按用户隔离私有缓存和持久化记录。分组查询复用 `userGroupsQueryOptions`，公共站点状态复用 `statusQueryOptions`。编辑器在打开和切换记录时创建独立草稿。异步写入成功后单独处理刷新失败。
+
 ### 3.4 性能
 
 - **React**：合理使用 `useMemo`、`useCallback` 减少无效重渲染；避免在渲染路径中创建新对象/数组；必要时使用 `React.memo`。
@@ -155,6 +162,10 @@
 
 - 工具函数与纯逻辑优先单元测试（Vitest），测试文件 `*.test.ts`；组件用 React Testing Library 测交互与行为，避免测实现细节。
 - 关键流程补充集成与 E2E（如 MSW 模拟 API、Playwright/Cypress）；核心功能目标覆盖率 80% 以上，关注业务路径与关键分支。
+
+- `bun run check:architecture` 检查源码中的同步循环依赖。设置页导航和守卫只引入 `section-meta.ts`，表单由路由页面引入。
+- 生产构建后用 `bun run check:bundle` 检查体积。入口脚本合计和任意单个异步脚本各自的 gzip 上限为 600,000 字节。调整预算时附上构建测量结果。
+- 可选的浏览器回归检查使用 Python Playwright 和 Chromium。在 `web` 下运行 `python scripts/smoke-frontend.py`。测试从 `dist` 加载本地产物，拦截全部网络请求，使用虚构数据验证换号、乱序回包、配置保存失败和登录失效。
 
 ### 3.15 依赖管理
 

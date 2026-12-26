@@ -22,8 +22,6 @@ import {
   ArrowDownLeft,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Copy,
   Filter,
@@ -34,12 +32,10 @@ import {
   ReceiptText,
   RefreshCw,
   RotateCcw,
-  Search,
   SearchX,
   Shield,
   SlidersHorizontal,
   User,
-  X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatNumber } from '@/lib/format'
@@ -65,7 +61,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Select,
@@ -77,6 +72,8 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 import { useBillingHistory } from '../../hooks/use-billing-history'
 import { useRefundPendingCount } from '../../hooks/use-refund-pending-count'
@@ -634,25 +631,13 @@ export function BillingHistoryDialog({
               </div>
 
               {/* Search Input */}
-              <div className='relative'>
-                <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
-                <Input
-                  placeholder={t('Search by order number...')}
-                  value={keyword}
-                  onChange={(e) => handleSearch(e.target.value)}
-                  className='h-9 pr-9 pl-9'
-                />
-                {keyword && (
-                  <button
-                    type='button'
-                    onClick={() => handleSearch('')}
-                    aria-label={t('Clear')}
-                    className='text-muted-foreground hover:text-foreground hover:bg-muted absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-colors'
-                  >
-                    <X className='size-3.5' />
-                  </button>
-                )}
-              </div>
+              <SearchInput
+                placeholder={t('Search by order number...')}
+                value={keyword}
+                onChange={(e) => handleSearch(e.target.value)}
+                className='h-9'
+                onClear={() => handleSearch('')}
+              />
 
               {/* Collapsible Advanced Filters & Active Filter Chips */}
               <BillingHistoryFilterForm
@@ -793,35 +778,11 @@ export function BillingHistoryDialog({
                 </Select>
               </div>
 
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='icon'
-                  onClick={() => handlePageChange(page - 1)}
-                  disabled={page <= 1}
-                  aria-label='Previous page'
-                  className='bg-background cursor-pointer'
-                >
-                  <ChevronLeft className='size-4' />
-                </Button>
-                <div className='text-muted-foreground min-w-[52px] text-center font-mono text-xs tabular-nums sm:text-sm'>
-                  <span className='text-foreground font-medium'>{page}</span>
-                  <span className='mx-1'>/</span>
-                  <span>{totalPages}</span>
-                </div>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='icon'
-                  onClick={() => handlePageChange(page + 1)}
-                  disabled={page >= totalPages}
-                  aria-label='Next page'
-                  className='bg-background cursor-pointer'
-                >
-                  <ChevronRight className='size-4' />
-                </Button>
-              </div>
+              <CompactPagination
+                page={page}
+                pageCount={totalPages}
+                onPageChange={handlePageChange}
+              />
             </div>
           )}
         </DialogContent>

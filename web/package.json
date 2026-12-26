@@ -8,6 +8,8 @@
     "build": "bun run --env-file=.env.build rsbuild build",
     "build:check": "tsc -b && bun run build",
     "typecheck": "tsc -b",
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "test": "bun test ./src",
     "lint": "eslint .",
     "preview": "rsbuild preview",

@@ -19,18 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 import { type ReactNode, useMemo } from 'react'
 import { Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Combobox } from '@/components/ui/combobox'
+import { formatUserLabel } from '@/lib/user-identity'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CompactDateTimeRangePicker } from '@/components/compact-date-time-range-picker'
+import { OptionCombobox } from '@/components/option-combobox'
+import { UserAvatar } from '@/components/user-identity'
 import { STATS_PERIODS } from '../constants'
 import {
   getStatsTimeRange,
   type StatsFilters,
   toUnixTimeRange,
 } from '../lib/filters'
-import { formatUserLabel } from '../lib/stats-user'
 import type { GroupQuotaUserItem } from '../types'
-import { UserAvatar } from './stats-user'
 
 export interface StatsPanelProps {
   isAdmin: boolean
@@ -142,7 +142,7 @@ export function StatsFilterBar(
           >
             {t('User')}
           </label>
-          <Combobox
+          <OptionCombobox
             id='stats-user-filter'
             options={userOptions}
             value={String(selectedUser?.user_id ?? 'all')}

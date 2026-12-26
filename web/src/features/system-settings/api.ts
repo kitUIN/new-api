@@ -46,7 +46,12 @@ export async function getSystemOptions() {
 }
 
 export async function updateSystemOption(request: UpdateOptionRequest) {
-  const res = await api.put<UpdateOptionResponse>('/api/option/', request)
+  const res = await api.put<UpdateOptionResponse>('/api/option/', request, {
+    skipBusinessError: true,
+    skipRequestToast: true,
+  } as Record<string, unknown>)
+  if (!res.data?.success)
+    throw new Error(res.data?.message || 'Failed to update setting')
   return res.data
 }
 

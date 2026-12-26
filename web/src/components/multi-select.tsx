@@ -20,6 +20,7 @@ import * as React from 'react'
 import { Add01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
+import { matchesOption } from '@/lib/select-options'
 import { cn } from '@/lib/utils'
 import {
   Combobox,
@@ -32,7 +33,6 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxValue,
-  useComboboxAnchor,
 } from '@/components/ui/combobox'
 
 export type Option = {
@@ -40,8 +40,13 @@ export type Option = {
   value: string
 }
 
+const NO_OPTIONS: Option[] = []
+
 interface MultiSelectProps {
-  options: Option[]
+  /** Omit options to enter tags directly, without opening a suggestion menu. */
+  options?: Option[]
+  'aria-invalid'?: boolean
+  'aria-describedby'?: string
   selected: string[]
   onChange: (values: string[]) => void
   placeholder?: string
@@ -86,7 +91,7 @@ function splitDraft(value: string): { completed: string[]; draft: string } {
  * MultiSelect — tags/chips style multi-select built on Base UI Combobox.
  *
  * Behaviour:
- * - Search filters built-in options by their display labels.
+ * - Search filters built-in options by label and value.
  * - When `allowCreate` is true, custom values can be added inline:
  *   - Type and press Enter / "," to add a single value.
  *   - Paste a comma- (or newline-) separated list to add many at once.
@@ -101,11 +106,13 @@ function splitDraft(value: string): { completed: string[]; draft: string } {
  */
 export function MultiSelect(props: MultiSelectProps) {
   const { t } = useTranslation()
+  const options = props.options ?? NO_OPTIONS
+  const tagsOnly = !props.options && props.allowCreate
   const placeholder = props.placeholder ?? t('Select items...')
 
   // Anchor the popup to the chips container so its width tracks the entire
   // input row, not just the leftover space at the end of wrapped chips.
-  const chipsAnchorRef = useComboboxAnchor()
+  const chipsAnchorRef = React.useRef<HTMLDivElement>(null)
 
   const [inputValue, setInputValue] = React.useState('')
   const [open, setOpen] = React.useState(false)
@@ -119,17 +126,17 @@ export function MultiSelect(props: MultiSelectProps) {
   // even when the underlying option list changes (e.g. custom-added values).
   const labelMap = React.useMemo(() => {
     const map = new Map<string, string>()
-    for (const option of props.options) {
+    for (const option of options) {
       map.set(option.value, option.label)
     }
     return map
-  }, [props.options])
+  }, [options])
 
   const trimmedInput = inputValue.trim()
   const inputMatchesExisting =
     trimmedInput.length > 0 &&
     (selectedSet.has(trimmedInput) ||
-      props.options.some(
+      options.some(
         (option) =>
           option.value.toLowerCase() === trimmedInput.toLowerCase() ||
           option.label.toLowerCase() === trimmedInput.toLowerCase()
@@ -144,7 +151,7 @@ export function MultiSelect(props: MultiSelectProps) {
   // UI's items list. This way Base UI filters them by the search query and the
   // user can still see the chip labels mapped correctly.
   const items = React.useMemo(() => {
-    const set = new Set<string>(props.options.map((option) => option.value))
+    const set = new Set<string>(options.map((option) => option.value))
     for (const value of props.selected) {
       set.add(value)
     }
@@ -152,7 +159,7 @@ export function MultiSelect(props: MultiSelectProps) {
       set.add(trimmedInput)
     }
     return Array.from(set)
-  }, [props.options, props.selected, canCreate, trimmedInput])
+  }, [options, props.selected, canCreate, trimmedInput])
 
   const addValues = React.useCallback(
     (values: string[]) => {
@@ -195,21 +202,17 @@ export function MultiSelect(props: MultiSelectProps) {
     }
   }
 
+  const highlighted = React.useRef<string | undefined>(undefined)
+  const commitDraft = () => {
+    if (canCreate) addValues([trimmedInput])
+    setInputValue('')
+  }
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    // Enter without a highlighted option commits the typed value.
-    if (event.key === 'Enter' && props.allowCreate && canCreate) {
-      // Only fire when Base UI has no highlighted item to select. We rely on
-      // the highlighted item's data attribute on the popup. If the popup is
-      // closed or empty, manually commit the typed value.
-      const popup = document.querySelector<HTMLElement>(
-        '[data-slot="combobox-content"][data-open]'
-      )
-      const hasHighlight = popup?.querySelector('[data-highlighted]') != null
-      if (!hasHighlight) {
-        event.preventDefault()
-        addValues([trimmedInput])
-        setInputValue('')
-      }
+    if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+    if (props.allowCreate && (!open || highlighted.current === undefined)) {
+      event.preventDefault()
+      if (canCreate || tagsOnly) commitDraft()
     }
   }
 
@@ -218,12 +221,22 @@ export function MultiSelect(props: MultiSelectProps) {
       multiple
       items={items}
       itemToStringLabel={(value) => labelMap.get(value) ?? value}
+      filter={(value, query) =>
+        matchesOption(value, labelMap.get(value), query)
+      }
       value={props.selected}
-      onValueChange={handleValueChange}
+      onValueChange={(next, event) => {
+        if (event.reason !== 'escape-key') handleValueChange(next)
+      }}
+      onItemHighlighted={(value) => {
+        highlighted.current = value
+      }}
       inputValue={inputValue}
       onInputValueChange={handleInputValueChange}
-      open={open}
-      onOpenChange={setOpen}
+      open={tagsOnly ? false : open}
+      onOpenChange={(next) => {
+        if (!tagsOnly) setOpen(next)
+      }}
       disabled={props.disabled}
     >
       <ComboboxChips
@@ -241,7 +254,13 @@ export function MultiSelect(props: MultiSelectProps) {
             return (
               <>
                 {visibleValues.map((value) => (
-                  <ComboboxChip key={value}>
+                  <ComboboxChip
+                    key={value}
+                    showRemove={!props.disabled}
+                    removeLabel={
+                      t('Remove') + ' ' + (labelMap.get(value) ?? value)
+                    }
+                  >
                     <span className='max-w-[16rem] truncate'>
                       {labelMap.get(value) ?? value}
                     </span>
@@ -259,49 +278,54 @@ export function MultiSelect(props: MultiSelectProps) {
         <ComboboxChipsInput
           id={props.id}
           placeholder={props.selected.length === 0 ? placeholder : undefined}
+          onBlur={tagsOnly ? commitDraft : undefined}
+          aria-invalid={props['aria-invalid']}
+          aria-describedby={props['aria-describedby']}
           onKeyDown={handleKeyDown}
           aria-label={placeholder}
         />
       </ComboboxChips>
 
-      <ComboboxContent anchor={chipsAnchorRef}>
-        <ComboboxList>
-          <ComboboxCollection>
-            {(item: string) => {
-              const isCreate = canCreate && item === trimmedInput
-              const label = labelMap.get(item) ?? item
-              return (
-                <ComboboxItem
-                  key={item}
-                  value={item}
-                  className={isCreate ? 'text-foreground' : undefined}
-                >
-                  {isCreate ? (
-                    <>
-                      <HugeiconsIcon
-                        icon={Add01Icon}
-                        strokeWidth={2}
-                        className='text-muted-foreground'
-                        aria-hidden='true'
-                      />
-                      <span className='truncate'>
-                        {props.createLabel
-                          ? t(props.createLabel, { value: item })
-                          : t('Add "{{value}}"', { value: item })}
-                      </span>
-                    </>
-                  ) : (
-                    <span className='truncate'>{label}</span>
-                  )}
-                </ComboboxItem>
-              )
-            }}
-          </ComboboxCollection>
-        </ComboboxList>
-        <ComboboxEmpty>
-          {props.emptyText ?? t('No matching items')}
-        </ComboboxEmpty>
-      </ComboboxContent>
+      {!tagsOnly && (
+        <ComboboxContent anchor={chipsAnchorRef}>
+          <ComboboxList>
+            <ComboboxCollection>
+              {(item: string) => {
+                const isCreate = canCreate && item === trimmedInput
+                const label = labelMap.get(item) ?? item
+                return (
+                  <ComboboxItem
+                    key={item}
+                    value={item}
+                    className={isCreate ? 'text-foreground' : undefined}
+                  >
+                    {isCreate ? (
+                      <>
+                        <HugeiconsIcon
+                          icon={Add01Icon}
+                          strokeWidth={2}
+                          className='text-muted-foreground'
+                          aria-hidden='true'
+                        />
+                        <span className='truncate'>
+                          {props.createLabel
+                            ? t(props.createLabel, { value: item })
+                            : t('Add "{{value}}"', { value: item })}
+                        </span>
+                      </>
+                    ) : (
+                      <span className='truncate'>{label}</span>
+                    )}
+                  </ComboboxItem>
+                )
+              }}
+            </ComboboxCollection>
+          </ComboboxList>
+          <ComboboxEmpty>
+            {props.emptyText ?? t('No matching items')}
+          </ComboboxEmpty>
+        </ComboboxContent>
+      )}
     </Combobox>
   )
 }

@@ -33,13 +33,14 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { getUserGroups, type TimedRatioSnapshot } from '@/lib/api'
+import type { TimedRatioSnapshot } from '@/lib/api'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { getCurrencyLabel } from '@/lib/currency'
 import {
   formatTimestampToDate,
   formatQuota as formatQuotaValue,
 } from '@/lib/format'
+import { userGroupsQueryOptions } from '@/lib/group-queries'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { truncateText } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -175,9 +176,7 @@ function normalizeGroupRatio(ratio: unknown): number | undefined {
 
 function useGroupMetadata(): GroupMetadata {
   const { data } = useQuery({
-    queryKey: ['user-self-groups'],
-    queryFn: getUserGroups,
-    staleTime: 5 * 60 * 1000,
+    ...userGroupsQueryOptions(),
     select: (res) => {
       if (!res.success || !res.data) return {}
 

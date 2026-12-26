@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -25,7 +25,6 @@ import { getUserModels } from '@/lib/api'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
-import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Dialog,
   DialogContent,
@@ -33,8 +32,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { OptionCombobox } from '@/components/option-combobox'
 import { getAccessToken } from '@/features/profile/api'
 
 const USAGE_SCRIPT =
@@ -173,6 +174,10 @@ interface Props {
 }
 
 export function CCSwitchDialog(props: Props) {
+  return props.open ? <ImportForm {...props} /> : null
+}
+
+function ImportForm(props: Props) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const { status } = useStatus()
@@ -181,13 +186,14 @@ export function CCSwitchDialog(props: Props) {
     buildDefaultName(props.tokenName)
   )
   const [models, setModels] = useState<Record<string, string>>({})
-  const [baseUrl, setBaseUrl] = useState<string>(() => getDefaultBaseUrl())
+  const [selectedBaseUrl, setBaseUrl] = useState<string>()
+  const baseUrl = selectedBaseUrl ?? getDefaultBaseUrl(status)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const { data: modelsData } = useQuery({
-    queryKey: ['user-models-ccswitch'],
+    queryKey: ['user-models-ccswitch', userId],
     queryFn: getUserModels,
-    enabled: props.open,
+    enabled: !!userId,
     staleTime: 5 * 60 * 1000,
   })
 
@@ -216,19 +222,6 @@ export function CCSwitchDialog(props: Props) {
     })
   }, [status, t])
 
-  useEffect(() => {
-    if (props.open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setModels({})
-
-      setApp('claude')
-
-      setName(buildDefaultName(props.tokenName))
-
-      setBaseUrl(getDefaultBaseUrl(status))
-    }
-  }, [props.open, props.tokenName, status])
-
   const currentConfig = APP_CONFIGS[app]
 
   const handleAppChange = (val: string) => {
@@ -238,7 +231,7 @@ export function CCSwitchDialog(props: Props) {
   }
 
   const handleSubmit = async () => {
-    if (!models.model) {
+    if (!models.model?.trim()) {
       toast.warning(t('Please select a primary model'))
       return
     }
@@ -261,8 +254,10 @@ export function CCSwitchDialog(props: Props) {
 
       const url = buildCCSwitchURL(
         app,
-        name,
-        models,
+        name.trim() || buildDefaultName(props.tokenName),
+        Object.fromEntries(
+          Object.entries(models).map(([key, value]) => [key, value.trim()])
+        ),
         key,
         accessToken,
         userId,
@@ -286,8 +281,9 @@ export function CCSwitchDialog(props: Props) {
 
         <div className='space-y-4'>
           <div className='space-y-2'>
-            <Label>{t('Application')}</Label>
+            <Label id='cc-switch-application'>{t('Application')}</Label>
             <RadioGroup
+              aria-labelledby='cc-switch-application'
               value={app}
               onValueChange={handleAppChange}
               className='flex gap-4'
@@ -309,36 +305,38 @@ export function CCSwitchDialog(props: Props) {
           </div>
 
           <div className='space-y-2'>
-            <Label>{t('Base URL')}</Label>
-            <ComboboxInput
+            <Label htmlFor='cc-switch-base-url'>{t('Base URL')}</Label>
+            <OptionCombobox
+              id='cc-switch-base-url'
               options={baseUrlOptions}
               value={baseUrl}
               onValueChange={setBaseUrl}
               placeholder={t('Base URL')}
-              emptyText='No data'
+              emptyText={t('No data')}
             />
           </div>
 
           <div className='space-y-2'>
-            <Label>{t('Name')}</Label>
-            <ComboboxInput
-              options={[]}
+            <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
+            <Input
+              id='cc-switch-name'
               value={name}
-              onValueChange={setName}
+              onChange={(event) => setName(event.target.value)}
               placeholder={buildDefaultName(props.tokenName)}
-              emptyText=''
             />
           </div>
 
           {currentConfig.modelFields.map((field) => (
             <div key={field.key} className='space-y-2'>
-              <Label>
+              <Label htmlFor={'cc-switch-' + field.key}>
                 {t(field.labelKey)}
                 {field.required && (
                   <span className='text-destructive ml-0.5'>*</span>
                 )}
               </Label>
-              <ComboboxInput
+              <OptionCombobox
+                id={'cc-switch-' + field.key}
+                allowCustomValue
                 options={modelOptions}
                 value={models[field.key] || ''}
                 onValueChange={(v) =>

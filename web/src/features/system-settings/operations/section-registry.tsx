@@ -28,187 +28,125 @@ import { RequestClientSettingsSection } from '../maintenance/request-client-sett
 import { ServiceProbeSection } from '../maintenance/service-probe-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
-import { createSectionRegistry } from '../utils/section-registry'
+import { operationsSections } from './section-meta'
 
-const OPERATIONS_SECTIONS = [
-  {
-    id: 'request-clients',
-    titleKey: '客户端识别',
-    build: (settings: OperationsSettings) => (
-      <RequestClientSettingsSection
-        key={settings.RequestClientRules}
-        value={settings.RequestClientRules}
-      />
-    ),
-  },
-  {
-    id: 'codex-helper',
-    titleKey: 'ChatGPT setup assistant',
-    build: (settings: OperationsSettings) => (
-      <CodexHelperSection
-        key={settings.CodexHelper}
-        value={settings.CodexHelper}
-      />
-    ),
-  },
-  {
-    id: 'service-probes',
-    titleKey: 'serviceProbe.title',
-    build: () => <ServiceProbeSection />,
-  },
-  {
-    id: 'relay-assets',
-    titleKey: 'Temporary URL cache',
-    build: (settings: OperationsSettings) => (
-      <RelayAssetSection settings={settings} />
-    ),
-  },
-  {
-    id: 'behavior',
-    titleKey: 'System Behavior',
-    build: (settings: OperationsSettings) => (
-      <SystemBehaviorSection
-        defaultValues={{
-          RetryTimes: settings.RetryTimes,
-          DefaultCollapseSidebar: settings.DefaultCollapseSidebar,
-          DemoSiteEnabled: settings.DemoSiteEnabled,
-          SelfUseModeEnabled: settings.SelfUseModeEnabled,
-        }}
-      />
-    ),
-  },
-  {
-    id: 'monitoring',
-    titleKey: 'Monitoring & Alerts',
-    build: (settings: OperationsSettings) => (
-      <MonitoringSettingsSection
-        defaultValues={{
-          ChannelDisableThreshold: settings.ChannelDisableThreshold,
-          QuotaRemindThreshold: settings.QuotaRemindThreshold,
-          AutomaticDisableChannelEnabled:
-            settings.AutomaticDisableChannelEnabled,
-          AutomaticEnableChannelEnabled: settings.AutomaticEnableChannelEnabled,
-          AutomaticDisableKeywords: settings.AutomaticDisableKeywords,
-          AutomaticDisableStatusCodes: settings.AutomaticDisableStatusCodes,
-          AutomaticRetryStatusCodes: settings.AutomaticRetryStatusCodes,
-          'monitor_setting.auto_test_channel_enabled':
-            settings['monitor_setting.auto_test_channel_enabled'],
-          'monitor_setting.auto_test_channel_minutes':
-            settings['monitor_setting.auto_test_channel_minutes'],
-          'monitor_setting.auto_test_channel_skip_groups':
-            settings['monitor_setting.auto_test_channel_skip_groups'],
-        }}
-      />
-    ),
-  },
-  {
-    id: 'email',
-    titleKey: 'SMTP Email',
-    build: (settings: OperationsSettings) => (
-      <EmailSettingsSection
-        defaultValues={{
-          SMTPServer: settings.SMTPServer,
-          SMTPPort: settings.SMTPPort,
-          SMTPAccount: settings.SMTPAccount,
-          SMTPFrom: settings.SMTPFrom,
-          SMTPToken: settings.SMTPToken,
-          SMTPSSLEnabled: settings.SMTPSSLEnabled,
-          SMTPForceAuthLogin: settings.SMTPForceAuthLogin,
-        }}
-      />
-    ),
-  },
-  {
-    id: 'worker',
-    titleKey: 'Worker Proxy',
-    build: (settings: OperationsSettings) => (
-      <WorkerSettingsSection
-        defaultValues={{
-          WorkerUrl: settings.WorkerUrl,
-          WorkerValidKey: settings.WorkerValidKey,
-          WorkerAllowHttpImageRequestEnabled:
-            settings.WorkerAllowHttpImageRequestEnabled,
-        }}
-      />
-    ),
-  },
-  {
-    id: 'logs',
-    titleKey: 'Log Maintenance',
-    build: (settings: OperationsSettings) => (
-      <LogSettingsSection
-        defaultEnabled={Boolean(settings.LogConsumeEnabled)}
-        defaultRequestDetailMode={settings.LogRequestDetailMode}
-      />
-    ),
-  },
-  {
-    id: 'performance',
-    titleKey: 'Performance',
-    build: (settings: OperationsSettings) => (
-      <PerformanceSection
-        defaultValues={{
-          'performance_setting.disk_cache_enabled':
-            settings['performance_setting.disk_cache_enabled'] ?? false,
-          'performance_setting.disk_cache_threshold_mb':
-            settings['performance_setting.disk_cache_threshold_mb'] ?? 10,
-          'performance_setting.disk_cache_max_size_mb':
-            settings['performance_setting.disk_cache_max_size_mb'] ?? 1024,
-          'performance_setting.disk_cache_path':
-            settings['performance_setting.disk_cache_path'] ?? '',
-          'performance_setting.monitor_enabled':
-            settings['performance_setting.monitor_enabled'] ?? false,
-          'performance_setting.monitor_cpu_threshold':
-            settings['performance_setting.monitor_cpu_threshold'] ?? 90,
-          'performance_setting.monitor_memory_threshold':
-            settings['performance_setting.monitor_memory_threshold'] ?? 90,
-          'performance_setting.monitor_disk_threshold':
-            settings['performance_setting.monitor_disk_threshold'] ?? 95,
-          'perf_metrics_setting.enabled':
-            settings['perf_metrics_setting.enabled'] ?? true,
-          'perf_metrics_setting.flush_interval':
-            settings['perf_metrics_setting.flush_interval'] ?? 5,
-          'perf_metrics_setting.bucket_time':
-            settings['perf_metrics_setting.bucket_time'] ?? 'hour',
-          'perf_metrics_setting.retention_days':
-            settings['perf_metrics_setting.retention_days'] ?? 0,
-        }}
-      />
-    ),
-  },
-  {
-    id: 'update-checker',
-    titleKey: 'System maintenance',
-    build: (
-      settings: OperationsSettings,
-      currentVersion?: string | null,
-      startTime?: number | null
-    ) => (
-      <UpdateCheckerSection
-        currentVersion={currentVersion}
-        startTime={startTime}
-        githubRepository={settings.GitHubUpdateRepository}
-      />
-    ),
-  },
-] as const
-
-export type OperationsSectionId = (typeof OPERATIONS_SECTIONS)[number]['id']
-
-const operationsRegistry = createSectionRegistry<
-  OperationsSectionId,
-  OperationsSettings,
-  [string | null | undefined, number | null | undefined]
+export const getOperationsSectionContent = operationsSections.render<
+  [OperationsSettings, string | null | undefined, number | null | undefined]
 >({
-  sections: OPERATIONS_SECTIONS,
-  defaultSection: 'behavior',
-  basePath: '/system-settings/operations',
-  urlStyle: 'path',
+  'request-clients': (settings: OperationsSettings) => (
+    <RequestClientSettingsSection
+      key={settings.RequestClientRules}
+      value={settings.RequestClientRules}
+    />
+  ),
+  'codex-helper': (settings: OperationsSettings) => (
+    <CodexHelperSection
+      key={settings.CodexHelper}
+      value={settings.CodexHelper}
+    />
+  ),
+  'service-probes': () => <ServiceProbeSection />,
+  'relay-assets': (settings: OperationsSettings) => (
+    <RelayAssetSection settings={settings} />
+  ),
+  behavior: (settings: OperationsSettings) => (
+    <SystemBehaviorSection
+      defaultValues={{
+        RetryTimes: settings.RetryTimes,
+        DefaultCollapseSidebar: settings.DefaultCollapseSidebar,
+        DemoSiteEnabled: settings.DemoSiteEnabled,
+        SelfUseModeEnabled: settings.SelfUseModeEnabled,
+      }}
+    />
+  ),
+  monitoring: (settings: OperationsSettings) => (
+    <MonitoringSettingsSection
+      defaultValues={{
+        ChannelDisableThreshold: settings.ChannelDisableThreshold,
+        QuotaRemindThreshold: settings.QuotaRemindThreshold,
+        AutomaticDisableChannelEnabled: settings.AutomaticDisableChannelEnabled,
+        AutomaticEnableChannelEnabled: settings.AutomaticEnableChannelEnabled,
+        AutomaticDisableKeywords: settings.AutomaticDisableKeywords,
+        AutomaticDisableStatusCodes: settings.AutomaticDisableStatusCodes,
+        AutomaticRetryStatusCodes: settings.AutomaticRetryStatusCodes,
+        'monitor_setting.auto_test_channel_enabled':
+          settings['monitor_setting.auto_test_channel_enabled'],
+        'monitor_setting.auto_test_channel_minutes':
+          settings['monitor_setting.auto_test_channel_minutes'],
+        'monitor_setting.auto_test_channel_skip_groups':
+          settings['monitor_setting.auto_test_channel_skip_groups'],
+      }}
+    />
+  ),
+  email: (settings: OperationsSettings) => (
+    <EmailSettingsSection
+      defaultValues={{
+        SMTPServer: settings.SMTPServer,
+        SMTPPort: settings.SMTPPort,
+        SMTPAccount: settings.SMTPAccount,
+        SMTPFrom: settings.SMTPFrom,
+        SMTPToken: settings.SMTPToken,
+        SMTPSSLEnabled: settings.SMTPSSLEnabled,
+        SMTPForceAuthLogin: settings.SMTPForceAuthLogin,
+      }}
+    />
+  ),
+  worker: (settings: OperationsSettings) => (
+    <WorkerSettingsSection
+      defaultValues={{
+        WorkerUrl: settings.WorkerUrl,
+        WorkerValidKey: settings.WorkerValidKey,
+        WorkerAllowHttpImageRequestEnabled:
+          settings.WorkerAllowHttpImageRequestEnabled,
+      }}
+    />
+  ),
+  logs: (settings: OperationsSettings) => (
+    <LogSettingsSection
+      defaultEnabled={Boolean(settings.LogConsumeEnabled)}
+      defaultRequestDetailMode={settings.LogRequestDetailMode}
+    />
+  ),
+  performance: (settings: OperationsSettings) => (
+    <PerformanceSection
+      defaultValues={{
+        'performance_setting.disk_cache_enabled':
+          settings['performance_setting.disk_cache_enabled'] ?? false,
+        'performance_setting.disk_cache_threshold_mb':
+          settings['performance_setting.disk_cache_threshold_mb'] ?? 10,
+        'performance_setting.disk_cache_max_size_mb':
+          settings['performance_setting.disk_cache_max_size_mb'] ?? 1024,
+        'performance_setting.disk_cache_path':
+          settings['performance_setting.disk_cache_path'] ?? '',
+        'performance_setting.monitor_enabled':
+          settings['performance_setting.monitor_enabled'] ?? false,
+        'performance_setting.monitor_cpu_threshold':
+          settings['performance_setting.monitor_cpu_threshold'] ?? 90,
+        'performance_setting.monitor_memory_threshold':
+          settings['performance_setting.monitor_memory_threshold'] ?? 90,
+        'performance_setting.monitor_disk_threshold':
+          settings['performance_setting.monitor_disk_threshold'] ?? 95,
+        'perf_metrics_setting.enabled':
+          settings['perf_metrics_setting.enabled'] ?? true,
+        'perf_metrics_setting.flush_interval':
+          settings['perf_metrics_setting.flush_interval'] ?? 5,
+        'perf_metrics_setting.bucket_time':
+          settings['perf_metrics_setting.bucket_time'] ?? 'hour',
+        'perf_metrics_setting.retention_days':
+          settings['perf_metrics_setting.retention_days'] ?? 0,
+      }}
+    />
+  ),
+  'update-checker': (
+    settings: OperationsSettings,
+    currentVersion?: string | null,
+    startTime?: number | null
+  ) => (
+    <UpdateCheckerSection
+      key={settings.GitHubUpdateRepository}
+      currentVersion={currentVersion}
+      startTime={startTime}
+      githubRepository={settings.GitHubUpdateRepository}
+    />
+  ),
 })
-
-export const OPERATIONS_SECTION_IDS = operationsRegistry.sectionIds
-export const OPERATIONS_DEFAULT_SECTION = operationsRegistry.defaultSection
-export const getOperationsSectionNavItems =
-  operationsRegistry.getSectionNavItems
-export const getOperationsSectionContent = operationsRegistry.getSectionContent
-export const getOperationsSectionMeta = operationsRegistry.getSectionMeta

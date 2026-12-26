@@ -21,13 +21,13 @@ import { ContentSettings } from '@/features/system-settings/content'
 import {
   CONTENT_DEFAULT_SECTION,
   CONTENT_SECTION_IDS,
-} from '@/features/system-settings/content/section-registry.tsx'
+} from '@/features/system-settings/content/section-meta'
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/content/$section'
 )({
   beforeLoad: ({ params }) => {
-    const validSections = CONTENT_SECTION_IDS as unknown as string[]
+    const validSections = CONTENT_SECTION_IDS as readonly string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/system-settings/content/$section',

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { Code2, Copy, Eye, Plus, Trash2 } from 'lucide-react'
+import { Code2, Eye, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -32,6 +32,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { CopyButton } from '@/components/copy-button'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const OPTION_KEY = 'tool_price_setting.prices'
@@ -109,7 +110,6 @@ export const ToolPriceSettings = memo(function ToolPriceSettings({
   useEffect(() => {
     const prices = parseInitialPrices(defaultValue)
     const initialRows = objectToRows(prices)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRows(initialRows)
     setJsonText(JSON.stringify(prices, null, 2))
     setJsonError('')
@@ -174,15 +174,6 @@ export const ToolPriceSettings = memo(function ToolPriceSettings({
     setNextRowId(initialRows.length + 1)
   }, [])
 
-  const handleCopyJson = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(jsonText)
-      toast.success(t('Copied to clipboard'))
-    } catch {
-      toast.error(t('Failed to copy'))
-    }
-  }, [jsonText, t])
-
   const handleSave = useCallback(async () => {
     if (editMode === 'json' && jsonError) {
       toast.error(t('Please fix JSON errors before saving'))
@@ -235,10 +226,9 @@ export const ToolPriceSettings = memo(function ToolPriceSettings({
             </>
           ) : (
             <>
-              <Button variant='ghost' size='sm' onClick={handleCopyJson}>
-                <Copy className='mr-2 h-4 w-4' />
+              <CopyButton size='sm' value={jsonText} notify>
                 {t('Copy')}
-              </Button>
+              </CopyButton>
               <Button variant='ghost' size='sm' onClick={resetToDefault}>
                 {t('Restore defaults')}
               </Button>

@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Search } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { formatTimestampToDate } from '@/lib/format'
@@ -31,7 +31,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import {
   Table,
   TableBody,
@@ -40,6 +39,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { CompactPagination } from '@/components/compact-pagination'
+import { SearchInput } from '@/components/search-input'
 import { deleteInvitation, getInvitations } from '../api'
 import { INVITATION_STATUS } from '../types'
 import { InvitationDeleteButton } from './invitation-delete-button'
@@ -72,9 +73,12 @@ export function InvitationsTable() {
   const total = invitationsQuery.data?.data?.total || 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages)
-  }, [page, totalPages])
+  if (
+    invitationsQuery.data?.success &&
+    !invitationsQuery.isPlaceholderData &&
+    page > totalPages
+  )
+    setPage(totalPages)
 
   const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -92,13 +96,12 @@ export function InvitationsTable() {
       </CardHeader>
       <CardContent className='space-y-4'>
         <form onSubmit={submitSearch} className='flex max-w-md gap-2'>
-          <Input
+          <SearchInput
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
             placeholder={t('Search by code or remark')}
           />
           <Button type='submit' variant='outline' className='gap-2'>
-            <Search className='h-4 w-4' />
             {t('Search')}
           </Button>
         </form>
@@ -188,29 +191,13 @@ export function InvitationsTable() {
           <p className='text-muted-foreground text-sm'>
             {t('{{count}} invitation codes', { count: total })}
           </p>
-          <div className='flex items-center gap-2'>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              disabled={page <= 1 || invitationsQuery.isFetching}
-              onClick={() => setPage((current) => current - 1)}
-            >
-              {t('Previous')}
-            </Button>
-            <span className='text-muted-foreground text-sm'>
-              {t('Page {{page}} of {{pages}}', { page, pages: totalPages })}
-            </span>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              disabled={page >= totalPages || invitationsQuery.isFetching}
-              onClick={() => setPage((current) => current + 1)}
-            >
-              {t('Next')}
-            </Button>
-          </div>
+          <CompactPagination
+            page={page}
+            pageCount={totalPages}
+            onPageChange={setPage}
+            disabled={invitationsQuery.isFetching}
+            label={t('Page {{page}} of {{pages}}', { page, pages: totalPages })}
+          />
         </div>
       </CardContent>
     </Card>

@@ -17,35 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { UserIdentity } from '@/components/user-identity'
 import type { BillingAuditUser } from '../types'
 
 export function BillingUser(props: { userId: number; user: BillingAuditUser }) {
   const { t } = useTranslation()
-  const name =
-    props.user.display_name ||
-    props.user.username ||
-    t('billingAudit.unknownUser')
-  const avatar = getQQAvatarUrl(props.user.qq_id)
   return (
-    <div className='flex min-w-40 items-center gap-2'>
-      <Avatar className='size-9 shrink-0'>
-        {avatar && <AvatarImage src={avatar} alt={name} />}
-        <AvatarFallback style={getUserAvatarStyle(name)}>
-          {getUserAvatarFallback(name)}
-        </AvatarFallback>
-      </Avatar>
-      <div className='min-w-0'>
-        <div className='font-medium'>{name}</div>
-        <div className='text-muted-foreground text-xs'>
-          {props.user.username && `@${props.user.username} · `}#{props.userId}
-        </div>
-      </div>
-    </div>
+    <UserIdentity
+      className='min-w-40'
+      displayName={
+        props.user.display_name ||
+        props.user.username ||
+        t('billingAudit.unknownUser')
+      }
+      username={props.user.username}
+      userId={props.userId}
+      qqId={props.user.qq_id}
+    />
   )
 }

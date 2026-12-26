@@ -20,7 +20,6 @@ import {
   type DragEvent,
   type KeyboardEvent,
   useCallback,
-  useEffect,
   useMemo,
   useState,
 } from 'react'
@@ -30,7 +29,6 @@ import {
   Copy,
   GripVertical,
   Plus,
-  Search,
   Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -63,6 +61,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { SearchInput } from '@/components/search-input'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1096,20 +1095,22 @@ const buildOperationsJson = (
 export function ParamOverrideEditorDialog(
   props: ParamOverrideEditorDialogProps
 ) {
-  const { t } = useTranslation()
+  return props.open ? <ParamOverrideEditor {...props} /> : null
+}
 
-  const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
-  const [visualMode, setVisualMode] = useState<'operations' | 'legacy'>(
-    'operations'
-  )
-  const [legacyValue, setLegacyValue] = useState('')
-  const [operations, setOperations] = useState<ParamOverrideOperation[]>([
-    createDefaultOperation(),
-  ])
-  const [jsonText, setJsonText] = useState('')
-  const [jsonError, setJsonError] = useState('')
+function ParamOverrideEditor(props: ParamOverrideEditorDialogProps) {
+  const { t } = useTranslation()
+  const [initial] = useState(() => parseInitialState(props.value))
+  const [editMode, setEditMode] = useState(initial.editMode)
+  const [visualMode, setVisualMode] = useState(initial.visualMode)
+  const [legacyValue, setLegacyValue] = useState(initial.legacyValue)
+  const [operations, setOperations] = useState(initial.operations)
+  const [jsonText, setJsonText] = useState(initial.jsonText)
+  const [jsonError, setJsonError] = useState(initial.jsonError)
   const [operationSearch, setOperationSearch] = useState('')
-  const [selectedOperationId, setSelectedOperationId] = useState('')
+  const [requestedOperationId, setSelectedOperationId] = useState(
+    initial.operations[0]?.id ?? ''
+  )
   const [expandedConditions, setExpandedConditions] = useState<
     Record<string, boolean>
   >({})
@@ -1118,42 +1119,14 @@ export function ParamOverrideEditorDialog(
   const [dragOverPosition, setDragOverPosition] = useState<'before' | 'after'>(
     'before'
   )
-  const [templatePresetKey, setTemplatePresetKey] =
-    useState('operations_default')
+  const [templatePresetKey, setTemplatePresetKey] = useState(
+    initial.visualMode === 'legacy' ? 'legacy_default' : 'operations_default'
+  )
 
-  // Initialize state when dialog opens
-  useEffect(() => {
-    if (!props.open) return
-    const state = parseInitialState(props.value)
-    setEditMode(state.editMode)
-    setVisualMode(state.visualMode)
-    setLegacyValue(state.legacyValue)
-    setOperations(state.operations)
-    setJsonText(state.jsonText)
-    setJsonError(state.jsonError)
-    setOperationSearch('')
-    setSelectedOperationId(state.operations[0]?.id || '')
-    setExpandedConditions({})
-    setDraggedOperationId('')
-    setDragOverOperationId('')
-    setDragOverPosition('before')
-    if (state.visualMode === 'legacy') {
-      setTemplatePresetKey('legacy_default')
-    } else {
-      setTemplatePresetKey('operations_default')
-    }
-  }, [props.open, props.value])
-
-  // Keep selectedOperationId valid
-  useEffect(() => {
-    if (operations.length === 0) {
-      setSelectedOperationId('')
-      return
-    }
-    if (!operations.some((o) => o.id === selectedOperationId)) {
-      setSelectedOperationId(operations[0].id)
-    }
-  }, [operations, selectedOperationId])
+  // Selection falls back to the first remaining row after removal or replacement.
+  const selectedOperation =
+    operations.find((o) => o.id === requestedOperationId) ?? operations[0]
+  const selectedOperationId = selectedOperation?.id ?? ''
 
   // Template preset options filtered by group
   const templatePresetOptions = useMemo(
@@ -1188,11 +1161,6 @@ export function ParamOverrideEditorDialog(
       return searchableText.includes(keyword)
     })
   }, [operationSearch, operations])
-
-  const selectedOperation = useMemo(
-    () => operations.find((o) => o.id === selectedOperationId),
-    [operations, selectedOperationId]
-  )
 
   const selectedOperationIndex = useMemo(
     () => operations.findIndex((o) => o.id === selectedOperationId),
@@ -1854,15 +1822,12 @@ export function ParamOverrideEditorDialog(
                   )}
 
                   <div className='px-3 py-2'>
-                    <div className='relative'>
-                      <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-3.5 w-3.5' />
-                      <Input
-                        value={operationSearch}
-                        onChange={(e) => setOperationSearch(e.target.value)}
-                        placeholder={t('Search rules...')}
-                        className='h-8 pl-8 text-xs'
-                      />
-                    </div>
+                    <SearchInput
+                      value={operationSearch}
+                      onChange={(e) => setOperationSearch(e.target.value)}
+                      placeholder={t('Search rules...')}
+                      className='[&_input]:text-xs'
+                    />
                   </div>
 
                   <ScrollArea className='flex-1'>

@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React, { useState, useMemo, useCallback } from 'react'
-import { ChevronsUpDown, Check, CpuIcon, LayersIcon } from 'lucide-react'
+import React, { useState, useMemo } from 'react'
+import { ChevronsUpDown, CpuIcon, LayersIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -75,42 +75,6 @@ interface GroupSelectorProps {
   disabled?: boolean
 }
 
-const ModelTriggerButton = React.forwardRef<
-  React.ComponentRef<typeof Button>,
-  React.ComponentPropsWithoutRef<typeof Button> & {
-    currentLabel: string
-    triggerClassName?: string
-    isDisabled?: boolean
-  }
->(({ currentLabel, triggerClassName, isDisabled, ...props }, ref) => (
-  <Button
-    ref={ref}
-    variant='outline'
-    role='combobox'
-    size='sm'
-    disabled={isDisabled}
-    className={cn(
-      'flex h-8 items-center gap-2 border px-3 font-medium',
-      'justify-center p-0 sm:w-auto sm:justify-start sm:px-3',
-      'w-8',
-      'bg-background text-foreground',
-      'hover:bg-accent transition-colors',
-      'focus:!ring-0 focus:!outline-none',
-      'shadow-none',
-      triggerClassName
-    )}
-    {...props}
-  >
-    <CpuIcon className='text-muted-foreground block size-4 sm:hidden' />
-    <span className='text-muted-foreground sm:text-foreground hidden truncate text-xs sm:block'>
-      {currentLabel}
-    </span>
-    <ChevronsUpDown className='text-muted-foreground hidden h-4 w-4 opacity-50 sm:block' />
-  </Button>
-))
-
-ModelTriggerButton.displayName = 'ModelTriggerButton'
-
 function GroupRatio(props: { ratio?: number | string }) {
   const { t } = useTranslation()
   if (props.ratio === undefined || props.ratio === '') return null
@@ -127,425 +91,191 @@ function GroupRatio(props: { ratio?: number | string }) {
   )
 }
 
-const GroupTriggerButton = React.forwardRef<
-  React.ComponentRef<typeof Button>,
-  React.ComponentPropsWithoutRef<typeof Button> & {
-    currentLabel: string
-    ratio?: number | string
-    triggerClassName?: string
-    isDisabled?: boolean
-  }
->(({ currentLabel, ratio, triggerClassName, isDisabled, ...props }, ref) => (
-  <Button
-    ref={ref}
-    variant='outline'
-    role='combobox'
-    size='sm'
-    disabled={isDisabled}
-    className={cn(
-      'flex h-8 items-center gap-2 border px-3 font-medium',
-      'w-auto justify-start px-2 sm:px-3',
-      'bg-background text-foreground',
-      'hover:bg-accent transition-colors',
-      'focus:!ring-0 focus:!outline-none',
-      'shadow-none',
-      triggerClassName
-    )}
-    {...props}
-  >
-    <LayersIcon className='text-muted-foreground block size-4 sm:hidden' />
-    <span className='max-w-24 truncate sm:max-w-40'>{currentLabel}</span>
-    <GroupRatio ratio={ratio} />
-    <ChevronsUpDown className='text-muted-foreground hidden h-4 w-4 opacity-50 sm:block' />
-  </Button>
-))
+type Choice = ModelOption & GroupOption
 
-GroupTriggerButton.displayName = 'GroupTriggerButton'
+interface PickerProps {
+  title: string
+  placeholder: string
+  emptyLabel: string
+  sections: { heading: string; options: Choice[] }[]
+  selected: string
+  onChange: (value: string) => void
+  trigger: React.ReactElement
+  disabled?: boolean
+}
 
-/**
- * Model Selector Component
- * Styled following Scira's form-component design patterns
- */
-export const ModelSelector: React.FC<ModelSelectorProps> = React.memo(
-  ({ selectedModel, models, onModelChange, className, disabled = false }) => {
-    const { t } = useTranslation()
-    const [open, setOpen] = useState(false)
-    const [searchQuery, setSearchQuery] = useState('')
-    const isMobile = useIsMobile()
+function OptionPicker(props: PickerProps) {
+  const [open, setOpen] = useState(false)
+  const isMobile = useIsMobile()
 
-    const currentModel = useMemo(
-      () => models.find((m) => m.value === selectedModel),
-      [models, selectedModel]
-    )
-
-    // Group models by category
-    const groupedModels = useMemo(
-      () =>
-        models.reduce(
-          (acc, model) => {
-            const category = model.category || t('Other')
-            if (!acc[category]) {
-              acc[category] = []
-            }
-            acc[category].push(model)
-            return acc
-          },
-          {} as Record<string, ModelOption[]>
-        ),
-      [models, t]
-    )
-
-    // Filter models by search query
-    const filteredModels = useMemo(() => {
-      if (!searchQuery.trim()) return groupedModels
-
-      const query = searchQuery.toLowerCase()
-      const filtered: Record<string, ModelOption[]> = {}
-
-      Object.entries(groupedModels).forEach(([category, categoryModels]) => {
-        const matches = categoryModels.filter(
-          (m) =>
-            m.label.toLowerCase().includes(query) ||
-            m.value.toLowerCase().includes(query) ||
-            m.description?.toLowerCase().includes(query)
+  const content = (
+    <Command
+      label={props.title}
+      filter={(value, search, keywords) => {
+        const query = search.trim().toLowerCase()
+        return [value, ...(keywords ?? [])].some((term) =>
+          term.toLowerCase().includes(query)
         )
-        if (matches.length > 0) {
-          filtered[category] = matches
-        }
-      })
-
-      return filtered
-    }, [groupedModels, searchQuery])
-
-    const handleModelChange = useCallback(
-      (value: string) => {
-        onModelChange(value)
-        setOpen(false)
-        setSearchQuery('')
-      },
-      [onModelChange]
-    )
-
-    // Shared command content
-    const renderModelCommandContent = () => (
-      <Command
-        className={cn(
-          isMobile
-            ? 'h-full flex-1 rounded-lg border-0 bg-transparent'
-            : 'rounded-lg'
-        )}
-        filter={() => 1}
-        shouldFilter={false}
+          ? 1
+          : 0
+      }}
+    >
+      <CommandInput
+        placeholder={props.placeholder}
+        aria-label={props.placeholder}
+      />
+      <CommandList
+        className={isMobile ? 'max-h-[55dvh] pb-4' : 'max-h-[300px]'}
       >
-        {!isMobile && (
-          <CommandInput
-            placeholder={t('Search models...')}
-            className='h-9'
-            value={searchQuery}
-            onValueChange={setSearchQuery}
-          />
-        )}
-        <CommandEmpty>{t('No model found.')}</CommandEmpty>
-        <CommandList
-          className={isMobile ? '!max-h-full flex-1 p-2' : 'max-h-[300px]'}
-        >
-          {Object.keys(filteredModels).length === 0 ? (
-            <div className='text-muted-foreground px-3 py-6 text-xs'>
-              {t('No model found.')}
-            </div>
-          ) : (
-            Object.entries(filteredModels).map(
-              ([category, categoryModels], categoryIndex) => (
-                <CommandGroup key={category}>
-                  {categoryIndex > 0 && (
-                    <div className='border-border my-1 border-t' />
-                  )}
-                  <div
-                    className={cn(
-                      'text-muted-foreground px-2 py-1 font-medium',
-                      isMobile ? 'text-xs' : 'text-[10px]'
+        <CommandEmpty>{props.emptyLabel}</CommandEmpty>
+        {props.sections.map((section) => (
+          <CommandGroup key={section.heading} heading={section.heading}>
+            {section.options.map((item) => {
+              const description = item.desc || item.description
+              return (
+                <CommandItem
+                  key={item.value}
+                  value={item.value}
+                  keywords={[item.label, description ?? '']}
+                  data-checked={props.selected === item.value}
+                  disabled={props.disabled}
+                  onSelect={() => {
+                    props.onChange(item.value)
+                    setOpen(false)
+                  }}
+                  className='min-h-11 sm:min-h-8 sm:text-xs'
+                >
+                  <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
+                    <span className='truncate font-medium'>{item.label}</span>
+                    {description && (
+                      <span className='text-muted-foreground text-xs wrap-anywhere'>
+                        {description}
+                      </span>
                     )}
-                  >
-                    {t('{{category}} Models', { category })}
                   </div>
-                  {categoryModels.map((model) => (
-                    <CommandItem
-                      key={model.value}
-                      value={model.value}
-                      onSelect={handleModelChange}
-                      className={cn(
-                        'mb-0.5 flex items-center justify-between rounded-lg px-2 py-1.5 text-xs',
-                        'transition-all duration-200',
-                        'hover:bg-accent',
-                        'data-[selected=true]:bg-accent'
-                      )}
-                    >
-                      <div className='flex min-w-0 flex-1 items-center gap-1'>
-                        <div
-                          className={cn(
-                            'truncate font-medium',
-                            isMobile ? 'text-sm' : 'text-[11px]'
-                          )}
-                        >
-                          <span className='inline'>{model.label}</span>
-                        </div>
-                        <Check
-                          className={cn(
-                            'h-4 w-4 flex-shrink-0',
-                            selectedModel === model.value
-                              ? 'opacity-100'
-                              : 'opacity-0'
-                          )}
-                        />
-                      </div>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
+                  <GroupRatio ratio={item.ratio} />
+                </CommandItem>
               )
-            )
-          )}
-        </CommandList>
-      </Command>
-    )
-
-    return (
-      <>
-        {isMobile ? (
-          <Drawer open={open} onOpenChange={setOpen}>
-            <DrawerTrigger asChild>
-              <ModelTriggerButton
-                currentLabel={currentModel?.label || t('Model')}
-                triggerClassName={className}
-                isDisabled={disabled}
-                aria-expanded={open}
-              />
-            </DrawerTrigger>
-            <DrawerContent className='flex max-h-[80vh] min-h-[60vh] flex-col'>
-              <DrawerHeader className='flex-shrink-0 pb-4'>
-                <DrawerTitle className='flex items-center gap-2 text-left text-lg font-medium'>
-                  {t('Select Model')}
-                </DrawerTitle>
-              </DrawerHeader>
-              <div className='flex min-h-0 flex-1 flex-col'>
-                {renderModelCommandContent()}
-              </div>
-            </DrawerContent>
-          </Drawer>
-        ) : (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger
-              render={
-                <ModelTriggerButton
-                  currentLabel={currentModel?.label || t('Model')}
-                  triggerClassName={className}
-                  isDisabled={disabled}
-                  aria-expanded={open}
-                />
-              }
-            />
-            <PopoverContent
-              className='bg-popover z-40 w-[90vw] max-w-[20em] rounded-lg border p-0 !shadow-none sm:w-[20em]'
-              align='start'
-              side='bottom'
-              sideOffset={4}
-              collisionPadding={8}
-            >
-              {renderModelCommandContent()}
-            </PopoverContent>
-          </Popover>
-        )}
-      </>
-    )
-  }
-)
-
-ModelSelector.displayName = 'ModelSelector'
-
-/**
- * Group Selector Component
- * Styled following Scira's form-component design patterns
- */
-export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
-  ({ selectedGroup, groups, onGroupChange, className, disabled = false }) => {
-    const { t } = useTranslation()
-    const [open, setOpen] = useState(false)
-    const isMobile = useIsMobile()
-
-    const currentGroup = useMemo(
-      () => groups.find((g) => g.value === selectedGroup),
-      [groups, selectedGroup]
-    )
-
-    const handleGroupChange = useCallback(
-      (value: string) => {
-        onGroupChange(value)
-        setOpen(false)
-      },
-      [onGroupChange]
-    )
-
-    // Shared command content
-    const renderGroupCommandContent = () => (
-      <Command
-        className={cn(
-          isMobile
-            ? 'h-full flex-1 rounded-lg border-0 bg-transparent'
-            : 'rounded-lg'
-        )}
-        filter={(value, search) => {
-          const group = groups.find((g) => g.value === value)
-          if (!group || !search) return 1
-
-          const searchTerm = search.toLowerCase()
-          const searchableFields = [
-            group.label,
-            group.description || '',
-            group.value,
-          ]
-            .join(' ')
-            .toLowerCase()
-
-          return searchableFields.includes(searchTerm) ? 1 : 0
-        }}
-      >
-        <CommandInput placeholder={t('Search groups...')} className='h-9' />
-        <CommandEmpty>{t('No group found.')}</CommandEmpty>
-        <CommandList
-          className={isMobile ? '!max-h-full flex-1 p-2' : 'max-h-[240px]'}
-        >
-          <CommandGroup>
-            <div className='text-muted-foreground px-2 py-1 text-[10px] font-medium'>
-              {t('Model Group')}
-            </div>
-            {groups.map((group) => (
-              <CommandItem
-                key={group.value}
-                value={group.value}
-                onSelect={handleGroupChange}
-                className={cn(
-                  'mb-0.5 flex items-center justify-between rounded-lg px-2 py-2 text-xs',
-                  'transition-all duration-200',
-                  'hover:bg-accent',
-                  'data-[selected=true]:bg-accent'
-                )}
-              >
-                <div className='flex min-w-0 flex-1 items-center gap-2 pr-4'>
-                  <div className='flex min-w-0 flex-1 flex-col'>
-                    <span className='text-foreground truncate text-[11px] font-medium'>
-                      {group.label}
-                    </span>
-                    <GroupRatio ratio={group.ratio} />
-                    {(group.desc || group.description) && (
-                      <div className='text-muted-foreground truncate text-[9px] leading-tight'>
-                        {group.desc || group.description}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <Check
-                  className={cn(
-                    'ml-auto h-4 w-4',
-                    selectedGroup === group.value ? 'opacity-100' : 'opacity-0'
-                  )}
-                />
-              </CommandItem>
-            ))}
+            })}
           </CommandGroup>
-        </CommandList>
-      </Command>
-    )
-
+        ))}
+      </CommandList>
+    </Command>
+  )
+  if (isMobile) {
     return (
-      <>
-        {isMobile ? (
-          <Drawer open={open} onOpenChange={setOpen}>
-            <DrawerTrigger asChild>
-              <GroupTriggerButton
-                currentLabel={currentGroup?.label || t('Group')}
-                ratio={currentGroup?.ratio}
-                triggerClassName={className}
-                isDisabled={disabled}
-                aria-expanded={open}
-              />
-            </DrawerTrigger>
-            <DrawerContent className='max-h-[80vh]'>
-              <DrawerHeader className='pb-4 text-left'>
-                <DrawerTitle>{t('Choose Group')}</DrawerTitle>
-              </DrawerHeader>
-              <div className='max-h-[calc(80vh-100px)] overflow-y-auto px-4 pb-6'>
-                <div className='space-y-2'>
-                  {groups.map((group) => (
-                    <Button
-                      key={group.value}
-                      variant='outline'
-                      onClick={() => handleGroupChange(group.value)}
-                      className={cn(
-                        'flex h-auto w-full items-center justify-between rounded-lg p-4 text-left whitespace-normal',
-                        'border-border hover:bg-accent',
-                        selectedGroup === group.value
-                          ? 'bg-accent border-primary/20'
-                          : 'bg-background'
-                      )}
-                    >
-                      <div className='flex min-w-0 flex-1 items-center gap-3'>
-                        <div className='flex min-w-0 flex-1 flex-col'>
-                          <span className='text-foreground text-sm font-medium'>
-                            {group.label}
-                          </span>
-                          <GroupRatio ratio={group.ratio} />
-                          {(group.desc || group.description) && (
-                            <div className='text-muted-foreground mt-0.5 text-xs'>
-                              {group.desc || group.description}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <Check
-                        className={cn(
-                          'ml-3 h-5 w-5 shrink-0',
-                          selectedGroup === group.value
-                            ? 'opacity-100'
-                            : 'opacity-0'
-                        )}
-                      />
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </DrawerContent>
-          </Drawer>
-        ) : (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger
-              render={
-                <GroupTriggerButton
-                  currentLabel={currentGroup?.label || t('Group')}
-                  ratio={currentGroup?.ratio}
-                  triggerClassName={className}
-                  isDisabled={disabled}
-                  aria-expanded={open}
-                />
-              }
-            />
-            <PopoverContent
-              className='bg-popover z-50 w-[90vw] max-w-[14em] rounded-lg border p-0 !shadow-none sm:w-[14em]'
-              align='start'
-              side='bottom'
-              sideOffset={4}
-              collisionPadding={8}
-            >
-              {renderGroupCommandContent()}
-            </PopoverContent>
-          </Popover>
-        )}
-      </>
+      <Drawer open={open} onOpenChange={setOpen}>
+        <DrawerTrigger asChild>{props.trigger}</DrawerTrigger>
+        <DrawerContent aria-describedby={undefined}>
+          <DrawerHeader>
+            <DrawerTitle>{props.title}</DrawerTitle>
+          </DrawerHeader>
+          {content}
+        </DrawerContent>
+      </Drawer>
     )
   }
-)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={props.trigger} />
+      <PopoverContent
+        className='w-[min(90vw,20rem)] p-0'
+        align='start'
+        collisionPadding={8}
+      >
+        {content}
+      </PopoverContent>
+    </Popover>
+  )
+}
 
-GroupSelector.displayName = 'GroupSelector'
+export const ModelSelector = React.memo(function ModelSelector(
+  props: ModelSelectorProps
+) {
+  const { t } = useTranslation()
+  const current = props.models.find(
+    (model) => model.value === props.selectedModel
+  )
+  const sections = useMemo(() => {
+    const groups = new Map<string, ModelOption[]>()
+    for (const model of props.models) {
+      const category = model.category || t('Other')
+      const options = groups.get(category)
+      if (options) options.push(model)
+      else groups.set(category, [model])
+    }
+    return Array.from(groups, ([category, options]) => ({
+      heading: t('{{category}} Models', { category }),
+      options,
+    }))
+  }, [props.models, t])
+  const label = current?.label || t('Model')
+  return (
+    <OptionPicker
+      sections={sections}
+      title={t('Select Model')}
+      placeholder={t('Search models...')}
+      emptyLabel={t('No model found.')}
+      selected={props.selectedModel}
+      onChange={props.onModelChange}
+      disabled={props.disabled}
+      trigger={
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          aria-label={label}
+          disabled={props.disabled}
+          className={cn(
+            'size-8 gap-2 p-0 shadow-none sm:w-auto sm:px-3',
+            props.className
+          )}
+        >
+          <CpuIcon className='text-muted-foreground size-4 sm:hidden' />
+          <span className='hidden truncate text-xs sm:block'>{label}</span>
+          <ChevronsUpDown className='text-muted-foreground hidden size-4 opacity-50 sm:block' />
+        </Button>
+      }
+    />
+  )
+})
 
-// Export combined selector component
+export const GroupSelector = React.memo(function GroupSelector(
+  props: GroupSelectorProps
+) {
+  const { t } = useTranslation()
+  const current = props.groups.find(
+    (group) => group.value === props.selectedGroup
+  )
+  return (
+    <OptionPicker
+      sections={[{ heading: t('Model Group'), options: props.groups }]}
+      title={t('Choose Group')}
+      placeholder={t('Search groups...')}
+      emptyLabel={t('No group found.')}
+      selected={props.selectedGroup}
+      onChange={props.onGroupChange}
+      disabled={props.disabled}
+      trigger={
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          disabled={props.disabled}
+          className={cn('h-8 gap-2 px-2 shadow-none sm:px-3', props.className)}
+        >
+          <LayersIcon className='text-muted-foreground size-4 sm:hidden' />
+          <span className='max-w-24 truncate sm:max-w-40'>
+            {current?.label || t('Group')}
+          </span>
+          <GroupRatio ratio={current?.ratio} />
+          <ChevronsUpDown className='text-muted-foreground hidden size-4 opacity-50 sm:block' />
+        </Button>
+      }
+    />
+  )
+})
+
 export interface ModelGroupSelectorProps {
   // Model props
   selectedModel: string

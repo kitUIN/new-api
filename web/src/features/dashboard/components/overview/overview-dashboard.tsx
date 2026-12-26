@@ -36,10 +36,9 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/auth-store'
-import { getSelf } from '@/lib/api'
-import { USER_BALANCE_REFRESH_INTERVAL_MS } from '@/lib/polling'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { Button } from '@/components/ui/button'
 import {
   CardStaggerContainer,
@@ -239,7 +238,7 @@ export function OverviewDashboard() {
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
 
   const apiKeysQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'api-keys'],
+    queryKey: ['dashboard', 'overview', 'api-keys', user?.id, user?.role],
     queryFn: async () => {
       const result = await getApiKeys({ p: 1, size: 10 })
       return result.success ? (result.data?.items ?? []) : []
@@ -247,18 +246,7 @@ export function OverviewDashboard() {
     staleTime: 60 * 1000,
   })
 
-  useQuery({
-    queryKey: ['dashboard', 'overview', 'self'],
-    queryFn: async () => {
-      const result = await getSelf()
-      if (result.success && result.data) {
-        useAuthStore.getState().auth.setUser(result.data)
-      }
-      return result.data ?? null
-    },
-    refetchInterval: USER_BALANCE_REFRESH_INTERVAL_MS,
-    staleTime: USER_BALANCE_REFRESH_INTERVAL_MS,
-  })
+  useCurrentUser()
 
   const preferredKey = useMemo(
     () => getPreferredKey(apiKeysQuery.data ?? []),

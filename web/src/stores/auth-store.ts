@@ -54,53 +54,64 @@ export interface AuthUser {
 interface AuthState {
   auth: {
     user: AuthUser | null
-    setUser: (user: AuthUser | null) => void
+    // Never persist verification or reuse a request from another session.
+    verified: boolean
+    epoch: number
+    setUser: (user: AuthUser | null, verified?: boolean) => void
     reset: () => void
   }
 }
 
-export const useAuthStore = create<AuthState>()((set) => {
-  // Restore user info from localStorage
-  const initUser = (() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const saved = window.localStorage.getItem('user')
-        return saved ? JSON.parse(saved) : null
-      }
-    } catch {
-      // Clear dirty data when parsing fails
-      if (typeof window !== 'undefined') {
-        window.localStorage.removeItem('user')
-      }
-    }
+function restoreUser(): AuthUser | null {
+  try {
+    if (typeof window === 'undefined') return null
+    const saved = window.localStorage.getItem('user')
+    const user = saved ? JSON.parse(saved) : null
+    return user?.id ? user : null
+  } catch {
     return null
-  })()
+  }
+}
+
+function persistUser(user: AuthUser | null) {
+  if (typeof window === 'undefined') return
+  try {
+    if (user) {
+      window.localStorage.setItem('uid', String(user.id))
+      window.localStorage.setItem('user', JSON.stringify(user))
+    } else {
+      window.localStorage.removeItem('uid')
+      window.localStorage.removeItem('user')
+    }
+  } catch {
+    // Storage may be unavailable. Always transition the in-memory session.
+  }
+}
+
+export const useAuthStore = create<AuthState>()((set) => {
+  function setUser(user: AuthUser | null, verified?: boolean) {
+    persistUser(user)
+    set(({ auth }) => {
+      const changed =
+        !user || user.id !== auth.user?.id || user.role !== auth.user?.role
+      return {
+        auth: {
+          ...auth,
+          user,
+          epoch: changed ? auth.epoch + 1 : auth.epoch,
+          verified: !!user && (verified ?? (!changed && auth.verified)),
+        },
+      }
+    })
+  }
 
   return {
     auth: {
-      user: initUser,
-      setUser: (user) =>
-        set((state) => {
-          // Persist user to localStorage
-          if (typeof window !== 'undefined') {
-            if (user) {
-              window.localStorage.setItem('user', JSON.stringify(user))
-            } else {
-              window.localStorage.removeItem('user')
-            }
-          }
-          return { ...state, auth: { ...state.auth, user } }
-        }),
-      reset: () =>
-        set((state) => {
-          if (typeof window !== 'undefined') {
-            window.localStorage.removeItem('user')
-          }
-          return {
-            ...state,
-            auth: { ...state.auth, user: null },
-          }
-        }),
+      user: restoreUser(),
+      epoch: 0,
+      verified: false,
+      setUser,
+      reset: () => setUser(null),
     },
   }
 })

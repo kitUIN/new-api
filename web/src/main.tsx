@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { StrictMode } from 'react'
+import { StrictMode, lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import { AxiosError } from 'axios'
 import {
@@ -27,13 +27,12 @@ import {
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import i18next from 'i18next'
 import { toast } from 'sonner'
-import { useAuthStore } from '@/stores/auth-store'
-import { getStatus } from '@/lib/api'
 import { installBuildMetadata } from '@/lib/build-metadata'
 import '@/lib/dayjs'
-import { applyFaviconToDom } from '@/lib/dom-utils'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { handleServerError } from '@/lib/handle-server-error'
+import { expireSession, observeSession } from '@/lib/session'
+import { applyBranding, getCachedStatus } from '@/lib/status-query'
 import { NavigationConfirmationDialog } from '@/components/navigation-confirmation-dialog'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -80,14 +79,13 @@ const queryClient = new QueryClient({
     },
   },
   queryCache: new QueryCache({
-    onError: (error) => {
+    onError: (error, query) => {
+      if (error instanceof AxiosError && error.response?.status === 401) {
+        expireSession()
+        return
+      }
+      if (query.state.data !== undefined || query.meta?.background) return
       if (error instanceof AxiosError) {
-        if (error.response?.status === 401) {
-          toast.error(i18next.t('Session expired!'))
-          useAuthStore.getState().auth.reset()
-          const redirect = `${router.history.location.href}`
-          router.navigate({ to: '/sign-in', search: { redirect } })
-        }
         if (error.response?.status === 500) {
           toast.error(i18next.t('Internal Server Error!'))
           router.navigate({ to: '/500' })
@@ -105,6 +103,16 @@ const router = createRouter({
   defaultPreloadStaleTime: 0,
 })
 
+observeSession(queryClient, () => {
+  const redirect = router.history.location.href
+  void router.navigate({ to: '/sign-in', search: { redirect }, replace: true })
+})
+// Session cookies are shared across tabs. Discard the previous tab's UI on account changes.
+window.addEventListener('storage', (event) => {
+  if (event.key === 'uid' && event.oldValue !== event.newValue)
+    window.location.reload()
+})
+
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
   interface Register {
@@ -114,48 +122,11 @@ declare module '@tanstack/react-router' {
 
 // Render the app
 const rootElement = document.getElementById('root')!
-// Set document.title and favicon from cached status, then refresh from network
-;(function initSystemBranding() {
-  try {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return
-    const apply = (name: string) => {
-      document.title = name
-      const metaTitle = document.querySelector(
-        'meta[name="title"]'
-      ) as HTMLMetaElement | null
-      if (metaTitle) metaTitle.setAttribute('content', name)
-    }
-    // Cache-first
-    try {
-      const saved = localStorage.getItem('status')
-      if (saved) {
-        const s = JSON.parse(saved)
-        if (s?.system_name) apply(s.system_name)
-        if (s?.logo) applyFaviconToDom(s.logo)
-      }
-    } catch {
-      /* empty */
-    }
-    // Background refresh
-    getStatus()
-      .then((s) => {
-        if (s?.system_name) {
-          apply(s.system_name as string)
-          try {
-            localStorage.setItem('status', JSON.stringify(s))
-          } catch {
-            /* empty */
-          }
-        }
-        if (s?.logo) applyFaviconToDom(s.logo as string)
-      })
-      .catch(() => {
-        /* empty */
-      })
-  } catch {
-    /* empty */
-  }
-})()
+applyBranding(getCachedStatus())
+const Gallery =
+  import.meta.env.DEV && window.location.pathname === '/__components'
+    ? lazy(() => import('./dev/component-gallery'))
+    : null
 void i18nReady.then(() => {
   if (rootElement.innerHTML) return
   const root = ReactDOM.createRoot(rootElement)
@@ -165,7 +136,13 @@ void i18nReady.then(() => {
         <ThemeProvider>
           <FontProvider>
             <DirectionProvider>
-              <RouterProvider router={router} />
+              {Gallery ? (
+                <Suspense fallback={null}>
+                  <Gallery />
+                </Suspense>
+              ) : (
+                <RouterProvider router={router} />
+              )}
               <NavigationConfirmationDialog />
             </DirectionProvider>
           </FontProvider>

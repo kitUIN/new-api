@@ -23,7 +23,7 @@ import { copyToClipboard as copyToClipboardUtil } from '@/lib/copy-to-clipboard'
 
 type UseCopyToClipboardOptions = {
   /** Whether to show a global toast notification (default: true) */
-  notify?: boolean
+  notify?: boolean | 'error'
   /** Success message (default: localized 'Copied to clipboard') */
   successMessage?: string
   /** Error message (default: localized 'Failed to copy to clipboard') */
@@ -59,11 +59,11 @@ export function useCopyToClipboard(options?: UseCopyToClipboardOptions) {
       const resolvedSuccessMessage = successMessage ?? t('Copied to clipboard')
       const resolvedErrorMessage =
         errorMessage ?? t('Failed to copy to clipboard')
-      const success = await copyToClipboardUtil(text)
+      const success = await copyToClipboardUtil(text).catch(() => false)
 
       if (success) {
         setCopiedText(text)
-        if (notify) {
+        if (notify === true) {
           toast.success(resolvedSuccessMessage)
         }
 

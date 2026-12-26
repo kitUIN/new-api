@@ -34,11 +34,6 @@ import {
   Zap,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import {
   formatUseTime,
@@ -47,7 +42,6 @@ import {
   formatTimestampToDate,
 } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -82,7 +76,6 @@ import {
   getLogTypeConfig,
   getLogRequestModeLabel,
   getLogUpstreamAccountLabel,
-  getLogUserName,
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData, UsageLog } from '../../types'
@@ -94,6 +87,7 @@ import { ReasoningEffortAutoIcon } from '../reasoning-effort-auto-icon'
 import { ReasoningEffortBadge } from '../reasoning-effort-badge'
 import { RequestBodyCell } from '../request-body-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
+import { LogUserCell } from './user-cell'
 
 export interface DetailSegment {
   text: string
@@ -954,62 +948,7 @@ function createCommonLogsColumns(
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t('User')} />
         ),
-        cell: function UserCell({ row }) {
-          const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-            useUsageLogsContext()
-          const log = row.original
-
-          const displayName = getLogUserName(log)
-          if (!displayName) return null
-          const qqAvatarUrl = sensitiveVisible
-            ? getQQAvatarUrl(log.qq_id)
-            : undefined
-
-          return (
-            <button
-              type='button'
-              className='flex max-w-full items-center gap-1.5 text-left'
-              onClick={(e) => {
-                e.stopPropagation()
-                setSelectedUserId(log.user_id)
-                setUserInfoDialogOpen(true)
-              }}
-            >
-              <Avatar className='ring-border/60 size-6 ring-1'>
-                {qqAvatarUrl && (
-                  <AvatarImage src={qqAvatarUrl} alt={displayName} />
-                )}
-                <AvatarFallback
-                  className={cn(
-                    'text-[11px] font-semibold',
-                    !sensitiveVisible && 'bg-muted text-muted-foreground'
-                  )}
-                  style={
-                    sensitiveVisible
-                      ? getUserAvatarStyle(displayName)
-                      : undefined
-                  }
-                >
-                  {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
-                </AvatarFallback>
-              </Avatar>
-              <TooltipProvider delay={300}>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
-                    }
-                  >
-                    {sensitiveVisible ? displayName : '••••'}
-                  </TooltipTrigger>
-                  {sensitiveVisible && displayName.length > 6 && (
-                    <TooltipContent side='top'>{displayName}</TooltipContent>
-                  )}
-                </Tooltip>
-              </TooltipProvider>
-            </button>
-          )
-        },
+        cell: ({ row }) => <LogUserCell log={row.original} />,
         meta: { label: t('User') },
       },
       sessionKeyColumn,

@@ -22,14 +22,9 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Pencil } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { useEditRecord } from '@/hooks/use-edit-record'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -50,25 +45,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import {
   SideDrawerSection,
-  sideDrawerContentClassName,
-  sideDrawerFooterClassName,
   sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { FormDrawer } from '@/components/form-drawer'
 import { RelayConcurrencyField } from '@/components/relay-concurrency-field'
+import { UserAvatar } from '@/components/user-identity'
 import { createUser, updateUser, getUser } from '../api'
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
@@ -88,7 +73,12 @@ type UsersMutateDrawerProps = {
   currentRow?: User
 }
 
-export function UsersMutateDrawer({
+export function UsersMutateDrawer(props: UsersMutateDrawerProps) {
+  if (!props.open) return null
+  return <UserEditor key={props.currentRow?.id ?? 'new'} {...props} />
+}
+
+function UserEditor({
   open,
   onOpenChange,
   currentRow,
@@ -104,20 +94,10 @@ export function UsersMutateDrawer({
     defaultValues: USER_FORM_DEFAULT_VALUES,
   })
 
-  // Load existing data when updating
+  const detail = useEditRecord(currentRow?.id, getUser)
   useEffect(() => {
-    if (open && isUpdate && currentRow) {
-      // For update, fetch fresh data
-      getUser(currentRow.id).then((result) => {
-        if (result.success && result.data) {
-          form.reset(transformUserToFormDefaults(result.data))
-        }
-      })
-    } else if (open && !isUpdate) {
-      // For create, reset to defaults
-      form.reset(USER_FORM_DEFAULT_VALUES)
-    }
-  }, [open, isUpdate, currentRow, form])
+    if (detail.data) form.reset(transformUserToFormDefaults(detail.data))
+  }, [form, detail.data])
 
   const currencyLabel = getCurrencyLabel()
 
@@ -129,9 +109,6 @@ export function UsersMutateDrawer({
     currentRow?.display_name ||
     currentRow?.username ||
     ''
-  const qqAvatarUrl = getQQAvatarUrl(watchedQQId)
-  const qqAvatarFallback = getUserAvatarFallback(watchedAvatarName)
-  const qqAvatarFallbackStyle = getUserAvatarStyle(watchedAvatarName)
 
   const onSubmit = async (data: UserFormValues) => {
     if (!isUpdate) {
@@ -192,120 +169,216 @@ export function UsersMutateDrawer({
   const refreshUserData = async () => {
     if (!currentRow) return
     const result = await getUser(currentRow.id)
-    if (result.success && result.data) {
-      form.reset(transformUserToFormDefaults(result.data))
+    if (result.success && result.data?.id === currentRow.id) {
+      form.setValue(
+        'quota_dollars',
+        transformUserToFormDefaults(result.data).quota_dollars
+      )
     }
     triggerRefresh()
   }
 
   return (
     <>
-      <Sheet
+      <FormDrawer
         open={open}
-        onOpenChange={(v) => {
-          onOpenChange(v)
-          if (!v) {
-            form.reset()
-          }
-        }}
+        onOpenChange={onOpenChange}
+        loading={isUpdate && detail.isPending}
+        loadFailed={isUpdate && detail.isError}
+        onRetry={() => void detail.refetch()}
+        title={
+          <>
+            {isUpdate ? t('Update') : t('Create')} {t('User')}
+          </>
+        }
+        description={
+          isUpdate
+            ? t('Update the user by providing necessary info.')
+            : t('Add a new user by providing necessary info.')
+        }
+        formId='user-form'
+        className='sm:max-w-[600px]'
+        pending={isSubmitting}
       >
-        <SheetContent
-          className={sideDrawerContentClassName('sm:max-w-[600px]')}
-        >
-          <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle>
-              {isUpdate ? t('Update') : t('Create')} {t('User')}
-            </SheetTitle>
-            <SheetDescription>
-              {isUpdate
-                ? t('Update the user by providing necessary info.')
-                : t('Add a new user by providing necessary info.')}
-            </SheetDescription>
-          </SheetHeader>
-          <Form {...form}>
-            <form
-              id='user-form'
-              onSubmit={form.handleSubmit(onSubmit)}
-              className={sideDrawerFormClassName()}
-            >
-              {/* Basic Information */}
+        <Form {...form}>
+          <form
+            id='user-form'
+            onSubmit={form.handleSubmit(onSubmit)}
+            className={sideDrawerFormClassName()}
+          >
+            {/* Basic Information */}
+            <SideDrawerSection>
+              <h3 className='text-sm font-medium'>{t('Basic Information')}</h3>
+
+              <FormField
+                control={form.control}
+                name='username'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Username')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        placeholder={t('Enter username')}
+                        disabled={isUpdate}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {!isUpdate && (
+                <FormField
+                  control={form.control}
+                  name='role'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Role')}</FormLabel>
+                      <Select
+                        items={[
+                          { value: '1', label: t('Common User') },
+                          { value: '10', label: t('Admin') },
+                        ]}
+                        onValueChange={(value) =>
+                          value !== null && field.onChange(parseInt(value))
+                        }
+                        value={String(field.value)}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder={t('Select a role')} />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            <SelectItem value='1'>
+                              {t('Common User')}
+                            </SelectItem>
+                            <SelectItem value='10'>{t('Admin')}</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {t("Set the user's role (cannot be Root)")}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+
+              <FormField
+                control={form.control}
+                name='display_name'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Display Name')}</FormLabel>
+                    <FormControl>
+                      <Input {...field} placeholder={t('Enter display name')} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Leave empty to use username')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='password'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Password')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type='password'
+                        placeholder={
+                          isUpdate
+                            ? t('Leave empty to keep unchanged')
+                            : t('Enter password (min 8 characters)')
+                        }
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <RelayConcurrencyField scope='user' id={currentRow?.id} />
+            </SideDrawerSection>
+
+            {/* Group & Quota Settings (Update only) */}
+            {isUpdate && (
               <SideDrawerSection>
-                <h3 className='text-sm font-medium'>
-                  {t('Basic Information')}
-                </h3>
+                <h3 className='text-sm font-medium'>{t('Group & Quota')}</h3>
 
                 <FormField
                   control={form.control}
-                  name='username'
+                  name='group'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Username')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          placeholder={t('Enter username')}
-                          disabled={isUpdate}
-                        />
-                      </FormControl>
+                      <FormLabel>{t('Group')}</FormLabel>
+                      <Select
+                        items={[
+                          ...groups.map((group) => ({
+                            value: group,
+                            label: group,
+                          })),
+                        ]}
+                        onValueChange={field.onChange}
+                        value={field.value}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder={t('Select a group')} />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            {groups.map((group) => (
+                              <SelectItem key={group} value={group}>
+                                {group}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
 
-                {!isUpdate && (
-                  <FormField
-                    control={form.control}
-                    name='role'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Role')}</FormLabel>
-                        <Select
-                          items={[
-                            { value: '1', label: t('Common User') },
-                            { value: '10', label: t('Admin') },
-                          ]}
-                          onValueChange={(value) =>
-                            value !== null && field.onChange(parseInt(value))
-                          }
-                          value={String(field.value)}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder={t('Select a role')} />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              <SelectItem value='1'>
-                                {t('Common User')}
-                              </SelectItem>
-                              <SelectItem value='10'>{t('Admin')}</SelectItem>
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                        <FormDescription>
-                          {t("Set the user's role (cannot be Root)")}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-
                 <FormField
                   control={form.control}
-                  name='display_name'
+                  name='quota_dollars'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Display Name')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          placeholder={t('Enter display name')}
-                        />
-                      </FormControl>
+                      <FormLabel>
+                        {t('Remaining Quota ({{currency}})', {
+                          currency: currencyLabel,
+                        })}
+                      </FormLabel>
+                      <div className='flex gap-2'>
+                        <FormControl>
+                          <Input
+                            value={(field.value || 0).toFixed(6)}
+                            readOnly
+                            className='flex-1'
+                          />
+                        </FormControl>
+                        <Button
+                          type='button'
+                          variant='outline'
+                          onClick={() => setQuotaDialogOpen(true)}
+                        >
+                          <Pencil className='mr-1 h-4 w-4' />
+                          {t('Adjust Quota')}
+                        </Button>
+                      </div>
                       <FormDescription>
-                        {t('Leave empty to use username')}
+                        {formatQuota(parseQuotaFromDollars(field.value || 0))}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -314,246 +387,129 @@ export function UsersMutateDrawer({
 
                 <FormField
                   control={form.control}
-                  name='password'
+                  name='allow_negative_balance'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Password')}</FormLabel>
+                      <div className='flex items-center justify-between gap-4'>
+                        <FormLabel>{t('允许负余额')}</FormLabel>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                      </div>
+                      <FormDescription>
+                        {t(
+                          '开启后，即使钱包余额不足，该用户仍可继续使用并按实际用量扣费。'
+                        )}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='negative_balance_limit_dollars'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('最大负余额')}</FormLabel>
                       <FormControl>
                         <Input
-                          {...field}
-                          type='password'
-                          placeholder={
-                            isUpdate
-                              ? t('Leave empty to keep unchanged')
-                              : t('Enter password (min 8 characters)')
+                          type='number'
+                          min={0}
+                          step='any'
+                          disabled={!form.watch('allow_negative_balance')}
+                          value={field.value ?? 0}
+                          onChange={(event) =>
+                            field.onChange(Number(event.target.value))
                           }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('输入正数金额，0 表示不限制负余额。')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='remark'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Remark')}</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          {...field}
+                          placeholder={t(
+                            'Admin notes (only visible to admins)'
+                          )}
+                          rows={3}
                         />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-                <RelayConcurrencyField scope='user' id={currentRow?.id} />
               </SideDrawerSection>
+            )}
 
-              {/* Group & Quota Settings (Update only) */}
-              {isUpdate && (
-                <SideDrawerSection>
-                  <h3 className='text-sm font-medium'>{t('Group & Quota')}</h3>
+            {/* Binding Information */}
+            {isUpdate && (
+              <SideDrawerSection>
+                <h3 className='text-sm font-medium'>
+                  {t('Binding Information')}
+                </h3>
 
-                  <FormField
-                    control={form.control}
-                    name='group'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Group')}</FormLabel>
-                        <Select
-                          items={[
-                            ...groups.map((group) => ({
-                              value: group,
-                              label: group,
-                            })),
-                          ]}
-                          onValueChange={field.onChange}
-                          value={field.value}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder={t('Select a group')} />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              {groups.map((group) => (
-                                <SelectItem key={group} value={group}>
-                                  {group}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='quota_dollars'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {t('Remaining Quota ({{currency}})', {
-                            currency: currencyLabel,
-                          })}
-                        </FormLabel>
-                        <div className='flex gap-2'>
-                          <FormControl>
-                            <Input
-                              value={(field.value || 0).toFixed(6)}
-                              readOnly
-                              className='flex-1'
-                            />
-                          </FormControl>
-                          <Button
-                            type='button'
-                            variant='outline'
-                            onClick={() => setQuotaDialogOpen(true)}
-                          >
-                            <Pencil className='mr-1 h-4 w-4' />
-                            {t('Adjust Quota')}
-                          </Button>
-                        </div>
-                        <FormDescription>
-                          {formatQuota(parseQuotaFromDollars(field.value || 0))}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='allow_negative_balance'
-                    render={({ field }) => (
-                      <FormItem>
-                        <div className='flex items-center justify-between gap-4'>
-                          <FormLabel>{t('允许负余额')}</FormLabel>
-                          <FormControl>
-                            <Switch
-                              checked={field.value}
-                              onCheckedChange={field.onChange}
-                            />
-                          </FormControl>
-                        </div>
-                        <FormDescription>
-                          {t(
-                            '开启后，即使钱包余额不足，该用户仍可继续使用并按实际用量扣费。'
-                          )}
-                        </FormDescription>
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='negative_balance_limit_dollars'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('最大负余额')}</FormLabel>
+                <FormField
+                  control={form.control}
+                  name='qq_id'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('QQ Number')}</FormLabel>
+                      <div className='flex items-center gap-3'>
+                        <UserAvatar
+                          displayName={watchedAvatarName || t('QQ')}
+                          qqId={watchedQQId}
+                          className='size-10'
+                          fallbackClassName='text-sm'
+                        />
                         <FormControl>
                           <Input
-                            type='number'
-                            min={0}
-                            step='any'
-                            disabled={!form.watch('allow_negative_balance')}
-                            value={field.value ?? 0}
-                            onChange={(event) =>
-                              field.onChange(Number(event.target.value))
-                            }
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t('输入正数金额，0 表示不限制负余额。')}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='remark'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Remark')}</FormLabel>
-                        <FormControl>
-                          <Textarea
                             {...field}
-                            placeholder={t(
-                              'Admin notes (only visible to admins)'
-                            )}
-                            rows={3}
+                            value={field.value ?? ''}
+                            placeholder={t('QQ Number')}
                           />
                         </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </SideDrawerSection>
-              )}
-
-              {/* Binding Information */}
-              {isUpdate && (
-                <SideDrawerSection>
-                  <h3 className='text-sm font-medium'>
-                    {t('Binding Information')}
-                  </h3>
-
-                  <FormField
-                    control={form.control}
-                    name='qq_id'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('QQ Number')}</FormLabel>
-                        <div className='flex items-center gap-3'>
-                          <Avatar className='size-10'>
-                            {qqAvatarUrl && (
-                              <AvatarImage
-                                src={qqAvatarUrl}
-                                alt={watchedAvatarName || t('QQ')}
-                              />
-                            )}
-                            <AvatarFallback
-                              className='text-sm font-semibold text-white'
-                              style={qqAvatarFallbackStyle}
-                            >
-                              {qqAvatarFallback}
-                            </AvatarFallback>
-                          </Avatar>
-                          <FormControl>
-                            <Input
-                              {...field}
-                              value={field.value ?? ''}
-                              placeholder={t('QQ Number')}
-                            />
-                          </FormControl>
-                        </div>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <div className='flex flex-col gap-3'>
-                    {BINDING_FIELDS.map(({ key, label }) => (
-                      <div key={key}>
-                        <Label className='text-muted-foreground text-xs'>
-                          {t(label)}
-                        </Label>
-                        <Input
-                          value={
-                            (currentRow?.[key as keyof User] as string) || '-'
-                          }
-                          disabled
-                          className='mt-1'
-                        />
                       </div>
-                    ))}
-                  </div>
-                </SideDrawerSection>
-              )}
-            </form>
-          </Form>
-          <SheetFooter className={sideDrawerFooterClassName()}>
-            <SheetClose render={<Button variant='outline' />}>
-              {t('Close')}
-            </SheetClose>
-            <Button form='user-form' type='submit' disabled={isSubmitting}>
-              {isSubmitting ? t('Saving...') : t('Save changes')}
-            </Button>
-          </SheetFooter>
-        </SheetContent>
-      </Sheet>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <div className='flex flex-col gap-3'>
+                  {BINDING_FIELDS.map(({ key, label }) => (
+                    <div key={key}>
+                      <Label className='text-muted-foreground text-xs'>
+                        {t(label)}
+                      </Label>
+                      <Input
+                        value={
+                          (currentRow?.[key as keyof User] as string) || '-'
+                        }
+                        disabled
+                        className='mt-1'
+                      />
+                    </div>
+                  ))}
+                </div>
+              </SideDrawerSection>
+            )}
+          </form>
+        </Form>
+      </FormDrawer>
 
       {/* Adjust Quota Dialog */}
       {currentRow && (

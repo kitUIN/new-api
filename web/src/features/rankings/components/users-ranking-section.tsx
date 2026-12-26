@@ -18,13 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { UserRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { UserAvatar } from '@/components/user-identity'
 import { formatTokens } from '../lib/format'
 import type { UserRanking, UserRankingMetric } from '../types'
 
@@ -121,8 +120,6 @@ function UserRankingRow(props: {
   const RowElement = props.pinned ? 'div' : 'li'
   const rankStyle = getUserRankStyle(props.row.rank)
   const avatarName = props.row.display_name || String(props.row.user_id)
-  const avatarFallback = getUserAvatarFallback(avatarName)
-  const avatarFallbackStyle = getUserAvatarStyle(avatarName)
   const usageText =
     props.metric === 'quota'
       ? formatQuota(props.row.total_quota)
@@ -144,20 +141,12 @@ function UserRankingRow(props: {
       >
         {isRanked ? `${props.row.rank}.` : '--'}
       </span>
-      <Avatar className={cn(rankStyle.avatarClass, 'overflow-visible')}>
-        {props.row.avatar_url && (
-          <AvatarImage
-            src={props.row.avatar_url}
-            alt={props.row.display_name}
-          />
-        )}
-        <AvatarFallback
-          className={cn('font-semibold text-white', rankStyle.avatarTextClass)}
-          style={avatarFallbackStyle}
-        >
-          {avatarFallback}
-        </AvatarFallback>
-      </Avatar>
+      <UserAvatar
+        displayName={avatarName}
+        src={props.row.avatar_url}
+        className={rankStyle.avatarClass}
+        fallbackClassName={rankStyle.avatarTextClass}
+      />
       <div className='min-w-0 flex-1'>
         <div
           className={cn(

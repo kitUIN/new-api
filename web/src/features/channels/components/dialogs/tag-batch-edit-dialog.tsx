@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQueryClient, useQuery } from '@tanstack/react-query'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -34,8 +34,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { getTagModels, editTagChannels, getAllModels } from '../../api'
-import { channelsQueryKeys } from '../../lib'
+import { editTagChannels } from '../../api'
+import { channelsQueryKeys, validateModelMappingJson } from '../../lib'
+import { tagModelOptions } from '../../lib/model-options'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
 import { ModelMappingEditor } from '../model-mapping-editor'
@@ -45,68 +46,32 @@ type TagBatchEditDialogProps = {
   onOpenChange: (open: boolean) => void
 }
 
-export function TagBatchEditDialog({
+export function TagBatchEditDialog(props: TagBatchEditDialogProps) {
+  const { currentTag } = useChannels()
+  if (!props.open || !currentTag) return null
+  return <TagBatchEditor key={currentTag} {...props} currentTag={currentTag} />
+}
+
+function TagBatchEditor({
   open,
   onOpenChange,
-}: TagBatchEditDialogProps) {
+  currentTag,
+}: TagBatchEditDialogProps & { currentTag: string }) {
   const { t } = useTranslation()
-  const { currentTag } = useChannels()
   const queryClient = useQueryClient()
-  const [isLoading, setIsLoading] = useState(false)
+  const tagModels = useQuery(tagModelOptions(currentTag))
   const [isSaving, setIsSaving] = useState(false)
-
-  // Form fields
-  const [newTag, setNewTag] = useState('')
-  const [models, setModels] = useState('')
+  const [newTag, setNewTag] = useState(currentTag)
+  const [modelDraft, setModels] = useState<string>()
+  const models = modelDraft ?? tagModels.data ?? ''
   const [modelMapping, setModelMapping] = useState('')
-  useEffect(() => {
-    if (open && currentTag) {
-      loadTagData()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentTag])
-
-  const loadTagData = async () => {
-    if (!currentTag) return
-
-    setIsLoading(true)
-    try {
-      // Fetch current tag models
-      const tagModelsResponse = await getTagModels(currentTag)
-      if (tagModelsResponse.success && tagModelsResponse.data) {
-        setModels(tagModelsResponse.data)
-      }
-
-      // Fetch all available models (for future use if needed)
-      const allModelsResponse = await getAllModels()
-      if (allModelsResponse.success && allModelsResponse.data) {
-        // Available models could be used for autocomplete in the future
-      }
-
-      // Initialize new tag with current tag name
-      setNewTag(currentTag)
-    } catch (_error: unknown) {
-      toast.error(
-        _error instanceof Error ? _error.message : t('Failed to load tag data')
-      )
-    } finally {
-      setIsLoading(false)
-    }
-  }
 
   const handleSave = async () => {
-    if (!currentTag) return
-
-    // Validate model mapping JSON if provided
-    if (modelMapping.trim()) {
-      try {
-        JSON.parse(modelMapping)
-      } catch (_error) {
-        toast.error(t('Model mapping must be valid JSON'))
-        return
-      }
+    const validation = validateModelMappingJson(modelMapping)
+    if (!validation.valid) {
+      toast.error(t(validation.error ?? 'Model mapping must be valid JSON'))
+      return
     }
-
     setIsSaving(true)
     try {
       const params: Record<string, string | undefined> = {
@@ -137,7 +102,11 @@ export function TagBatchEditDialog({
       if (response.success) {
         toast.success(t('Tag updated successfully'))
         queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
-        handleClose()
+        void queryClient.invalidateQueries({
+          queryKey: tagModelOptions(currentTag).queryKey,
+          refetchType: 'none',
+        })
+        onOpenChange(false)
       } else {
         toast.error(response.message || t('Failed to update tag'))
       }
@@ -151,13 +120,8 @@ export function TagBatchEditDialog({
   }
 
   const handleClose = () => {
-    setNewTag('')
-    setModels('')
-    setModelMapping('')
-    onOpenChange(false)
+    if (!isSaving) onOpenChange(false)
   }
-
-  if (!currentTag) return null
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -169,7 +133,16 @@ export function TagBatchEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading ? (
+        {tagModels.isError && (
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => void tagModels.refetch()}
+          >
+            {t('Failed to load tag data')} · {t('Retry')}
+          </Button>
+        )}
+        {tagModels.isPending ? (
           <div className='flex items-center justify-center py-12'>
             <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
           </div>
@@ -224,7 +197,7 @@ export function TagBatchEditDialog({
 
               {/* Model Mapping */}
               <div className='space-y-2'>
-                <Label htmlFor='model-mapping'>{t('Model Mapping')}</Label>
+                <Label>{t('Model Mapping')}</Label>
                 <ModelMappingEditor
                   value={modelMapping}
                   onChange={setModelMapping}
@@ -241,7 +214,10 @@ export function TagBatchEditDialog({
               >
                 {t('Cancel')}
               </Button>
-              <Button onClick={handleSave} disabled={isSaving}>
+              <Button
+                onClick={handleSave}
+                disabled={isSaving || tagModels.isError}
+              >
                 {isSaving && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
                 {isSaving ? t('Saving...') : t('Save Changes')}
               </Button>

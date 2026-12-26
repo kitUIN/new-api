@@ -21,15 +21,10 @@ import { type Table } from '@tanstack/react-table'
 import { Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
+import { TableActionButton } from '@/components/data-table/action-button'
 import { deleteInvalidRedemptions } from '../api'
 import { type Redemption } from '../types'
 import { useRedemptions } from './redemptions-provider'
@@ -79,7 +74,7 @@ export function DataTableBulkActions<TData>({
 
   return (
     <>
-      <BulkActionsToolbar table={table} entityName={t('redemption code')}>
+      <BulkActionsToolbar table={table} entityName={t('Redemption Codes')}>
         <CopyButton
           value={contentToCopy}
           variant='outline'
@@ -90,26 +85,13 @@ export function DataTableBulkActions<TData>({
           aria-label={t('Copy selected codes')}
         />
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant='destructive'
-                size='icon'
-                onClick={() => setShowDeleteInvalidConfirm(true)}
-                className='size-8'
-                aria-label={t('Delete invalid redemption codes')}
-                title={t('Delete invalid redemption codes')}
-              />
-            }
-          >
-            <Trash2 />
-            <span className='sr-only'>{t('Delete invalid codes')}</span>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>{t('Delete invalid codes (used/disabled/expired)')}</p>
-          </TooltipContent>
-        </Tooltip>
+        <TableActionButton
+          variant='destructive'
+          label={t('Delete invalid redemption codes')}
+          tooltip={t('Delete invalid codes (used/disabled/expired)')}
+          icon={Trash2}
+          onClick={() => setShowDeleteInvalidConfirm(true)}
+        />
       </BulkActionsToolbar>
 
       <ConfirmDialog

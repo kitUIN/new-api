@@ -16,18 +16,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect } from 'react'
-import { Code, Table, Plus, Trash2 } from 'lucide-react'
+import { useId, useState } from 'react'
+import { Code, Plus, Table, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { cn } from '@/lib/utils'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { parseRows, serializeRows, type KeyValueRow } from './key-value-rows'
 
-type JsonEditorProps = {
+type KeyValueEditorProps = {
   value: string
   onChange: (value: string) => void
   disabled?: boolean
+  keyOptions?: string[]
+  valueOptions?: string[]
+  addLabel?: string
+  deleteLabel?: string
+  jsonPlaceholder?: string
+  validateJson?: (value: string) => string | undefined
+  duplicateError?: (keys: string[]) => string
   keyPlaceholder?: string
   valuePlaceholder?: string
   keyLabel?: string
@@ -37,263 +46,196 @@ type JsonEditorProps = {
   valueType?: 'string' | 'number' | 'any'
 }
 
-type EditorRow = {
-  id: string
-  key: string
-  value: string
+function readDraft(text: string) {
+  return { text, rows: parseRows(text), duplicates: [] as string[] }
 }
 
-export function JsonEditor({
-  value,
-  onChange,
-  disabled = false,
-  keyPlaceholder,
-  valuePlaceholder,
-  keyLabel,
-  valueLabel,
-  emptyMessage,
-  template,
-  valueType = 'string',
-}: JsonEditorProps) {
+export function KeyValueEditor(props: KeyValueEditorProps) {
   const { t } = useTranslation()
-  const resolvedEmptyMessage =
-    emptyMessage ?? t('No mappings configured. Click "Add Row" to get started.')
-  const resolvedKeyPlaceholder = keyPlaceholder ?? t('Key')
-  const resolvedValuePlaceholder = valuePlaceholder ?? t('Value')
-  const resolvedKeyLabel = keyLabel ?? t('Key')
-  const resolvedValueLabel = valueLabel ?? t('Value')
+  const keyList = useId()
+  const valueList = useId()
+  const keyLabel = props.keyLabel ?? t('Key')
+  const valueLabel = props.valueLabel ?? t('Value')
   const [mode, setMode] = useState<'visual' | 'json'>('visual')
-  const [rows, setRows] = useState<EditorRow[]>([])
-  const [jsonValue, setJsonValue] = useState(value)
+  const [draft, setDraft] = useState(() => readDraft(props.value))
+  // Keep uncommitted blank rows and row keys when the parent echoes our text.
+  if (draft.text !== props.value) setDraft(readDraft(props.value))
+  const rows = draft.rows ?? []
+  const duplicateError = draft.duplicates.length
+    ? props.duplicateError?.(draft.duplicates)
+    : undefined
+  const error =
+    duplicateError ||
+    props.validateJson?.(draft.text) ||
+    (draft.rows === null ? t('Invalid JSON format') : undefined)
+  const invalidText = Boolean(error && !duplicateError)
+  const template = props.template && JSON.stringify(props.template, null, 2)
 
-  const parseJsonToRows = (json: string) => {
-    try {
-      if (!json.trim()) {
-        setRows([])
-        return
-      }
-      const parsed = JSON.parse(json)
-      const newRows: EditorRow[] = Object.entries(parsed).map(
-        ([key, val], index) => ({
-          id: `${Date.now()}-${index}`,
-          key,
-          value: typeof val === 'object' ? JSON.stringify(val) : String(val),
-        })
-      )
-      setRows(newRows)
-    } catch (_error) {
-      // Invalid JSON, keep current rows
-    }
-  }
-
-  // Parse JSON to rows when value changes externally
-  useEffect(() => {
-    if (value !== jsonValue) {
-      setJsonValue(value)
-      parseJsonToRows(value)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value])
-
-  const convertRowsToJson = (updatedRows: EditorRow[]): string => {
-    if (updatedRows.length === 0) {
-      return ''
-    }
-    const obj: Record<string, unknown> = {}
-    updatedRows.forEach((row) => {
-      if (row.key.trim()) {
-        let parsedValue: unknown = row.value.trim()
-
-        // Try to parse value based on type
-        if (valueType === 'number') {
-          parsedValue = Number(parsedValue) || 0
-        } else if (valueType === 'any') {
-          // Try to parse as JSON first
-          try {
-            parsedValue = JSON.parse(row.value)
-          } catch {
-            // If not valid JSON, keep as string
-            parsedValue = row.value.trim()
-          }
-        }
-
-        obj[row.key.trim()] = parsedValue
-      }
-    })
-    return JSON.stringify(obj, null, 2)
-  }
-
-  const handleAddRow = () => {
-    const newRow: EditorRow = {
-      id: `${Date.now()}`,
-      key: '',
-      value: '',
-    }
-    const updatedRows = [...rows, newRow]
-    setRows(updatedRows)
-  }
-
-  const handleDeleteRow = (id: string) => {
-    const updatedRows = rows.filter((row) => row.id !== id)
-    setRows(updatedRows)
-    const json = convertRowsToJson(updatedRows)
-    setJsonValue(json)
-    onChange(json)
-  }
-
-  const handleRowChange = (
-    id: string,
-    field: 'key' | 'value',
-    newValue: string
-  ) => {
-    const updatedRows = rows.map((row) =>
-      row.id === id ? { ...row, [field]: newValue } : row
+  function changeRows(next: KeyValueRow[]) {
+    const { text, duplicates } = serializeRows(
+      next,
+      props.valueType ?? 'string'
     )
-    setRows(updatedRows)
-    const json = convertRowsToJson(updatedRows)
-    setJsonValue(json)
-    onChange(json)
+    // The parent validates JSON on submit. Keep an invalid draft invalid until
+    // the conflicting rows are fixed instead of silently committing the last one.
+    const value = duplicates.length && props.duplicateError ? '{' : text
+    setDraft({ rows: next, text: value, duplicates })
+    props.onChange(value)
   }
-
-  const handleJsonChange = (newJson: string) => {
-    setJsonValue(newJson)
-    onChange(newJson)
-    parseJsonToRows(newJson)
+  function changeText(text: string) {
+    setDraft(readDraft(text))
+    props.onChange(text)
   }
-
-  const handleFillTemplate = () => {
-    if (!template) return
-    const templateJson = JSON.stringify(template, null, 2)
-    setJsonValue(templateJson)
-    onChange(templateJson)
-    parseJsonToRows(templateJson)
+  function addRow() {
+    const id = (rows.at(-1)?.id ?? -1) + 1
+    setDraft({ ...draft, rows: [...rows, { id, key: '', value: '' }] })
   }
-
-  const toggleMode = () => {
-    if (mode === 'visual') {
-      // Switching to JSON mode: sync rows to JSON
-      const json = convertRowsToJson(rows)
-      setJsonValue(json)
-      onChange(json)
-      setMode('json')
-    } else {
-      // Switching to visual mode: sync JSON to rows
-      parseJsonToRows(jsonValue)
-      setMode('visual')
-    }
-  }
-
   return (
-    <div className='space-y-2'>
-      <div className='flex items-center justify-between'>
-        <div className='flex gap-2'>
+    <Tabs
+      value={invalidText ? 'json' : mode}
+      onValueChange={(value) => {
+        if (value === 'json' || value === 'visual') setMode(value)
+      }}
+    >
+      <div className='flex items-center justify-between gap-3'>
+        <TabsList>
+          <TabsTrigger value='visual' disabled={invalidText}>
+            <Table aria-hidden='true' />
+            {t('Visual')}
+          </TabsTrigger>
+          <TabsTrigger value='json' disabled={Boolean(duplicateError)}>
+            <Code aria-hidden='true' />
+            {t('JSON')}
+          </TabsTrigger>
+        </TabsList>
+        {template && (
           <Button
             type='button'
-            variant='outline'
+            variant='link'
             size='sm'
-            onClick={toggleMode}
-            disabled={disabled}
+            className='h-auto p-0'
+            disabled={props.disabled}
+            onClick={() => changeText(template)}
           >
-            {mode === 'visual' ? (
-              <>
-                <Code className='mr-2 h-4 w-4' />
-                {t('JSON Mode')}
-              </>
-            ) : (
-              <>
-                <Table className='mr-2 h-4 w-4' />
-                {t('Visual Mode')}
-              </>
-            )}
+            {t('Fill Template')}
           </Button>
-          {template && (
-            <Button
-              type='button'
-              variant='link'
-              size='sm'
-              className='h-auto p-0'
-              onClick={handleFillTemplate}
-              disabled={disabled}
-            >
-              {t('Fill Template')}
-            </Button>
-          )}
-        </div>
+        )}
       </div>
-
-      {mode === 'visual' ? (
-        <div className='space-y-2'>
-          {rows.length > 0 ? (
-            <div className='space-y-2'>
-              <div className='grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium'>
-                <div>{resolvedKeyLabel}</div>
-                <div>{resolvedValueLabel}</div>
-                <div className='w-10'></div>
-              </div>
-              {rows.map((row) => (
-                <div
-                  key={row.id}
-                  className='grid grid-cols-[1fr_1fr_auto] gap-2'
-                >
-                  <Input
-                    value={row.key}
-                    onChange={(e) =>
-                      handleRowChange(row.id, 'key', e.target.value)
-                    }
-                    placeholder={resolvedKeyPlaceholder}
-                    disabled={disabled}
-                  />
-                  <Input
-                    value={row.value}
-                    onChange={(e) =>
-                      handleRowChange(row.id, 'value', e.target.value)
-                    }
-                    placeholder={resolvedValuePlaceholder}
-                    disabled={disabled}
-                  />
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='icon'
-                    aria-label='Delete row'
-                    onClick={() => handleDeleteRow(row.id)}
-                    disabled={disabled}
-                    className='h-10 w-10'
-                  >
-                    <Trash2 className='h-4 w-4' aria-hidden='true' />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className='text-muted-foreground flex h-24 items-center justify-center rounded-md border border-dashed text-sm'>
-              {resolvedEmptyMessage}
-            </div>
-          )}
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={handleAddRow}
-            disabled={disabled}
-            className='w-full'
-          >
-            <Plus className='mr-2 h-4 w-4' />
-            {t('Add Row')}
-          </Button>
-        </div>
-      ) : (
-        <Textarea
-          value={jsonValue}
-          onChange={(e) => handleJsonChange(e.target.value)}
-          placeholder={
-            template ? JSON.stringify(template, null, 2) : '{"key": "value"}'
-          }
-          disabled={disabled}
-          rows={8}
-          className={cn('font-mono text-sm')}
-        />
+      {error && (
+        <Alert variant='destructive'>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
-    </div>
+      <TabsContent value='visual' className='space-y-2'>
+        {rows.length > 0 ? (
+          <>
+            <div className='grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium'>
+              <div>{keyLabel}</div>
+              <div>{valueLabel}</div>
+              <div className='w-8' />
+            </div>
+            {rows.map((row) => (
+              <div key={row.id} className='grid grid-cols-[1fr_1fr_auto] gap-2'>
+                <Input
+                  value={row.key}
+                  aria-label={keyLabel}
+                  onChange={(event) =>
+                    changeRows(
+                      rows.map((item) =>
+                        item === row
+                          ? { ...item, key: event.target.value }
+                          : item
+                      )
+                    )
+                  }
+                  placeholder={props.keyPlaceholder ?? keyLabel}
+                  disabled={props.disabled}
+                  list={props.keyOptions?.length ? keyList : undefined}
+                />
+                <Input
+                  value={row.value}
+                  aria-label={valueLabel}
+                  onChange={(event) =>
+                    changeRows(
+                      rows.map((item) =>
+                        item === row
+                          ? {
+                              ...item,
+                              value: event.target.value,
+                              original: undefined,
+                            }
+                          : item
+                      )
+                    )
+                  }
+                  placeholder={props.valuePlaceholder ?? valueLabel}
+                  disabled={props.disabled}
+                  list={props.valueOptions?.length ? valueList : undefined}
+                />
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  onClick={() =>
+                    changeRows(rows.filter((item) => item !== row))
+                  }
+                  disabled={props.disabled}
+                  aria-label={props.deleteLabel ?? t('Delete')}
+                >
+                  <Trash2 aria-hidden='true' />
+                </Button>
+              </div>
+            ))}
+          </>
+        ) : (
+          <div className='text-muted-foreground flex h-24 items-center justify-center rounded-md border border-dashed text-sm'>
+            {props.emptyMessage ??
+              t('No mappings configured. Click "Add Row" to get started.')}
+          </div>
+        )}
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='w-full'
+          onClick={addRow}
+          disabled={props.disabled}
+        >
+          <Plus aria-hidden='true' />
+          {props.addLabel ?? t('Add Row')}
+        </Button>
+        {props.keyOptions?.length ? (
+          <datalist id={keyList}>
+            {props.keyOptions.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        ) : null}
+        {props.valueOptions?.length ? (
+          <datalist id={valueList}>
+            {props.valueOptions.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        ) : null}
+      </TabsContent>
+      <TabsContent value='json'>
+        <Textarea
+          value={draft.text}
+          onChange={(event) => {
+            setMode('json')
+            changeText(event.target.value)
+          }}
+          placeholder={props.jsonPlaceholder ?? template ?? '{"key": "value"}'}
+          disabled={props.disabled}
+          rows={8}
+          className='font-mono text-sm'
+          aria-label={t('JSON')}
+          aria-invalid={invalidText}
+        />
+      </TabsContent>
+    </Tabs>
   )
 }
+
+export { KeyValueEditor as JsonEditor }

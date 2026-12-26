@@ -18,11 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { SettingsPage } from '../components/settings-page'
 import type { SiteSettings } from '../types'
-import {
-  SITE_DEFAULT_SECTION,
-  getSiteSectionContent,
-  getSiteSectionMeta,
-} from './section-registry.tsx'
+import { SITE_DEFAULT_SECTION, getSiteSectionMeta } from './section-meta'
+import { getSiteSectionContent } from './section-registry.tsx'
 
 const defaultSiteSettings: SiteSettings = {
   'theme.frontend': 'default',

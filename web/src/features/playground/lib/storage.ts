@@ -20,12 +20,19 @@ import { STORAGE_KEYS } from '../constants'
 import type { PlaygroundConfig, ParameterEnabled, Message } from '../types'
 import { sanitizeMessagesOnLoad } from './message-utils'
 
+// Never assign legacy, unscoped history to the next person who signs in.
+function accountKey(key: string, userId: number) {
+  if (!Number.isSafeInteger(userId) || userId <= 0)
+    throw new Error('Invalid playground account')
+  return `${key}:${userId}`
+}
+
 /**
  * Load playground config from localStorage
  */
-export function loadConfig(): Partial<PlaygroundConfig> {
+export function loadConfig(userId: number): Partial<PlaygroundConfig> {
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.CONFIG)
+    const saved = localStorage.getItem(accountKey(STORAGE_KEYS.CONFIG, userId))
     if (saved) {
       return JSON.parse(saved)
     }
@@ -39,9 +46,15 @@ export function loadConfig(): Partial<PlaygroundConfig> {
 /**
  * Save playground config to localStorage
  */
-export function saveConfig(config: Partial<PlaygroundConfig>): void {
+export function saveConfig(
+  userId: number,
+  config: Partial<PlaygroundConfig>
+): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config))
+    localStorage.setItem(
+      accountKey(STORAGE_KEYS.CONFIG, userId),
+      JSON.stringify(config)
+    )
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save config:', error)
@@ -51,9 +64,13 @@ export function saveConfig(config: Partial<PlaygroundConfig>): void {
 /**
  * Load parameter enabled state from localStorage
  */
-export function loadParameterEnabled(): Partial<ParameterEnabled> {
+export function loadParameterEnabled(
+  userId: number
+): Partial<ParameterEnabled> {
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.PARAMETER_ENABLED)
+    const saved = localStorage.getItem(
+      accountKey(STORAGE_KEYS.PARAMETER_ENABLED, userId)
+    )
     if (saved) {
       const parsed = JSON.parse(saved)
       if (parsed.version === 2) return parsed.parameters
@@ -71,11 +88,12 @@ export function loadParameterEnabled(): Partial<ParameterEnabled> {
  * Save parameter enabled state to localStorage
  */
 export function saveParameterEnabled(
+  userId: number,
   parameterEnabled: Partial<ParameterEnabled>
 ): void {
   try {
     localStorage.setItem(
-      STORAGE_KEYS.PARAMETER_ENABLED,
+      accountKey(STORAGE_KEYS.PARAMETER_ENABLED, userId),
       JSON.stringify({ version: 2, parameters: parameterEnabled })
     )
   } catch (error) {
@@ -87,9 +105,11 @@ export function saveParameterEnabled(
 /**
  * Load messages from localStorage
  */
-export function loadMessages(): Message[] | null {
+export function loadMessages(userId: number): Message[] | null {
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.MESSAGES)
+    const saved = localStorage.getItem(
+      accountKey(STORAGE_KEYS.MESSAGES, userId)
+    )
     if (saved) {
       const parsed: unknown = JSON.parse(saved)
       if (!Array.isArray(parsed)) {
@@ -98,7 +118,7 @@ export function loadMessages(): Message[] | null {
       const sanitized = sanitizeMessagesOnLoad(parsed as Message[])
       // Persist sanitized result to avoid re-sanitizing on subsequent loads
       if (sanitized !== parsed) {
-        saveMessages(sanitized)
+        saveMessages(userId, sanitized)
       }
       return sanitized
     }
@@ -112,9 +132,12 @@ export function loadMessages(): Message[] | null {
 /**
  * Save messages to localStorage
  */
-export function saveMessages(messages: Message[]): void {
+export function saveMessages(userId: number, messages: Message[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.MESSAGES, JSON.stringify(messages))
+    localStorage.setItem(
+      accountKey(STORAGE_KEYS.MESSAGES, userId),
+      JSON.stringify(messages)
+    )
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save messages:', error)
@@ -124,11 +147,11 @@ export function saveMessages(messages: Message[]): void {
 /**
  * Clear all playground data
  */
-export function clearPlaygroundData(): void {
+export function clearPlaygroundData(userId: number): void {
   try {
-    localStorage.removeItem(STORAGE_KEYS.CONFIG)
-    localStorage.removeItem(STORAGE_KEYS.PARAMETER_ENABLED)
-    localStorage.removeItem(STORAGE_KEYS.MESSAGES)
+    localStorage.removeItem(accountKey(STORAGE_KEYS.CONFIG, userId))
+    localStorage.removeItem(accountKey(STORAGE_KEYS.PARAMETER_ENABLED, userId))
+    localStorage.removeItem(accountKey(STORAGE_KEYS.MESSAGES, userId))
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to clear playground data:', error)

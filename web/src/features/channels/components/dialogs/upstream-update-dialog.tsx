@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useMemo } from 'react'
-import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -28,10 +27,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 
 interface UpstreamUpdateDialogProps {
@@ -160,15 +159,11 @@ export function UpstreamUpdateDialog(props: UpstreamUpdateDialogProps) {
             </TabsList>
 
             <TabsContent value='add' className='space-y-3'>
-              <div className='relative'>
-                <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4' />
-                <Input
-                  placeholder={t('Search models...')}
-                  className='pl-8'
-                  value={searchAdd}
-                  onChange={(e) => setSearchAdd(e.target.value)}
-                />
-              </div>
+              <SearchInput
+                placeholder={t('Search models...')}
+                value={searchAdd}
+                onChange={(e) => setSearchAdd(e.target.value)}
+              />
               {filteredAdd.length > 0 && (
                 <div className='flex items-center gap-2'>
                   <Checkbox
@@ -211,15 +206,11 @@ export function UpstreamUpdateDialog(props: UpstreamUpdateDialogProps) {
             </TabsContent>
 
             <TabsContent value='remove' className='space-y-3'>
-              <div className='relative'>
-                <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4' />
-                <Input
-                  placeholder={t('Search models...')}
-                  className='pl-8'
-                  value={searchRemove}
-                  onChange={(e) => setSearchRemove(e.target.value)}
-                />
-              </div>
+              <SearchInput
+                placeholder={t('Search models...')}
+                value={searchRemove}
+                onChange={(e) => setSearchRemove(e.target.value)}
+              />
               {filteredRemove.length > 0 && (
                 <div className='flex items-center gap-2'>
                   <Checkbox

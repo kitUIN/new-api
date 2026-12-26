@@ -17,14 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { formatQuota } from '@/lib/format'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { getUserDisplayName } from '@/features/dashboard/lib/stats-user'
+import { UserIdentity } from '@/components/user-identity'
 import type { UserConsumptionRow } from '@/features/dashboard/types'
 
 export function UserConsumptionRanking(props: { rows: UserConsumptionRow[] }) {
@@ -48,11 +42,6 @@ export function UserConsumptionRanking(props: { rows: UserConsumptionRow[] }) {
       </div>
       <ol className='divide-y'>
         {rows.map((row, index) => {
-          const name = getUserDisplayName(
-            row.display_name,
-            row.username,
-            row.user_id
-          )
           return (
             <li
               key={row.user_id || row.username}
@@ -61,26 +50,14 @@ export function UserConsumptionRanking(props: { rows: UserConsumptionRow[] }) {
               <span className='text-muted-foreground w-5 shrink-0 text-right text-xs tabular-nums'>
                 {index + 1}
               </span>
-              <Avatar className='size-9 shrink-0'>
-                <AvatarImage src={getQQAvatarUrl(row.qq_id)} alt={name} />
-                <AvatarFallback style={getUserAvatarStyle(name)}>
-                  {getUserAvatarFallback(name)}
-                </AvatarFallback>
-              </Avatar>
               <div className='min-w-0 flex-1'>
                 <div className='flex items-center justify-between gap-3'>
-                  <div className='min-w-0'>
-                    <div className='truncate text-sm font-medium' title={name}>
-                      {name}
-                    </div>
-                    <div
-                      className='text-muted-foreground truncate text-xs'
-                      title={row.username}
-                    >
-                      {row.username}
-                      {row.user_id ? ` #${row.user_id}` : ''}
-                    </div>
-                  </div>
+                  <UserIdentity
+                    username={row.username}
+                    displayName={row.display_name}
+                    userId={row.user_id}
+                    qqId={row.qq_id}
+                  />
                   <span className='shrink-0 text-sm font-medium tabular-nums'>
                     {formatQuota(row.quota)}
                   </span>

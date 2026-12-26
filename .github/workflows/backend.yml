@@ -39,6 +39,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock', 'web/.bun-version') }}
       - run: bun install --frozen-lockfile
+      - run: bun run check:architecture
       - run: bun run test 2>&1 | tee "$RUNNER_TEMP/web-tests.txt"
       - name: Check changed frontend files on PRs
         if: github.event_name == 'pull_request'
@@ -59,6 +60,7 @@ jobs:
       - run: bun run build:check
         env:
           VITE_REACT_APP_VERSION: ${{ inputs.version || github.ref_name }}
+      - run: bun run check:bundle
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist

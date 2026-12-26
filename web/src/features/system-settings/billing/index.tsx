@@ -21,10 +21,10 @@ import { SettingsPage } from '../components/settings-page'
 import type { BillingSettings } from '../types'
 import {
   BILLING_DEFAULT_SECTION,
-  type BillingSectionId,
-  getBillingSectionContent,
   getBillingSectionMeta,
-} from './section-registry.tsx'
+  type BillingSectionId,
+} from './section-meta'
+import { getBillingSectionContent } from './section-registry.tsx'
 
 const defaultBillingSettings: BillingSettings = {
   QuotaForNewUser: 0,

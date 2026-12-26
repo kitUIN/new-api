@@ -28,8 +28,11 @@ const groupHealthSearchSchema = z.object({
 
 export const Route = createFileRoute('/group-health/')({
   validateSearch: groupHealthSearchSchema,
-  beforeLoad: async ({ location, search }) => {
-    const access = await getFreshModuleAccess('groupHealth')
+  beforeLoad: async ({ context, location, search }) => {
+    const access = await getFreshModuleAccess(
+      'groupHealth',
+      context.queryClient
+    )
     if (!access.enabled) {
       throw redirect({ to: '/' })
     }

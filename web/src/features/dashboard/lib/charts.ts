@@ -28,6 +28,7 @@ import {
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatPercent } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
+import { getUserDisplayName } from '@/lib/user-identity'
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
 import type {
   QuotaDataItem,
@@ -36,7 +37,6 @@ import type {
   UserConsumptionRow,
 } from '@/features/dashboard/types'
 import { getQuotaDataTokenBreakdown } from './stats'
-import { getUserDisplayName } from './stats-user'
 
 type TFunction = (key: string) => string
 type DistributionPoint = {

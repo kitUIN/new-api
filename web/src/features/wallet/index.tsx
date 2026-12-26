@@ -18,9 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useAuthStore } from '@/stores/auth-store'
-import { getSelf } from '@/lib/api'
-import { USER_BALANCE_REFRESH_INTERVAL_MS } from '@/lib/polling'
+import { toast } from 'sonner'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { SectionPageLayout } from '@/components/layout'
@@ -61,16 +60,18 @@ interface WalletProps {
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
-  const [user, setUser] = useState<UserWalletData | null>(null)
-  const [userLoading, setUserLoading] = useState(true)
-  const [topupAmount, setTopupAmount] = useState(0)
+  const { data, isLoading: userLoading, refetch } = useCurrentUser()
+  const user: UserWalletData | null = data ?? null
+  const [enteredAmount, setTopupAmount] = useState<number>()
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
     useState<PaymentMethod>()
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
-  const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [billingDialogOpen, setBillingDialogOpen] = useState(
+    !!props.initialShowHistory
+  )
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -79,8 +80,9 @@ export function Wallet(props: WalletProps) {
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
-  const setAuthUser = useAuthStore((state) => state.auth.setUser)
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+
+  const topupAmount = enteredAmount ?? getMinTopupAmount(topupInfo)
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -109,60 +111,27 @@ export function Wallet(props: WalletProps) {
   const { processing: xznPayProcessing, processXznPayPayment } =
     useXznPayPayment()
 
-  // Fetch and refresh user data
-  const fetchUser = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) {
-          setUserLoading(true)
-        }
-        const response = await getSelf()
-        if (response.success && response.data) {
-          setUser(response.data as UserWalletData)
-          setAuthUser(response.data)
-        }
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error('Failed to fetch user data:', error)
-      } finally {
-        if (!silent) {
-          setUserLoading(false)
-        }
-      }
-    },
-    [setAuthUser]
-  )
-
-  useEffect(() => {
-    fetchUser()
-  }, [fetchUser])
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      void fetchUser(true)
-    }, USER_BALANCE_REFRESH_INTERVAL_MS)
-
-    return () => window.clearInterval(intervalId)
-  }, [fetchUser])
+  // A failed read never changes the result of an already committed payment.
+  const fetchUser = async () => {
+    const result = await refetch()
+    if (result.isError)
+      toast.warning(t('Balance refresh failed. Please refresh the page.'))
+  }
 
   useEffect(() => {
     if (props.initialShowHistory) {
-      setBillingDialogOpen(true)
       window.history.replaceState({}, '', window.location.pathname)
     }
   }, [props.initialShowHistory])
 
   // Initialize topup amount when topup info is loaded
   useEffect(() => {
-    if (topupInfo && topupAmount === 0) {
-      const minTopup = getMinTopupAmount(topupInfo)
-      setTopupAmount(minTopup)
-
+    if (topupInfo && enteredAmount === undefined) {
       // Calculate initial payment amount with default payment type
       const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      calculatePaymentAmount(minTopup, defaultPaymentType)
+      void calculatePaymentAmount(topupAmount, defaultPaymentType)
     }
-  }, [topupInfo, topupAmount, calculatePaymentAmount])
+  }, [topupInfo, enteredAmount, topupAmount, calculatePaymentAmount])
 
   // Get current payment type (selected or default)
   const getCurrentPaymentType = useCallback(() => {
@@ -374,7 +343,7 @@ export function Wallet(props: WalletProps) {
       <BillingHistoryDialog
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
-        onWalletChanged={() => void fetchUser(true)}
+        onWalletChanged={() => void fetchUser()}
       />
 
       <CreemConfirmDialog

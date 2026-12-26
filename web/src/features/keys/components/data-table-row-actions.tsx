@@ -21,21 +21,15 @@ import { type Row } from '@tanstack/react-table'
 import {
   Trash2,
   Edit,
-  Power,
-  PowerOff,
   ExternalLink,
   ArrowRightLeft,
   Copy,
   Link,
-  Loader2,
-  type LucideIcon,
-  MoreHorizontal as DotsHorizontalIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,13 +39,12 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuShortcut,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+  RowMenuTrigger,
+  TableActionButton,
+  ToggleStatusAction,
+} from '@/components/data-table/action-button'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import { resolveChatUrl, type ChatPreset } from '@/features/chat/lib/chat-links'
 import { sendToFluent } from '@/features/chat/lib/send-to-fluent'
@@ -83,41 +76,6 @@ function encodeConnectionString(key: string, url: string): string {
 
 type DataTableRowActionsProps<TData> = {
   row: Row<TData>
-}
-
-function RowAction(props: {
-  label: string
-  icon: LucideIcon
-  onClick: () => void
-  loading?: boolean
-  className?: string
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant='ghost'
-            size='icon-sm'
-            aria-label={props.label}
-            disabled={props.loading}
-            className={props.className}
-            onClick={(event) => {
-              event.stopPropagation()
-              props.onClick()
-            }}
-          />
-        }
-      >
-        {props.loading ? (
-          <Loader2 className='animate-spin' aria-hidden='true' />
-        ) : (
-          <props.icon aria-hidden='true' />
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{props.label}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 export function DataTableRowActions<TData>({
@@ -225,7 +183,7 @@ export function DataTableRowActions<TData>({
 
   return (
     <div className='flex shrink-0 items-center justify-end gap-1'>
-      <RowAction
+      <TableActionButton
         label={t('Edit')}
         icon={Edit}
         onClick={() => {
@@ -233,7 +191,7 @@ export function DataTableRowActions<TData>({
           setOpen('update')
         }}
       />
-      <RowAction
+      <TableActionButton
         label={t('CC Switch one-click import')}
         icon={ArrowRightLeft}
         loading={isRealKeyLoading}
@@ -245,30 +203,13 @@ export function DataTableRowActions<TData>({
           setOpen('cc-switch')
         }}
       />
-      <RowAction
-        label={isEnabled ? t('Disable') : t('Enable')}
-        icon={isEnabled ? PowerOff : Power}
+      <ToggleStatusAction
+        enabled={isEnabled}
         loading={isTogglingStatus}
         onClick={handleToggleStatus}
-        className={
-          isEnabled
-            ? 'text-destructive hover:text-destructive'
-            : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
-        }
       />
-
       <DropdownMenu modal={false} onOpenChange={handleMenuOpenChange}>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant='ghost'
-              className='data-popup-open:bg-muted flex h-8 w-8 p-0'
-            />
-          }
-        >
-          <DotsHorizontalIcon className='h-4 w-4' />
-          <span className='sr-only'>{t('Open menu')}</span>
-        </DropdownMenuTrigger>
+        <RowMenuTrigger />
         <DropdownMenuContent align='end' className='w-[200px]'>
           <DropdownMenuItem
             onClick={async () => {

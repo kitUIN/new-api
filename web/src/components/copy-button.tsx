@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ReactNode } from 'react'
+import { type ComponentProps, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -33,8 +33,10 @@ interface CopyButtonProps {
   children?: ReactNode
   className?: string
   iconClassName?: string
-  variant?: 'ghost' | 'outline' | 'default' | 'secondary' | 'destructive'
-  size?: 'default' | 'sm' | 'lg' | 'icon'
+  variant?: ComponentProps<typeof Button>['variant']
+  size?: ComponentProps<typeof Button>['size']
+  disabled?: boolean
+  notify?: boolean
   tooltip?: string
   successTooltip?: string
   'aria-label'?: string
@@ -47,20 +49,27 @@ export function CopyButton({
   iconClassName,
   variant = 'ghost',
   size = 'icon',
+  disabled,
+  notify = false,
   tooltip,
   successTooltip,
   'aria-label': ariaLabel,
 }: CopyButtonProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  const { copiedText, copyToClipboard } = useCopyToClipboard({
+    notify: notify || 'error',
+  })
   const isCopied = copiedText === value
   const resolvedTooltip = tooltip ?? t('Copy to clipboard')
   const resolvedSuccessTooltip = successTooltip ?? t('Copied!')
-  const resolvedAriaLabel = ariaLabel ?? resolvedTooltip
+  const resolvedAriaLabel =
+    ariaLabel ?? (typeof children === 'string' ? children : resolvedTooltip)
   const copiedAriaLabel = t('Copied')
 
   const button = (
     <Button
+      type='button'
+      disabled={disabled || !value}
       variant={variant}
       size={size}
       className={cn('shrink-0', className)}

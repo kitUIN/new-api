@@ -32,6 +32,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatPercent } from '@/lib/format'
+import { formatUserLabel } from '@/lib/user-identity'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -44,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { UserIdentity } from '@/components/user-identity'
 import { getQuotaBreakdown, getQuotaUsers } from '@/features/dashboard/api'
 import { buildGroupStatsRows } from '@/features/dashboard/lib/group-stats'
 import type {
@@ -54,9 +56,7 @@ import {
   formatLatency,
   formatThroughput,
 } from '@/features/performance-metrics/lib/format'
-import { formatUserLabel } from '../lib/stats-user'
 import { StatsFilterBar, type StatsPanelProps } from './stats-filter-bar'
-import { UserIdentity } from './stats-user'
 
 type GroupBreakdownDimension = 'model' | 'user'
 

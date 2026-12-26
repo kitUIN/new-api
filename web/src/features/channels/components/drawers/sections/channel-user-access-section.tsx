@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Controller, type Control } from 'react-hook-form'
 import { useQuery } from '@tanstack/react-query'
 import { useDebounce } from '@/hooks'
@@ -30,7 +30,6 @@ import {
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
-  useComboboxAnchor,
 } from '@/components/ui/combobox'
 import {
   Field,
@@ -67,7 +66,7 @@ export function ChannelUserAccessSection(props: {
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const anchor = useComboboxAnchor()
+  const anchor = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const keyword = useDebounce(search.trim(), 300)

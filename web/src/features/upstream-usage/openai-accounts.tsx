@@ -39,7 +39,6 @@ import dayjs from '@/lib/dayjs'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Tooltip,
   TooltipContent,
@@ -47,7 +46,9 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SearchInput } from '@/components/search-input'
 import { CodexUsageDialog } from '@/features/channels/components/dialogs/codex-usage-dialog'
+import { AccountGroupBindings } from './account-group-bindings'
 import { AccountGroupsDialog } from './account-groups-dialog'
 import { localAccountUsage, type ResolvedAccountStatus } from './lib'
 import {
@@ -181,8 +182,7 @@ export function OpenAIAccounts(props: {
   return (
     <>
       <div className='flex flex-wrap items-center gap-3'>
-        <Input
-          type='search'
+        <SearchInput
           className='w-full sm:w-80'
           placeholder={t('openaiAccount.search')}
           aria-label={t('openaiAccount.search')}
@@ -500,32 +500,11 @@ export function OpenAIAccounts(props: {
                   </Button>
                 </div>
 
-                <div className='flex items-center justify-between gap-2 border-t px-4 py-2'>
-                  <div className='flex min-w-0 flex-wrap gap-1'>
-                    {account.groups.map((group) => (
-                      <Badge
-                        key={group}
-                        variant='secondary'
-                        className='max-w-full font-normal'
-                      >
-                        <span className='truncate'>{group}</span>
-                      </Badge>
-                    ))}
-                    {!account.groups.length && (
-                      <span className='text-muted-foreground text-xs'>
-                        {t('upstreamUsage.noBinding')}
-                      </span>
-                    )}
-                  </div>
-                  <Button
-                    size='sm'
-                    variant='ghost'
-                    disabled={busy}
-                    onClick={() => setBinding(account)}
-                  >
-                    {t('upstreamUsage.bindGroups')}
-                  </Button>
-                </div>
+                <AccountGroupBindings
+                  groups={account.groups}
+                  disabled={busy}
+                  onBind={() => setBinding(account)}
+                />
 
                 <footer className='bg-muted/20 flex flex-wrap items-center gap-0.5 border-t p-2 sm:gap-1 sm:px-3 max-sm:[&>button]:px-1.5'>
                   <Button

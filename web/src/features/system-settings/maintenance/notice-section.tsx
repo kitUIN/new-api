@@ -64,7 +64,7 @@ export function NoticeSection({ defaultValue }: NoticeSectionProps) {
     if (normalized === (defaultValue ?? '')) {
       return
     }
-    await updateOption.mutateAsync({
+    updateOption.mutate({
       key: 'Notice',
       value: normalized,
     })

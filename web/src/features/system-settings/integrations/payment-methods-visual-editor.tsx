@@ -17,10 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useMemo } from 'react'
-import { Lightbulb, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Lightbulb, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -34,6 +33,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  EditorListEmpty,
+  EditorListToolbar,
+} from '../components/editor-list-toolbar'
 import { safeJsonParseWithValidation } from '../utils/json-parser'
 import { isArray } from '../utils/json-validators'
 import {
@@ -219,17 +222,13 @@ export function PaymentMethodsVisualEditor({
 
   return (
     <div className='space-y-4'>
-      <div className='flex flex-col gap-3 sm:flex-row sm:items-center'>
-        <div className='relative flex-1'>
-          <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4' />
-          <Input
-            placeholder={t('Search payment methods...')}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            className='pl-9'
-          />
-        </div>
-        <div className='flex gap-2'>
+      <EditorListToolbar
+        placeholder={t('Search payment methods...')}
+        addLabel={t('Add method')}
+        search={searchText}
+        onSearch={setSearchText}
+        onAdd={handleAdd}
+        actions={
           <Popover>
             <PopoverTrigger
               render={
@@ -265,29 +264,17 @@ export function PaymentMethodsVisualEditor({
               </div>
             </PopoverContent>
           </Popover>
-          <Button
-            type='button'
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              handleAdd()
-            }}
-            className='flex-1 sm:flex-none'
-          >
-            <Plus className='h-4 w-4 sm:mr-2' />
-            <span className='sm:inline'>{t('Add method')}</span>
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
       {filteredMethods.length === 0 ? (
-        <div className='text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm'>
+        <EditorListEmpty>
           {searchText
             ? t('No payment methods match your search')
             : t(
                 'No payment methods configured. Click "Add method" or use templates to get started.'
               )}
-        </div>
+        </EditorListEmpty>
       ) : (
         <div className='rounded-md border'>
           {/* Desktop table view */}

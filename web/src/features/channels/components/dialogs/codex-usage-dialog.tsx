@@ -18,8 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo, useState } from 'react'
 import {
-  Copy,
-  Check,
   RefreshCw,
   ChevronDown,
   ChevronUp,
@@ -29,7 +27,6 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import dayjs from '@/lib/dayjs'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -41,6 +38,7 @@ import {
 } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { CopyButton } from '@/components/copy-button'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 
 type CodexRateLimitWindow = {
@@ -307,9 +305,7 @@ function CopyableField(props: {
   value?: string | null
   mono?: boolean
 }) {
-  const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
   const text = props.value?.trim() || ''
-  const hasCopied = copiedText === text
 
   return (
     <div className='flex items-center justify-between gap-2 py-1'>
@@ -326,21 +322,7 @@ function CopyableField(props: {
           {text || '-'}
         </span>
       </div>
-      {text && (
-        <Button
-          type='button'
-          variant='ghost'
-          size='sm'
-          className='h-6 w-6 flex-shrink-0 p-0'
-          onClick={() => copyToClipboard(text)}
-        >
-          {hasCopied ? (
-            <Check className='h-3 w-3 text-green-600' />
-          ) : (
-            <Copy className='h-3 w-3' />
-          )}
-        </Button>
-      )}
+      {text && <CopyButton size='icon-xs' value={text} />}
     </div>
   )
 }
@@ -356,7 +338,6 @@ export function CodexUsageDialog({
   isRefreshing,
 }: CodexUsageDialogProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const [showRawJson, setShowRawJson] = useState(false)
 
   const payload: CodexUsagePayload | null = useMemo(() => {
@@ -562,20 +543,9 @@ export function CodexUsageDialog({
             {showRawJson && (
               <>
                 <div className='flex justify-end border-t px-3 py-2'>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => copyToClipboard(rawJsonText)}
-                    disabled={!rawJsonText}
-                  >
-                    {copiedText === rawJsonText ? (
-                      <Check className='mr-1.5 h-3.5 w-3.5 text-green-600' />
-                    ) : (
-                      <Copy className='mr-1.5 h-3.5 w-3.5' />
-                    )}
+                  <CopyButton variant='outline' size='sm' value={rawJsonText}>
                     {t('Copy')}
-                  </Button>
+                  </CopyButton>
                 </div>
                 <ScrollArea className='max-h-[50vh]'>
                   <pre className='bg-muted/30 m-0 p-3 text-xs break-words whitespace-pre-wrap'>

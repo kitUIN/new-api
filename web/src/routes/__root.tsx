@@ -26,7 +26,7 @@ import {
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
-import { useSystemConfig } from '@/hooks/use-system-config'
+import { useSystemBranding } from '@/hooks/use-system-config'
 import { Toaster } from '@/components/ui/sonner'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { saveAffiliateCode } from '@/features/auth/lib/storage'
@@ -36,7 +36,7 @@ import { getSetupStatus } from '@/features/setup/api'
 
 function RootComponent() {
   // Load system configuration (logo, system name, etc.) from backend
-  useSystemConfig({ autoLoad: true })
+  useSystemBranding()
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -62,7 +62,7 @@ function RootComponent() {
 
 // 缓存 setup 状态检查结果，避免每次导航都重复调用 API
 // 使用 localStorage 持久化，避免页面刷新后重复检查
-const SETUP_CHECKED_KEY = 'setup_status_checked'
+const SETUP_CHECKED_KEY = 'setup_status_checked:v2'
 
 function getSetupStatusFromCache(): boolean {
   try {
@@ -116,11 +116,13 @@ export const Route = createRootRouteWithContext<{
         return null
       })
 
-      if (status?.success && status.data && !status.data.status) {
+      if (status?.success && status.data?.status === false) {
         throw redirect({ to: '/setup' })
       }
-      setupStatusChecked = true
-      setSetupStatusCache(true)
+      if (status?.success && status.data?.status === true) {
+        setupStatusChecked = true
+        setSetupStatusCache(true)
+      }
     }
     // 用户认证状态完全依赖 localStorage 缓存
     // 如果用户有有效 session 但 localStorage 被清空，会被重定向到登录页重新登录

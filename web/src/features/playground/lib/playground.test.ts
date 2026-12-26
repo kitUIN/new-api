@@ -23,10 +23,19 @@ import {
   DEFAULT_PARAMETER_ENABLED,
   STORAGE_KEYS,
 } from '../constants'
+import { createUserMessage } from './message-utils'
 import { parameterSchema } from './parameters'
 import { buildChatCompletionPayload } from './payload-builder'
 import { resolvePlaygroundGroup, resolvePlaygroundModel } from './selection'
-import { loadParameterEnabled, saveParameterEnabled } from './storage'
+import {
+  loadParameterEnabled,
+  saveParameterEnabled,
+  loadMessages,
+  saveMessages,
+  clearPlaygroundData,
+  loadConfig,
+  saveConfig,
+} from './storage'
 
 test('default requests omit temperature for both response modes', () => {
   for (const stream of [true, false]) {
@@ -65,19 +74,19 @@ test('legacy temperature defaults migrate off while explicit new preferences per
     },
   })
   try {
-    assert.equal(loadParameterEnabled().temperature, undefined)
+    assert.equal(loadParameterEnabled(1).temperature, undefined)
     saved.set(
-      STORAGE_KEYS.PARAMETER_ENABLED,
+      STORAGE_KEYS.PARAMETER_ENABLED + ':1',
       JSON.stringify({ temperature: true, max_tokens: true })
     )
-    assert.deepEqual(loadParameterEnabled(), {
+    assert.deepEqual(loadParameterEnabled(1), {
       temperature: false,
       max_tokens: true,
     })
-    saveParameterEnabled({ temperature: true, seed: true })
-    assert.deepEqual(loadParameterEnabled(), { temperature: true, seed: true })
-    saveParameterEnabled(DEFAULT_PARAMETER_ENABLED)
-    assert.equal(loadParameterEnabled().temperature, false)
+    saveParameterEnabled(1, { temperature: true, seed: true })
+    assert.deepEqual(loadParameterEnabled(1), { temperature: true, seed: true })
+    saveParameterEnabled(1, DEFAULT_PARAMETER_ENABLED)
+    assert.equal(loadParameterEnabled(1).temperature, false)
   } finally {
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
     else Reflect.deleteProperty(globalThis, 'localStorage')
@@ -122,4 +131,40 @@ test('parameter validation accepts zero seed and rejects invalid ranges and frac
       false
     )
   }
+})
+
+test('history and drafts never cross accounts or inherit legacy messages', (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const saved = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+  })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  saved.set(
+    STORAGE_KEYS.MESSAGES,
+    JSON.stringify([createUserMessage('legacy')])
+  )
+  assert.equal(loadMessages(1), null)
+  saveMessages(1, [createUserMessage('private A')])
+  saveConfig(1, { model: 'a' })
+  assert.deepEqual(loadConfig(2), {})
+  const messages = [...(loadMessages(2) ?? []), createUserMessage('B')]
+  const request = buildChatCompletionPayload(
+    messages,
+    DEFAULT_CONFIG,
+    DEFAULT_PARAMETER_ENABLED
+  )
+  assert.deepEqual(request.messages, [{ role: 'user', content: 'B' }])
+  saveMessages(2, messages)
+  clearPlaygroundData(1)
+  assert.equal(loadMessages(1), null)
+  assert.deepEqual(loadMessages(2), messages)
 })

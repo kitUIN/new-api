@@ -20,11 +20,10 @@ import { useId } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Copy, ExternalLink } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -35,6 +34,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { CopyButton } from '@/components/copy-button'
 import {
   initialProxyID,
   openAIAccountsKey,
@@ -54,7 +54,6 @@ export function OpenAIOAuthDialog(props: {
   const { t } = useTranslation()
   const prefix = useId()
   const client = useQueryClient()
-  const { copyToClipboard } = useCopyToClipboard()
   const form = useForm<AccountInput>({
     resolver: zodResolver(accountInput),
     defaultValues: {
@@ -128,14 +127,9 @@ export function OpenAIOAuthDialog(props: {
                 {t('Open authorization page')}
               </Button>
               {url && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => void copyToClipboard(url)}
-                >
-                  <Copy aria-hidden='true' />
+                <CopyButton variant='outline' size='default' notify value={url}>
                   {t('Copy authorization link')}
-                </Button>
+                </CopyButton>
               )}
             </div>
             <div className='space-y-1'>

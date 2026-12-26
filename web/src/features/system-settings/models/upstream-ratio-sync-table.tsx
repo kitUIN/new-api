@@ -23,9 +23,8 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Loader2, Search } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -43,6 +42,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { DataTablePagination } from '@/components/data-table/pagination'
+import { SearchInput } from '@/components/search-input'
 import type { DifferencesMap, RatioType } from '../types'
 import { RATIO_TYPE_OPTIONS } from './constants'
 import { useUpstreamRatioSyncColumns } from './upstream-ratio-sync-columns'
@@ -220,16 +220,13 @@ export function UpstreamRatioSyncTable({
   return (
     <div className='space-y-4'>
       <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
-        <div className='relative flex-1'>
-          <Search className='text-muted-foreground absolute top-1/2 left-2 h-4 w-4 -translate-y-1/2' />
-          <Input
-            placeholder={t('Search model name...')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            disabled={isDisabled}
-            className='ps-8'
-          />
-        </div>
+        <SearchInput
+          placeholder={t('Search model name...')}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          disabled={isDisabled}
+          className='flex-1'
+        />
         <Select
           items={[
             { value: '__all__', label: t('All Types') },

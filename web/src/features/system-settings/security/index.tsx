@@ -20,9 +20,9 @@ import { SettingsPage } from '../components/settings-page'
 import type { SecuritySettings } from '../types'
 import {
   SECURITY_DEFAULT_SECTION,
-  getSecuritySectionContent,
   getSecuritySectionMeta,
-} from './section-registry.tsx'
+} from './section-meta'
+import { getSecuritySectionContent } from './section-registry.tsx'
 
 const defaultSecuritySettings: SecuritySettings = {
   ModelRequestRateLimitEnabled: false,

@@ -16,24 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import * as z from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Edit, Trash2, Save } from 'lucide-react'
+import { Edit, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getBgColorClass } from '@/lib/colors'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -70,10 +60,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
-import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentListToolbar } from './content-list-toolbar'
+import { useContentList } from './use-content-list'
 
 type ApiInfo = {
   id: number
@@ -118,12 +110,23 @@ const colorOptions = [
 
 export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOption = useUpdateOption({ notify: false })
   const apiInfoSchema = createApiInfoSchema(t)
-  const [apiInfoList, setApiInfoList] = useState<ApiInfo[]>([])
-  const [isEnabled, setIsEnabled] = useState(enabled)
-  const [hasChanges, setHasChanges] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const {
+    rows: apiInfoList,
+    setRows: setApiInfoList,
+    isEnabled,
+    setIsEnabled,
+    hasChanges,
+    markSaved,
+    selectedIds,
+    setSelectedIds,
+    toggleSelectAll,
+    toggleSelectOne,
+  } = useContentList<ApiInfo>(data, enabled, (item) => ({
+    ...item,
+    is_default: Boolean(item.is_default),
+  }))
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingApiInfo, setEditingApiInfo] = useState<ApiInfo | null>(null)
@@ -138,27 +141,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       color: 'blue',
     },
   })
-
-  useEffect(() => {
-    try {
-      const parsed = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        setApiInfoList(
-          parsed.map((item, idx) => ({
-            ...item,
-            id: item.id || idx + 1,
-            is_default: Boolean(item.is_default),
-          }))
-        )
-      }
-    } catch {
-      setApiInfoList([])
-    }
-  }, [data])
-
-  useEffect(() => {
-    setIsEnabled(enabled)
-  }, [enabled])
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
@@ -215,20 +197,18 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       setApiInfoList((prev) =>
         prev.filter((item) => item.id !== editingApiInfo.id)
       )
-      setHasChanges(true)
       toast.success(t('API info deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
       setApiInfoList((prev) =>
         prev.filter((item) => !selectedIds.includes(item.id))
       )
-      setSelectedIds([])
-      setHasChanges(true)
       toast.success(
         t('{{count}} API entries deleted. Click "Save Settings" to apply.', {
           count: selectedIds.length,
         })
       )
     }
+    setSelectedIds([])
     setShowDeleteDialog(false)
     setEditingApiInfo(null)
   }
@@ -251,32 +231,20 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       ])
       toast.success(t('API info added. Click "Save Settings" to apply.'))
     }
-    setHasChanges(true)
     setShowDialog(false)
   }
 
   const handleSaveAll = async () => {
     try {
-      const result = await updateOption.mutateAsync({
+      await updateOption.mutateAsync({
         key: 'console_setting.api_info',
         value: JSON.stringify(apiInfoList),
       })
-      if (result.success) {
-        setHasChanges(false)
-      }
+      markSaved(apiInfoList)
+      toast.success(t('Saved successfully'))
     } catch {
       toast.error(t('Failed to save API info'))
     }
-  }
-
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? apiInfoList.map((item) => item.id) : [])
-  }
-
-  const toggleSelectOne = (id: number, checked: boolean) => {
-    setSelectedIds((prev) =>
-      checked ? [...prev, id] : prev.filter((item) => item !== id)
-    )
   }
 
   const handleDefaultChange = (id: number, checked: boolean) => {
@@ -286,7 +254,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
         is_default: checked && item.id === id,
       }))
     )
-    setHasChanges(true)
   }
 
   const getColorClass = (color: string) => getBgColorClass(color)
@@ -294,39 +261,17 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   return (
     <SettingsSection title={t('API Addresses')}>
       <div className='space-y-4'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
-              <Plus className='mr-2 h-4 w-4' />
-              {t('Add API')}
-            </Button>
-            <Button
-              onClick={handleBatchDelete}
-              size='sm'
-              variant='destructive'
-              disabled={selectedIds.length === 0}
-            >
-              <Trash2 className='mr-2 h-4 w-4' />
-              {t('Delete (')}
-              {selectedIds.length})
-            </Button>
-            <Button
-              onClick={handleSaveAll}
-              size='sm'
-              variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
-            >
-              <Save className='mr-2 h-4 w-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
-            </Button>
-          </div>
-          <SettingsSwitchField
-            checked={isEnabled}
-            onCheckedChange={handleToggleEnabled}
-            label={t('Enabled')}
-            className='border-b-0 py-0'
-          />
-        </div>
+        <ContentListToolbar
+          addLabel={t('Add API')}
+          selectedCount={selectedIds.length}
+          saving={updateOption.isPending}
+          hasChanges={hasChanges}
+          enabled={isEnabled}
+          onEnabledChange={handleToggleEnabled}
+          onAdd={handleAdd}
+          onDelete={handleBatchDelete}
+          onSave={handleSaveAll}
+        />
 
         <div className='rounded-md border'>
           <Table>
@@ -563,24 +508,20 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Are you sure?')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteTarget === 'single'
-                ? 'This API shortcut will be removed from the list.'
-                : `${selectedIds.length} API shortcuts will be removed from the list.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete}>
-              {t('Delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={showDeleteDialog}
+        onOpenChange={setShowDeleteDialog}
+        title={t('Are you sure?')}
+        desc={t(
+          'Remove {{count}} item(s) from the list? Save settings to apply.',
+          {
+            count: deleteTarget === 'single' ? 1 : selectedIds.length,
+          }
+        )}
+        destructive
+        handleConfirm={confirmDelete}
+        confirmText={t('Delete')}
+      />
     </SettingsSection>
   )
 }

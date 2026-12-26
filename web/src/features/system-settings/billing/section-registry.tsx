@@ -24,7 +24,7 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import { splitPrices } from '../models/usd-prices'
 import type { BillingSettings } from '../types'
-import { createSectionRegistry } from '../utils/section-registry'
+import { billingSections } from './section-meta'
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -61,174 +61,134 @@ const getGroupDefaults = (settings: BillingSettings) => ({
     settings['group_ratio_setting.upstream_group_ratio_bindings'],
 })
 
-const BILLING_SECTIONS = [
-  {
-    id: 'quota',
-    titleKey: 'Quota Settings',
-    build: (settings: BillingSettings) => (
-      <QuotaSettingsSection
-        defaultValues={{
-          QuotaForNewUser: settings.QuotaForNewUser,
-          PreConsumedQuota: settings.PreConsumedQuota,
-          QuotaForInviter: settings.QuotaForInviter,
-          QuotaForInvitee: settings.QuotaForInvitee,
-          TopUpLink: settings.TopUpLink,
-          general_setting: {
-            docs_link: settings['general_setting.docs_link'],
-          },
-          quota_setting: {
-            traffic_free_mib: settings['quota_setting.traffic_free_mib'],
-            traffic_usd_per_mib: settings['quota_setting.traffic_usd_per_mib'],
-            enable_free_model_pre_consume:
-              settings['quota_setting.enable_free_model_pre_consume'],
-          },
-        }}
-      />
-    ),
-  },
-  {
-    id: 'currency',
-    titleKey: 'Currency & Display',
-    build: (settings: BillingSettings) => (
-      <PricingSection
-        defaultValues={{
-          USDExchangeRate: settings.USDExchangeRate,
-          DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
-          DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
-          general_setting: {
-            quota_display_type: parseCurrencyDisplayType(
-              settings['general_setting.quota_display_type']
-            ),
-            custom_currency_symbol:
-              settings['general_setting.custom_currency_symbol'] ?? '¤',
-            custom_currency_exchange_rate:
-              settings['general_setting.custom_currency_exchange_rate'] ?? 1,
-          },
-        }}
-      />
-    ),
-  },
-  {
-    id: 'model-pricing',
-    titleKey: 'Model Pricing',
-    build: (settings: BillingSettings) => (
-      <RatioSettingsCard
-        titleKey='Model Pricing'
-        modelDefaults={getModelDefaults(settings)}
-        groupDefaults={getGroupDefaults(settings)}
-        toolPricesDefault={settings['tool_price_setting.prices']}
-        visibleTabs={['models', 'tool-prices', 'upstream-sync']}
-      />
-    ),
-  },
-  {
-    id: 'group-pricing',
-    titleKey: 'Group Pricing',
-    build: (settings: BillingSettings) => (
-      <RatioSettingsCard
-        titleKey='Group Pricing'
-        modelDefaults={getModelDefaults(settings)}
-        groupDefaults={getGroupDefaults(settings)}
-        toolPricesDefault={settings['tool_price_setting.prices']}
-        visibleTabs={['groups']}
-      />
-    ),
-  },
-  {
-    id: 'payment',
-    titleKey: 'Payment Gateway',
-    build: (settings: BillingSettings) => (
-      <PaymentSettingsSection
-        defaultValues={{
-          PayAddress: settings.PayAddress,
-          EpayId: settings.EpayId,
-          EpayKey: settings.EpayKey,
-          Price: settings.Price,
-          MinTopUp: settings.MinTopUp,
-          CustomCallbackAddress: settings.CustomCallbackAddress,
-          PayMethods: settings.PayMethods,
-          AmountOptions: settings['payment_setting.amount_options'],
-          AmountDiscount: settings['payment_setting.amount_discount'],
-          StripeApiSecret: settings.StripeApiSecret,
-          StripeWebhookSecret: settings.StripeWebhookSecret,
-          StripePriceId: settings.StripePriceId,
-          StripeUnitPrice: settings.StripeUnitPrice,
-          StripeMinTopUp: settings.StripeMinTopUp,
-          StripePromotionCodesEnabled: settings.StripePromotionCodesEnabled,
-          CreemApiKey: settings.CreemApiKey,
-          CreemWebhookSecret: settings.CreemWebhookSecret,
-          CreemTestMode: settings.CreemTestMode,
-          CreemProducts: settings.CreemProducts,
-        }}
-        waffoDefaultValues={{
-          WaffoEnabled: settings.WaffoEnabled ?? false,
-          WaffoApiKey: settings.WaffoApiKey ?? '',
-          WaffoPrivateKey: settings.WaffoPrivateKey ?? '',
-          WaffoPublicCert: settings.WaffoPublicCert ?? '',
-          WaffoSandboxPublicCert: settings.WaffoSandboxPublicCert ?? '',
-          WaffoSandboxApiKey: settings.WaffoSandboxApiKey ?? '',
-          WaffoSandboxPrivateKey: settings.WaffoSandboxPrivateKey ?? '',
-          WaffoSandbox: settings.WaffoSandbox ?? false,
-          WaffoMerchantId: settings.WaffoMerchantId ?? '',
-          WaffoCurrency: settings.WaffoCurrency ?? 'USD',
-          WaffoUnitPrice: settings.WaffoUnitPrice ?? 1,
-          WaffoMinTopUp: settings.WaffoMinTopUp ?? 1,
-          WaffoNotifyUrl: settings.WaffoNotifyUrl ?? '',
-          WaffoReturnUrl: settings.WaffoReturnUrl ?? '',
-          WaffoPayMethods: settings.WaffoPayMethods ?? '[]',
-        }}
-        xznPayDefaultValues={{
-          XznPayEnabled: settings.XznPayEnabled ?? false,
-          XznPayGatewayURL:
-            settings.XznPayGatewayURL ?? 'https://pay.xzncraft.cn',
-          XznPayCallbackAddress: settings.XznPayCallbackAddress ?? '',
-          XznPayPID: settings.XznPayPID ?? '',
-          XznPaySignType: settings.XznPaySignType ?? 'MD5',
-          XznPayMD5Key: settings.XznPayMD5Key ?? '',
-          XznPayPrivateKey: settings.XznPayPrivateKey ?? '',
-          XznPayPublicKey: settings.XznPayPublicKey ?? '',
-          XznPayMinTopUp: settings.XznPayMinTopUp ?? 1,
-          XznPayMethods: settings.XznPayMethods ?? '[]',
-        }}
-        waffoPancakeDefaultValues={{
-          WaffoPancakeMerchantID: settings.WaffoPancakeMerchantID ?? '',
-          WaffoPancakePrivateKey: settings.WaffoPancakePrivateKey ?? '',
-          WaffoPancakeReturnURL: settings.WaffoPancakeReturnURL ?? '',
-        }}
-        waffoPancakeProvisionedStoreID={settings.WaffoPancakeStoreID ?? ''}
-        waffoPancakeProvisionedProductID={settings.WaffoPancakeProductID ?? ''}
-      />
-    ),
-  },
-  {
-    id: 'checkin',
-    titleKey: 'Check-in Rewards',
-    build: (settings: BillingSettings) => (
-      <CheckinSettingsSection
-        defaultValues={{
-          enabled: settings['checkin_setting.enabled'],
-          minQuota: settings['checkin_setting.min_quota'],
-          maxQuota: settings['checkin_setting.max_quota'],
-        }}
-      />
-    ),
-  },
-] as const
-
-export type BillingSectionId = (typeof BILLING_SECTIONS)[number]['id']
-
-const billingRegistry = createSectionRegistry<
-  BillingSectionId,
-  BillingSettings
+export const getBillingSectionContent = billingSections.render<
+  [BillingSettings]
 >({
-  sections: BILLING_SECTIONS,
-  defaultSection: 'quota',
-  basePath: '/system-settings/billing',
-  urlStyle: 'path',
+  quota: (settings: BillingSettings) => (
+    <QuotaSettingsSection
+      defaultValues={{
+        QuotaForNewUser: settings.QuotaForNewUser,
+        PreConsumedQuota: settings.PreConsumedQuota,
+        QuotaForInviter: settings.QuotaForInviter,
+        QuotaForInvitee: settings.QuotaForInvitee,
+        TopUpLink: settings.TopUpLink,
+        general_setting: {
+          docs_link: settings['general_setting.docs_link'],
+        },
+        quota_setting: {
+          traffic_free_mib: settings['quota_setting.traffic_free_mib'],
+          traffic_usd_per_mib: settings['quota_setting.traffic_usd_per_mib'],
+          enable_free_model_pre_consume:
+            settings['quota_setting.enable_free_model_pre_consume'],
+        },
+      }}
+    />
+  ),
+  currency: (settings: BillingSettings) => (
+    <PricingSection
+      defaultValues={{
+        USDExchangeRate: settings.USDExchangeRate,
+        DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
+        DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
+        general_setting: {
+          quota_display_type: parseCurrencyDisplayType(
+            settings['general_setting.quota_display_type']
+          ),
+          custom_currency_symbol:
+            settings['general_setting.custom_currency_symbol'] ?? '¤',
+          custom_currency_exchange_rate:
+            settings['general_setting.custom_currency_exchange_rate'] ?? 1,
+        },
+      }}
+    />
+  ),
+  'model-pricing': (settings: BillingSettings) => (
+    <RatioSettingsCard
+      titleKey='Model Pricing'
+      modelDefaults={getModelDefaults(settings)}
+      groupDefaults={getGroupDefaults(settings)}
+      toolPricesDefault={settings['tool_price_setting.prices']}
+      visibleTabs={['models', 'tool-prices', 'upstream-sync']}
+    />
+  ),
+  'group-pricing': (settings: BillingSettings) => (
+    <RatioSettingsCard
+      titleKey='Group Pricing'
+      modelDefaults={getModelDefaults(settings)}
+      groupDefaults={getGroupDefaults(settings)}
+      toolPricesDefault={settings['tool_price_setting.prices']}
+      visibleTabs={['groups']}
+    />
+  ),
+  payment: (settings: BillingSettings) => (
+    <PaymentSettingsSection
+      defaultValues={{
+        PayAddress: settings.PayAddress,
+        EpayId: settings.EpayId,
+        EpayKey: settings.EpayKey,
+        Price: settings.Price,
+        MinTopUp: settings.MinTopUp,
+        CustomCallbackAddress: settings.CustomCallbackAddress,
+        PayMethods: settings.PayMethods,
+        AmountOptions: settings['payment_setting.amount_options'],
+        AmountDiscount: settings['payment_setting.amount_discount'],
+        StripeApiSecret: settings.StripeApiSecret,
+        StripeWebhookSecret: settings.StripeWebhookSecret,
+        StripePriceId: settings.StripePriceId,
+        StripeUnitPrice: settings.StripeUnitPrice,
+        StripeMinTopUp: settings.StripeMinTopUp,
+        StripePromotionCodesEnabled: settings.StripePromotionCodesEnabled,
+        CreemApiKey: settings.CreemApiKey,
+        CreemWebhookSecret: settings.CreemWebhookSecret,
+        CreemTestMode: settings.CreemTestMode,
+        CreemProducts: settings.CreemProducts,
+      }}
+      waffoDefaultValues={{
+        WaffoEnabled: settings.WaffoEnabled ?? false,
+        WaffoApiKey: settings.WaffoApiKey ?? '',
+        WaffoPrivateKey: settings.WaffoPrivateKey ?? '',
+        WaffoPublicCert: settings.WaffoPublicCert ?? '',
+        WaffoSandboxPublicCert: settings.WaffoSandboxPublicCert ?? '',
+        WaffoSandboxApiKey: settings.WaffoSandboxApiKey ?? '',
+        WaffoSandboxPrivateKey: settings.WaffoSandboxPrivateKey ?? '',
+        WaffoSandbox: settings.WaffoSandbox ?? false,
+        WaffoMerchantId: settings.WaffoMerchantId ?? '',
+        WaffoCurrency: settings.WaffoCurrency ?? 'USD',
+        WaffoUnitPrice: settings.WaffoUnitPrice ?? 1,
+        WaffoMinTopUp: settings.WaffoMinTopUp ?? 1,
+        WaffoNotifyUrl: settings.WaffoNotifyUrl ?? '',
+        WaffoReturnUrl: settings.WaffoReturnUrl ?? '',
+        WaffoPayMethods: settings.WaffoPayMethods ?? '[]',
+      }}
+      xznPayDefaultValues={{
+        XznPayEnabled: settings.XznPayEnabled ?? false,
+        XznPayGatewayURL:
+          settings.XznPayGatewayURL ?? 'https://pay.xzncraft.cn',
+        XznPayCallbackAddress: settings.XznPayCallbackAddress ?? '',
+        XznPayPID: settings.XznPayPID ?? '',
+        XznPaySignType: settings.XznPaySignType ?? 'MD5',
+        XznPayMD5Key: settings.XznPayMD5Key ?? '',
+        XznPayPrivateKey: settings.XznPayPrivateKey ?? '',
+        XznPayPublicKey: settings.XznPayPublicKey ?? '',
+        XznPayMinTopUp: settings.XznPayMinTopUp ?? 1,
+        XznPayMethods: settings.XznPayMethods ?? '[]',
+      }}
+      waffoPancakeDefaultValues={{
+        WaffoPancakeMerchantID: settings.WaffoPancakeMerchantID ?? '',
+        WaffoPancakePrivateKey: settings.WaffoPancakePrivateKey ?? '',
+        WaffoPancakeReturnURL: settings.WaffoPancakeReturnURL ?? '',
+      }}
+      waffoPancakeProvisionedStoreID={settings.WaffoPancakeStoreID ?? ''}
+      waffoPancakeProvisionedProductID={settings.WaffoPancakeProductID ?? ''}
+    />
+  ),
+  checkin: (settings: BillingSettings) => (
+    <CheckinSettingsSection
+      defaultValues={{
+        enabled: settings['checkin_setting.enabled'],
+        minQuota: settings['checkin_setting.min_quota'],
+        maxQuota: settings['checkin_setting.max_quota'],
+      }}
+    />
+  ),
 })
-
-export const BILLING_SECTION_IDS = billingRegistry.sectionIds
-export const BILLING_DEFAULT_SECTION = billingRegistry.defaultSection
-export const getBillingSectionNavItems = billingRegistry.getSectionNavItems
-export const getBillingSectionContent = billingRegistry.getSectionContent
-export const getBillingSectionMeta = billingRegistry.getSectionMeta

@@ -41,13 +41,13 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { fetchActiveChatKey } from '@/features/chat/hooks/use-active-chat-key'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import {
   chatLinkRequiresApiKey,
   resolveChatUrl,
   type ChatPreset,
 } from '@/features/chat/lib/chat-links'
+import { fetchActiveChatKey } from '@/features/keys/hooks/use-active-chat-key'
 import { normalizeHref } from '../lib/url-utils'
 import type { NavChatPresets } from '../types'
 

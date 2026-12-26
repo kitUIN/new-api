@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { Loader2, RefreshCw, Trash2, Download, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Loader2, RefreshCw, Trash2, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getCommonHeaders } from '@/lib/api'
@@ -46,6 +46,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
+import { SearchInput } from '@/components/search-input'
 import {
   deleteOllamaModel,
   fetchModels as fetchModelsFromEndpoint,
@@ -63,14 +64,20 @@ import {
 import { useChannels } from '../channels-provider'
 
 const CHANNEL_TYPE_OLLAMA = 4
+const EMPTY_MODELS: OllamaModel[] = []
 
-export function OllamaModelsDialog({
-  open,
-  onOpenChange,
-}: {
+interface OllamaModelsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-}) {
+}
+export function OllamaModelsDialog(props: OllamaModelsDialogProps) {
+  const { currentRow } = useChannels()
+  return props.open ? (
+    <OllamaModelsForm key={currentRow?.id} {...props} />
+  ) : null
+}
+
+function OllamaModelsForm({ open, onOpenChange }: OllamaModelsDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { currentRow } = useChannels()
@@ -78,53 +85,8 @@ export function OllamaModelsDialog({
   const isOllamaChannel = currentRow?.type === CHANNEL_TYPE_OLLAMA
   const channelId = currentRow?.id
 
-  const [isFetching, setIsFetching] = useState(false)
-  const [models, setModels] = useState<OllamaModel[]>([])
-  const [selected, setSelected] = useState<string[]>([])
-  const [search, setSearch] = useState('')
-
-  const [pullName, setPullName] = useState('')
-  const [isPulling, setIsPulling] = useState(false)
-  const [pullProgress, setPullProgress] = useState<PullProgress | null>(null)
-  const pullAbortRef = useRef<AbortController | null>(null)
-
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
-  const [isDeleting, setIsDeleting] = useState(false)
-
-  const filteredModels = useMemo(() => {
-    if (!search.trim()) return models
-    const keyword = search.trim().toLowerCase()
-    return models.filter((m) => m.id.toLowerCase().includes(keyword))
-  }, [models, search])
-
-  const existingModels = useMemo(
-    () => parseModelsString(currentRow?.models ?? ''),
-    [currentRow?.models]
-  )
-
-  useEffect(() => {
-    if (!open) {
-      setModels([])
-      setSelected([])
-      setSearch('')
-      setPullName('')
-      setIsPulling(false)
-      setPullProgress(null)
-      pullAbortRef.current?.abort()
-      pullAbortRef.current = null
-      return
-    }
-
-    if (open && isOllamaChannel && channelId) {
-      void fetchOllamaModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isOllamaChannel, channelId])
-
-  const fetchOllamaModels = useCallback(async () => {
-    if (!channelId) return
-    setIsFetching(true)
+  const loadOllamaModels = async () => {
+    if (!channelId) return []
     try {
       let normalized: OllamaModel[] = []
       let lastErr = ''
@@ -163,41 +125,81 @@ export function OllamaModelsDialog({
         toast.error(lastErr || t('Failed to fetch models'))
       }
 
-      setModels(normalized)
-      setSelected((prev) => {
-        if (!prev.length) return normalized.map((m) => m.id)
-        const stillAvailable = prev.filter((id) =>
-          normalized.some((m) => m.id === id)
-        )
-        return stillAvailable.length
-          ? stillAvailable
-          : normalized.map((m) => m.id)
-      })
+      return normalized
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : undefined
       toast.error(msg || t('Failed to fetch models'))
-      setModels([])
-    } finally {
-      setIsFetching(false)
+      return []
     }
-  }, [channelId, currentRow, isOllamaChannel, t])
+  }
+
+  const {
+    data: models = EMPTY_MODELS,
+    isFetching,
+    refetch,
+  } = useQuery({
+    queryKey: ['ollama-models', channelId],
+    queryFn: loadOllamaModels,
+    enabled: Boolean(channelId && isOllamaChannel),
+    gcTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+
+  const [selection, setSelection] = useState<string[] | null>(null)
+  const allIds = useMemo(() => models.map((model) => model.id), [models])
+  const selected = selection ?? allIds
+
+  const fetchOllamaModels = async () => {
+    const { data } = await refetch()
+    const available = new Set(data?.map((model) => model.id))
+    setSelection((previous) => {
+      const retained = previous?.filter((id) => available.has(id))
+      return retained?.length ? retained : null
+    })
+  }
+
+  const [search, setSearch] = useState('')
+
+  const [pullName, setPullName] = useState('')
+  const [isPulling, setIsPulling] = useState(false)
+  const [pullProgress, setPullProgress] = useState<PullProgress | null>(null)
+  const pullAbortRef = useRef<AbortController | null>(null)
+
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  const filteredModels = useMemo(() => {
+    if (!search.trim()) return models
+    const keyword = search.trim().toLowerCase()
+    return models.filter((m) => m.id.toLowerCase().includes(keyword))
+  }, [models, search])
+
+  const existingModels = useMemo(
+    () => parseModelsString(currentRow?.models ?? ''),
+    [currentRow?.models]
+  )
 
   const toggleSelected = (modelId: string, checked: boolean) => {
-    setSelected((prev) => {
+    setSelection((previous) => {
+      const prev = previous ?? allIds
       if (checked) return prev.includes(modelId) ? prev : [...prev, modelId]
       return prev.filter((id) => id !== modelId)
     })
   }
 
   const selectAllFiltered = () => {
-    setSelected((prev) => {
-      const next = new Set(prev)
+    setSelection((prev) => {
+      const next = new Set(prev ?? allIds)
       filteredModels.forEach((m) => next.add(m.id))
       return Array.from(next)
     })
   }
 
-  const clearSelection = () => setSelected([])
+  const clearSelection = () => setSelection([])
 
   const applySelection = async (mode: 'append' | 'replace') => {
     if (!currentRow) return
@@ -358,13 +360,17 @@ export function OllamaModelsDialog({
     }
   }
 
+  useEffect(() => {
+    return () => {
+      pullAbortRef.current?.abort()
+    }
+  }, [])
+
   const close = () => {
     pullAbortRef.current?.abort()
     pullAbortRef.current = null
     onOpenChange(false)
   }
-
-  if (!open) return null
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -460,15 +466,12 @@ export function OllamaModelsDialog({
                     {t('Select models and apply to channel models list.')}
                   </p>
                 </div>
-                <div className='relative sm:w-72'>
-                  <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
-                  <Input
-                    placeholder={t('Search models...')}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className='pl-9'
-                  />
-                </div>
+                <SearchInput
+                  placeholder={t('Search models...')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className='sm:w-72'
+                />
               </div>
 
               <div className='flex flex-wrap gap-2'>

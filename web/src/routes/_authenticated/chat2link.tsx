@@ -23,9 +23,9 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useNavigationConfirmationStore } from '@/stores/navigation-confirmation-store'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
-import { useActiveChatKey } from '@/features/chat/hooks/use-active-chat-key'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import { resolveChatUrl } from '@/features/chat/lib/chat-links'
+import { useActiveChatKey } from '@/features/keys/hooks/use-active-chat-key'
 
 export const Route = createFileRoute('/_authenticated/chat2link')({
   component: Chat2LinkPage,

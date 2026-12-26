@@ -28,6 +28,7 @@ import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
 import { downloadCodexHelper } from '../api'
 import { detectHelperArch } from '../lib/codex-helper'
+import { invalidateApiKeys } from '../lib/queries'
 
 const mutationKey = ['codex-helper', 'quick-setup']
 
@@ -46,10 +47,7 @@ export function QuickSetupDownload(props: { compact?: boolean }) {
       await downloadCodexHelper(url, arch)
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['keys'] })
-      void queryClient.invalidateQueries({
-        queryKey: ['dashboard', 'overview', 'api-keys'],
-      })
+      invalidateApiKeys(queryClient)
       toast.success(
         t('API key created. Run the downloaded EXE and do not share it.')
       )

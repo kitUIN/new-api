@@ -29,8 +29,10 @@ import {
 } from 'react'
 import type { Element } from 'hast'
 import { CheckIcon, CopyIcon } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { type BundledLanguage, type ShikiTransformer } from 'shiki/bundle/web'
 import { cn } from '@/lib/utils'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
@@ -170,31 +172,25 @@ export const CodeBlockCopyButton = ({
   className,
   ...props
 }: CodeBlockCopyButtonProps) => {
-  const [isCopied, setIsCopied] = useState(false)
+  const { t } = useTranslation()
   const { code } = useContext(CodeBlockContext)
-
-  const copyToClipboard = async () => {
-    if (typeof window === 'undefined' || !navigator?.clipboard?.writeText) {
-      onError?.(new Error('Clipboard API not available'))
-      return
-    }
-
-    try {
-      await navigator.clipboard.writeText(code)
-      setIsCopied(true)
-      onCopy?.()
-      setTimeout(() => setIsCopied(false), timeout)
-    } catch (error) {
-      onError?.(error as Error)
-    }
+  const { copiedText, copyToClipboard } = useCopyToClipboard({
+    notify: onError ? false : 'error',
+    resetAfterMs: timeout,
+  })
+  const isCopied = copiedText === code
+  const handleCopy = async () => {
+    if (await copyToClipboard(code)) onCopy?.()
+    else onError?.(new Error(t('Failed to copy to clipboard')))
   }
-
   const Icon = isCopied ? CheckIcon : CopyIcon
 
   return (
     <Button
       className={cn('shrink-0', className)}
-      onClick={copyToClipboard}
+      type='button'
+      aria-label={isCopied ? t('Copied') : t('Copy to clipboard')}
+      onClick={handleCopy}
       size='icon'
       variant='ghost'
       {...props}

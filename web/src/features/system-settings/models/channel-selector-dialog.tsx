@@ -26,7 +26,6 @@ import {
   type ColumnDef,
   type RowSelectionState,
 } from '@tanstack/react-table'
-import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -56,6 +55,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { DataTablePagination } from '@/components/data-table/pagination'
+import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
 import type { UpstreamChannel } from '../types'
 import {
@@ -341,15 +341,12 @@ export function ChannelSelectorDialog({
 
         <div className='flex flex-1 flex-col gap-4 overflow-hidden'>
           <div className='flex items-center gap-2'>
-            <div className='relative flex-1'>
-              <Search className='text-muted-foreground absolute top-1/2 left-2 h-4 w-4 -translate-y-1/2' />
-              <Input
-                placeholder={t('Search by name or URL...')}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className='ps-8'
-              />
-            </div>
+            <SearchInput
+              placeholder={t('Search by name or URL...')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className='flex-1'
+            />
           </div>
 
           <div className='flex-1 overflow-auto rounded-md border'>

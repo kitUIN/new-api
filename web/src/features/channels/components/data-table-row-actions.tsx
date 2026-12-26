@@ -20,7 +20,6 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { type Row } from '@tanstack/react-table'
 import {
-  MoreHorizontal,
   Boxes,
   Pencil,
   TestTube,
@@ -29,31 +28,26 @@ import {
   Gauge,
   Download,
   Copy,
-  Power,
-  PowerOff,
   Key,
   Trash2,
   RefreshCw,
-  Loader2,
   BatteryCharging,
   BatteryLow,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import {
+  RowMenuTrigger,
+  TableActionButton,
+  ToggleStatusAction,
+} from '@/components/data-table/action-button'
 import { MODEL_FETCHABLE_TYPES } from '../constants'
 import {
   channelsQueryKeys,
@@ -98,8 +92,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     setOpen('test-channel')
   }
 
-  const handleDirectTest = async (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation()
+  const handleDirectTest = async () => {
     setIsTesting(true)
     try {
       await handleTestChannel(channel.id, undefined, () => {
@@ -110,8 +103,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     }
   }
 
-  const handleJuiceTest = async (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation()
+  const handleJuiceTest = async () => {
     setIsJuiceTesting(true)
     try {
       const success = await handleTestChannelJuice(channel.id)
@@ -124,10 +116,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     }
   }
 
-  const handleToggleJuiceTest = async (
-    e: React.MouseEvent<HTMLButtonElement>
-  ) => {
-    e.stopPropagation()
+  const handleToggleJuiceTest = async () => {
     setIsTogglingJuiceTest(true)
     try {
       const success = await handleUpdateChannelJuiceTestStatus(
@@ -162,10 +151,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     setOpen('multi-key-manage')
   }
 
-  const handleToggleStatus = async (
-    e?: React.MouseEvent<HTMLButtonElement>
-  ) => {
-    e?.stopPropagation()
+  const handleToggleStatus = async () => {
     setIsTogglingStatus(true)
     try {
       await handleToggleChannelStatus(channel.id, channel.status, queryClient)
@@ -176,132 +162,48 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   return (
     <div className='flex items-center justify-end gap-1'>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon-sm'
-              onClick={handleDirectTest}
-              disabled={isTesting}
-              aria-label={t('Test Connection')}
-            />
-          }
-        >
-          {isTesting ? (
-            <Loader2 className='size-4 animate-spin' />
-          ) : (
-            <Gauge className='size-4' />
-          )}
-        </TooltipTrigger>
-        <TooltipContent>{t('Test Connection')}</TooltipContent>
-      </Tooltip>
-
+      <TableActionButton
+        label={t('Test Connection')}
+        icon={Gauge}
+        onClick={handleDirectTest}
+        loading={isTesting}
+      />
       {channel.juice_test_eligible && (
         <>
           {channel.juice_test_enabled && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant='ghost'
-                    size='icon-sm'
-                    onClick={handleJuiceTest}
-                    disabled={isJuiceTesting || isTogglingJuiceTest}
-                    aria-label={t('Test Juice')}
-                  />
-                }
-              >
-                {isJuiceTesting ? (
-                  <Loader2 className='size-4 animate-spin' />
-                ) : (
-                  <BatteryCharging className='size-4' />
-                )}
-              </TooltipTrigger>
-              <TooltipContent>{t('Test Juice')}</TooltipContent>
-            </Tooltip>
+            <TableActionButton
+              label={t('Test Juice')}
+              icon={BatteryCharging}
+              onClick={handleJuiceTest}
+              loading={isJuiceTesting}
+              disabled={isTogglingJuiceTest}
+            />
           )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant='ghost'
-                  size='icon-sm'
-                  onClick={handleToggleJuiceTest}
-                  disabled={isJuiceTesting || isTogglingJuiceTest}
-                  aria-label={
-                    channel.juice_test_enabled
-                      ? t('Disable Juice detection')
-                      : t('Enable Juice detection')
-                  }
-                  className={
-                    channel.juice_test_enabled
-                      ? 'text-destructive hover:text-destructive'
-                      : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
-                  }
-                />
-              }
-            >
-              {isTogglingJuiceTest ? (
-                <Loader2 className='size-4 animate-spin' />
-              ) : channel.juice_test_enabled ? (
-                <BatteryLow className='size-4' />
-              ) : (
-                <BatteryCharging className='size-4' />
-              )}
-            </TooltipTrigger>
-            <TooltipContent>
-              {channel.juice_test_enabled
+          <TableActionButton
+            label={
+              channel.juice_test_enabled
                 ? t('Disable Juice detection')
-                : t('Enable Juice detection')}
-            </TooltipContent>
-          </Tooltip>
+                : t('Enable Juice detection')
+            }
+            icon={channel.juice_test_enabled ? BatteryLow : BatteryCharging}
+            onClick={handleToggleJuiceTest}
+            loading={isTogglingJuiceTest}
+            disabled={isJuiceTesting}
+            className={
+              channel.juice_test_enabled
+                ? 'text-destructive hover:text-destructive'
+                : 'text-success hover:text-success'
+            }
+          />
         </>
       )}
-
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon-sm'
-              onClick={handleToggleStatus}
-              disabled={isTogglingStatus}
-              aria-label={isEnabled ? t('Disable') : t('Enable')}
-              className={
-                isEnabled
-                  ? 'text-destructive hover:text-destructive'
-                  : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
-              }
-            />
-          }
-        >
-          {isTogglingStatus ? (
-            <Loader2 className='size-4 animate-spin' />
-          ) : isEnabled ? (
-            <PowerOff className='size-4' />
-          ) : (
-            <Power className='size-4' />
-          )}
-        </TooltipTrigger>
-        <TooltipContent>
-          {isEnabled ? t('Disable') : t('Enable')}
-        </TooltipContent>
-      </Tooltip>
-
+      <ToggleStatusAction
+        enabled={isEnabled}
+        loading={isTogglingStatus}
+        onClick={handleToggleStatus}
+      />
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant='ghost'
-              className='data-popup-open:bg-muted flex h-8 w-8 p-0'
-            />
-          }
-        >
-          <MoreHorizontal className='h-4 w-4' />
-          <span className='sr-only'>{t('Open menu')}</span>
-        </DropdownMenuTrigger>
+        <RowMenuTrigger />
         <DropdownMenuContent align='end' className='w-48'>
           {/* Edit */}
           <DropdownMenuItem onClick={handleEdit}>

@@ -22,7 +22,6 @@ import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
   ModelOption,
-  GroupOption,
 } from './types'
 
 /**
@@ -51,30 +50,5 @@ export async function getUserModels(group: string): Promise<ModelOption[]> {
   return data.data.map((model: string) => ({
     label: model,
     value: model,
-  }))
-}
-
-/**
- * Get user groups
- */
-export async function getUserGroups(): Promise<GroupOption[]> {
-  const res = await api.get(API_ENDPOINTS.USER_GROUPS)
-  const { data } = res
-
-  if (!data.success || !data.data) {
-    throw new Error(data.message || 'Failed to load playground groups')
-  }
-
-  const groupData = data.data as Record<
-    string,
-    { label?: string; desc: string; ratio: number | string }
-  >
-
-  // label is for button display (name only); desc is for dropdown content
-  return Object.entries(groupData).map(([group, info]) => ({
-    label: info.label || group,
-    value: group,
-    ratio: info.ratio,
-    desc: info.desc,
   }))
 }

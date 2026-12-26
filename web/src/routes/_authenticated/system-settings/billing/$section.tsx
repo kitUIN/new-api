@@ -21,13 +21,13 @@ import { BillingSettings } from '@/features/system-settings/billing'
 import {
   BILLING_DEFAULT_SECTION,
   BILLING_SECTION_IDS,
-} from '@/features/system-settings/billing/section-registry.tsx'
+} from '@/features/system-settings/billing/section-meta'
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/billing/$section'
 )({
   beforeLoad: ({ params }) => {
-    const validSections = BILLING_SECTION_IDS as unknown as string[]
+    const validSections = BILLING_SECTION_IDS as readonly string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/system-settings/billing/$section',

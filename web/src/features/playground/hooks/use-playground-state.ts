@@ -16,8 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useCallback } from 'react'
-import { DEFAULT_CONFIG, DEFAULT_PARAMETER_ENABLED } from '../constants'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_PARAMETER_ENABLED,
+  MESSAGE_STATUS,
+} from '../constants'
 import {
   loadConfig,
   saveConfig,
@@ -36,22 +40,22 @@ import type {
 /**
  * Main state management hook for playground
  */
-export function usePlaygroundState() {
+export function usePlaygroundState(userId: number) {
   // Load initial state from localStorage
   const [config, setConfig] = useState<PlaygroundConfig>(() => {
-    const savedConfig = loadConfig()
+    const savedConfig = loadConfig(userId)
     return { ...DEFAULT_CONFIG, ...savedConfig }
   })
 
   const [parameterEnabled, setParameterEnabled] = useState<ParameterEnabled>(
     () => {
-      const saved = loadParameterEnabled()
+      const saved = loadParameterEnabled(userId)
       return { ...DEFAULT_PARAMETER_ENABLED, ...saved }
     }
   )
 
   const [messages, setMessages] = useState<Message[]>(() => {
-    return loadMessages() || []
+    return loadMessages(userId) || []
   })
 
   // Update config with automatic save
@@ -59,11 +63,11 @@ export function usePlaygroundState() {
     <K extends keyof PlaygroundConfig>(key: K, value: PlaygroundConfig[K]) => {
       setConfig((prev) => {
         const updated = { ...prev, [key]: value }
-        saveConfig(updated)
+        saveConfig(userId, updated)
         return updated
       })
     },
-    []
+    [userId]
   )
 
   // Update parameter enabled with automatic save
@@ -71,38 +75,51 @@ export function usePlaygroundState() {
     (key: keyof ParameterEnabled, value: boolean) => {
       setParameterEnabled((prev) => {
         const updated = { ...prev, [key]: value }
-        saveParameterEnabled(updated)
+        saveParameterEnabled(userId, updated)
         return updated
       })
     },
-    []
+    [userId]
   )
 
   const updateParameters = useCallback(
     (values: PlaygroundParameters, enabled: ParameterEnabled) => {
       setConfig((prev) => {
         const updated = { ...prev, ...values }
-        saveConfig(updated)
+        saveConfig(userId, updated)
         return updated
       })
       setParameterEnabled(enabled)
-      saveParameterEnabled(enabled)
+      saveParameterEnabled(userId, enabled)
     },
-    []
+    [userId]
   )
 
-  // Update messages with automatic save
-  const updateMessages = useCallback(
-    (updater: Message[] | ((prev: Message[]) => Message[])) => {
-      setMessages((prev) => {
-        const newMessages =
-          typeof updater === 'function' ? updater(prev) : updater
-        saveMessages(newMessages)
-        return newMessages
-      })
-    },
-    []
-  )
+  // Buffer streaming chunks without serializing the full conversation on each token.
+  const pending = useRef<Message[] | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const flush = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    if (pending.current) saveMessages(userId, pending.current)
+    pending.current = null
+  }, [userId])
+
+  useEffect(() => {
+    pending.current = messages
+    if (messages.at(-1)?.status !== MESSAGE_STATUS.STREAMING) flush()
+    else timer.current ??= setTimeout(flush, 500)
+  }, [messages, flush])
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [flush])
+
+  const updateMessages = setMessages
 
   // Clear all messages
   const clearMessages = useCallback(() => {
@@ -113,9 +130,9 @@ export function usePlaygroundState() {
   const resetConfig = useCallback(() => {
     setConfig(DEFAULT_CONFIG)
     setParameterEnabled(DEFAULT_PARAMETER_ENABLED)
-    saveConfig(DEFAULT_CONFIG)
-    saveParameterEnabled(DEFAULT_PARAMETER_ENABLED)
-  }, [])
+    saveConfig(userId, DEFAULT_CONFIG)
+    saveParameterEnabled(userId, DEFAULT_PARAMETER_ENABLED)
+  }, [userId])
 
   return {
     // State

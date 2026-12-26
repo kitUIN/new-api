@@ -21,44 +21,48 @@ import {
   getUserAvatarFallback,
   getUserAvatarStyle,
 } from '@/lib/avatar'
+import { formatUserSecondary, getUserDisplayName } from '@/lib/user-identity'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { formatUserSecondary, getUserDisplayName } from '../lib/stats-user'
 
-export function UserAvatar(props: {
+type UserIdentityProps = {
   displayName?: string
   username?: string
   userId?: number
   qqId?: string
   className?: string
-}) {
-  const avatarName = getUserDisplayName(
+}
+
+type UserAvatarProps = UserIdentityProps & {
+  src?: string
+  fallbackClassName?: string
+  masked?: boolean
+}
+
+export function UserAvatar(props: UserAvatarProps) {
+  const name = getUserDisplayName(
     props.displayName,
     props.username,
     props.userId
   )
-  const avatarUrl = getQQAvatarUrl(props.qqId)
-
+  const image = props.masked
+    ? undefined
+    : props.src || getQQAvatarUrl(props.qqId)
   return (
-    <Avatar className={cn('ring-border/60 size-6 ring-1', props.className)}>
-      {avatarUrl && <AvatarImage src={avatarUrl} alt={avatarName} />}
+    <Avatar className={cn('size-7 shrink-0', props.className)}>
+      {image && <AvatarImage src={image} alt={name} />}
       <AvatarFallback
-        className='text-[10px] font-semibold text-white'
-        style={getUserAvatarStyle(avatarName)}
+        className={cn('text-xs font-semibold', props.fallbackClassName)}
+        style={props.masked ? undefined : getUserAvatarStyle(name)}
       >
-        {getUserAvatarFallback(avatarName)}
+        {props.masked ? '•' : getUserAvatarFallback(name)}
       </AvatarFallback>
     </Avatar>
   )
 }
 
-export function UserIdentity(props: {
-  displayName?: string
-  username?: string
-  userId?: number
-  qqId?: string
-}) {
-  const primary = getUserDisplayName(
+export function UserIdentity(props: UserIdentityProps) {
+  const name = getUserDisplayName(
     props.displayName,
     props.username,
     props.userId
@@ -68,23 +72,27 @@ export function UserIdentity(props: {
     props.username,
     props.userId
   )
-
   return (
-    <div className='flex max-w-80 min-w-0 items-center gap-2'>
-      <UserAvatar
-        displayName={props.displayName}
-        username={props.username}
-        userId={props.userId}
-        qqId={props.qqId}
-      />
-      <div className='min-w-0'>
-        <div className='truncate font-medium'>{primary}</div>
+    <span
+      className={cn(
+        'flex max-w-80 min-w-0 items-center gap-2 text-left',
+        props.className
+      )}
+    >
+      <UserAvatar displayName={name} qqId={props.qqId} />
+      <span className='min-w-0'>
+        <span className='block truncate text-sm font-medium' title={name}>
+          {name}
+        </span>
         {secondary && (
-          <div className='text-muted-foreground truncate text-xs'>
+          <span
+            className='text-muted-foreground block truncate text-xs'
+            title={secondary}
+          >
             {secondary}
-          </div>
+          </span>
         )}
-      </div>
-    </div>
+      </span>
+    </span>
   )
 }

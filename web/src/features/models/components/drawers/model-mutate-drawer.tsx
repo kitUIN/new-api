@@ -16,15 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useState } from 'react'
 import * as z from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import { useAuthStore } from '@/stores/auth-store'
+import { ROLE } from '@/lib/roles'
+import { useEditRecord } from '@/hooks/use-edit-record'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   Form,
   FormControl,
@@ -45,44 +47,32 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import {
   SideDrawerSection,
-  sideDrawerContentClassName,
-  sideDrawerFooterClassName,
   sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
+import { FormDrawer } from '@/components/form-drawer'
 import { JsonEditor } from '@/components/json-editor'
 import { TagInput } from '@/components/tag-input'
-import {
-  useSystemOptions,
-  getOptionValue,
-} from '@/features/system-settings/hooks/use-system-options'
+import { systemOptionsQueryOptions } from '@/features/system-settings/hooks/use-system-options'
 import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
 import {
-  combinedPriceUpdate,
   priceFields,
-  type PriceCatalog,
   type PriceField,
-  parsePriceRow,
 } from '@/features/system-settings/models/usd-prices'
-import type { ModelSettings } from '@/features/system-settings/types'
-import { safeJsonParse } from '@/features/system-settings/utils/json-parser'
 import { createModel, updateModel, getModel, getVendors } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys, parseModelTags } from '../../lib'
+import {
+  modelPriceUpdate,
+  pricingChange,
+  readModelPrices,
+  saveModelChanges,
+  type ModelPrices,
+} from '../../lib/model-pricing-change'
 import type { Model } from '../../types'
 
 // Extended schema for ratio configuration (internal form state only)
@@ -122,260 +112,177 @@ type ModelMutateDrawerProps = {
   currentRow?: Model | null
 }
 
-export function ModelMutateDrawer({
+export function ModelMutateDrawer(props: ModelMutateDrawerProps) {
+  if (!props.open) return null
+  return <ModelEditor key={props.currentRow?.id ?? 'new'} {...props} />
+}
+
+function ModelEditor({
   open,
-  onOpenChange,
   currentRow,
+  onOpenChange,
 }: ModelMutateDrawerProps) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const isEditing = Boolean(currentRow?.id)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // Fetch vendors for dropdown
+  const [pricingOnly, setPricingOnly] = useState(false)
+  const canEditPricing = useAuthStore(
+    (state) => (state.auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN
+  )
+  const detail = useEditRecord(currentRow?.id, getModel)
+  const prices = useQuery({
+    ...systemOptionsQueryOptions,
+    enabled: canEditPricing,
+    select: readModelPrices,
+  })
+  const pricesFailed = canEditPricing && !prices.data && prices.isError
+  const submitLabel = isEditing ? t('Update Model') : t('Save changes')
+  return (
+    <FormDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isEditing ? t('Edit Model') : t('Create Model')}
+      description={
+        isEditing
+          ? t("Update model configuration and click save when you're done.")
+          : t(
+              'Add a new model to the system by providing the necessary information.'
+            )
+      }
+      formId='model-form'
+      className='sm:max-w-2xl'
+      pending={isSubmitting}
+      loading={
+        (isEditing && detail.isPending) || (canEditPricing && prices.isPending)
+      }
+      loadFailed={(isEditing && detail.isError) || pricesFailed}
+      onRetry={() => {
+        if (isEditing && detail.isError) void detail.refetch()
+        if (pricesFailed) void prices.refetch()
+      }}
+      submitLabel={pricingOnly ? t('Retry') : submitLabel}
+    >
+      <ModelEditorForm
+        model={detail.data}
+        initialName={currentRow?.model_name}
+        onClose={() => onOpenChange(false)}
+        setIsSubmitting={setIsSubmitting}
+        prices={canEditPricing ? prices.data : undefined}
+        pricingOnly={pricingOnly}
+        onPricingFailure={() => setPricingOnly(true)}
+      />
+    </FormDrawer>
+  )
+}
+
+function ModelEditorForm(props: {
+  model?: Model
+  initialName?: string
+  prices?: ModelPrices
+  pricingOnly: boolean
+  onPricingFailure: () => void
+  onClose: () => void
+  setIsSubmitting: (value: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { model, pricingOnly } = props
   const { data: vendorsData } = useQuery({
-    queryKey: vendorsQueryKeys.list(),
+    queryKey: vendorsQueryKeys.list({ page_size: 1000 }),
     queryFn: () => getVendors({ page_size: 1000 }),
-    enabled: open,
   })
-
   const vendors = vendorsData?.data?.items || []
+  const updateOption = useUpdateOption({ notify: false })
 
-  // Fetch model detail if editing
-  const { data: modelData } = useQuery({
-    queryKey: modelsQueryKeys.detail(currentRow?.id || 0),
-    queryFn: () => getModel(currentRow!.id),
-    enabled: open && isEditing,
-  })
-
-  // Fetch system options for ratio configuration
-  const { data: systemOptionsData } = useSystemOptions()
-
-  const updateOption = useUpdateOption()
-
-  // Get model settings from system options
-  const modelSettings = useMemo(() => {
-    if (!systemOptionsData?.data) return null
-    const defaultModelSettings: ModelSettings = {
-      'global.pass_through_request_enabled': false,
-      'global.thinking_model_blacklist': '[]',
-      'global.chat_completions_to_responses_policy': '{}',
-      'general_setting.ping_interval_enabled': false,
-      'general_setting.ping_interval_seconds': 60,
-      'gemini.safety_settings': '',
-      'gemini.version_settings': '',
-      'gemini.supported_imagine_models': '',
-      'gemini.thinking_adapter_enabled': false,
-      'gemini.thinking_adapter_budget_tokens_percentage': 0.6,
-      'gemini.function_call_thought_signature_enabled': false,
-      'gemini.remove_function_response_id_enabled': true,
-      'claude.model_headers_settings': '',
-      'claude.default_max_tokens': '',
-      'claude.thinking_adapter_enabled': true,
-      'claude.thinking_adapter_budget_tokens_percentage': 0.8,
-      ModelPrice: '',
-      ModelTokenPrices: '{}',
-      ExposeRatioEnabled: false,
-      'billing_setting.billing_mode': '{}',
-      'billing_setting.billing_expr': '{}',
-      'tool_price_setting.prices': '{}',
-      TopupGroupRatio: '',
-      GroupRatio: '',
-      UserUsableGroups: '',
-      GroupGroupRatio: '',
-      GroupTypes: '{}',
-      'group_ratio_setting.group_drawing_resolutions': '{}',
-      'group_ratio_setting.group_opening_hours': '{}',
-      'group_ratio_setting.subscription_model_ratios': '{}',
-      'group_ratio_setting.group_timed_ratios': '{}',
-      'group_ratio_setting.group_combinations': '{}',
-      AutoGroups: '',
-      AutoGroupOrderType: 'priority',
-      DefaultUseAutoGroup: false,
-      RuleAutoGroupsEnabled: true,
-      'group_ratio_setting.group_special_usable_group': '{}',
-      'group_ratio_setting.upstream_group_ratio_bindings': '{}',
-      'grok.violation_deduction_enabled': false,
-      'grok.violation_deduction_amount': 0,
-      'channel_affinity_setting.enabled': false,
-      'channel_affinity_setting.switch_on_success': true,
-      'channel_affinity_setting.max_entries': 100000,
-      'channel_affinity_setting.default_ttl_seconds': 3600,
-      'channel_affinity_setting.auto_group_reset_seconds': 18000,
-      'channel_affinity_setting.rules': '[]',
-      'model_deployment.ionet.api_key': '',
-      'model_deployment.ionet.enabled': false,
-    }
-    return getOptionValue(systemOptionsData.data, defaultModelSettings)
-  }, [systemOptionsData])
-
+  // Seed once. A background price refresh must not replace a live draft.
+  const [initialPrices] = useState(props.prices)
+  const name = model?.model_name ?? props.initialName ?? ''
+  const fixed = initialPrices?.fixed[name]
+  const tokens = initialPrices?.token[name] ?? {}
   const form = useForm<ExtendedModelFormValues>({
     resolver: zodResolver(extendedModelFormSchema),
     defaultValues: {
-      model_name: '',
-      description: '',
-      icon: '',
-      tags: [],
-      vendor_id: undefined,
-      endpoints: '',
-      name_rule: 0,
-      status: true,
-      sync_official: true,
-      pricingMode: 'per-token',
-      price: '',
-      pricing: {},
+      id: model?.id,
+      model_name: name,
+      description: model?.description || '',
+      icon: model?.icon || '',
+      tags: model ? parseModelTags(model.tags) : [],
+      vendor_id: model?.vendor_id,
+      endpoints: model?.endpoints || '',
+      name_rule: model?.name_rule ?? 0,
+      status: model ? model.status === 1 : true,
+      sync_official: model ? model.sync_official === 1 : true,
+      pricingMode: fixed != null ? 'per-request' : 'per-token',
+      price: fixed?.toString() ?? '',
+      pricing: Object.fromEntries(
+        Object.entries(tokens).map(([key, value]) => [key, String(value)])
+      ),
     },
   })
-
   const pricingMode = form.watch('pricingMode')
-  const oldModelName = isEditing ? modelData?.data?.model_name : undefined
-  // Load the model and prices together into the same form.
 
-  useEffect(() => {
-    if (open && isEditing && modelData?.data) {
-      const model = modelData.data
-
-      // Base model data reset
-      const baseModelData = {
-        id: model.id,
-        model_name: model.model_name,
-        description: model.description || '',
-        icon: model.icon || '',
-        tags: parseModelTags(model.tags),
-        vendor_id: model.vendor_id,
-        endpoints: model.endpoints || '',
-        name_rule: model.name_rule || 0,
-        status: model.status === 1,
-        sync_official: model.sync_official === 1,
-        price: '',
-        pricing: {},
-      }
-
-      const fixed = safeJsonParse<Record<string, number>>(
-        modelSettings?.ModelPrice || '{}',
-        { fallback: {} }
-      )
-      const prices = safeJsonParse<PriceCatalog>(
-        modelSettings?.ModelTokenPrices || '{}',
-        { fallback: {} }
-      )
-      const name = model.model_name
-      form.reset({
-        ...baseModelData,
-        pricingMode: fixed[name] != null ? 'per-request' : 'per-token',
-        price: fixed[name]?.toString() ?? '',
-        pricing: Object.fromEntries(
-          Object.entries(prices[name] ?? {}).map(([k, v]) => [k, String(v)])
-        ),
-      })
-    } else if (open && !isEditing) {
-      // Pre-fill model name if passed from missing models
-      form.reset({
-        pricingMode: 'per-token',
-        model_name: currentRow?.model_name || '',
-        description: '',
-        icon: '',
-        tags: [],
-        vendor_id: undefined,
-        endpoints: '',
-        name_rule: 0,
-        status: true,
-        sync_official: true,
-        price: '',
-        pricing: {},
-      })
-    }
-  }, [open, isEditing, modelData, currentRow, form, modelSettings])
-
-  const onSubmit = useCallback(
-    async (values: ExtendedModelFormValues): Promise<void> => {
-      setIsSubmitting(true)
-      try {
-        const submitData = {
-          ...values,
-          id: isEditing ? currentRow!.id : undefined,
-          tags: Array.isArray(values.tags) ? values.tags.join(',') : '',
-          status: values.status ? 1 : 0,
-          sync_official: values.sync_official ? 1 : 0,
-        }
-
-        const { price, pricing, pricingMode, ...modelData } = submitData
-        const prices =
-          pricingMode === 'per-token' ? parsePriceRow(pricing) : undefined
-        if (
-          pricingMode === 'per-request' &&
-          price &&
-          (!Number.isFinite(Number(price)) || Number(price) < 0)
-        )
-          throw new Error('Invalid USD price')
-        const response = isEditing
-          ? await updateModel({ ...modelData, id: currentRow!.id })
-          : await createModel(modelData)
-
-        if (response.success) {
-          if (modelSettings) {
-            const catalog: PriceCatalog = JSON.parse(
-              modelSettings.ModelTokenPrices || '{}'
-            )
-            const fixed: Record<string, number> = JSON.parse(
-              modelSettings.ModelPrice || '{}'
-            )
-            const name = values.model_name
-            const original = JSON.stringify(catalog)
-            const origFixed = JSON.stringify(fixed)
-            if (oldModelName && oldModelName !== name) {
-              delete catalog[oldModelName]
-              delete fixed[oldModelName]
-            }
-            if (pricingMode === 'per-request') {
-              if (price) fixed[name] = Number(price)
-              else delete fixed[name]
-              delete catalog[name]
-            } else {
-              delete fixed[name]
-              if (prices) catalog[name] = prices
-              else delete catalog[name]
-            }
-            const tokens = JSON.stringify(catalog)
-            const perCall = JSON.stringify(fixed)
-            if (original !== tokens || origFixed !== perCall) {
-              let request = combinedPriceUpdate(tokens, perCall)
-              if (original === tokens)
-                request = { key: 'ModelPrice', value: perCall }
-              if (origFixed === perCall)
-                request = { key: 'ModelTokenPrices', value: tokens }
-              const result = await updateOption.mutateAsync(request)
-              if (!result.success) return
-            }
+  const onSubmit = async (values: ExtendedModelFormValues) => {
+    props.setIsSubmitting(true)
+    try {
+      if (pricingOnly && !props.prices) throw new Error('Failed to save')
+      const {
+        price: _price,
+        pricing: _pricing,
+        pricingMode: _mode,
+        ...metadata
+      } = values
+      const change = props.prices
+        ? pricingChange(values, model?.model_name)
+        : null
+      const needsPricing =
+        change &&
+        initialPrices &&
+        (pricingOnly || modelPriceUpdate(initialPrices, change) !== null)
+      const result = await saveModelChanges({
+        pricingOnly,
+        saveMetadata: async () => {
+          const data = {
+            ...metadata,
+            tags: values.tags.join(','),
+            status: values.status ? 1 : 0,
+            sync_official: values.sync_official ? 1 : 0,
           }
-
-          toast.success(
-            isEditing
-              ? 'Model updated successfully'
-              : 'Model created successfully'
-          )
-          queryClient.invalidateQueries({ queryKey: modelsQueryKeys.lists() })
-          queryClient.invalidateQueries({ queryKey: ['system-options'] })
-          onOpenChange(false)
-        } else {
-          toast.error(response.message || 'Operation failed')
-        }
-      } catch (error: unknown) {
-        toast.error(t((error as Error)?.message || 'Operation failed'))
-      } finally {
-        setIsSubmitting(false)
+          const response = model
+            ? await updateModel({ ...data, id: model.id })
+            : await createModel(data)
+          if (!response.success)
+            throw new Error(response.message || 'Operation failed')
+          void queryClient.invalidateQueries({ queryKey: modelsQueryKeys.all })
+        },
+        savePrices: async () => {
+          if (!change || !needsPricing) return
+          const latest = await queryClient.fetchQuery({
+            ...systemOptionsQueryOptions,
+            staleTime: 0,
+          })
+          const request = modelPriceUpdate(readModelPrices(latest), change)
+          if (request) await updateOption.mutateAsync(request)
+        },
+      })
+      if (result.pricingPending) {
+        props.onPricingFailure()
+        toast.error(
+          result.error instanceof Error
+            ? t(result.error.message)
+            : t('Failed to save')
+        )
+        return
       }
-    },
-    [
-      isEditing,
-      currentRow,
-      queryClient,
-      onOpenChange,
-      oldModelName,
-      modelSettings,
-      updateOption,
-      t,
-    ]
-  )
+      toast.success(t('Saved successfully'))
+      props.onClose()
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? t(error.message) : t('Operation failed')
+      )
+    } finally {
+      props.setIsSubmitting(false)
+    }
+  }
 
   const handleFillEndpointTemplate = (templateKey: string) => {
     const template = ENDPOINT_TEMPLATES[templateKey]
@@ -386,29 +293,24 @@ export function ModelMutateDrawer({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
-        <SheetHeader className={sideDrawerHeaderClassName()}>
-          <SheetTitle>
-            {isEditing ? t('Edit Model') : t('Create Model')}
-          </SheetTitle>
-          <SheetDescription>
-            {isEditing
-              ? t("Update model configuration and click save when you're done.")
-              : t(
-                  'Add a new model to the system by providing the necessary information.'
-                )}
-          </SheetDescription>
-        </SheetHeader>
-
-        <Form {...form}>
-          <form
-            id='model-form'
-            onSubmit={form.handleSubmit(
-              onSubmit as Parameters<typeof form.handleSubmit>[0]
-            )}
-            className={sideDrawerFormClassName()}
-          >
+    <Form {...form}>
+      <form
+        id='model-form'
+        onSubmit={form.handleSubmit(onSubmit)}
+        className={sideDrawerFormClassName()}
+      >
+        {pricingOnly && (
+          <Alert variant='destructive'>
+            <AlertDescription>
+              {form.getValues('model_name')} ·{' '}
+              {t(
+                'Model saved. Pricing was not saved. Retry to save pricing only.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+        {!pricingOnly && (
+          <>
             {/* Basic Information */}
             <SideDrawerSection>
               <h3 className='text-sm font-semibold'>
@@ -640,73 +542,74 @@ export function ModelMutateDrawer({
                 )}
               />
             </SideDrawerSection>
-
-            {modelSettings && (
-              <SideDrawerSection>
-                <h3 className='text-sm font-medium'>{t('Model pricing')}</h3>
-                <RadioGroup
-                  value={pricingMode}
-                  onValueChange={(v) =>
-                    form.setValue('pricingMode', v as PricingMode, {
-                      shouldDirty: true,
-                    })
-                  }
-                  className='flex gap-5'
-                >
-                  <Label>
-                    <RadioGroupItem value='per-token' />
-                    {t('Per-token')}
-                  </Label>
-                  <Label>
-                    <RadioGroupItem value='per-request' />
-                    {t('Per-request')}
-                  </Label>
-                </RadioGroup>
-                {pricingMode === 'per-request' ? (
+          </>
+        )}
+        {props.prices && (
+          <SideDrawerSection>
+            <h3 className='text-sm font-medium'>{t('Model pricing')}</h3>
+            <RadioGroup
+              value={pricingMode}
+              onValueChange={(v) =>
+                form.setValue('pricingMode', v as PricingMode, {
+                  shouldDirty: true,
+                })
+              }
+              className='flex gap-5'
+            >
+              <Label>
+                <RadioGroupItem value='per-token' />
+                {t('Per-token')}
+              </Label>
+              <Label>
+                <RadioGroupItem value='per-request' />
+                {t('Per-request')}
+              </Label>
+            </RadioGroup>
+            {pricingMode === 'per-request' ? (
+              <FormField
+                control={form.control}
+                name='price'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Fixed price')} · USD</FormLabel>
+                    <FormControl>
+                      <Input {...field} type='number' step='any' min='0' />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : (
+              <div className='grid grid-cols-2 gap-3'>
+                {(Object.keys(priceFields) as PriceField[]).map((k) => (
                   <FormField
+                    key={k}
                     control={form.control}
-                    name='price'
+                    name={`pricing.${priceFields[k]}`}
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>{t('Fixed price')} · USD</FormLabel>
+                        <FormLabel>{t(priceLabels[k])} · USD / 1M</FormLabel>
                         <FormControl>
-                          <Input {...field} type='number' step='any' min='0' />
+                          <Input
+                            {...field}
+                            value={field.value ?? ''}
+                            type='number'
+                            min='0'
+                            step='any'
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
-                ) : (
-                  <div className='grid grid-cols-2 gap-3'>
-                    {(Object.keys(priceFields) as PriceField[]).map((k) => (
-                      <FormField
-                        key={k}
-                        control={form.control}
-                        name={`pricing.${priceFields[k]}`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>
-                              {t(priceLabels[k])} · USD / 1M
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                {...field}
-                                value={field.value ?? ''}
-                                type='number'
-                                min='0'
-                                step='any'
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    ))}
-                  </div>
-                )}
-              </SideDrawerSection>
+                ))}
+              </div>
             )}
+          </SideDrawerSection>
+        )}
 
+        {!pricingOnly && (
+          <>
             {/* Status & Sync */}
             <SideDrawerSection>
               <h3 className='text-sm font-semibold'>{t('Status & Sync')}</h3>
@@ -757,21 +660,9 @@ export function ModelMutateDrawer({
                 )}
               />
             </SideDrawerSection>
-          </form>
-        </Form>
-
-        <SheetFooter className={sideDrawerFooterClassName()}>
-          <SheetClose
-            render={<Button variant='outline' disabled={isSubmitting} />}
-          >
-            {t('Cancel')}
-          </SheetClose>
-          <Button form='model-form' type='submit' disabled={isSubmitting}>
-            {isSubmitting && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
-            {isEditing ? t('Update Model') : t('Save changes')}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+          </>
+        )}
+      </form>
+    </Form>
   )
 }

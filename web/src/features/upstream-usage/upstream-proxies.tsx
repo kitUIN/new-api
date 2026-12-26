@@ -34,6 +34,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SearchInput } from '@/components/search-input'
 import {
   deleteProxy,
   listProxies,
@@ -178,8 +179,7 @@ export function UpstreamProxies() {
   return (
     <>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <Input
-          type='search'
+        <SearchInput
           className='w-full sm:w-80'
           aria-label={t('upstreamProxy.search')}
           placeholder={t('upstreamProxy.search')}

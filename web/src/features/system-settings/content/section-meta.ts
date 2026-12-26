@@ -16,22 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import * as React from 'react'
+import { createSectionMeta } from '../utils/section-meta'
 
-const MOBILE_BREAKPOINT = 768
-
-export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener('change', onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener('change', onChange)
-  }, [])
-
-  return !!isMobile
-}
+export const contentSections = createSectionMeta(
+  'content',
+  {
+    dashboard: 'Data Dashboard',
+    announcements: 'Announcements',
+    'api-info': 'API Addresses',
+    faq: 'FAQ',
+    'uptime-kuma': 'Uptime Kuma',
+    chat: 'Chat Presets',
+    drawing: 'Drawing',
+  },
+  'dashboard'
+)
+export const {
+  sectionIds: CONTENT_SECTION_IDS,
+  defaultSection: CONTENT_DEFAULT_SECTION,
+  getSectionNavItems: getContentSectionNavItems,
+  getSectionMeta: getContentSectionMeta,
+} = contentSections
+export type ContentSectionId = (typeof CONTENT_SECTION_IDS)[number]

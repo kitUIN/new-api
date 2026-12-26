@@ -27,7 +27,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/search-input'
 import type { GroupChannelOption } from '../types'
 
 type Props = {
@@ -68,8 +68,7 @@ export function AddGroupChannelDialog(props: Props) {
         <DialogHeader>
           <DialogTitle>{t('groupChannels.add')}</DialogTitle>
         </DialogHeader>
-        <Input
-          type='search'
+        <SearchInput
           value={query}
           aria-label={t('groupChannels.search')}
           placeholder={t('groupChannels.search')}

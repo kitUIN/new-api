@@ -21,12 +21,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useDebounce } from '@/hooks'
 import { ChevronsUpDown, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -41,6 +35,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { UserIdentity } from '@/components/user-identity'
 import { searchUsers } from '@/features/users/api'
 import { isUserDeleted } from '@/features/users/constants'
 import type { User } from '@/features/users/types'
@@ -56,36 +51,6 @@ interface InviterUserSelectProps {
   'aria-describedby'?: string
   'aria-invalid'?: boolean
   'data-slot'?: string
-}
-
-function UserAvatar({ user }: { user: User }) {
-  const avatarName = user.display_name || user.username
-  const avatarUrl = getQQAvatarUrl(user.qq_id)
-
-  return (
-    <Avatar size='sm'>
-      {avatarUrl && <AvatarImage src={avatarUrl} alt={avatarName} />}
-      <AvatarFallback
-        className='font-semibold text-white'
-        style={getUserAvatarStyle(avatarName)}
-      >
-        {getUserAvatarFallback(avatarName)}
-      </AvatarFallback>
-    </Avatar>
-  )
-}
-
-function UserIdentity({ user }: { user: User }) {
-  const nickname = user.display_name || user.username
-
-  return (
-    <span className='flex min-w-0 flex-col text-left'>
-      <span className='truncate text-sm font-medium'>{nickname}</span>
-      <span className='text-muted-foreground truncate text-xs'>
-        {user.username} · ID {user.id}
-      </span>
-    </span>
-  )
 }
 
 export function InviterUserSelect({
@@ -157,10 +122,12 @@ export function InviterUserSelect({
         }
       >
         {selected ? (
-          <span className='flex min-w-0 items-center gap-2'>
-            <UserAvatar user={selected} />
-            <UserIdentity user={selected} />
-          </span>
+          <UserIdentity
+            displayName={selected.display_name}
+            username={selected.username}
+            userId={selected.id}
+            qqId={selected.qq_id}
+          />
         ) : (
           <span className='text-muted-foreground truncate'>
             {t('Select user')}
@@ -200,8 +167,12 @@ export function InviterUserSelect({
                       onSelect={() => handleSelect(user)}
                       className='gap-2 py-2'
                     >
-                      <UserAvatar user={user} />
-                      <UserIdentity user={user} />
+                      <UserIdentity
+                        displayName={user.display_name}
+                        username={user.username}
+                        userId={user.id}
+                        qqId={user.qq_id}
+                      />
                     </CommandItem>
                   ))}
                 </CommandGroup>

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { confirmNavigation } from '@/lib/confirmed-navigation'
 import {
   PAYMENT_TYPES,
   DEFAULT_PRESET_MULTIPLIERS,
@@ -29,45 +28,7 @@ import type { PresetAmount, TopupInfo } from '../types'
 // Payment Processing Functions
 // ============================================================================
 
-/**
- * Check if browser is Safari
- */
-function isSafariBrowser(): boolean {
-  return (
-    navigator.userAgent.indexOf('Safari') > -1 &&
-    navigator.userAgent.indexOf('Chrome') < 1
-  )
-}
-
-/**
- * Submit payment form (for non-Stripe payments)
- */
-export function submitPaymentForm(
-  url: string,
-  params: Record<string, unknown>
-): Promise<boolean> {
-  const target = isSafariBrowser() ? '_self' : '_blank'
-  return confirmNavigation(url, target, () => {
-    const form = document.createElement('form')
-    form.action = url
-    form.method = 'POST'
-
-    form.target = target
-
-    // Add form parameters
-    Object.entries(params).forEach(([key, value]) => {
-      const input = document.createElement('input')
-      input.type = 'hidden'
-      input.name = key
-      input.value = String(value)
-      form.appendChild(input)
-    })
-
-    document.body.appendChild(form)
-    form.submit()
-    document.body.removeChild(form)
-  })
-}
+export { submitPaymentForm } from '@/lib/payment-form'
 
 /**
  * Check if payment method is Stripe

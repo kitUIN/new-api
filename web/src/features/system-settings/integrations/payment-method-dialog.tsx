@@ -22,7 +22,6 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Combobox } from '@/components/ui/combobox'
 import {
   Dialog,
   DialogContent,
@@ -41,6 +40,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { OptionCombobox } from '@/components/option-combobox'
 
 const createPaymentMethodDialogSchema = (t: (key: string) => string) =>
   z.object({
@@ -209,7 +209,7 @@ export function PaymentMethodDialog({
                 <FormItem>
                   <FormLabel>{t('Type')}</FormLabel>
                   <FormControl>
-                    <Combobox
+                    <OptionCombobox
                       options={PAYMENT_TYPES}
                       value={field.value}
                       onValueChange={field.onChange}
@@ -234,7 +234,7 @@ export function PaymentMethodDialog({
                   <FormLabel>{t('Color')}</FormLabel>
                   <FormControl>
                     <div className='flex items-center gap-2'>
-                      <Combobox
+                      <OptionCombobox
                         options={COLOR_PRESETS}
                         value={field.value}
                         onValueChange={field.onChange}

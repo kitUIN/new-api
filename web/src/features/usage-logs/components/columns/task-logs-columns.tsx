@@ -21,31 +21,23 @@ import { useState, useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Music } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  getQQAvatarUrl,
-  getUserAvatarFallback,
-  getUserAvatarStyle,
-} from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
-import { cn } from '@/lib/utils'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
-import { getLogUserName } from '../../lib/utils'
 import type { TaskLog } from '../../types'
 import {
   AudioPreviewDialog,
   type AudioClip,
 } from '../dialogs/audio-preview-dialog'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
-import { useUsageLogsContext } from '../usage-logs-provider'
 import {
   createDurationColumn,
   createChannelColumn,
   createProgressColumn,
 } from './column-helpers'
+import { LogUserCell } from './user-cell'
 
 function parseTaskData(data: unknown): unknown[] {
   if (Array.isArray(data)) return data
@@ -138,50 +130,7 @@ function createTaskLogsColumns(
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('User')} />
       ),
-      cell: function UserCell({ row }) {
-        const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-          useUsageLogsContext()
-        const log = row.original
-        const displayName = getLogUserName(log)
-        const qqAvatarUrl = sensitiveVisible
-          ? getQQAvatarUrl(log.qq_id)
-          : undefined
-
-        return (
-          <button
-            type='button'
-            className='flex max-w-full items-center gap-1.5 text-left'
-            onClick={(e) => {
-              e.stopPropagation()
-              setSelectedUserId(log.user_id)
-              setUserInfoDialogOpen(true)
-            }}
-          >
-            <Avatar className='ring-border/60 size-6 ring-1'>
-              {qqAvatarUrl && (
-                <AvatarImage src={qqAvatarUrl} alt={displayName} />
-              )}
-              <AvatarFallback
-                className={cn(
-                  'text-[11px] font-semibold',
-                  !sensitiveVisible && 'bg-muted text-muted-foreground'
-                )}
-                style={
-                  sensitiveVisible ? getUserAvatarStyle(displayName) : undefined
-                }
-              >
-                {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
-              </AvatarFallback>
-            </Avatar>
-            <span
-              className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline'
-              title={sensitiveVisible ? displayName : undefined}
-            >
-              {sensitiveVisible ? displayName : '••••'}
-            </span>
-          </button>
-        )
-      },
+      cell: ({ row }) => <LogUserCell log={row.original} />,
       meta: { label: t('User') },
     })
   }

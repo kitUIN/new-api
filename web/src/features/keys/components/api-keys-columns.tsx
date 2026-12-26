@@ -16,12 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { getUserGroups, type TimedRatioSnapshot } from '@/lib/api'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
-import { getRuleAutoGroupLabel } from '@/lib/rule-auto-groups'
 import { cn } from '@/lib/utils'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Progress } from '@/components/ui/progress'
@@ -35,17 +32,19 @@ import { GroupBadge } from '@/components/group-badge'
 import { RatioBadge } from '@/components/ratio-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { API_KEY_STATUSES } from '../constants'
+import { useGroupMetadata } from '../hooks/use-group-metadata'
 import {
   parseModelGroupCombinationGroups,
   parseSessionFailoverGroups,
 } from '../lib'
-import { type ApiKey, type ModelGroupCombinationMember } from '../types'
+import { type ApiKey } from '../types'
 import {
   ApiKeyCell,
   ModelLimitsCell,
   IpRestrictionsCell,
 } from './api-keys-cells'
 import { DataTableRowActions } from './data-table-row-actions'
+import { KeyGroupList } from './key-group-list'
 
 function getQuotaProgressColor(percentage: number): string {
   if (percentage <= 10) return '[&_[data-slot=progress-indicator]]:bg-rose-500'
@@ -53,179 +52,8 @@ function getQuotaProgressColor(percentage: number): string {
   return '[&_[data-slot=progress-indicator]]:bg-emerald-500'
 }
 
-export function useGroupRatios(): Record<string, number | string> {
-  const { data } = useQuery({
-    queryKey: ['user-self-groups'],
-    queryFn: getUserGroups,
-    staleTime: 5 * 60 * 1000,
-    select: (res) => {
-      if (!res.success || !res.data) return {}
-      const ratios: Record<string, number | string> = {}
-      for (const [group, info] of Object.entries(res.data)) {
-        if (typeof info.ratio === 'number' || typeof info.ratio === 'string') {
-          ratios[group] = info.ratio
-        }
-      }
-      return ratios
-    },
-  })
-
-  return data ?? {}
-}
-
-export function useGroupTimedRatios(): Record<string, TimedRatioSnapshot> {
-  const { data } = useQuery({
-    queryKey: ['user-self-groups'],
-    queryFn: getUserGroups,
-    staleTime: 5 * 60 * 1000,
-    select: (res) => {
-      if (!res.success || !res.data) return {}
-      const timed: Record<string, TimedRatioSnapshot> = {}
-      for (const [group, info] of Object.entries(res.data)) {
-        if (info.timed_ratio) timed[group] = info.timed_ratio
-      }
-      return timed
-    },
-  })
-
-  return data ?? {}
-}
-
-export type ApiKeyGroupDisplayInfo = {
-  label: string
-  ratio?: number | string
-  timedRatio?: TimedRatioSnapshot
-  isAutoGroup?: boolean
-}
-
-export function useGroupMetadata(): Record<string, ApiKeyGroupDisplayInfo> {
-  const { t } = useTranslation()
-  const { data } = useQuery({
-    queryKey: ['user-self-groups'],
-    queryFn: getUserGroups,
-    staleTime: 5 * 60 * 1000,
-    select: (res) => {
-      if (!res.success || !res.data) return {}
-      const metadata: Record<string, ApiKeyGroupDisplayInfo> = {}
-      for (const [group, info] of Object.entries(res.data)) {
-        metadata[group] = {
-          label: info.is_auto_group
-            ? getRuleAutoGroupLabel(group, info.label || group, t)
-            : info.label || group,
-          ratio: info.ratio,
-          timedRatio: info.timed_ratio,
-          isAutoGroup: info.is_auto_group,
-        }
-      }
-      return metadata
-    },
-  })
-
-  return data ?? {}
-}
-
-export function FailoverGroupsCell({
-  failoverGroups,
-  currentLevel,
-  groupRatios,
-  compact = false,
-}: {
-  failoverGroups: string[]
-  currentLevel: number
-  groupRatios: Record<string, number | string>
-  compact?: boolean
-}) {
-  const displayedGroups = failoverGroups.slice(0, 3)
-  const timedRatios = useGroupTimedRatios()
-
-  return (
-    <span
-      className={cn(
-        'flex flex-wrap items-center gap-1.5 text-xs whitespace-normal',
-        compact ? 'min-w-max' : 'min-w-[18rem]'
-      )}
-    >
-      {displayedGroups.map((failoverGroup, index) => (
-        <span
-          key={`${failoverGroup}-${index}`}
-          className='inline-flex min-w-max items-center gap-1'
-        >
-          <StatusBadge
-            label={`P${index}`}
-            variant={index === currentLevel ? 'success' : 'info'}
-            copyable={false}
-            className='shrink-0'
-          />
-          <GroupBadge
-            group={failoverGroup}
-            ratio={groupRatios[failoverGroup]}
-            timedRatio={timedRatios[failoverGroup]}
-          />
-        </span>
-      ))}
-      {failoverGroups.length > 3 && (
-        <StatusBadge
-          label={`+${failoverGroups.length - 3}`}
-          variant='neutral'
-          copyable={false}
-          className='shrink-0'
-        />
-      )}
-    </span>
-  )
-}
-
-export function ModelCombinationGroupsCell({
-  members,
-  groupRatios,
-  compact = false,
-}: {
-  members: ModelGroupCombinationMember[]
-  groupRatios: Record<string, number | string>
-  compact?: boolean
-}) {
-  const displayedMembers = members.slice(0, 3)
-  const timedRatios = useGroupTimedRatios()
-
-  return (
-    <span
-      className={cn(
-        'flex flex-wrap items-center gap-1.5 text-xs whitespace-normal',
-        compact ? 'min-w-max' : 'min-w-[18rem]'
-      )}
-    >
-      {displayedMembers.map((member, index) => (
-        <span
-          key={`${member.group}-${index}`}
-          className='inline-flex min-w-max items-center gap-1'
-        >
-          <StatusBadge
-            label={`P${index}`}
-            variant='info'
-            copyable={false}
-            className='shrink-0'
-          />
-          <GroupBadge
-            group={member.group}
-            ratio={groupRatios[member.group]}
-            timedRatio={timedRatios[member.group]}
-          />
-        </span>
-      ))}
-      {members.length > displayedMembers.length && (
-        <StatusBadge
-          label={`+${members.length - displayedMembers.length}`}
-          variant='neutral'
-          copyable={false}
-        />
-      )}
-    </span>
-  )
-}
-
 export function useApiKeysColumns(): ColumnDef<ApiKey>[] {
   const { t } = useTranslation()
-  const groupRatios = useGroupRatios()
   const groupMetadata = useGroupMetadata()
   return [
     {
@@ -370,7 +198,8 @@ export function useApiKeysColumns(): ColumnDef<ApiKey>[] {
       cell: ({ row }) => {
         const apiKey = row.original
         const group = row.getValue('group') as string
-        const ratio = group && group !== 'auto' ? groupRatios[group] : undefined
+        const ratio =
+          group && group !== 'auto' ? groupMetadata[group]?.ratio : undefined
         const groupInfo = groupMetadata[group]
         const failoverGroups = parseSessionFailoverGroups(
           apiKey.session_failover_groups
@@ -393,9 +222,9 @@ export function useApiKeysColumns(): ColumnDef<ApiKey>[] {
                   <span className='inline-flex max-w-full text-xs whitespace-normal' />
                 }
               >
-                <ModelCombinationGroupsCell
-                  members={combinationMembers}
-                  groupRatios={groupRatios}
+                <KeyGroupList
+                  groups={combinationMembers.map((member) => member.group)}
+                  metadata={groupMetadata}
                 />
               </TooltipTrigger>
               <TooltipContent>
@@ -426,10 +255,10 @@ export function useApiKeysColumns(): ColumnDef<ApiKey>[] {
                   <span className='inline-flex max-w-full text-xs whitespace-normal' />
                 }
               >
-                <FailoverGroupsCell
-                  failoverGroups={failoverGroups}
+                <KeyGroupList
+                  groups={failoverGroups}
                   currentLevel={currentLevel}
-                  groupRatios={groupRatios}
+                  metadata={groupMetadata}
                 />
               </TooltipTrigger>
               <TooltipContent>

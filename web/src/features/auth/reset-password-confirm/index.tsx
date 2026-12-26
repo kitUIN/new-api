@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { CheckIcon, CopyIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -28,6 +27,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { CopyButton } from '@/components/copy-button'
 import { AuthLayout } from '../auth-layout'
 
 export type ResetPasswordSearchParams = {
@@ -45,7 +45,7 @@ export function ResetPasswordConfirm({
   const navigate = useNavigate()
   const [newPassword, setNewPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [initialCopySucceeded, setInitialCopySucceeded] = useState(false)
   const {
     secondsLeft,
     isActive,
@@ -71,6 +71,7 @@ export function ResetPasswordConfirm({
         const password = res.data.data
         setNewPassword(password)
         const copySuccess = await copyToClipboard(password)
+        setInitialCopySucceeded(copySuccess)
         if (copySuccess) {
           toast.success(
             t('Password reset and copied to clipboard: {{password}}', {
@@ -85,21 +86,6 @@ export function ResetPasswordConfirm({
       // Errors handled by global interceptor
     } finally {
       setLoading(false)
-    }
-  }
-
-  async function handleCopy() {
-    if (!newPassword) return
-
-    const copySuccess = await copyToClipboard(newPassword)
-    if (copySuccess) {
-      setCopied(true)
-      toast.success(
-        t('Password copied to clipboard: {{password}}', {
-          password: newPassword,
-        })
-      )
-      setTimeout(() => setCopied(false), 2000)
     }
   }
 
@@ -147,22 +133,13 @@ export function ResetPasswordConfirm({
                   disabled
                   className='font-mono'
                 />
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <CheckIcon className='h-4 w-4' />
-                  ) : (
-                    <CopyIcon className='h-4 w-4' />
-                  )}
-                </Button>
+                <CopyButton variant='outline' value={newPassword} notify />
               </div>
-              <p className='text-muted-foreground text-xs'>
-                {t('Password has been copied to clipboard')}
-              </p>
+              {initialCopySucceeded && (
+                <p className='text-muted-foreground text-xs'>
+                  {t('Password has been copied to clipboard')}
+                </p>
+              )}
             </div>
           )}
 

@@ -16,42 +16,38 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { isAxiosError } from 'axios'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { getSelf } from '@/lib/api'
+import { currentUserKey } from '@/lib/session'
 import { AuthenticatedLayout } from '@/components/layout'
 
-// 内存中的验证标记，避免同一会话中重复验证
-let sessionVerified = false
-
 export const Route = createFileRoute('/_authenticated')({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, context }) => {
     const { auth } = useAuthStore.getState()
+    const signIn = () =>
+      redirect({ to: '/sign-in', search: { redirect: location.href } })
+    if (!auth.user) throw signIn()
+    if (auth.verified) return
 
-    // 如果本地没有用户信息，直接跳转登录页
-    if (!auth.user) {
-      throw redirect({
-        to: '/sign-in',
-        search: { redirect: location.href },
-      })
+    // A network interruption or server error does not invalidate a session.
+    const result = await getSelf().catch((error: unknown) => {
+      if (isAxiosError(error) && error.response?.status === 401) return null
+      throw error
+    })
+    if (auth.epoch !== useAuthStore.getState().auth.epoch) throw signIn()
+    if (!result?.success || !result.data || result.data.id !== auth.user.id) {
+      auth.reset()
+      throw signIn()
     }
-
-    // 本地有用户信息，但需要验证 session 是否有效（每个会话只验证一次）
-    if (!sessionVerified) {
-      const res = await getSelf().catch(() => null)
-      if (res?.success && res.data) {
-        // 验证成功，更新用户信息（可能有变化）
-        auth.setUser(res.data)
-        sessionVerified = true
-      } else {
-        // 验证失败或 API 调用失败，清除本地缓存并跳转登录页
-        auth.reset()
-        throw redirect({
-          to: '/sign-in',
-          search: { redirect: location.href },
-        })
-      }
-    }
+    auth.setUser(result.data, true)
+    context.queryClient.setQueryData(currentUserKey(auth.user.id), result.data)
   },
-  component: AuthenticatedLayout,
+  component: SessionLayout,
 })
+
+function SessionLayout() {
+  const { user, epoch } = useAuthStore((state) => state.auth)
+  return user ? <AuthenticatedLayout key={epoch} /> : null
+}

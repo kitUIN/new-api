@@ -70,7 +70,10 @@ export async function getTopupInfo(): Promise<TopupInfoResponse> {
 export async function redeemTopupCode(
   request: RedemptionRequest
 ): Promise<RedemptionResponse> {
-  const res = await api.post('/api/user/topup', request)
+  const res = await api.post('/api/user/topup', request, {
+    skipBusinessError: true,
+    skipRequestToast: true,
+  } as Record<string, unknown>)
   return res.data
 }
 
@@ -196,7 +199,10 @@ export async function getAffiliateCode(): Promise<AffiliateCodeResponse> {
 export async function transferAffiliateQuota(
   request: AffiliateTransferRequest
 ): Promise<AffiliateTransferResponse> {
-  const res = await api.post('/api/user/aff_transfer', request)
+  const res = await api.post('/api/user/aff_transfer', request, {
+    skipBusinessError: true,
+    skipRequestToast: true,
+  } as Record<string, unknown>)
   return res.data
 }
 

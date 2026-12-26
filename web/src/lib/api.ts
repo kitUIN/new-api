@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import axios from 'axios'
-import i18next from 'i18next'
+import axios, { CanceledError, type AxiosRequestConfig } from 'axios'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
+import { expireSession } from './session'
 
 // ============================================================================
 // Axios Instance Configuration
@@ -46,15 +46,20 @@ export const api = axios.create({
 const inFlightGet = new Map<string, Promise<unknown>>()
 const originalGet = api.get.bind(api)
 
-api.get = ((url: string, config = {}) => {
+api.get = ((url: string, config: AxiosRequestConfig = {}) => {
   const disableDuplicate = (config as unknown as Record<string, unknown>)
     ?.disableDuplicate
-  if (disableDuplicate) return originalGet(url, config)
+  if (disableDuplicate || config.signal) return originalGet(url, config)
 
-  const params = (config as unknown as Record<string, unknown>)?.params
-    ? JSON.stringify((config as unknown as Record<string, unknown>).params)
-    : '{}'
-  const key = `${url}?${params}`
+  const key = JSON.stringify([
+    useAuthStore.getState().auth.epoch,
+    getUserId(),
+    url,
+    config.params instanceof URLSearchParams
+      ? config.params.toString()
+      : config.params,
+    config.responseType,
+  ])
 
   // Return existing in-flight request if available
   if (inFlightGet.has(key)) return inFlightGet.get(key)!
@@ -69,9 +74,19 @@ api.get = ((url: string, config = {}) => {
 // Response Interceptor
 // ============================================================================
 
+type SessionRequest = AxiosRequestConfig & { sessionEpoch?: number }
+
+function isStale(config: SessionRequest | undefined) {
+  return (
+    config?.sessionEpoch !== undefined &&
+    config.sessionEpoch !== useAuthStore.getState().auth.epoch
+  )
+}
+
 // Handle business logic errors and HTTP errors globally
 api.interceptors.response.use(
   (response) => {
+    if (isStale(response.config)) throw new CanceledError()
     const skipBusiness = (response.config as unknown as Record<string, unknown>)
       ?.skipBusinessError
 
@@ -91,19 +106,13 @@ api.interceptors.response.use(
     return response
   },
   (error) => {
+    if (isStale(error?.config)) return Promise.reject(new CanceledError())
+    if (axios.isCancel(error)) return Promise.reject(error)
     const skip = error?.config?.skipErrorHandler
     if (!skip) {
-      const status = error?.response?.status
-
-      if (status === 401) {
-        // Unauthorized: clear auth state and show toast
-        toast.error(i18next.t('Session expired!'))
-        try {
-          useAuthStore.getState().auth.reset()
-        } catch {
-          /* empty */
-        }
-      } else {
+      if (error?.response?.status === 401) {
+        expireSession()
+      } else if (!error?.config?.skipRequestToast) {
         // Other errors: show error message from response or default
         const msg =
           error?.response?.data?.message || error?.message || 'Request error'
@@ -123,6 +132,8 @@ api.interceptors.response.use(
  */
 function getUserId(): string | null {
   try {
+    const user = useAuthStore.getState().auth.user
+    if (user) return String(user.id)
     if (typeof window !== 'undefined') {
       return window.localStorage.getItem('uid')
     }
@@ -153,14 +164,20 @@ export function getCommonHeaders(): Record<string, string> {
 // ============================================================================
 
 // Attach user ID header for all requests
-api.interceptors.request.use((config) => {
-  const uid = getUserId()
-  if (uid) {
-    // Custom header for user identification
-    ;(config.headers as Record<string, string>)['New-Api-User'] = uid
-  }
-  return config
-})
+api.interceptors.request.use(
+  (config) => {
+    const { epoch } = useAuthStore.getState().auth
+    ;(config as SessionRequest).sessionEpoch = epoch
+    const uid = getUserId()
+    if (uid) {
+      // Custom header for user identification
+      ;(config.headers as Record<string, string>)['New-Api-User'] = uid
+    }
+    return config
+  },
+  undefined,
+  { synchronous: true }
+)
 
 // ============================================================================
 // Common API Functions
@@ -171,10 +188,13 @@ api.interceptors.request.use((config) => {
 // ----------------------------------------------------------------------------
 
 // Get current user info
-export async function getSelf() {
+export async function getSelf(signal?: AbortSignal) {
   const res = await api.get('/api/user/self', {
-    // Avoid global 401 toast during guards/preloads
-    skipErrorHandler: true,
+    signal,
+    // Guards and login handle their own redirects. Active observers use the session interceptor.
+    skipErrorHandler: !signal,
+    skipRequestToast: true,
+    skipBusinessError: true,
   } as Record<string, unknown>)
   return res.data
 }
@@ -264,7 +284,9 @@ export type GroupRatioRange = {
 // Get system status
 export async function getStatus() {
   const res = await api.get('/api/status')
-  return res.data?.data as Record<string, unknown>
+  if (!res.data?.success || !res.data.data)
+    throw new Error(res.data?.message || 'Failed to fetch status')
+  return res.data.data as Record<string, unknown>
 }
 
 // Get system notice

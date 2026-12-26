@@ -16,13 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState } from 'react'
-import { ExternalLink, Copy, Check, Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ExternalLink, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
 import { tryPrettyJson } from '@/lib/utils'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +33,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { CopyButton } from '@/components/copy-button'
 import { completeCodexOAuth, startCodexOAuth } from '../../api'
 
 type CodexOAuthDialogProps = {
@@ -42,13 +42,15 @@ type CodexOAuthDialogProps = {
   onKeyGenerated: (key: string) => void
 }
 
-export function CodexOAuthDialog({
+export function CodexOAuthDialog(props: CodexOAuthDialogProps) {
+  return props.open ? <AuthorizationForm {...props} /> : null
+}
+function AuthorizationForm({
   open,
   onOpenChange,
   onKeyGenerated,
 }: CodexOAuthDialogProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
 
   const [state, setState] = useState({
     authorizeUrl: '',
@@ -56,17 +58,6 @@ export function CodexOAuthDialog({
     isStarting: false,
     isCompleting: false,
   })
-
-  useEffect(() => {
-    if (!open) {
-      setState({
-        authorizeUrl: '',
-        callbackUrl: '',
-        isStarting: false,
-        isCompleting: false,
-      })
-    }
-  }, [open])
 
   const canCopyAuthorizeUrl = Boolean(state.authorizeUrl && !state.isStarting)
   const canComplete = useMemo(
@@ -161,24 +152,14 @@ export function CodexOAuthDialog({
               {t('Open authorization page')}
             </Button>
 
-            <Button
-              type='button'
+            <CopyButton
               variant='outline'
+              size='default'
               disabled={!canCopyAuthorizeUrl}
-              onClick={async () => {
-                if (!state.authorizeUrl) return
-                await copyToClipboard(state.authorizeUrl)
-              }}
-              aria-label={t('Copy authorization link')}
-              title={t('Copy authorization link')}
+              value={state.authorizeUrl ?? ''}
             >
-              {copiedText === state.authorizeUrl ? (
-                <Check className='mr-2 h-4 w-4 text-green-600' />
-              ) : (
-                <Copy className='mr-2 h-4 w-4' />
-              )}
               {t('Copy authorization link')}
-            </Button>
+            </CopyButton>
           </div>
 
           <div className='space-y-2'>

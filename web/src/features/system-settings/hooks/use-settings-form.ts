@@ -219,7 +219,8 @@ export function useSettingsForm<T extends FieldValues>({
     baselineRef.current = flattened
     defaultValuesRef.current = expandedDefaults as T
     serializedDefaultsRef.current = serialized
-    form.reset(expandedDefaults as T)
+    // Per-field saves can refresh the option list while other edits are pending.
+    form.reset(expandedDefaults as T, { keepDirtyValues: true })
   }, [expandedDefaults, form])
 
   const defaultCompare = (a: unknown, b: unknown): boolean => {
@@ -261,7 +262,17 @@ export function useSettingsForm<T extends FieldValues>({
       {}
     )
 
-    await onSubmit(data, changedFields)
+    try {
+      await onSubmit(data, changedFields)
+    } catch (error) {
+      // The mutation reports the failure. Keep the draft and mark this submit as failed.
+      form.setError('root.server', {
+        type: 'server',
+        message:
+          error instanceof Error ? error.message : i18next.t('Failed to save'),
+      })
+      return
+    }
 
     const flattenedValues = flattenValues(data)
     baselineRef.current = flattenedValues
