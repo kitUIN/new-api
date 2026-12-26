@@ -24,21 +24,26 @@ import (
 type relayAssetEntry struct {
 	id, mime, ext string
 	offset, size  int64
-	expires, used time.Time
+	used          time.Time
+	retainUntil   time.Time
+	signedUntil   time.Time
+	userID        int
 	leases        int
 }
 
 // RelayImageCache owns one exclusively opened, fully allocated file. Offsets are
 // reused only after all upstream and download leases have been released.
 type RelayImageCache struct {
-	mu        sync.Mutex
-	file      *os.File
-	entries   map[string]*relayAssetEntry
-	key       [32]byte
-	capacity  int64
-	ttl       time.Duration
-	stop      chan struct{}
-	closeOnce sync.Once
+	mu           sync.Mutex
+	file         *os.File
+	entries      map[string]*relayAssetEntry
+	key          [32]byte
+	capacity     int64
+	ttl          time.Duration
+	imageCDNHost string
+	imageCDNTTL  time.Duration
+	stop         chan struct{}
+	closeOnce    sync.Once
 }
 
 var RelayAssets *RelayImageCache
@@ -47,6 +52,24 @@ func NewRelayImageCache(dir string, capacity int64, ttl time.Duration) (*RelayIm
 	if capacity <= 0 || ttl <= 0 {
 		return nil, fmt.Errorf("invalid relay asset cache configuration")
 	}
+	var imageCDNHost string
+	var imageCDNTTL time.Duration
+	if raw := strings.TrimSpace(os.Getenv("RELAY_IMAGE_CDN_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+			(u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(raw, "?#") {
+			return nil, fmt.Errorf("RELAY_IMAGE_CDN_URL must be an HTTPS origin")
+		}
+		imageCDNHost = u.Host
+		imageCDNTTL = 24 * time.Hour
+		if value, ok := os.LookupEnv("RELAY_IMAGE_CDN_TTL_SECONDS"); ok {
+			seconds, err := strconv.Atoi(value)
+			if err != nil || seconds < 60 || seconds > 86400 {
+				return nil, fmt.Errorf("RELAY_IMAGE_CDN_TTL_SECONDS must be between 60 and 86400")
+			}
+			imageCDNTTL = time.Duration(seconds) * time.Second
+		}
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -54,7 +77,10 @@ func NewRelayImageCache(dir string, capacity int64, ttl time.Duration) (*RelayIm
 	if err != nil {
 		return nil, err
 	}
-	c := &RelayImageCache{file: f, entries: make(map[string]*relayAssetEntry), capacity: capacity, ttl: ttl, stop: make(chan struct{})}
+	c := &RelayImageCache{
+		file: f, entries: make(map[string]*relayAssetEntry), capacity: capacity,
+		ttl: ttl, imageCDNHost: imageCDNHost, imageCDNTTL: imageCDNTTL, stop: make(chan struct{}),
+	}
 	if _, err = rand.Read(c.key[:]); err != nil {
 		f.Close()
 		return nil, err
@@ -106,7 +132,7 @@ func (c *RelayImageCache) cleanup() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, e := range c.entries {
-		if e.leases == 0 && !time.Now().Before(e.expires) {
+		if e.leases == 0 && !time.Now().Before(e.retainUntil) {
 			delete(c.entries, id)
 		}
 	}
@@ -175,20 +201,65 @@ func (c *RelayImageCache) Put(user int, mime, ext string, data []byte, base stri
 		if n, err := c.file.WriteAt(data, offset); err != nil || n != len(data) {
 			return "", nil, false
 		}
-		e = &relayAssetEntry{id: id, mime: mime, ext: ext, offset: offset, size: int64(len(data))}
+		e = &relayAssetEntry{id: id, userID: user, mime: mime, ext: ext, offset: offset, size: int64(len(data))}
 		c.entries[id] = e
 	}
+	return c.leaseURLLocked(e, base)
+}
+
+// Only an authenticated upstream submission refreshes local retention. A
+// download, including one served by the CDN, never extends the signed URL.
+func (c *RelayImageCache) leaseURLLocked(e *relayAssetEntry, base string) (string, func(), bool) {
 	e.used = time.Now()
-	e.expires = e.used.Add(c.ttl)
 	e.leases++
-	path := "/relay-files/" + id + e.ext
-	if strings.HasPrefix(mime, "image/") {
-		path = "/relay-images/" + id
+	path := "/relay-files/" + e.id + e.ext
+	image := strings.HasPrefix(e.mime, "image/")
+	if image {
+		path = "/relay-images/" + e.id
 	}
-	expires := strconv.FormatInt(e.expires.Unix(), 10)
+	if image && c.imageCDNHost != "" {
+		base = "https://" + c.imageCDNHost
+		e.retainUntil = e.used.Add(c.imageCDNTTL)
+		// Keep the cache key stable until the last minute of this signature.
+		if e.signedUntil.Sub(e.used) <= min(time.Minute, c.imageCDNTTL/4) {
+			e.signedUntil = e.retainUntil
+		}
+	} else {
+		e.retainUntil = e.used.Add(c.ttl)
+		e.signedUntil = e.retainUntil
+	}
+	expires := strconv.FormatInt(e.signedUntil.Unix(), 10)
 	var once sync.Once
 	release := func() { once.Do(func() { c.mu.Lock(); e.leases--; c.mu.Unlock() }) }
 	return base + path + "?expires=" + expires + "&signature=" + c.sign(path, expires), release, true
+}
+
+// A history item may contain our previous URL instead of the original bytes.
+// An expired signature can identify the owner's cached image for a new turn,
+// but never authorizes a download. Accept only the exact URL form we issued.
+func (c *RelayImageCache) renewImageURL(user int, raw string) (string, func(), bool) {
+	if user <= 0 || c.imageCDNHost == "" {
+		return "", nil, false
+	}
+	rest, ok := strings.CutPrefix(raw, "https://"+c.imageCDNHost+"/relay-images/")
+	if !ok {
+		return "", nil, false
+	}
+	id, query, ok := strings.Cut(rest, "?expires=")
+	if !ok || len(id) != sha256.Size*2 {
+		return "", nil, false
+	}
+	exp, sig, ok := strings.Cut(query, "&signature=")
+	if !ok || len(exp) > 19 || !hmac.Equal([]byte(sig), []byte(c.sign("/relay-images/"+id, exp))) {
+		return "", nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.entries[id]
+	if e == nil || e.userID != user || !strings.HasPrefix(e.mime, "image/") || !time.Now().Before(e.retainUntil) {
+		return "", nil, false
+	}
+	return c.leaseURLLocked(e, "")
 }
 
 func (c *RelayImageCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -223,6 +294,13 @@ func (c *RelayImageCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", e.mime)
 	if !strings.HasPrefix(e.mime, "image/") {
 		w.Header().Set("Content-Disposition", `attachment; filename="asset`+e.ext+`"`)
+	} else if c.imageCDNHost != "" && strings.EqualFold(r.Host, c.imageCDNHost) &&
+		path == "/relay-images/"+id && r.Header.Get("Range") == "" && r.Header.Get("If-Match") == "" {
+		// Only Cloudflare may store a verified image. Leave downstream clients
+		// on private, no-store and expire early to allow for clock/transfer skew.
+		if seconds := expiry - time.Now().Unix() - 5; seconds > 0 {
+			w.Header().Set("Cloudflare-CDN-Cache-Control", fmt.Sprintf("public, max-age=%d, must-revalidate, stale-if-error=0", seconds))
+		}
 	}
 	http.ServeContent(w, r, "asset"+e.ext, time.Time{}, io.NewSectionReader(c.file, e.offset, e.size))
 }

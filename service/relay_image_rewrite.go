@@ -84,6 +84,25 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 		}
 		return put(strings.TrimSuffix(header, ";base64"), data, file, false)
 	}
+	renew := func(field gjson.Result) {
+		if field.Type != gjson.String || cache.imageCDNHost == "" {
+			return
+		}
+		raw := field.String()
+		if u, done, ok := cache.renewImageURL(opt.UserID, raw); ok {
+			releases = append(releases, done)
+			if u != raw {
+				add(field, u)
+			}
+		}
+	}
+	imageURL := func(field gjson.Result) {
+		if u := dataURL(field.String(), false); u != "" {
+			add(field, u)
+		} else {
+			renew(field)
+		}
+	}
 	var content func(gjson.Result)
 	content = func(nodes gjson.Result) {
 		if !nodes.IsArray() {
@@ -93,20 +112,18 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 			switch opt.Protocol {
 			case "chat":
 				if node.Get("type").String() == "image_url" {
-					field := node.Get("image_url.url")
-					if u := dataURL(field.String(), false); u != "" {
-						add(field, u)
-					}
+					imageURL(node.Get("image_url.url"))
 				}
 			case "responses":
 				switch node.Get("type").String() {
 				case "input_image":
-					field := node.Get("image_url")
-					if u := dataURL(field.String(), false); u != "" {
-						add(field, u)
-					}
+					imageURL(node.Get("image_url"))
 				case "input_file":
-					if node.Get("file_id").Exists() || node.Get("file_url").Exists() {
+					if node.Get("file_id").Exists() {
+						continue
+					}
+					if field := node.Get("file_url"); field.Exists() {
+						renew(field)
 						continue
 					}
 					if u := dataURL(node.Get("file_data").String(), true); u != "" {
@@ -129,6 +146,10 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 					continue
 				}
 				source := node.Get("source")
+				if kind == "image" && source.Get("type").String() == "url" {
+					renew(source.Get("url"))
+					continue
+				}
 				mime := source.Get("media_type").String()
 				if source.Get("type").String() != "base64" || (kind != "image" && (kind != "document" || mime != "application/pdf")) {
 					continue
@@ -137,8 +158,12 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 					add(source, map[string]string{"type": "url", "url": u})
 				}
 			case "gemini":
+				if file := node.Get("fileData"); file.Exists() {
+					renew(file.Get("fileUri"))
+					continue
+				}
 				inline := node.Get("inlineData")
-				if !inline.Exists() || node.Get("fileData").Exists() {
+				if !inline.Exists() {
 					continue
 				}
 				mime := inline.Get("mimeType").String()
