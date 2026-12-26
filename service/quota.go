@@ -112,37 +112,32 @@ func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota money.USD) err
 
 func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota money.USD, preConsumedQuota money.USD, sendEmail bool) (err error) {
 
-	// 1) Consume from wallet quota OR subscription item
-	if relayInfo != nil && relayInfo.BillingSource == BillingSourceSubscription {
+	return postUsage(relayInfo, quota, preConsumedQuota, sendEmail, nil)
+}
+
+func PostFixedUsage(c *gin.Context, info *relaycommon.RelayInfo, amount money.USD, name string) error {
+	sample := model.RelayUsage(c, info.UserId, model.RecordConsumeLogParams{ChannelId: info.ChannelId, ModelName: name, Group: info.UsingGroup, Quota: amount, RelayInfo: info})
+	return postUsage(info, amount, 0, true, sample)
+}
+
+func postUsage(relayInfo *relaycommon.RelayInfo, quota, preConsumedQuota money.USD, sendEmail bool, sample *model.QuotaData) error {
+	charge := model.RelayCharge{UserID: relayInfo.UserId, RequestID: relayInfo.RequestId, Charged: preConsumedQuota, Dividend: relayInfo.DividendCharged, Lots: relayInfo.TemporaryDebits}
+	if !relayInfo.IsPlayground {
+		charge.TokenID = relayInfo.TokenId
+	}
+	if relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {
 			return errors.New("subscription id is missing")
 		}
-		delta := quota
-		if delta != 0 {
-			if err := model.PostConsumeUserSubscriptionDelta(relayInfo.SubscriptionId, delta); err != nil {
-				return err
-			}
-			relayInfo.SubscriptionPostDelta += delta
-		}
-	} else {
-		// Wallet
-		var change money.USD
-		change, err = model.AdjustWalletCharge(relayInfo.UserId, quota, preConsumedQuota, relayInfo.DividendCharged, &relayInfo.TemporaryDebits)
-		if err != nil {
-			return err
-		}
-		relayInfo.DividendCharged += change
+		charge.SubscriptionID = relayInfo.SubscriptionId
 	}
-
-	if !relayInfo.IsPlayground {
-		if quota > 0 {
-			err = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota)
-		} else {
-			err = model.IncreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, -quota)
-		}
-		if err != nil {
-			return err
-		}
+	if err := charge.ApplyUsage(quota, false, false, sample); err != nil {
+		return err
+	}
+	if charge.SubscriptionID > 0 {
+		relayInfo.SubscriptionPostDelta += quota
+	} else {
+		relayInfo.DividendCharged, relayInfo.TemporaryDebits = charge.Dividend, charge.Lots
 	}
 
 	if sendEmail {

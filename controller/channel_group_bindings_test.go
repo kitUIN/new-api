@@ -16,7 +16,7 @@ import (
 
 func TestGroupChannelBindingsAPI(t *testing.T) {
 	db := setupUserQuotaTest(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}))
 	cache, ratios := common.MemoryCacheEnabled, ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled = cache
@@ -59,7 +59,7 @@ func TestGroupChannelBindingsAPI(t *testing.T) {
 
 func TestCopyChannelStartsUnbound(t *testing.T) {
 	db := setupUserQuotaTest(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.ChannelProvider{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}, &model.ChannelProvider{}))
 	cache := common.MemoryCacheEnabled
 	t.Cleanup(func() { common.MemoryCacheEnabled = cache })
 	common.MemoryCacheEnabled = false

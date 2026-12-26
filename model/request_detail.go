@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ type RequestDetail struct {
 	RequestId       string `json:"request_id" gorm:"index;size:64"`
 	UserId          int    `json:"user_id" gorm:"index"`
 	CreatedAt       int64  `json:"created_at" gorm:"bigint;index:idx_request_detail_created_at"`
+	BodyBlob        string `json:"-" gorm:"size:110;default:''"`
+	BodyBytes       int64  `json:"-" gorm:"default:0"`
 	RequestHeaders  string `json:"request_headers,omitempty" gorm:"type:text"`
 	RequestBody     string `json:"request_body,omitempty" gorm:"type:text"`
 	ResponseHeaders string `json:"response_headers,omitempty" gorm:"type:text"`
@@ -39,6 +42,10 @@ func RecordRequestDetail(requestId string, userId int, reqHeaders, reqBody, resp
 		RequestBody:     reqBody,
 		ResponseHeaders: respHeaders,
 		ResponseBody:    respBody,
+	}
+	if err := detail.storeBodies(false); err != nil {
+		common.SysError("store request bodies: " + err.Error())
+		return
 	}
 	result := LOG_DB.Create(detail)
 	if result.Error != nil {
@@ -98,19 +105,24 @@ func GetUserRequestDetails(userId int, requestId string, startTimestamp, endTime
 func GetRequestDetailById(id int) (*RequestDetail, error) {
 	var detail RequestDetail
 	err := LOG_DB.First(&detail, id).Error
+	if err == nil {
+		err = detail.loadBodies()
+	}
 	return &detail, err
 }
 
 func GetUserRequestDetailById(userId, id int) (*RequestDetail, error) {
 	var detail RequestDetail
 	err := LOG_DB.Where("user_id = ?", userId).First(&detail, id).Error
+	if err == nil {
+		err = detail.loadBodies()
+	}
 	detail.RedactSensitiveHeaders()
 	return &detail, err
 }
 
 func DeleteOldRequestDetail(targetTimestamp int64) (int64, error) {
-	result := LOG_DB.Where("created_at < ?", targetTimestamp).Delete(&RequestDetail{})
-	return result.RowsAffected, result.Error
+	return DeleteRequestDetailsBefore(context.Background(), targetTimestamp, 100)
 }
 
 func marshalHeaders(headers map[string][]string) string {

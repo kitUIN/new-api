@@ -253,29 +253,29 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	}
 	if mjResp.StatusCode == 200 && mjResp.Response.Code == 1 {
 		midjourneyTask.Quota = priceData.Quota
-		err := service.PostConsumeQuota(info, priceData.Quota, 0, true)
+		err := service.PostFixedUsage(c, info, priceData.Quota, modelName)
 		midjourneyTask.DividendCharged = info.DividendCharged
 		midjourneyTask.TemporaryDebits = info.TemporaryDebits
 		if err != nil {
 			common.SysLog("error consuming token remain quota: " + err.Error())
-		}
+			midjourneyTask.Quota = 0
+		} else {
 
-		tokenName := c.GetString("token_name")
-		logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %g，操作 %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, constant.MjActionSwapFace)
-		other := service.GenerateMjOtherInfo(info, priceData)
-		model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-			DividendQuota: info.DividendCharged,
-			ChannelId:     info.ChannelId,
-			ModelName:     modelName,
-			TokenName:     tokenName,
-			Quota:         priceData.Quota,
-			Content:       logContent,
-			TokenId:       info.TokenId,
-			Group:         info.UsingGroup,
-			Other:         other,
-		})
-		model.UpdateUserUsedQuotaAndRequestCount(info.UserId, priceData.Quota)
-		model.UpdateChannelUsedQuota(info.ChannelId, priceData.Quota)
+			tokenName := c.GetString("token_name")
+			logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %g，操作 %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, constant.MjActionSwapFace)
+			other := service.GenerateMjOtherInfo(info, priceData)
+			model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{UsageRecorded: true,
+				DividendQuota: info.DividendCharged,
+				ChannelId:     info.ChannelId,
+				ModelName:     modelName,
+				TokenName:     tokenName,
+				Quota:         priceData.Quota,
+				Content:       logContent,
+				TokenId:       info.TokenId,
+				Group:         info.UsingGroup,
+				Other:         other,
+			})
+		}
 	}
 	err = midjourneyTask.Insert()
 	if err != nil {
@@ -628,28 +628,28 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	}
 	if consumeQuota && midjResponseWithStatus.StatusCode == 200 {
 		midjourneyTask.Quota = priceData.Quota
-		err := service.PostConsumeQuota(relayInfo, priceData.Quota, 0, true)
+		err := service.PostFixedUsage(c, relayInfo, priceData.Quota, modelName)
 		midjourneyTask.DividendCharged = relayInfo.DividendCharged
 		midjourneyTask.TemporaryDebits = relayInfo.TemporaryDebits
 		if err != nil {
 			common.SysLog("error consuming token remain quota: " + err.Error())
+			midjourneyTask.Quota = 0
+		} else {
+			tokenName := c.GetString("token_name")
+			logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %g，操作 %s，ID %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, midjRequest.Action, midjResponse.Result)
+			other := service.GenerateMjOtherInfo(relayInfo, priceData)
+			model.RecordConsumeLog(c, relayInfo.UserId, model.RecordConsumeLogParams{UsageRecorded: true,
+				DividendQuota: relayInfo.DividendCharged,
+				ChannelId:     relayInfo.ChannelId,
+				ModelName:     modelName,
+				TokenName:     tokenName,
+				Quota:         priceData.Quota,
+				Content:       logContent,
+				TokenId:       relayInfo.TokenId,
+				Group:         relayInfo.UsingGroup,
+				Other:         other,
+			})
 		}
-		tokenName := c.GetString("token_name")
-		logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %g，操作 %s，ID %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, midjRequest.Action, midjResponse.Result)
-		other := service.GenerateMjOtherInfo(relayInfo, priceData)
-		model.RecordConsumeLog(c, relayInfo.UserId, model.RecordConsumeLogParams{
-			DividendQuota: relayInfo.DividendCharged,
-			ChannelId:     relayInfo.ChannelId,
-			ModelName:     modelName,
-			TokenName:     tokenName,
-			Quota:         priceData.Quota,
-			Content:       logContent,
-			TokenId:       relayInfo.TokenId,
-			Group:         relayInfo.UsingGroup,
-			Other:         other,
-		})
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, priceData.Quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, priceData.Quota)
 	}
 	err = midjourneyTask.Insert()
 	if err != nil {

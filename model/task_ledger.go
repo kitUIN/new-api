@@ -9,7 +9,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/billing"
 	"github.com/QuantumNous/new-api/pkg/money"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -212,6 +211,11 @@ func finalizeSubmission(ctx context.Context, id string, cancel, recovered bool) 
 			return ErrSubmissionState
 		}
 		task.PrivateData.UpstreamTaskID = row.UpstreamID
+		var user User
+		if err := tx.Select("username").First(&user, task.UserId).Error; err != nil {
+			return err
+		}
+		task.PrivateData.UsageUsername = user.Username
 		if err := tx.Create(task).Error; err != nil {
 			return err
 		}
@@ -265,30 +269,22 @@ func RecoverSubmissions(ctx context.Context, cutoff int64) error {
 // Usage and counters are main-database effects. Commit them exactly once even
 // when the browser has gone away or the log database is down.
 func recordTaskUsage(tx *gorm.DB, t *Task) error {
-	if err := taskCounters(tx, t, t.Quota); err != nil {
-		return err
-	}
-	var user User
-	if err := tx.Select("username").First(&user, t.UserId).Error; err != nil {
-		return err
-	}
-	sample := QuotaData{UserID: t.UserId, Username: user.Username, ModelName: t.Properties.OriginModelName, Group: t.Group, Quota: t.Quota, DividendQuota: t.PrivateData.DividendCharged, CreatedAt: t.SubmitTime - t.SubmitTime%3600, Count: 1}
-	data, err := common.Marshal(sample)
-	if err != nil {
-		return err
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
-	return tx.Create(&UsageJournal{ID: id.String(), Payload: string(data)}).Error
+	return taskUsageDelta(tx, t, t.Quota, t.PrivateData.DividendCharged, 1)
 }
-func taskCounters(tx *gorm.DB, t *Task, amount money.USD) error {
-	if err := tx.Model(&User{}).Where("id = ?", t.UserId).Updates(map[string]any{"used_quota": gorm.Expr("used_quota + ?", amount), "request_count": gorm.Expr("request_count + 1")}).Error; err != nil {
+
+// Adjust the original hourly bucket even if a task finishes after midnight.
+// The guarded settlement, balance delta and this event commit together.
+func taskUsageDelta(tx *gorm.DB, t *Task, amount, dividend money.USD, count int) error {
+	name := t.PrivateData.UsageUsername
+	if name == "" {
+		var u User
+		if err := tx.Unscoped().Select("username").First(&u, t.UserId).Error; err != nil {
+			return err
+		}
+		name = u.Username
+	}
+	if err := appendUsage(tx, QuotaData{UserID: t.UserId, Username: name, ModelName: t.Properties.OriginModelName, Group: t.Group, Quota: amount, DividendQuota: dividend, CreatedAt: t.SubmitTime, Count: count}); err != nil {
 		return err
 	}
-	if t.ChannelId == 0 {
-		return nil
-	}
-	return tx.Model(&Channel{}).Where("id = ?", t.ChannelId).UpdateColumn("used_quota", gorm.Expr("used_quota + ?", amount)).Error
+	return applyUsageCounters(tx, t.UserId, t.ChannelId, amount, count)
 }

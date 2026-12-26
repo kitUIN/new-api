@@ -76,7 +76,7 @@ func newSteeringTestSession(t *testing.T) (*responsesWebSocketSession, *websocke
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.UsageJournal{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.Log{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "steering-test", Quota: steeringTestQuota}).Error)
 	require.NoError(t, db.Create(&model.Token{Id: 1, UserId: 1, Key: "steering-test", RemainQuota: steeringTestQuota}).Error)
 	require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "steering-test"}).Error)

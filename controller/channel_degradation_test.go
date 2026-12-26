@@ -114,6 +114,7 @@ func TestChannelDegradationAPI(t *testing.T) {
 	require.NotContains(t, alert, "大狗叫")
 	runDue := func() {
 		require.NoError(t, model.DB.Table("channels").Where("id = ?", ch.Id).Update("degradation_next_run_at", 1).Error)
+		require.NoError(t, model.DB.Model(&model.ChannelDetectorState{}).Where("channel_id = ? AND kind = ?", ch.Id, "degradation").Update("next_run_at", 1).Error)
 		degradationDetector.testDue()
 	}
 	runDue()

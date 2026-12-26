@@ -35,7 +35,7 @@ func TestSoraSubmissionRecovery(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	require.NoError(t, db.AutoMigrate(&model.TaskSubmission{}, &model.Task{}, &model.User{}, &model.Token{}, &model.TaskSettlement{}, &model.UsageJournal{}, &model.Channel{}))
+	require.NoError(t, db.AutoMigrate(&model.TaskSubmission{}, &model.Task{}, &model.User{}, &model.Token{}, &model.TaskSettlement{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.Channel{}))
 	ratio_setting.PublishPrices(ratio_setting.PriceBook{Fixed: map[string]float64{"sora-test": 1}})
 	service.InitHttpClient()
 	const usd money.USD = 1000000000

@@ -432,13 +432,6 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
-		logger.LogError(ctx, "error settling billing: "+err.Error())
-	} else if summary.hasBillableUsage() {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
-	}
-
 	logModel := summary.ModelName
 	if strings.HasPrefix(logModel, "gpt-4-gizmo") {
 		logModel = "gpt-4-gizmo-*"
@@ -452,6 +445,17 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	logContent := strings.Join(extraContent, ", ")
 	logPromptTokens := totalInputTokensForLog(summary, usage)
 	logTokenUsed := logPromptTokens + summary.CompletionTokens
+	params := model.RecordConsumeLogParams{
+		PromptTokens: logPromptTokens, CompletionTokens: summary.CompletionTokens, CacheTokens: summary.CacheTokens, CacheCreationTokens: summary.CacheCreationTokens,
+		ModelName: logModel, Quota: summary.Quota, Group: relayInfo.UsingGroup, RelayInfo: relayInfo, TokenUsed: logTokenUsed,
+	}
+	if summary.hasBillableUsage() {
+		params.ChannelId = relayInfo.ChannelId
+	}
+	if err := settleUsage(ctx, relayInfo, summary.Quota, model.RelayUsage(ctx, relayInfo.UserId, params)); err != nil {
+		logger.LogError(ctx, "error settling billing: "+err.Error())
+		return
+	}
 	other := GenerateTextOtherInfo(ctx, relayInfo, summary.CacheTokens)
 	if summary.IsClaudeUsageSemantic {
 		other["claude"] = true
@@ -532,23 +536,14 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other["input_tokens_total"] = logPromptTokens
 	}
 
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
-		DividendQuota:       relayInfo.DividendCharged,
-		ChannelId:           relayInfo.ChannelId,
-		PromptTokens:        logPromptTokens,
-		CompletionTokens:    summary.CompletionTokens,
-		CacheTokens:         summary.CacheTokens,
-		CacheCreationTokens: summary.CacheCreationTokens,
-		ModelName:           logModel,
-		TokenName:           summary.TokenName,
-		Quota:               summary.Quota,
-		Content:             logContent,
-		TokenId:             relayInfo.TokenId,
-		UseTimeSeconds:      int(summary.UseTimeSeconds),
-		IsStream:            relayInfo.IsStream,
-		Group:               relayInfo.UsingGroup,
-		Other:               other,
-		RelayInfo:           relayInfo,
-		TokenUsed:           logTokenUsed,
-	})
+	params.UsageRecorded = true
+	params.DividendQuota = relayInfo.DividendCharged
+	params.ChannelId = relayInfo.ChannelId
+	params.TokenName = summary.TokenName
+	params.TokenId = relayInfo.TokenId
+	params.Content = logContent
+	params.UseTimeSeconds = int(summary.UseTimeSeconds)
+	params.IsStream = relayInfo.IsStream
+	params.Other = other
+	model.RecordConsumeLog(ctx, relayInfo.UserId, params)
 }

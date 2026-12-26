@@ -67,7 +67,7 @@ func TestLedgerDialects(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(query).Scan(&version).Error)
 			t.Log(version)
-			require.NoError(t, db.AutoMigrate(&User{}, &UsageJournal{}, &Token{}, &Task{}, &ChannelProvider{}, &DrawingDispatch{}, &DrawingMessage{}, &UserSubscription{}, &SubscriptionPlan{}, &SubscriptionPreConsumeRecord{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &ChannelRuntime{}, &BillingOperation{}, &UsageJournal{}, &Token{}, &Task{}, &ChannelProvider{}, &DrawingDispatch{}, &DrawingMessage{}, &UserSubscription{}, &SubscriptionPlan{}, &SubscriptionPreConsumeRecord{}))
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(&TaskSubmission{}, &TaskSettlement{}, &ChannelProvider{}))
 			}
@@ -148,6 +148,7 @@ func TestLedgerDialects(t *testing.T) {
 			require.NoError(t, SaveProviderQuery(ctx, &q, ProviderGroups, dto.ChannelProviderSettings{GroupQuery: dto.GroupQuery{LastCheckTime: 100}}))
 			require.EqualValues(t, 2, q.Balance)
 			require.NotNil(t, q.GetOtherSettings().BalanceQuery.LastResult)
+			t.Run("optimization", testDatabaseOptimization)
 			t.Run("funding", testConcurrentFunding)
 			t.Run("payment", testConcurrentPayment)
 		})

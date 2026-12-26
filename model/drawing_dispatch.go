@@ -15,11 +15,11 @@ import (
 // Redis messages are wakeups. Ownership, the external side-effect fence,
 // and a staged result all survive loss of the queue.
 type DrawingDispatch struct {
-	TaskID      string `gorm:"primaryKey;size:64"`
-	State       string `gorm:"size:20;index"`
+	TaskID      string `gorm:"primaryKey;size:64;index:idx_drawing_due,priority:3"`
+	State       string `gorm:"size:20;index:idx_drawing_due,priority:1;index:idx_drawing_stale,priority:1"`
 	Owner       string `gorm:"size:64"`
-	UpdatedAt   int64  `gorm:"index"`
-	AvailableAt int64  `gorm:"index"`
+	UpdatedAt   int64  `gorm:"index:idx_drawing_stale,priority:2"`
+	AvailableAt int64  `gorm:"index:idx_drawing_due,priority:2"`
 	Result      string `gorm:"type:text"`
 	Failure     string `gorm:"type:text"`
 	Reviewer    int
@@ -32,8 +32,13 @@ func CreateDrawingTask(ctx context.Context, m *DrawingMessage, t *Task) error {
 	if t.TaskID == "" || t.TaskID != m.TaskID || t.UserId != m.UserId || t.Platform != constant.TaskPlatformImage {
 		return ErrSubmissionState
 	}
-	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(m).Error; err != nil {
+	t.NextPollAt = -1
+	row := *m
+	if err := row.storeInput(false); err != nil {
+		return err
+	}
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
 		if err := tx.Create(t).Error; err != nil {
@@ -41,6 +46,10 @@ func CreateDrawingTask(ctx context.Context, m *DrawingMessage, t *Task) error {
 		}
 		return tx.Create(&DrawingDispatch{TaskID: t.TaskID, State: "pending"}).Error
 	})
+	if err == nil {
+		*m = row
+	}
+	return err
 }
 
 func drawingUpdate(q *gorm.DB, patch map[string]any) error {

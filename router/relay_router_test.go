@@ -113,7 +113,7 @@ func setupRelayRouterTestDB(t *testing.T) {
 	require.NoError(t, model.InitDB())
 	db := model.DB
 	model.LOG_DB = model.DB
-	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.Ability{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}))
 
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {

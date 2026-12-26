@@ -10,6 +10,13 @@ import (
 
 func StartMaintenance(jobs *common.Scheduler) {
 	ctx := jobs.Context
+	if common.IsMasterNode {
+		jobs.Every(time.Minute, false, func() {
+			if err := maintainPayloads(ctx); err != nil && ctx.Err() == nil {
+				common.SysError("private payload maintenance: " + err.Error())
+			}
+		})
+	}
 	if common.MemoryCacheEnabled {
 		jobs.Go(func() { SyncChannelCache(ctx, common.SyncFrequency) })
 	}
@@ -29,6 +36,13 @@ func StartMaintenance(jobs *common.Scheduler) {
 			}
 		}
 	})
+	if common.IsMasterNode {
+		jobs.Go(func() {
+			if err := flushChannelRuntime(ctx); err != nil && ctx.Err() == nil {
+				common.SysError("recover channel counters: " + err.Error())
+			}
+		})
+	}
 	if common.BatchUpdateEnabled {
 		jobs.Every(time.Duration(max(1, common.BatchUpdateInterval))*time.Second, false, func() {
 			if err := FlushCounters(ctx); err != nil {

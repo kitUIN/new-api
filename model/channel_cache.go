@@ -84,13 +84,26 @@ func ReloadChannelCache(ctx context.Context, id int) (err error) {
 		return err
 	}
 	if id > 0 {
-		channelSyncLock.RLock()
-		for existingID, ch := range channelsIDM {
-			if existingID != id {
-				newChannelId2channel[existingID] = ch
+		var fresh *Channel
+		if len(channels) > 0 {
+			fresh = channels[0]
+			if fresh.ChannelInfo.IsMultiKey {
+				fresh.Keys = fresh.GetKeys()
 			}
 		}
-		channelSyncLock.RUnlock()
+		poll := GetChannelPollingLock(id)
+		poll.Lock()
+		defer poll.Unlock()
+		channelSyncLock.Lock()
+		defer channelSyncLock.Unlock()
+		if old := channelsIDM[id]; old != nil && fresh != nil && fresh.ChannelInfo.IsMultiKey && fresh.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling && old.ChannelInfo.IsMultiKey && old.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
+			fresh.ChannelInfo.MultiKeyPollingIndex = old.ChannelInfo.MultiKeyPollingIndex
+		}
+		replaceCachedChannel(id, fresh)
+		channelStats.Version++
+		channelStats.LastSuccess = time.Now().Unix()
+		channelStats.Channels = len(channelsIDM)
+		return nil
 	}
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
@@ -336,54 +349,76 @@ func CacheGetChannelInfo(id int) (*ChannelInfo, error) {
 	return &c.ChannelInfo, nil
 }
 
-func CacheUpdateChannelStatus(id int, status int) {
-	if !common.MemoryCacheEnabled {
-		return
+// Caller holds channelSyncLock. Touch only the old and new memberships, so
+// changing one channel does not rebuild or sort unrelated routing pools.
+func replaceCachedChannel(id int, ch *Channel) {
+	if channelsIDM == nil {
+		channelsIDM = make(map[int]*Channel)
 	}
-	channelSyncLock.Lock()
-	defer channelSyncLock.Unlock()
-	if channel, ok := channelsIDM[id]; ok {
-		channel.Status = status
+	if group2model2channels == nil {
+		group2model2channels = make(map[string]map[string][]int)
 	}
-	if status != common.ChannelStatusEnabled {
-		// delete the channel from group2model2channels
-		for group, model2channels := range group2model2channels {
-			for model, channels := range model2channels {
-				for i, channelId := range channels {
-					if channelId == id {
-						// remove the channel from the slice
-						group2model2channels[group][model] = append(channels[:i], channels[i+1:]...)
-						break
-					}
+	if old := channelsIDM[id]; old != nil {
+		for _, group := range old.GetGroups() {
+			pool := group2model2channels[group]
+			for _, model := range strings.Split(old.Models, ",") {
+				ids := slices.DeleteFunc(pool[model], func(v int) bool { return v == id })
+				if len(ids) == 0 {
+					delete(pool, model)
+				} else {
+					pool[model] = ids
 				}
 			}
+			if len(pool) == 0 {
+				delete(group2model2channels, group)
+			}
+		}
+	}
+	if ch == nil {
+		delete(channelsIDM, id)
+		return
+	}
+	channelsIDM[id] = ch
+	if ch.Status != common.ChannelStatusEnabled {
+		return
+	}
+	for _, group := range ch.GetGroups() {
+		if group == "" {
+			continue
+		}
+		pool := group2model2channels[group]
+		if pool == nil {
+			pool = make(map[string][]int)
+			group2model2channels[group] = pool
+		}
+		for _, model := range strings.Split(ch.Models, ",") {
+			pool[model] = append(pool[model], id)
+			sortChannelIDs(pool[model], group, channelsIDM)
 		}
 	}
 }
 
-func CacheUpdateChannel(channel *Channel) {
+func CacheUpdateChannelStatus(id, status int) {
 	if !common.MemoryCacheEnabled {
+		return
+	}
+	poll := GetChannelPollingLock(id)
+	poll.Lock()
+	defer poll.Unlock()
+	channelSyncLock.Lock()
+	defer channelSyncLock.Unlock()
+	if old := channelsIDM[id]; old != nil {
+		updated := *old
+		updated.Status = status
+		replaceCachedChannel(id, &updated)
+	}
+}
+
+func CacheUpdateChannel(channel *Channel) {
+	if !common.MemoryCacheEnabled || channel == nil {
 		return
 	}
 	channelSyncLock.Lock()
 	defer channelSyncLock.Unlock()
-	if channel == nil {
-		return
-	}
-	old := channelsIDM[channel.Id]
-	channelsIDM[channel.Id] = channel
-	if old == nil {
-		return
-	}
-	// A partial refresh can carry a different priority from the snapshot.
-	for group, models := range group2model2channels {
-		if old.groupPriority(group) == channel.groupPriority(group) {
-			continue
-		}
-		for _, ids := range models {
-			if slices.Contains(ids, channel.Id) {
-				sortChannelIDs(ids, group, channelsIDM)
-			}
-		}
-	}
+	replaceCachedChannel(channel.Id, channel)
 }

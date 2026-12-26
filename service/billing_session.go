@@ -38,13 +38,19 @@ type BillingSession struct {
 // Settle commits funding and token deltas together. Retry a failed transaction
 // with the same receipt, without exposing a partially applied funding split.
 func (s *BillingSession) Settle(actual money.USD) error {
+	return s.settle(actual, nil)
+}
+func (s *BillingSession) settle(actual money.USD, sample *model.QuotaData) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settled || s.refunded {
+		if sample != nil {
+			return model.ErrSubmissionState
+		}
 		return nil
 	}
 	delta := actual - s.preConsumedQuota
-	if err := s.charge.Apply(delta, false, false); err != nil {
+	if err := s.charge.ApplyUsage(delta, false, false, sample); err != nil {
 		return err
 	}
 	s.settled = true

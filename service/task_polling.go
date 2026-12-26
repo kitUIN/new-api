@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -99,8 +100,12 @@ func (p *TaskPoller) Run(jobs *common.Scheduler) {
 		common.SysLog("任务进度轮询开始")
 		ctx := jobs.Context
 		sweepTimedOutTasks(ctx)
-		allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
-		p.Poll(ctx, allTasks)
+		rows, err := model.DuePollTasks(ctx, time.Now().Unix(), constant.TaskQueryLimit)
+		if err != nil {
+			logger.LogError(ctx, err.Error())
+			continue
+		}
+		p.Poll(ctx, rows)
 		common.SysLog("任务进度轮询完成")
 	}
 }
@@ -117,39 +122,73 @@ func (p *TaskPoller) Poll(ctx context.Context, tasks []*model.Task) {
 		key := source{task.Platform, task.ChannelId}
 		groups[key] = append(groups[key], task)
 	}
-	for key, rows := range groups {
-		if ctx.Err() != nil {
-			return
-		}
+	slots := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for key, candidates := range groups {
 		if key.platform == constant.TaskPlatformImage || key.platform == constant.TaskPlatformMidjourney {
 			continue
 		}
-		ids := make([]string, 0, len(rows))
-		index := make(map[string]*model.Task, len(rows))
-		for _, t := range rows {
-			id := t.GetUpstreamTaskID()
-			if id == "" {
-				from := t.Status
-				t.Status = model.TaskStatusFailure
-				t.Progress = "100%"
-				t.FailReason = "missing upstream task id"
-				if _, err := FinishPolledTask(ctx, t, from, t.Quota, t.FailReason); err != nil {
-					logger.LogError(ctx, err.Error())
-				}
-				continue
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			limit := 10
+			if key.platform == constant.TaskPlatformSuno {
+				limit = 64
 			}
-			ids = append(ids, id)
-			index[id] = t
-		}
-		var err error
-		if key.platform == constant.TaskPlatformSuno {
-			err = p.updateSunoTasks(ctx, key.channel, ids, index)
-		} else {
-			err = p.updateVideoTasks(ctx, key.platform, key.channel, ids, index)
-		}
-		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("poll channel %d: %v", key.channel, err))
-		}
+			var keys []int64
+			for _, t := range candidates[:min(len(candidates), limit)] {
+				keys = append(keys, t.ID)
+			}
+			rows, err := model.ClaimPollTasks(ctx, keys, time.Now().Unix())
+			if err != nil {
+				logger.LogError(ctx, err.Error())
+				return
+			}
+			if len(rows) == 0 {
+				return
+			}
+			failed := make(map[int64]bool)
+			defer func() {
+				for _, t := range rows {
+					if err := t.ReleasePoll(ctx, failed[t.ID]); err != nil && ctx.Err() == nil {
+						logger.LogError(ctx, err.Error())
+					}
+				}
+			}()
+			ids := make([]string, 0, len(rows))
+			index := make(map[string]*model.Task, len(rows))
+			for _, t := range rows {
+				id := t.GetUpstreamTaskID()
+				if id == "" {
+					from := t.Status
+					t.Status = model.TaskStatusFailure
+					t.Progress = "100%"
+					t.FailReason = "missing upstream task id"
+					if _, err := FinishPolledTask(ctx, t, from, t.Quota, t.FailReason); err != nil {
+						logger.LogError(ctx, err.Error())
+					}
+					continue
+				}
+				ids = append(ids, id)
+				index[id] = t
+			}
+			if key.platform == constant.TaskPlatformSuno {
+				err = p.updateSunoTasks(ctx, key.channel, ids, index)
+			} else {
+				err = p.updateVideoTasks(ctx, key.platform, key.channel, ids, index, failed)
+			}
+			if err != nil {
+				for _, t := range rows {
+					failed[t.ID] = true
+				}
+				logger.LogError(ctx, fmt.Sprintf("poll channel %d: %v", key.channel, err))
+			}
+		})
 	}
 }
 
@@ -271,7 +310,7 @@ func taskNeedsUpdate(oldTask *model.Task, newTask dto.SunoDataResponse) bool {
 }
 
 // updateVideoTasks 按渠道更新所有视频任务
-func (p *TaskPoller) updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task) error {
+func (p *TaskPoller) updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task, failed map[int64]bool) error {
 	logger.LogInfo(ctx, fmt.Sprintf("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
 	if len(taskIds) == 0 {
 		return nil
@@ -290,12 +329,19 @@ func (p *TaskPoller) updateVideoTasks(ctx context.Context, platform constant.Tas
 	}
 	info.ApiKey = cacheGetChannel.Key
 	adaptor.Init(info)
-	for _, taskId := range taskIds {
+	for i, taskId := range taskIds {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
 		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
+			failed[taskM[taskId].ID] = true
 			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskId, err.Error()))
 		}
-		// sleep 1 second between each task to avoid hitting rate limits of upstream platforms
-		time.Sleep(1 * time.Second)
+
 	}
 	return nil
 }
@@ -365,7 +411,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 				// 返回规范的 OpenAI 错误格式，提取错误信息，判断错误是否为任务失败
 				if openaiError.Code == "429" {
 					// 429 错误通常表示请求过多或速率限制，暂时不认为是任务失败，保持原状态等待下一轮轮询
-					return nil
+					return errors.New("upstream rate limited poll")
 				}
 
 				// 其他错误认为是任务失败，记录错误信息并更新任务状态

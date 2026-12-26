@@ -48,7 +48,7 @@ func testParallelResponses(t *testing.T, wsClients int) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.UsageJournal{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.Log{}, &model.RelaySession{}, &model.PerfMetricBucket{}))
 	oldRatios := ratio_setting.TokenPricesSnapshot()
 	t.Cleanup(func() { ratio_setting.PublishTokenPrices(oldRatios) })
 	ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-4o": {Input: 2, Output: 8}})

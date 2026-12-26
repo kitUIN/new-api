@@ -153,9 +153,10 @@ func DeleteHistoryLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	go func() {
-		_, _ = model.DeleteOldRequestDetail(targetTimestamp)
-	}()
+	if _, err := model.DeleteRequestDetailsBefore(c.Request.Context(), targetTimestamp, 100); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

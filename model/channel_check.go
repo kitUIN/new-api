@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // Only fixed column prefixes from this package may be used in these queries.
@@ -35,22 +36,24 @@ func (cols checkColumns) setSchedule(id int, name string, minutes int, now int64
 		next = nextCheckRunAt(now, minutes)
 	}
 	p := string(cols)
-	return DB.Table("channels").Where("id = ?", id).Updates(map[string]any{
-		p + "model":            name,
-		p + "interval_minutes": minutes,
-		p + "next_run_at":      next,
-		p + "stream":           stream,
-	}).Error
-}
-
-func (cols checkColumns) dueIDs(now int64) ([]int, error) {
-	var ids []int
-	p := string(cols)
-	err := DB.Model(&Channel{}).
-		Where("status = ?", common.ChannelStatusEnabled).
-		Where(p+"next_run_at > 0 AND "+p+"next_run_at <= ? AND "+p+"running_until <= ?", now, now).
-		Order(p+"next_run_at ASC").Pluck("id", &ids).Error
-	return ids, err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Table("channels").Where("id = ?", id).Updates(map[string]any{
+			p + "model": name, p + "interval_minutes": minutes, p + "next_run_at": next, p + "stream": stream,
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var n int64
+			if err := tx.Model(&Channel{}).Where("id = ?", id).Count(&n).Error; err != nil {
+				return err
+			}
+			if n == 0 {
+				return gorm.ErrRecordNotFound
+			}
+		}
+		return cols.updateDue(tx, id, next)
+	})
 }
 
 // Claim a round atomically across manual requests and scheduler instances.
@@ -59,22 +62,33 @@ func (cols checkColumns) dueIDs(now int64) ([]int, error) {
 func (cols checkColumns) claim(id int, scheduled bool, now int64, name string, minutes int, next int64, runningUntil *int64) (bool, error) {
 	until := now + int64(ChannelCheckTimeout/time.Second) + 60
 	p := string(cols)
-	query := DB.Table("channels").Where("id = ? AND status = ?", id, common.ChannelStatusEnabled).
-		Where(p+"running_until <= ?", now)
-	updates := map[string]any{p + "running_until": until}
-	if scheduled {
-		if minutes < 1 || minutes > MaxCheckIntervalMinutes || next <= 0 || next > now {
-			return false, nil
+	if scheduled && (minutes < 1 || minutes > MaxCheckIntervalMinutes || next <= 0 || next > now) {
+		return false, nil
+	}
+	won := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		q := tx.Table("channels").Where("id = ? AND status = ?", id, common.ChannelStatusEnabled).Where(p+"running_until <= ?", now)
+		patch := map[string]any{p + "running_until": until}
+		var due int64
+		if scheduled {
+			q = q.Where(map[string]any{p + "model": name, p + "interval_minutes": minutes, p + "next_run_at": next})
+			due = nextCheckRunAt(now, minutes)
+			patch[p+"next_run_at"] = due
 		}
-		query = query.Where(map[string]any{p + "model": name, p + "interval_minutes": minutes, p + "next_run_at": next})
-		updates[p+"next_run_at"] = nextCheckRunAt(now, minutes)
-	}
-	result := query.Updates(updates)
-	if result.RowsAffected == 1 && result.Error == nil {
+		result := q.Updates(patch)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		won = true
+		if scheduled {
+			return cols.updateDue(tx, id, due)
+		}
+		return nil
+	})
+	if err == nil && won {
 		*runningUntil = until
-		return true, nil
 	}
-	return false, result.Error
+	return won && err == nil, err
 }
 
 func (cols checkColumns) finish(id int, until int64, scheduled bool, result driver.Valuer) error {

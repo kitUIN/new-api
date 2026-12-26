@@ -30,7 +30,7 @@ func setupChannelTestDB(t *testing.T) {
 		model.DB, common.LogConsumeEnabled, common.RedisEnabled = original, logging, redis
 		require.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelDetectorState{}, &model.User{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "admin", Group: "default"}).Error)
 }
 
@@ -140,6 +140,7 @@ func TestChannelFingerprintAPI(t *testing.T) {
 	// If the mapping disappears before a scheduled round, record the failure
 	// without contacting either the reference bank or the upstream.
 	require.NoError(t, model.DB.Table("channels").Where("id = ?", 1).Updates(map[string]any{"model_mapping": "", "fingerprint_next_run_at": 1}).Error)
+	require.NoError(t, model.DB.Model(&model.ChannelDetectorState{}).Where("channel_id = ? AND kind = ?", 1, "fingerprint").Update("next_run_at", 1).Error)
 	fingerprintDetector.testDue()
 	stored, err = model.GetChannelById(1, false)
 	require.NoError(t, err)

@@ -17,7 +17,6 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/types"
 
-	"github.com/samber/lo"
 	"gorm.io/gorm"
 )
 
@@ -364,14 +363,33 @@ func (channel *Channel) UpdateJuiceTestEnabled(enabled bool) error {
 }
 
 func (channel *Channel) Save() error {
-	return DB.Omit("GroupOverrides").Save(channel).Error
-}
-
-func (channel *Channel) SaveWithoutKey() error {
 	if channel.Id == 0 {
-		return errors.New("channel ID is 0")
+		return channel.Insert()
 	}
-	return DB.Omit("key", "GroupOverrides").Save(channel).Error
+	return channel.saveConfig(false)
+}
+func (channel *Channel) SaveWithoutKey() error { return channel.saveConfig(true) }
+
+var channelRuntimeFields = []string{"GroupOverrides", "UsedQuota", "ResponseTime", "TestTime", "Balance", "BalanceUpdatedTime", "Juice", "JuiceUpdatedTime", "JuiceTestTime", "JuiceTestError"}
+
+func (channel *Channel) saveConfig(omitKey bool) error {
+	if channel.Id <= 0 {
+		return gorm.ErrMissingWhereClause
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		omitted := slices.Clone(channelRuntimeFields)
+		if omitKey {
+			omitted = append(omitted, "Key")
+		}
+		if err := tx.Model(channel).Select("*").Omit(omitted...).Updates(channel).Error; err != nil {
+			return err
+		}
+		var saved Channel
+		if err := routeRows(tx).First(&saved, channel.Id).Error; err != nil {
+			return err
+		}
+		return saved.UpdateAbilities(tx)
+	})
 }
 
 func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool) ([]*Channel, error) {
@@ -403,53 +421,10 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool) ([]*Channel, erro
 	return channels, err
 }
 
-func SearchChannels(keyword string, group string, model string, idSort bool) ([]*Channel, error) {
-	var channels []*Channel
-	modelsCol := "`models`"
-
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingPostgreSQL {
-		modelsCol = `"models"`
-	}
-
-	baseURLCol := "`base_url`"
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingPostgreSQL {
-		baseURLCol = `"base_url"`
-	}
-
-	order := "priority desc"
-	if idSort {
-		order = "id desc"
-	}
-
-	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
-
-	// 构造WHERE子句
-	var whereClause string
-	var args []interface{}
-	if group != "" && group != "null" {
-		var groupCondition string
-		if common.UsingMySQL {
-			groupCondition = `CONCAT(',', ` + commonGroupCol + `, ',') LIKE ?`
-		} else {
-			// sqlite, PostgreSQL
-			groupCondition = `(',' || ` + commonGroupCol + ` || ',') LIKE ?`
-		}
-		whereClause = "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + ` LIKE ? AND ` + groupCondition
-		args = append(args, common.String2Int(keyword), "%"+keyword+"%", keyword, "%"+keyword+"%", "%"+model+"%", "%,"+group+",%")
-	} else {
-		whereClause = "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-		args = append(args, common.String2Int(keyword), "%"+keyword+"%", keyword, "%"+keyword+"%", "%"+model+"%")
-	}
-
-	// 执行查询
-	err := baseQuery.Where(whereClause, args...).Order(order).Find(&channels).Error
-	if err != nil {
-		return nil, err
-	}
-	return channels, nil
+func SearchChannels(keyword, group, model string, idSort bool) ([]*Channel, error) {
+	var rows []*Channel
+	err := channelListOrder(channelSearch(DB.Model(&Channel{}), keyword, group, model), idSort, false).Omit("key").Find(&rows).Error
+	return rows, err
 }
 
 func GetChannelById(id int, selectAll bool) (*Channel, error) {
@@ -463,9 +438,7 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	if err != nil {
 		return nil, err
 	}
-	if channel == nil {
-		return nil, errors.New("channel not found")
-	}
+
 	return channel, nil
 }
 
@@ -503,64 +476,50 @@ func BatchInsertChannels(channels []Channel) error {
 	if len(channels) == 0 {
 		return nil
 	}
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	for i := range channels {
-		if _, err := EnsureProviderForChannel(tx, &channels[i]); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if channels[i].OpenAIAccountID != 0 {
-			if err := checkOpenAIChannel(tx, &channels[i]); err != nil {
-				tx.Rollback()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		for i := range channels {
+			if _, err := EnsureProviderForChannel(tx, &channels[i]); err != nil {
 				return err
 			}
-		}
-	}
-
-	for chunk := range slices.Chunk(channels, 50) {
-		if err := tx.Create(&chunk).Error; err != nil {
-			tx.Rollback()
-			return err
-		}
-		for _, channel_ := range chunk {
-			if err := channel_.AddAbilities(tx); err != nil {
-				tx.Rollback()
-				return err
+			if channels[i].OpenAIAccountID != 0 {
+				if err := checkOpenAIChannel(tx, &channels[i]); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	return tx.Commit().Error
+		for chunk := range slices.Chunk(channels, 50) {
+			if err := tx.Create(&chunk).Error; err != nil {
+				return err
+			}
+			for i := range chunk {
+				if err := chunk[i].UpdateAbilities(tx); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func BatchDeleteChannels(ids []int) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	// 使用事务 分批删除channel表和abilities表
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	for _, chunk := range lo.Chunk(ids, 200) {
-		if err := tx.Where("id in (?)", chunk).Delete(&Channel{}).Error; err != nil {
-			tx.Rollback()
+	return DB.Transaction(func(tx *gorm.DB) error { return deleteChannels(tx, ids) })
+}
+func deleteChannels(tx *gorm.DB, ids []int) error {
+	for chunk := range slices.Chunk(ids, 200) {
+		if err := tx.Where("id IN ?", chunk).Delete(&Channel{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
-			tx.Rollback()
+		if err := tx.Where("channel_id IN ?", chunk).Delete(&Ability{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("channel_id IN ?", chunk).Delete(&ChannelDetectorState{}).Error; err != nil {
+			return err
+		}
+		if err := removeChannelRelations(tx, chunk); err != nil {
 			return err
 		}
 	}
-	return tx.Commit().Error
+	return nil
 }
 
 func (channel *Channel) GetPriority() int64 {
@@ -603,13 +562,12 @@ func (channel *Channel) GetStatusCodeMapping() string {
 }
 
 func (channel *Channel) Insert() error {
-	var err error
-	err = DB.Create(channel).Error
-	if err != nil {
-		return err
-	}
-	err = channel.AddAbilities(nil)
-	return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(channel).Error; err != nil {
+			return err
+		}
+		return channel.UpdateAbilities(tx)
+	})
 }
 
 func (channel *Channel) Update() error {
@@ -651,13 +609,22 @@ func (channel *Channel) Update() error {
 			}
 		}
 	}
-	var err error
-	err = DB.Model(channel).Omit("GroupOverrides").Updates(channel).Error
-	if err != nil {
-		return err
+	var saved Channel
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if channel.Id <= 0 {
+			return gorm.ErrMissingWhereClause
+		}
+		if err := tx.Model(channel).Omit(channelRuntimeFields...).Updates(channel).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&saved, channel.Id).Error; err != nil {
+			return err
+		}
+		return saved.UpdateAbilities(tx)
+	})
+	if err == nil {
+		*channel = saved
 	}
-	DB.Model(channel).First(channel, "id = ?", channel.Id)
-	err = channel.UpdateAbilities(nil)
 	return err
 }
 
@@ -732,13 +699,10 @@ func (channel *Channel) UpdateBalance(balance float64) {
 }
 
 func (channel *Channel) Delete() error {
-	var err error
-	err = DB.Delete(channel).Error
-	if err != nil {
-		return err
+	if channel.Id == 0 {
+		return gorm.ErrMissingWhereClause
 	}
-	err = channel.DeleteAbilities()
-	return err
+	return BatchDeleteChannels([]int{channel.Id})
 }
 
 var channelStatusLock sync.Mutex
@@ -820,31 +784,12 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	// be holding a pointer to the previous cache snapshot.
 	channelStatusLock.Lock()
 	defer channelStatusLock.Unlock()
-	channel, err := GetChannelById(channelId, true)
+	changed, err := setChannelStatus(channelId, usingKey, status, reason)
 	if err != nil {
+		common.SysError(fmt.Sprintf("update channel %d: %v", channelId, err))
+	}
+	if !changed {
 		return false
-	}
-	previous := channel.Status
-	if channel.ChannelInfo.IsMultiKey {
-		handlerMultiKeyUpdate(channel, usingKey, status, reason)
-	} else {
-		if previous == status {
-			return false
-		}
-		info := channel.GetOtherInfo()
-		info["status_reason"] = reason
-		info["status_time"] = common.GetTimestamp()
-		channel.SetOtherInfo(info)
-		channel.Status = status
-	}
-	if err = channel.SaveWithoutKey(); err != nil {
-		common.SysError(fmt.Sprintf("failed to update channel %d: %v", channelId, err))
-		return false
-	}
-	if previous != channel.Status {
-		if err := UpdateAbilityStatus(channelId, channel.Status == common.ChannelStatusEnabled); err != nil {
-			common.SysError(fmt.Sprintf("failed to update ability for channel %d: %v", channelId, err))
-		}
 	}
 	if common.MemoryCacheEnabled {
 		_ = ReloadChannelCache(context.Background(), channelId)
@@ -876,42 +821,24 @@ func HasEnabledChannelInGroup(group string) (bool, error) {
 }
 
 func EnableChannelByTag(tag string) error {
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Update("status", common.ChannelStatusEnabled).Error
-	if err != nil {
-		return err
-	}
-	err = UpdateAbilityStatusByTag(tag, true)
-	return err
+	return updateByTag(tag, map[string]any{"status": common.ChannelStatusEnabled})
 }
-
 func DisableChannelByTag(tag string) error {
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Update("status", common.ChannelStatusManuallyDisabled).Error
-	if err != nil {
-		return err
-	}
-	err = UpdateAbilityStatusByTag(tag, false)
-	return err
+	return updateByTag(tag, map[string]any{"status": common.ChannelStatusManuallyDisabled})
 }
 
 func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string) error {
 	updateData := Channel{}
-	// A bulk priority/weight update must not replace group-specific values.
-	shouldReCreateAbilities := priority != nil || weight != nil
-	updatedTag := tag
-	// 如果 newTag 不为空且不等于 tag，则更新 tag
 	if newTag != nil && *newTag != tag {
 		updateData.Tag = newTag
-		updatedTag = *newTag
 	}
 	if modelMapping != nil && *modelMapping != "" {
 		updateData.ModelMapping = modelMapping
 	}
 	if models != nil && *models != "" {
-		shouldReCreateAbilities = true
 		updateData.Models = *models
 	}
 	if group != nil && *group != "" {
-		shouldReCreateAbilities = true
 		updateData.Group = *group
 	}
 	if priority != nil {
@@ -927,27 +854,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 		updateData.HeaderOverride = headerOverride
 	}
 
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error
-	if err != nil {
-		return err
-	}
-	if shouldReCreateAbilities {
-		channels, err := GetChannelsByTag(updatedTag, false, false)
-		if err == nil {
-			for _, channel := range channels {
-				err = channel.UpdateAbilities(nil)
-				if err != nil {
-					common.SysLog(fmt.Sprintf("failed to update abilities: channel_id=%d, tag=%s, error=%v", channel.Id, channel.GetTag(), err))
-				}
-			}
-		}
-	} else {
-		err := UpdateAbilityByTag(tag, newTag, priority, weight)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return updateByTag(tag, updateData)
 }
 
 func UpdateChannelUsedQuota(id int, quota money.USD) {
@@ -966,76 +873,22 @@ func updateChannelUsedQuota(id int, quota money.USD) {
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {
-	result := DB.Where("status = ?", status).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	return deleteChannelStatuses([]int64{status})
 }
-
 func DeleteDisabledChannel() (int64, error) {
-	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	return deleteChannelStatuses([]int64{common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled})
 }
 
 func GetPaginatedTags(offset int, limit int) ([]*string, error) {
 	var tags []*string
-	err := DB.Model(&Channel{}).Select("DISTINCT tag").Where("tag != ''").Offset(offset).Limit(limit).Find(&tags).Error
+	err := DB.Model(&Channel{}).Select("DISTINCT tag").Where("tag != ''").Order("tag").Offset(offset).Limit(limit).Find(&tags).Error
 	return tags, err
 }
 
-func SearchTags(keyword string, group string, model string, idSort bool) ([]*string, error) {
-	var tags []*string
-	modelsCol := "`models`"
-
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingPostgreSQL {
-		modelsCol = `"models"`
-	}
-
-	baseURLCol := "`base_url`"
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingPostgreSQL {
-		baseURLCol = `"base_url"`
-	}
-
-	order := "priority desc"
-	if idSort {
-		order = "id desc"
-	}
-
-	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
-
-	// 构造WHERE子句
-	var whereClause string
-	var args []interface{}
-	if group != "" && group != "null" {
-		var groupCondition string
-		if common.UsingMySQL {
-			groupCondition = `CONCAT(',', ` + commonGroupCol + `, ',') LIKE ?`
-		} else {
-			// sqlite, PostgreSQL
-			groupCondition = `(',' || ` + commonGroupCol + ` || ',') LIKE ?`
-		}
-		whereClause = "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + ` LIKE ? AND ` + groupCondition
-		args = append(args, common.String2Int(keyword), "%"+keyword+"%", keyword, "%"+keyword+"%", "%"+model+"%", "%,"+group+",%")
-	} else {
-		whereClause = "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-		args = append(args, common.String2Int(keyword), "%"+keyword+"%", keyword, "%"+keyword+"%", "%"+model+"%")
-	}
-
-	subQuery := baseQuery.Where(whereClause, args...).
-		Select("tag").
-		Where("tag != ''").
-		Order(order)
-
-	err := DB.Table("(?) as sub", subQuery).
-		Select("DISTINCT tag").
-		Find(&tags).Error
-
-	if err != nil {
-		return nil, err
-	}
-
-	return tags, nil
+func SearchTags(keyword, group, model string, idSort bool) ([]*string, error) {
+	var rows []*string
+	err := channelSearch(DB.Model(&Channel{}), keyword, group, model).Where("tag <> ''").Distinct("tag").Order("tag").Pluck("tag", &rows).Error
+	return rows, err
 }
 
 func (channel *Channel) ValidateSettings() error {
@@ -1069,8 +922,6 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 		err := common.Unmarshal([]byte(*channel.Setting), &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.Setting = nil // 清空设置以避免后续错误
-			_ = channel.Save()    // 保存修改
 		}
 	}
 	return setting
@@ -1093,8 +944,6 @@ func (channel *Channel) GetOtherSettings() dto.ChannelOtherSettings {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.OtherSettings = "{}" // 清空设置以避免后续错误
-			_ = channel.Save()           // 保存修改
 		}
 	}
 	return setting
@@ -1138,36 +987,22 @@ func GetChannelsByIds(ids []int) ([]*Channel, error) {
 }
 
 func BatchSetChannelTag(ids []int, tag *string) error {
-	// 开启事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
+	if len(ids) == 0 {
+		return nil
 	}
-
-	// 更新标签
-	err := tx.Model(&Channel{}).Where("id in (?)", ids).Update("tag", tag).Error
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	// update ability status
-	channels, err := GetChannelsByIds(ids)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	for _, channel := range channels {
-		err = channel.UpdateAbilities(tx)
-		if err != nil {
-			tx.Rollback()
-			return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		ids = slices.Clone(ids)
+		slices.Sort(ids)
+		for batch := range slices.Chunk(ids, 200) {
+			if err := tx.Model(&Channel{}).Where("id IN ?", batch).Update("tag", tag).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&Ability{}).Where("channel_id IN ?", batch).Update("tag", tag).Error; err != nil {
+				return err
+			}
 		}
-	}
-
-	// 提交事务
-	return tx.Commit().Error
+		return nil
+	})
 }
 
 // CountAllChannels returns total channels in DB

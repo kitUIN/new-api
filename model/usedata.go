@@ -9,6 +9,7 @@ import (
 
 // QuotaData 柱状图数据
 type QuotaData struct {
+	counterChannel   int       // Only set for a newly billed relay, never serialized or replayed.
 	Id               int       `json:"id"`
 	UserID           int       `json:"user_id" gorm:"index"`
 	Username         string    `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`

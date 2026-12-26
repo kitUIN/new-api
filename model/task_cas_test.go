@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 	sqlDB.SetMaxOpenConns(1)
 
 	if err := db.AutoMigrate(
-		&Task{},
+		&Task{}, &BillingOperation{},
 		&User{},
 		&Token{},
 		&Log{},
@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 		&GroupJuiceHistory{},
 		&Channel{},
 		&Ability{},
+		&ChannelGroup{},
+		&ChannelModel{},
+		&ChannelRuntime{},
+		&ChannelDetectorState{},
 		&ChannelProvider{},
 		&TopUp{},
 		&PaymentEvent{},
@@ -77,6 +81,9 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM group_juice_histories")
 		DB.Exec("DELETE FROM channels")
 		DB.Exec("DELETE FROM abilities")
+		DB.Exec("DELETE FROM channel_detector_states")
+		DB.Exec("DELETE FROM channel_groups")
+		DB.Exec("DELETE FROM channel_models")
 		DB.Exec("DELETE FROM channel_providers")
 		DB.Exec("DELETE FROM top_ups")
 		DB.Exec("DELETE FROM payment_events")

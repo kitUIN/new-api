@@ -193,7 +193,7 @@ func TestRelayRoutingPolicies(t *testing.T) {
 				ratio_setting.PublishTokenPrices(prevRatios)
 			})
 			common.RetryTimes = tc.retries
-			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.UsageJournal{}, &model.PerfMetricBucket{}))
+			require.NoError(t, model.DB.AutoMigrate(&model.Log{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.PerfMetricBucket{}))
 			ratio_setting.PublishTokenPrices(ratio_setting.TokenCatalog{"gpt-test": {Input: 2, Output: 4}})
 			require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "u", Group: "A", Status: common.UserStatusEnabled, Quota: 10000000, Setting: `{"billing_preference":"wallet_only","quota_warning_threshold":-1}`}).Error)
 			token := model.Token{Id: 1, UserId: 1, Key: "mockreview", Group: "pool", SessionGroupFailoverEnabled: true, SessionFailoverGroups: `["pool","C"]`, SessionFailoverThreshold: tc.threshold, UnlimitedQuota: true, ExpiredTime: -1, Status: common.TokenStatusEnabled}

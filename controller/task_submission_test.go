@@ -92,7 +92,7 @@ func TestLocalDrawingWorkerEndToEnd(t *testing.T) {
 	db := setupDrawingModelsTest(t)
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.DrawingMessage{}, &model.DrawingDispatch{}, &model.User{}, &model.Channel{}, &model.Log{}, &model.UsageJournal{}, &model.UserSubscription{}))
+	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.DrawingMessage{}, &model.DrawingDispatch{}, &model.User{}, &model.Channel{}, &model.Log{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.UserSubscription{}))
 	oldLogs, redis, cache, book, enabled := model.LOG_DB, common.RedisEnabled, common.MemoryCacheEnabled, ratio_setting.CurrentPrices(), common.LogConsumeEnabled
 	defer func() {
 		model.LOG_DB, common.RedisEnabled, common.MemoryCacheEnabled, common.LogConsumeEnabled = oldLogs, redis, cache, enabled

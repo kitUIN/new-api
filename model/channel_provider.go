@@ -255,7 +255,7 @@ func AttachChannelProviderSummaries(channels []*Channel) {
 
 func MigrateChannelProviders() error {
 	var channels []*Channel
-	if err := DB.Find(&channels).Error; err != nil {
+	if err := DB.Select("id", "type", "provider_id", "base_url").Find(&channels).Error; err != nil {
 		return err
 	}
 	if len(channels) == 0 {

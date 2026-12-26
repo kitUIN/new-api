@@ -32,7 +32,7 @@ func TestRelayUsageLogVisibleWhileUpstreamIsStillRunning(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.UsageJournal{}, &model.Log{}, &model.User{}, &model.Channel{}, &model.PerfMetricBucket{}))
+	require.NoError(t, db.AutoMigrate(&model.BillingOperation{}, &model.UsageJournal{}, &model.Log{}, &model.User{}, &model.Channel{}, &model.PerfMetricBucket{}))
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldCount, oldConsume, oldRetry := constant.CountToken, common.LogConsumeEnabled, common.RetryTimes
 	oldRatios := ratio_setting.TokenPricesSnapshot()
@@ -136,7 +136,7 @@ func testManagedCodexSettlement(t *testing.T, wire, expected string, totalOnly, 
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UsageJournal{}, &model.Log{}, &model.Channel{}, &model.OpenAIAccount{}, &model.UpstreamWindowSnapshot{}, &model.PerfMetricBucket{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.BillingOperation{}, &model.UsageJournal{}, &model.Log{}, &model.Channel{}, &model.OpenAIAccount{}, &model.UpstreamWindowSnapshot{}, &model.PerfMetricBucket{}))
 	oldRedis, oldBatch, oldSQLite := common.RedisEnabled, common.BatchUpdateEnabled, common.UsingSQLite
 	common.RedisEnabled, common.BatchUpdateEnabled, common.UsingSQLite = false, false, true
 	t.Cleanup(func() {

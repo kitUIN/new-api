@@ -281,6 +281,18 @@ func InitLogDB() (err error) {
 	return err
 }
 
+func migrateChannelTables(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&Channel{},
+		&ChannelProvider{},
+		&Ability{},
+		&ChannelGroup{},
+		&ChannelModel{},
+		&ChannelRuntime{},
+		&ChannelDetectorState{},
+	)
+}
+
 func migrateDB() error {
 	if err := migrateUSD(DB, false); err != nil {
 		return err
@@ -289,7 +301,9 @@ func migrateDB() error {
 		return err
 	}
 	// Migrate price_amount column from float/double to decimal for existing tables
-	migrateSubscriptionPlanPriceAmount()
+	if err := migrateSubscriptionPlanPriceAmount(); err != nil {
+		return err
+	}
 	// Migrate model_limits column from varchar to text for existing tables
 	if err := migrateTokenModelLimitsToText(); err != nil {
 		return err
@@ -304,9 +318,10 @@ func migrateDB() error {
 	if err := migrateLogTable(DB); err != nil {
 		return err
 	}
+	if err := migrateChannelTables(DB); err != nil {
+		return err
+	}
 	err := DB.AutoMigrate(
-		&Channel{},
-		&ChannelProvider{},
 		&Token{},
 		&User{},
 		&PasskeyCredential{},
@@ -317,7 +332,6 @@ func migrateDB() error {
 		&TicketMessage{},
 		&TicketAttachment{},
 		&TicketRead{},
-		&Ability{},
 		&DividendLogReceipt{},
 		&PerfMetricBucket{},
 		&PerfGroupHealthMetricBucket{},
@@ -344,6 +358,7 @@ func migrateDB() error {
 		&Task{},
 		&TaskSubmission{},
 		&TaskSettlement{},
+		&BillingOperation{},
 		&Model{},
 		&Vendor{},
 		&PrefillGroup{},
@@ -377,138 +392,22 @@ func migrateDB() error {
 	if err := migrateUsageJournal(DB); err != nil {
 		return err
 	}
-	if err := MigrateChannelProviders(); err != nil {
+	if err := DB.AutoMigrate(&SchemaMigration{}); err != nil {
 		return err
 	}
-	if err := MigrateInvitationInviters(); err != nil {
+	if err := runMigration(DB, "001_providers", "normalize channel provider links and move query settings", func(int) error { return MigrateChannelProviders() }); err != nil {
 		return err
 	}
-	return nil
-}
-
-func migrateDBFast() error {
-	if err := migrateUSD(DB, false); err != nil {
+	if err := runMigration(DB, "002_inviters", "resolve legacy numeric invitation remarks", func(int) error { return MigrateInvitationInviters() }); err != nil {
 		return err
 	}
-	if err := migrateUSD(DB, true); err != nil {
+	if err := runMigration(DB, membershipVersion, "project memberships and overrides from channels v1", backfillMemberships); err != nil {
 		return err
 	}
-	// These related tables must migrate together before parallel migrations.
-	if err := DB.AutoMigrate(&UpstreamUsageProvider{}, &UpstreamUsageAccount{}, &UpstreamWindowSnapshot{}); err != nil {
+	if err := runMigration(DB, "004_poll_schedule", "retire legacy terminal tasks", dropCompletedPolls); err != nil {
 		return err
 	}
-	if err := migratePerfMetricBucketTestRequestCount(); err != nil {
-		return err
-	}
-	if err := migratePerfMetricBucketLatencyCount(); err != nil {
-		return err
-	}
-
-	if err := migrateLogTable(DB); err != nil {
-		return err
-	}
-	var wg sync.WaitGroup
-
-	migrations := []struct {
-		model interface{}
-		name  string
-	}{
-		{&Channel{}, "Channel"},
-		{&OpenAIAccount{}, "OpenAIAccount"},
-		{&UpstreamProxy{}, "UpstreamProxy"},
-		{&ChannelProvider{}, "ChannelProvider"},
-		{&Token{}, "Token"},
-		{&User{}, "User"},
-		{&PasskeyCredential{}, "PasskeyCredential"},
-		{&Option{}, "Option"},
-		{&Redemption{}, "Redemption"},
-		{&Invitation{}, "Invitation"},
-		{&Ticket{}, "Ticket"},
-		{&TicketMessage{}, "TicketMessage"},
-		{&TicketAttachment{}, "TicketAttachment"},
-		{&TicketRead{}, "TicketRead"},
-		{&Ability{}, "Ability"},
-		{&DividendLogReceipt{}, "DividendLogReceipt"},
-		{&PerfMetricBucket{}, "PerfMetricBucket"},
-		{&PerfGroupHealthMetricBucket{}, "PerfGroupHealthMetricBucket"},
-		{&GroupRatioHistory{}, "GroupRatioHistory"},
-		{&GroupJuiceHistory{}, "GroupJuiceHistory"},
-		{&Midjourney{}, "Midjourney"},
-		{&TopUp{}, "TopUp"},
-		{&BillingCost{}, "BillingCost"},
-		{&BillingCostVersion{}, "BillingCostVersion"},
-		{&BillingCostException{}, "BillingCostException"},
-		{&BillingAuditPreference{}, "BillingAuditPreference"},
-		{&BillingDividend{}, "BillingDividend"},
-		{&TemporaryQuotaOutbox{}, "TemporaryQuotaOutbox"},
-		{&TemporaryDistribution{}, "TemporaryDistribution"},
-		{&PaymentEvent{}, "PaymentEvent"},
-		{&WalletRefundApplication{}, "WalletRefundApplication"},
-		{&WalletRefund{}, "WalletRefund"},
-		{&QuotaData{}, "QuotaData"},
-		{&Task{}, "Task"},
-		{&TaskSubmission{}, "TaskSubmission"},
-		{&TaskSettlement{}, "TaskSettlement"},
-		{&Model{}, "Model"},
-		{&Vendor{}, "Vendor"},
-		{&PrefillGroup{}, "PrefillGroup"},
-		{&Setup{}, "Setup"},
-		{&TwoFA{}, "TwoFA"},
-		{&TwoFABackupCode{}, "TwoFABackupCode"},
-		{&Checkin{}, "Checkin"},
-		{&SubscriptionOrder{}, "SubscriptionOrder"},
-		{&UserSubscription{}, "UserSubscription"},
-		{&SubscriptionPreConsumeRecord{}, "SubscriptionPreConsumeRecord"},
-		{&CustomOAuthProvider{}, "CustomOAuthProvider"},
-		{&UserOAuthBinding{}, "UserOAuthBinding"},
-		{&DrawingSession{}, "DrawingSession"},
-		{&RelaySession{}, "RelaySession"},
-		{&DrawingMessage{}, "DrawingMessage"},
-		{&DrawingDispatch{}, "DrawingDispatch"},
-	}
-	// 动态计算migration数量，确保errChan缓冲区足够大
-	errChan := make(chan error, len(migrations))
-
-	for _, m := range migrations {
-		wg.Add(1)
-		go func(model interface{}, name string) {
-			defer wg.Done()
-			if err := DB.AutoMigrate(model); err != nil {
-				errChan <- fmt.Errorf("failed to migrate %s: %v", name, err)
-			}
-		}(m.model, m.name)
-	}
-
-	// Wait for all migrations to complete
-	wg.Wait()
-	close(errChan)
-
-	// Check for any errors
-	for err := range errChan {
-		if err != nil {
-			return err
-		}
-	}
-	if common.UsingSQLite {
-		if err := ensureSubscriptionPlanTableSQLite(); err != nil {
-			return err
-		}
-	} else {
-		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
-			return err
-		}
-	}
-	if err := migrateUsageJournal(DB); err != nil {
-		return err
-	}
-	if err := MigrateChannelProviders(); err != nil {
-		return err
-	}
-	if err := MigrateInvitationInviters(); err != nil {
-		return err
-	}
-	common.SysLog("database migrated")
-	return nil
+	return runMigration(DB, "005_detector_schedule", "project active detector schedules", backfillDetectors)
 }
 
 // Only make additive changes to existing logs. AutoMigrate can issue redundant
@@ -548,6 +447,15 @@ func migrateLogTable(db *gorm.DB) error {
 		}
 		if m.HasIndex(logs, name) {
 			continue
+		}
+		if name == "uidx_log_lifecycle" {
+			exists, err := hasLifecycleConstraint(db)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
 		}
 		if err := m.CreateIndex(logs, name); err != nil {
 			return err
@@ -750,11 +658,11 @@ func migrateTokenModelLimitsToText() error {
 
 // migrateSubscriptionPlanPriceAmount migrates price_amount column from float/double to decimal(10,6)
 // This is safe to run multiple times - it checks the column type first
-func migrateSubscriptionPlanPriceAmount() {
+func migrateSubscriptionPlanPriceAmount() error {
 	// SQLite doesn't support ALTER COLUMN, and its type affinity handles this automatically
 	// Skip early to avoid GORM parsing the existing table DDL which may cause issues
 	if common.UsingSQLite {
-		return
+		return nil
 	}
 
 	tableName := "subscription_plans"
@@ -762,12 +670,12 @@ func migrateSubscriptionPlanPriceAmount() {
 
 	// Check if table exists first
 	if !DB.Migrator().HasTable(tableName) {
-		return
+		return nil
 	}
 
 	// Check if column exists
 	if !DB.Migrator().HasColumn(&SubscriptionPlan{}, columnName) {
-		return
+		return nil
 	}
 
 	var alterSQL string
@@ -777,9 +685,9 @@ func migrateSubscriptionPlanPriceAmount() {
 		if err := DB.Raw(`SELECT data_type FROM information_schema.columns
 			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&dataType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			return fmt.Errorf("read %s.%s: %w", tableName, columnName, err)
 		} else if dataType == "numeric" {
-			return // Already decimal/numeric
+			return nil // Already decimal/numeric
 		}
 		alterSQL = fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s TYPE decimal(10,6) USING %s::decimal(10,6)`,
 			tableName, columnName, columnName)
@@ -789,23 +697,17 @@ func migrateSubscriptionPlanPriceAmount() {
 		if err := DB.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
 				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&columnType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			return fmt.Errorf("read %s.%s: %w", tableName, columnName, err)
 		} else if strings.HasPrefix(strings.ToLower(columnType), "decimal") {
-			return // Already decimal
+			return nil // Already decimal
 		}
 		alterSQL = fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s decimal(10,6) NOT NULL DEFAULT 0",
 			tableName, columnName)
 	} else {
-		return
+		return nil
 	}
 
-	if alterSQL != "" {
-		if err := DB.Exec(alterSQL).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to migrate %s.%s to decimal: %v", tableName, columnName, err))
-		} else {
-			common.SysLog(fmt.Sprintf("Successfully migrated %s.%s to decimal(10,6)", tableName, columnName))
-		}
-	}
+	return DB.Exec(alterSQL).Error
 }
 
 func closeDB(db *gorm.DB) error {

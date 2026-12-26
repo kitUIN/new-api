@@ -288,6 +288,36 @@ func billingLogOther(other map[string]any, temporaryQuotaUsed money.USD) string 
 	return common.MapToJsonStr(other)
 }
 
+// RelayUsage uses the same timestamp as the terminal log without claiming it.
+func RelayUsage(c *gin.Context, userId int, params RecordConsumeLogParams) *QuotaData {
+	if userId <= 0 || (params.RelayInfo != nil && params.RelayInfo.IsChannelTest) {
+		return nil
+	}
+	at := common.GetTimestamp()
+	if p := pendingLog(c); p != nil && p.log.UserId == userId && p.log.RequestId == c.GetString(common.RequestIdKey) && p.log.CreatedAt > 0 {
+		at = p.log.CreatedAt
+	}
+	sample := consumeSample(userId, c.GetString("username"), at, params)
+	sample.counterChannel = params.ChannelId
+	return &sample
+}
+
+func consumeSample(userId int, username string, createdAt int64, params RecordConsumeLogParams) QuotaData {
+	temporaryQuotaUsed := min(params.DividendQuota, max(0, params.Quota))
+	// Audit and dividends must survive both dashboard and log settings.
+	sample := QuotaData{UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group, Quota: params.Quota, DividendQuota: temporaryQuotaUsed, CreatedAt: createdAt}
+	if common.DataExportEnabled {
+		sample.TokenUsed = params.TokenUsed
+		if sample.TokenUsed <= 0 {
+			sample.TokenUsed = params.PromptTokens + params.CompletionTokens + params.CacheCreationTokens
+		}
+		sample.PromptTokens, sample.CompletionTokens = params.PromptTokens, params.CompletionTokens
+		sample.CacheReadTokens, sample.CacheWriteTokens = params.CacheTokens, params.CacheCreationTokens
+	}
+	sample.Count = 1
+	return sample
+}
+
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
@@ -311,18 +341,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		})
 	}
 
-	// Audit and dividends must survive both dashboard and log settings.
-	sample := QuotaData{UserID: userId, Username: username, ModelName: params.ModelName, Group: params.Group, Quota: params.Quota, DividendQuota: temporaryQuotaUsed, CreatedAt: createdAt}
-	if common.DataExportEnabled {
-		sample.TokenUsed = params.TokenUsed
-		if sample.TokenUsed <= 0 {
-			sample.TokenUsed = params.PromptTokens + params.CompletionTokens + params.CacheCreationTokens
-		}
-		sample.PromptTokens, sample.CompletionTokens = params.PromptTokens, params.CompletionTokens
-		sample.CacheReadTokens, sample.CacheWriteTokens = params.CacheTokens, params.CacheCreationTokens
-	}
 	if !params.UsageRecorded && userId > 0 && (params.RelayInfo == nil || !params.RelayInfo.IsChannelTest) {
-		recordQuotaData(sample)
+		recordQuotaData(consumeSample(userId, username, createdAt, params))
 	}
 	if !common.LogConsumeEnabled {
 		return
@@ -898,24 +918,5 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 func DeleteOldLog(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
-	var total int64 = 0
-
-	for {
-		if nil != ctx.Err() {
-			return total, ctx.Err()
-		}
-
-		result := LOG_DB.Where("created_at < ?", targetTimestamp).Limit(limit).Delete(&Log{})
-		if nil != result.Error {
-			return total, result.Error
-		}
-
-		total += result.RowsAffected
-
-		if result.RowsAffected < int64(limit) {
-			break
-		}
-	}
-
-	return total, nil
+	return deleteHistory(ctx, targetTimestamp, limit, false)
 }

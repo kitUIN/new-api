@@ -55,6 +55,9 @@ func FlushCounters(ctx context.Context) error {
 			}
 		}
 	}
+	if common.BatchUpdateEnabled {
+		return errors.Join(first, flushChannelRuntime(ctx))
+	}
 	return first
 }
 

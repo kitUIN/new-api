@@ -27,9 +27,12 @@ func QueueTaskSettlement(ctx context.Context, t *Task, from TaskStatus, amount m
 	}
 	won := false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(t).Where("status = ?", from).Select("*").Updates(t)
+		res := t.pollGuard(tx, from).Updates(t)
 		if res.Error != nil || res.RowsAffected != 1 {
 			return res.Error
+		}
+		if err := tx.Model(&Task{}).Where("id = ?", t.ID).UpdateColumns(map[string]any{"next_poll_at": -1, "poll_owner": ""}).Error; err != nil {
+			return err
 		}
 		won = true
 		if amount == t.Quota {
@@ -69,10 +72,8 @@ func ApplyTaskSettlement(ctx context.Context, id int64) (*Task, TaskSettlement, 
 		}
 		op.DividendDelta = task.PrivateData.DividendCharged - before
 		op.Previous = task.Quota
-		if op.Amount > task.Quota {
-			if err := taskCounters(tx, &task, op.Amount-task.Quota); err != nil {
-				return err
-			}
+		if err := taskUsageDelta(tx, &task, op.Amount-task.Quota, op.DividendDelta, 0); err != nil {
+			return err
 		}
 		op.LogPending = true
 		if err := tx.Model(&op).Updates(map[string]any{"previous": op.Previous, "log_pending": true, "dividend_delta": op.DividendDelta}).Error; err != nil {

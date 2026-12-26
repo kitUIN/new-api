@@ -94,7 +94,7 @@ func TestGetSelfEffectiveConcurrencyLimit(t *testing.T) {
 
 func TestRelayConcurrencyAdminOverrides(t *testing.T) {
 	db := setupUserQuotaTest(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}))
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	oldRedis, oldGift, oldCache := common.RDB, common.QuotaForNewUser, common.MemoryCacheEnabled
@@ -228,7 +228,7 @@ func TestFixedGroupOverflowBindsSessionBeforeUpstream(t *testing.T) {
 func testGroupOverflowBindsSessionBeforeUpstream(t *testing.T, root string) {
 	require.NoError(t, i18n.Init())
 	db := setupUserQuotaTest(t)
-	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.Channel{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.RelaySession{}, &model.Channel{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}))
 	oldPolicy, oldCombinations := setting.RelayConcurrencyJSON(), ratio_setting.GroupCombinations2JSONString()
 	oldCache, oldLogs := common.MemoryCacheEnabled, common.LogConsumeEnabled
 	oldMode := setting.GroupOverflowAtCapacityEnabled.Swap(true)

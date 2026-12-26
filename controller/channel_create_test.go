@@ -33,7 +33,7 @@ func TestAddChannelLeavesGroupsUnassigned(t *testing.T) {
 					model.DB = originalDB
 					require.NoError(t, sqlDB.Close())
 				})
-				require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.Ability{}))
+				require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelProvider{}, &model.ChannelGroup{}, &model.ChannelModel{}, &model.ChannelDetectorState{}, &model.Ability{}))
 				provider := model.ChannelProvider{Name: "provider", BaseURL: "http://provider.example"}
 				require.NoError(t, db.Create(&provider).Error)
 				key := "test-key-one"

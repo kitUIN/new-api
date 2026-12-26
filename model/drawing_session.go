@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 const defaultDrawingSessionTitlePrefix = "新会话"
@@ -35,6 +36,8 @@ type DrawingMessage struct {
 	Model      string          `json:"model" gorm:"type:varchar(50)"`
 	Size       string          `json:"size" gorm:"type:varchar(20)"`
 	Quality    string          `json:"quality" gorm:"type:varchar(20)"`
+	InputBlob  string          `json:"-" gorm:"size:110;default:''"`
+	InputBytes int64           `json:"-" gorm:"default:0"`
 	ImageUrls  json.RawMessage `json:"image_urls" gorm:"type:json"`
 	ResultData json.RawMessage `json:"result_data" gorm:"type:json"`
 	TaskID     string          `json:"task_id" gorm:"type:varchar(64);index"`
@@ -155,16 +158,24 @@ func GetDrawingSession(sessionId string, userId int) (*DrawingSession, error) {
 }
 
 func DeleteDrawingSession(sessionId string, userId int) error {
-	tx := DB.Begin()
-	if err := tx.Where("session_id = ? AND user_id = ?", sessionId, userId).Delete(&DrawingSession{}).Error; err != nil {
-		tx.Rollback()
+	var refs []DrawingMessage
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("session_id = ? AND user_id = ?", sessionId, userId).Delete(&DrawingSession{}).Error; err != nil {
+			return err
+		}
+		q := func() *gorm.DB { return tx.Where("session_id = ? AND user_id = ?", sessionId, userId) }
+		if err := q().Select("input_blob").Find(&refs).Error; err != nil {
+			return err
+		}
+		return q().Delete(&DrawingMessage{}).Error
+	})
+	if err != nil {
 		return err
 	}
-	if err := tx.Where("session_id = ? AND user_id = ?", sessionId, userId).Delete(&DrawingMessage{}).Error; err != nil {
-		tx.Rollback()
-		return err
+	for _, r := range refs {
+		removeBlob(userId, r.InputBlob)
 	}
-	return tx.Commit().Error
+	return nil
 }
 
 func UpdateDrawingSessionTime(sessionId string) {
@@ -180,7 +191,7 @@ func UpdateDrawingSessionTitle(sessionId string, userId int, title string) error
 
 func GetDrawingMessagesBySessionId(sessionId string, userId int) ([]*DrawingMessage, error) {
 	var messages []*DrawingMessage
-	err := DB.Where("session_id = ? AND user_id = ?", sessionId, userId).Order("id ASC").Find(&messages).Error
+	err := DB.Omit("ImageUrls", "ResultData").Where("session_id = ? AND user_id = ?", sessionId, userId).Order("id ASC").Find(&messages).Error
 	return messages, err
 }
 
@@ -193,6 +204,9 @@ func CountDrawingMessagesBySessionId(sessionId string, userId int) (int64, error
 func GetLatestDrawingMessage(sessionId string, userId int) (*DrawingMessage, error) {
 	var msg DrawingMessage
 	err := DB.Where("session_id = ? AND user_id = ?", sessionId, userId).Order("id DESC").First(&msg).Error
+	if err == nil {
+		err = msg.loadInput()
+	}
 	return &msg, err
 }
 
@@ -205,6 +219,9 @@ func GetAdjacentDrawingMessage(sessionId string, userId int, currentId int64, di
 		query = query.Where("id < ?", currentId).Order("id DESC")
 	}
 	err := query.First(&msg).Error
+	if err == nil {
+		err = msg.loadInput()
+	}
 	return &msg, err
 }
 
@@ -219,12 +236,18 @@ func GetDrawingMessagePosition(sessionId string, userId int, messageId int64) (i
 func GetDrawingMessageById(id string, sessionId string, userId int) (*DrawingMessage, error) {
 	var msg DrawingMessage
 	err := DB.Where("id = ? AND session_id = ? AND user_id = ?", id, sessionId, userId).First(&msg).Error
+	if err == nil {
+		err = msg.loadInput()
+	}
 	return &msg, err
 }
 
 func GetDrawingMessageByTaskId(taskId string) (*DrawingMessage, error) {
 	var msg DrawingMessage
 	err := DB.Where("task_id = ?", taskId).First(&msg).Error
+	if err == nil {
+		err = msg.loadInput()
+	}
 	return &msg, err
 }
 

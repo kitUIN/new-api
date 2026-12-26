@@ -68,6 +68,26 @@ func clearChannelInfo(channel *model.Channel) {
 	}
 }
 
+func respondProviderPage(c *gin.Context, f model.ProviderFilter) {
+	page, err := model.ListProviderPage(c.Request.Context(), f)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	setChannelJuiceTestEligibility(page.Channels)
+	model.AttachOpenAIQuotaStatus(page.Channels)
+	for _, ch := range page.Channels {
+		clearChannelInfo(ch)
+	}
+	items, _ := model.BuildChannelProviderTrees(page.Channels, 0, 0, f.IDSort)
+	data := gin.H{"items": items, "total": page.Total, "type_counts": page.Counts}
+	if !f.Search {
+		data["page"] = 1 + f.Offset/f.Limit
+		data["page_size"] = f.Limit
+	}
+	common.ApiSuccess(c, data)
+}
+
 func GetAllChannels(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	channelData := make([]*model.Channel, 0)
@@ -87,7 +107,10 @@ func GetAllChannels(c *gin.Context) {
 	}
 
 	var total int64
-
+	if enableProviderMode && !enableTagMode {
+		respondProviderPage(c, model.ProviderFilter{IDSort: idSort, Type: typeFilter, Status: statusFilter, Offset: pageInfo.GetStartIdx(), Limit: pageInfo.GetPageSize()})
+		return
+	}
 	if enableTagMode {
 		tags, err := model.GetPaginatedTags(pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 		if err != nil {
@@ -95,30 +118,22 @@ func GetAllChannels(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签失败，请稍后重试"})
 			return
 		}
-		for _, tag := range tags {
-			if tag == nil || *tag == "" {
-				continue
-			}
-			tagChannels, err := model.GetChannelsByTag(*tag, idSort, false)
-			if err != nil {
-				continue
-			}
-			filtered := make([]*model.Channel, 0)
-			for _, ch := range tagChannels {
-				if statusFilter == common.ChannelStatusEnabled && ch.Status != common.ChannelStatusEnabled {
-					continue
-				}
-				if statusFilter == 0 && ch.Status == common.ChannelStatusEnabled {
-					continue
-				}
-				if typeFilter >= 0 && ch.Type != typeFilter {
-					continue
-				}
-				filtered = append(filtered, ch)
-			}
-			channelData = append(channelData, filtered...)
+		rows, err := model.ChannelsForTags(c.Request.Context(), tags, idSort)
+		if err != nil {
+			common.ApiError(c, err)
+			return
 		}
-		total, _ = model.CountAllTags()
+		for _, ch := range rows {
+			if statusFilter == common.ChannelStatusEnabled && ch.Status != common.ChannelStatusEnabled || statusFilter == 0 && ch.Status == common.ChannelStatusEnabled || typeFilter >= 0 && ch.Type != typeFilter {
+				continue
+			}
+			channelData = append(channelData, ch)
+		}
+		total, err = model.CountAllTags()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	} else {
 		baseQuery := model.DB.Model(&model.Channel{})
 		if typeFilter >= 0 {
@@ -130,7 +145,10 @@ func GetAllChannels(c *gin.Context) {
 			baseQuery = baseQuery.Where("status != ?", common.ChannelStatusEnabled)
 		}
 
-		baseQuery.Count(&total)
+		if err := baseQuery.Count(&total).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
 
 		order := "priority desc"
 		if idSort {
@@ -138,9 +156,7 @@ func GetAllChannels(c *gin.Context) {
 		}
 
 		query := baseQuery.Order(order).Omit("key")
-		if !enableProviderMode {
-			query = query.Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx())
-		}
+		query = query.Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx())
 		err := query.Find(&channelData).Error
 		if err != nil {
 			common.SysError("failed to get channels: " + err.Error())
@@ -151,24 +167,6 @@ func GetAllChannels(c *gin.Context) {
 
 	setChannelJuiceTestEligibility(channelData)
 	model.AttachOpenAIQuotaStatus(channelData)
-	if enableProviderMode && !enableTagMode {
-		for _, datum := range channelData {
-			clearChannelInfo(datum)
-		}
-		typeCounts := make(map[int64]int64)
-		for _, channel := range channelData {
-			typeCounts[int64(channel.Type)]++
-		}
-		items, providerTotal := model.BuildChannelProviderTrees(channelData, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), idSort)
-		common.ApiSuccess(c, gin.H{
-			"items":       items,
-			"total":       providerTotal,
-			"page":        pageInfo.GetPage(),
-			"page_size":   pageInfo.GetPageSize(),
-			"type_counts": typeCounts,
-		})
-		return
-	}
 
 	for _, datum := range channelData {
 		clearChannelInfo(datum)
@@ -282,6 +280,20 @@ func SearchChannels(c *gin.Context) {
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
 	enableProviderMode, _ := strconv.ParseBool(c.Query("provider_mode"))
 	channelData := make([]*model.Channel, 0)
+	if enableProviderMode && !enableTagMode {
+		page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
+		size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+		if size <= 0 {
+			size = 20
+		}
+		size = min(size, 500)
+		typ, err := strconv.Atoi(c.Query("type"))
+		if err != nil {
+			typ = -1
+		}
+		respondProviderPage(c, model.ProviderFilter{Search: true, Keyword: keyword, Group: group, Model: modelKeyword, IDSort: idSort, Type: typ, Status: statusFilter, Offset: (max(page, 1) - 1) * size, Limit: size})
+		return
+	}
 	if enableTagMode {
 		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
 		if err != nil {
@@ -291,14 +303,12 @@ func SearchChannels(c *gin.Context) {
 			})
 			return
 		}
-		for _, tag := range tags {
-			if tag != nil && *tag != "" {
-				tagChannel, err := model.GetChannelsByTag(*tag, idSort, false)
-				if err == nil {
-					channelData = append(channelData, tagChannel...)
-				}
-			}
+		channelData, err = model.ChannelsForTags(c.Request.Context(), tags, idSort)
+		if err != nil {
+			common.ApiError(c, err)
+			return
 		}
+
 	} else {
 		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort)
 		if err != nil {
@@ -351,30 +361,6 @@ func SearchChannels(c *gin.Context) {
 
 	setChannelJuiceTestEligibility(channelData)
 	model.AttachOpenAIQuotaStatus(channelData)
-	if enableProviderMode && !enableTagMode {
-		for _, datum := range channelData {
-			clearChannelInfo(datum)
-		}
-		page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
-		pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-		if page < 1 {
-			page = 1
-		}
-		if pageSize <= 0 {
-			pageSize = 20
-		}
-		items, providerTotal := model.BuildChannelProviderTrees(channelData, (page-1)*pageSize, pageSize, idSort)
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "",
-			"data": gin.H{
-				"items":       items,
-				"total":       providerTotal,
-				"type_counts": typeCounts,
-			},
-		})
-		return
-	}
 
 	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))

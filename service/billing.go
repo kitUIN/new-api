@@ -5,6 +5,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/money"
 
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -40,6 +41,9 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota money.USD, relayInfo *re
 // SettleBilling 执行计费结算。如果 RelayInfo 上有 BillingSession 则通过 session 结算，
 // 否则回退到旧的 PostConsumeQuota 路径（兼容按次计费等场景）。
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota money.USD) error {
+	return settleUsage(ctx, relayInfo, actualQuota, nil)
+}
+func settleUsage(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota money.USD, sample *model.QuotaData) error {
 	if relayInfo.Billing != nil {
 		preConsumed := relayInfo.Billing.GetPreConsumedQuota()
 		delta := actualQuota - preConsumed
@@ -62,7 +66,13 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 			))
 		}
 
-		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
+		var err error
+		if session, ok := relayInfo.Billing.(*BillingSession); ok {
+			err = session.settle(actualQuota, sample)
+		} else {
+			err = relayInfo.Billing.Settle(actualQuota)
+		}
+		if err != nil {
 			return err
 		}
 
@@ -79,8 +89,8 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 
 	// 回退：无 BillingSession 时使用旧路径
 	quotaDelta := actualQuota - relayInfo.FinalPreConsumedQuota
-	if quotaDelta != 0 {
-		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+	if quotaDelta != 0 || sample != nil {
+		return postUsage(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true, sample)
 	}
 	return nil
 }

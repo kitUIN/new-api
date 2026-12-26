@@ -55,7 +55,7 @@ func BenchmarkRelayRound(b *testing.B) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	require.NoError(b, db.AutoMigrate(&model.UsageJournal{}, &model.Log{}, &model.User{}, &model.Channel{}, &model.PerfMetricBucket{}))
+	require.NoError(b, db.AutoMigrate(&model.BillingOperation{}, &model.UsageJournal{}, &model.Log{}, &model.User{}, &model.Channel{}, &model.PerfMetricBucket{}))
 	oldDB, oldLog, oldRedis, oldCount, oldLogEnabled, book := model.DB, model.LOG_DB, common.RedisEnabled, constant.CountToken, common.LogConsumeEnabled, ratio_setting.CurrentPrices()
 	defer func() {
 		model.DB, model.LOG_DB, common.RedisEnabled, constant.CountToken, common.LogConsumeEnabled = oldDB, oldLog, oldRedis, oldCount, oldLogEnabled
