@@ -53,7 +53,7 @@ function isTimeGranularity(value: unknown): value is TimeGranularity {
 function isConsumptionDistributionChartType(
   value: unknown
 ): value is ConsumptionDistributionChartType {
-  return value === 'bar' || value === 'area'
+  return value === 'bar' || value === 'line'
 }
 
 function isModelAnalyticsChartTab(

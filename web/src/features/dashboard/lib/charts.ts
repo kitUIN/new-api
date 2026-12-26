@@ -30,7 +30,6 @@ import { formatPercent } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
 import type {
-  ConsumptionDistributionChartType,
   QuotaDataItem,
   ProcessedChartData,
   ProcessedUserChartData,
@@ -49,8 +48,7 @@ type DistributionPoint = {
   CompletionTokens: number
   CacheReadTokens: number
   CacheWriteTokens: number
-  CacheHitRate: number | null
-  Usage: number
+  CacheHitRate?: number | null
   TimeSum: number
 }
 
@@ -61,7 +59,7 @@ function cacheHitRate(read: number, input: number): number | null {
 type TooltipLineItem = {
   key: string
   value: string | number
-  datum?: Record<string, unknown>
+  datum?: DistributionPoint
   hasShape?: boolean
   shapeType?: string
   shapeFill?: string
@@ -139,150 +137,78 @@ export function processChartData(
   const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
   const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
 
-  const makeCacheSpec = (
-    type: ConsumptionDistributionChartType,
-    values: DistributionPoint[] = [],
-    totalRate: number | null = null
-  ) => ({
-    type,
-    data: [{ id: 'cacheData', values }],
-    // Each model has its own denominator, so percentages cannot be stacked.
-    xField: type === 'bar' ? ['Time', 'Model'] : 'Time',
-    yField: 'CacheHitRate',
-    seriesField: 'Model',
-    stack: false,
-    invalidType: 'break',
-    legends: { visible: true, selectMode: 'single' },
-    title: {
-      visible: true,
-      text: tt('Model cache distribution (%)'),
-      subtext:
-        totalRate === null
-          ? tt('No data available')
-          : `${tt('usageLogs.cacheHitRate')}: ${formatPercent(totalRate)}`,
-    },
-    axes: [
-      { orient: 'bottom', type: 'band' },
+  const isOtherTooltipKey = (key: string) =>
+    key === 'Other' || key === otherLabel
+
+  const makeDistributionTooltip = (showCache: boolean) => {
+    const content = [
+      { key: tt('Model'), value: (d: DistributionPoint) => d.Model },
       {
-        orient: 'left',
-        type: 'linear',
-        min: 0,
-        max: 100,
-        label: {
-          formatMethod: (value: number | string) =>
-            formatPercent(Number(value)),
-        },
+        key: tt('Total tokens'),
+        value: (d: DistributionPoint) => formatInt(d.Tokens),
       },
-    ],
-    tooltip: {
-      mark: {
-        content: [
-          {
-            key: tt('Model'),
-            value: (datum: DistributionPoint) => datum.Model,
-          },
-          {
-            key: tt('usageLogs.cacheHitRate'),
-            value: (datum: DistributionPoint) =>
-              formatPercent(datum.CacheHitRate),
-          },
-          {
-            key: tt('Cache Read'),
-            value: (datum: DistributionPoint) =>
-              formatInt(datum.CacheReadTokens),
-          },
-          {
-            key: tt('Total input'),
-            value: (datum: DistributionPoint) => formatInt(datum.PromptTokens),
-          },
-        ],
+      {
+        key: tt('Total input'),
+        value: (d: DistributionPoint) => formatInt(d.PromptTokens),
       },
+      {
+        key: tt('Cache Read'),
+        value: (d: DistributionPoint) => formatInt(d.CacheReadTokens),
+      },
+      {
+        key: tt('Cache Write'),
+        value: (d: DistributionPoint) => formatInt(d.CacheWriteTokens),
+      },
+      {
+        key: tt('Output Tokens'),
+        value: (d: DistributionPoint) => formatInt(d.CompletionTokens),
+      },
+      {
+        key: tt('Total cost'),
+        value: (d: DistributionPoint) => formatQuotaValue(d.rawQuota),
+      },
+    ]
+    if (showCache) {
+      content.push({
+        key: tt('usageLogs.cacheHitRate'),
+        value: (d: DistributionPoint) => formatPercent(d.CacheHitRate),
+      })
+    }
+    return {
+      mark: { content },
       dimension: {
         content: [
           {
             key: (datum: DistributionPoint) => datum.Model,
-            value: (datum: DistributionPoint) =>
-              formatPercent(datum.CacheHitRate),
+            value: (datum: DistributionPoint) => datum.Tokens,
           },
         ],
+        updateContent: (items: TooltipLineItem[]) => {
+          const models = items.filter((item) => !isOtherTooltipKey(item.key))
+          const other = items.filter((item) => isOtherTooltipKey(item.key))
+          models.sort((a, b) => Number(b.value) - Number(a.value))
+          const rows = [...models, ...other].map((item) => {
+            const tokens = formatInt(Number(item.value) || 0)
+            return {
+              ...item,
+              value: showCache
+                ? `${tokens} · ${formatPercent(item.datum?.CacheHitRate)}`
+                : tokens,
+            }
+          })
+          return [
+            {
+              key: tt('Total tokens'),
+              value: formatInt(items[0]?.datum?.TimeSum ?? 0),
+            },
+            ...rows,
+          ]
+        },
       },
-    },
-  })
-
-  const isOtherTooltipKey = (key: string) =>
-    key === 'Other' || key === otherLabel
-
-  const makeTokenDimensionUpdateContent = () => {
-    return (array: TooltipLineItem[]) => {
-      const modelItems = array.filter((item) => !isOtherTooltipKey(item.key))
-      const otherItems = array.filter((item) => isOtherTooltipKey(item.key))
-      modelItems.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
-      array = [...modelItems, ...otherItems]
-
-      let sum = 0
-      for (let i = 0; i < array.length; i++) {
-        const v = Number(array[i].value) || 0
-        if (
-          array[i].datum &&
-          (array[i].datum as Record<string, unknown>)?.TimeSum
-        ) {
-          sum =
-            Number((array[i].datum as Record<string, unknown>)?.TimeSum) || sum
-        }
-        array[i].value = formatInt(v)
-      }
-
-      array.unshift({
-        key: tt('Total tokens'),
-        value: formatInt(sum),
-      })
-      return array
     }
   }
 
-  const makeTokenTooltipContent = () => [
-    {
-      key: () => tt('Model'),
-      value: (datum: Record<string, unknown>) => String(datum?.Model || ''),
-    },
-    {
-      key: () => tt('Total tokens'),
-      value: (datum: Record<string, unknown>) =>
-        formatInt(Number(datum?.Tokens) || 0),
-    },
-    {
-      key: () => tt('Total input'),
-      value: (datum: Record<string, unknown>) =>
-        formatInt(Number(datum?.PromptTokens) || 0),
-    },
-    {
-      key: () => tt('Cache Read'),
-      value: (datum: Record<string, unknown>) =>
-        formatInt(Number(datum?.CacheReadTokens) || 0),
-    },
-    {
-      key: () => tt('Cache Write'),
-      value: (datum: Record<string, unknown>) =>
-        formatInt(Number(datum?.CacheWriteTokens) || 0),
-    },
-    {
-      key: () => tt('Output Tokens'),
-      value: (datum: Record<string, unknown>) =>
-        formatInt(Number(datum?.CompletionTokens) || 0),
-    },
-    {
-      key: () => tt('Total cost'),
-      value: (datum: Record<string, unknown>) =>
-        formatQuotaValue(Number(datum?.rawQuota) || 0),
-    },
-  ]
-
   if (!data || data.length === 0) {
-    const emptyTokenTitle = {
-      visible: true,
-      text: tt('Model token distribution'),
-      subtext: tt('No data available'),
-    }
     return {
       spec_pie: {
         type: 'pie',
@@ -305,28 +231,8 @@ export function processChartData(
           },
         },
       },
-      spec_line: {
-        type: 'bar',
-        title: emptyTokenTitle,
-        data: [{ id: 'barData', values: [] }],
-        xField: 'Time',
-        yField: 'Usage',
-        seriesField: 'Model',
-        stack: true,
-        legends: { visible: true, selectMode: 'single' },
-      },
-      spec_area: {
-        type: 'area',
-        title: emptyTokenTitle,
-        data: [{ id: 'areaData', values: [] }],
-        xField: 'Time',
-        yField: 'Usage',
-        seriesField: 'Model',
-        stack: true,
-        legends: { visible: true, selectMode: 'single' },
-      },
-      spec_cache_bar: makeCacheSpec('bar'),
-      spec_cache_area: makeCacheSpec('area'),
+      distribution: null,
+      cacheHitRateDisplay: tt('No data available'),
       spec_model_line: {
         type: 'area',
         data: [{ id: 'lineData', values: [] }],
@@ -486,7 +392,7 @@ export function processChartData(
 
   // Stacked bar: model token distribution.
   const totalCacheRate = cacheHitRate(totalCacheReadTokens, totalPromptTokens)
-  const lineValues: DistributionPoint[] = []
+  const barValues: DistributionPoint[] = []
 
   chartTimes.forEach(({ time, modelMap }) => {
     let timeData = sortedModels.map((model) => {
@@ -501,11 +407,7 @@ export function processChartData(
         PromptTokens: Number(stats?.promptTokens) || 0,
         CompletionTokens: Number(stats?.completionTokens) || 0,
         CacheReadTokens: Number(stats?.cacheReadTokens) || 0,
-        CacheHitRate: stats
-          ? cacheHitRate(stats.cacheReadTokens, stats.promptTokens)
-          : null,
         CacheWriteTokens: Number(stats?.cacheWriteTokens) || 0,
-        Usage: tokens,
         TimeSum: 0,
       }
     })
@@ -513,22 +415,22 @@ export function processChartData(
     const timeSum = timeData.reduce((sum, item) => sum + item.Tokens, 0)
     timeData.sort((a, b) => b.Tokens - a.Tokens)
     timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
-    lineValues.push(...timeData)
+    barValues.push(...timeData)
   })
 
-  // Area chart: top models by tokens + "Other" bucket (too many series = unreadable)
-  const MAX_AREA_MODELS = 15
+  // Both lines use the same top models and aggregate the rest before computing rates.
+  const MAX_LINE_MODELS = 15
   const rankedTokenModels = Array.from(modelTotalsMap.entries())
     .map(([model, stats]) => ({
       Model: model,
       Tokens: Number(stats.tokens) || 0,
     }))
     .sort((a, b) => b.Tokens - a.Tokens)
-  const topAreaModels = new Set(
-    rankedTokenModels.slice(0, MAX_AREA_MODELS).map((m) => m.Model)
+  const topLineModels = new Set(
+    rankedTokenModels.slice(0, MAX_LINE_MODELS).map((m) => m.Model)
   )
 
-  const areaValues: typeof lineValues = []
+  const lineValues: DistributionPoint[] = []
   chartTimes.forEach(({ time, modelMap }) => {
     const buckets = new Map<
       string,
@@ -547,7 +449,7 @@ export function processChartData(
       const rawQuota = Number(stats?.quota) || 0
       const tokens = Number(stats?.tokens) || 0
       timeSum += tokens
-      const key = topAreaModels.has(model) ? model : otherLabel
+      const key = topLineModels.has(model) ? model : otherLabel
       const prev = buckets.get(key) || {
         rawQuota: 0,
         tokens: 0,
@@ -569,7 +471,7 @@ export function processChartData(
       })
     })
     for (const [model, vals] of buckets) {
-      areaValues.push({
+      lineValues.push({
         Time: time,
         Model: model,
         rawQuota: vals.rawQuota,
@@ -579,7 +481,6 @@ export function processChartData(
         CacheReadTokens: vals.cacheReadTokens,
         CacheHitRate: cacheHitRate(vals.cacheReadTokens, vals.promptTokens),
         CacheWriteTokens: vals.cacheWriteTokens,
-        Usage: vals.tokens,
         TimeSum: timeSum,
       })
     }
@@ -648,9 +549,12 @@ export function processChartData(
     rankValues = allRankValues
   }
 
-  const areaStyle = {
-    area: { style: { fillOpacity: 0.08, curveType: 'monotone' } },
-    line: { style: { lineWidth: 2, curveType: 'monotone' } },
+  const modelLine = {
+    type: 'line',
+    dataId: 'distribution',
+    xField: 'Time',
+    seriesField: 'Model',
+    stack: false,
   }
 
   return {
@@ -691,87 +595,66 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
-    spec_line: {
-      type: 'bar',
-      data: [{ id: 'barData', values: lineValues }],
-      xField: 'Time',
-      yField: 'Usage',
-      seriesField: 'Model',
-      stack: true,
-      legends: { visible: true, selectMode: 'single' },
-      color: modelColor,
-      title: {
-        visible: true,
-        text: tt('Model token distribution'),
-        subtext: `${tt('Total tokens')}: ${formatInt(totalTokensRaw)} / ${tt('Total cost')}: ${formatQuotaTotal(totalQuotaRaw)}`,
-      },
+    distribution: {
       bar: {
-        state: {
-          hover: { stroke: '#000', lineWidth: 1 },
-        },
+        type: 'bar',
+        data: [{ id: 'barData', values: barValues }],
+        xField: 'Time',
+        yField: 'Tokens',
+        seriesField: 'Model',
+        stack: true,
+        legends: { visible: true, selectMode: 'single' },
+        color: modelColor,
+        bar: { state: { hover: { stroke: '#000', lineWidth: 1 } } },
+        tooltip: makeDistributionTooltip(false),
       },
-      tooltip: {
-        mark: {
-          content: makeTokenTooltipContent(),
-        },
-        dimension: {
-          content: [
-            {
-              key: (datum: Record<string, unknown>) => datum?.Model,
-              value: (datum: Record<string, unknown>) =>
-                Number(datum?.Tokens) || 0,
+      line: {
+        type: 'common',
+        data: [{ id: 'distribution', values: lineValues }],
+        color: modelColor,
+        legends: { visible: true, selectMode: 'single' },
+        series: [
+          {
+            ...modelLine,
+            id: 'tokens',
+            yField: 'Tokens',
+            line: { style: { lineWidth: 2 } },
+            point: { visible: false },
+          },
+          {
+            ...modelLine,
+            id: 'cache',
+            yField: 'CacheHitRate',
+            invalidType: 'break',
+            line: { style: { lineWidth: 2, lineDash: [5, 4] } },
+            point: { visible: true, style: { size: 4 } },
+            // Both metrics already appear in the token series' row for this model.
+            tooltip: { dimension: { visible: false } },
+          },
+        ],
+        axes: [
+          { orient: 'bottom', type: 'band' },
+          { orient: 'left', type: 'linear', seriesId: 'tokens', min: 0 },
+          {
+            orient: 'right',
+            type: 'linear',
+            seriesId: 'cache',
+            min: 0,
+            max: 100,
+            grid: { visible: false },
+            label: {
+              formatMethod: (value: number | string) =>
+                formatPercent(Number(value)),
             },
-          ],
-          updateContent: makeTokenDimensionUpdateContent(),
-        },
+          },
+        ],
+        tooltip: makeDistributionTooltip(true),
       },
-      background: { fill: 'transparent' },
-      animation: true,
     },
-    spec_area: {
-      type: 'area',
-      data: [{ id: 'areaData', values: areaValues }],
-      xField: 'Time',
-      yField: 'Usage',
-      seriesField: 'Model',
-      stack: false,
-      legends: { visible: true, selectMode: 'single' },
-      color: modelColor,
-      title: {
-        visible: true,
-        text: tt('Model token distribution'),
-        subtext: `${tt('Total tokens')}: ${formatInt(totalTokensRaw)} / ${tt('Total cost')}: ${formatQuotaTotal(totalQuotaRaw)}`,
-      },
-      tooltip: {
-        mark: {
-          content: makeTokenTooltipContent(),
-        },
-        dimension: {
-          content: [
-            {
-              key: (datum: Record<string, unknown>) => datum?.Model,
-              value: (datum: Record<string, unknown>) =>
-                Number(datum?.Tokens) || 0,
-            },
-          ],
-          updateContent: makeTokenDimensionUpdateContent(),
-        },
-      },
-      ...areaStyle,
-      point: { visible: false },
-      background: { fill: 'transparent' },
-      animation: true,
-    },
-    spec_cache_bar: {
-      ...makeCacheSpec('bar', lineValues, totalCacheRate),
-      color: modelColor,
-    },
-    spec_cache_area: {
-      ...makeCacheSpec('area', areaValues, totalCacheRate),
-      color: modelColor,
-      ...areaStyle,
-      point: { visible: true, style: { size: 4 } },
-    },
+    cacheHitRateDisplay:
+      totalCacheRate === null
+        ? tt('No data available')
+        : formatPercent(totalCacheRate),
     spec_model_line: {
       type: 'area',
       data: [{ id: 'lineData', values: modelLineValues }],

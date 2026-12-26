@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VChart } from '@visactor/react-vchart'
-import { AreaChart, BarChart3, WalletCards } from 'lucide-react'
+import { BarChart3, LineChart, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import type { TimeGranularity } from '@/lib/time'
@@ -27,6 +27,7 @@ import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
 import {
   CONSUMPTION_DISTRIBUTION_CHART_OPTIONS,
+  DEFAULT_DASHBOARD_CHART_PREFERENCES,
   DEFAULT_TIME_GRANULARITY,
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
@@ -51,7 +52,7 @@ const CHART_TYPE_ICONS: Record<
   typeof BarChart3
 > = {
   bar: BarChart3,
-  area: AreaChart,
+  line: LineChart,
 }
 
 export function ConsumptionDistributionChart(
@@ -65,7 +66,8 @@ export function ConsumptionDistributionChart(
     `${customization.preset}:${customization.radius}`
   )
   const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
-    props.defaultChartType ?? 'bar'
+    props.defaultChartType ??
+      DEFAULT_DASHBOARD_CHART_PREFERENCES.consumptionDistributionChart
   )
   const [themeReady, setThemeReady] = useState(false)
   const themeManagerRef = useRef<
@@ -110,10 +112,7 @@ export function ConsumptionDistributionChart(
       chartRadius,
     ]
   )
-  const specs =
-    chartType === 'bar'
-      ? [chartData.spec_line, chartData.spec_cache_bar]
-      : [chartData.spec_area, chartData.spec_cache_area]
+  const showCache = chartType === 'line'
   const chartKey = [
     chartType,
     timeGranularity,
@@ -124,15 +123,18 @@ export function ConsumptionDistributionChart(
   ].join('-')
 
   return (
-    <div className='@container overflow-hidden rounded-lg border'>
+    <div className='overflow-hidden rounded-lg border'>
       <div className='flex w-full flex-col gap-1.5 border-b px-3 py-2 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
-        <div className='flex items-center gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
           <WalletCards className='text-muted-foreground/60 size-4' />
           <div className='text-sm font-semibold'>
             {t('Consumption distribution')}
           </div>
           <span className='text-muted-foreground text-xs'>
             {t('Total tokens')}: {chartData.totalTokensDisplay}
+          </span>
+          <span className='text-muted-foreground text-xs'>
+            {t('Total cost')}: {chartData.totalQuotaDisplay}
           </span>
         </div>
 
@@ -159,25 +161,43 @@ export function ConsumptionDistributionChart(
         </div>
       </div>
 
-      <div className='grid grid-cols-1 divide-y @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-y-0'>
-        {specs.map((spec) => (
-          <div
-            key={spec.yField}
-            className='h-[300px] min-w-0 p-1.5 sm:h-96 sm:p-2'
-          >
-            {themeReady && (
-              <VChart
-                key={chartKey}
-                spec={{
-                  ...spec,
-                  theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                  background: 'transparent',
-                }}
-                option={VCHART_OPTION}
-              />
-            )}
+      <div className='flex flex-wrap items-center gap-x-5 gap-y-1 px-3 pt-3 text-xs sm:px-5'>
+        <span className='inline-flex items-center gap-2'>
+          {showCache && (
+            <span aria-hidden className='w-6 border-t-2 border-current' />
+          )}
+          {t('Model token distribution')}
+        </span>
+        {showCache && (
+          <span className='inline-flex flex-wrap items-center gap-2'>
+            <span
+              aria-hidden
+              className='w-6 border-t-2 border-dashed border-current'
+            />
+            {t('Model cache distribution (%)')}
+            <span className='text-muted-foreground'>
+              {t('usageLogs.cacheHitRate')}: {chartData.cacheHitRateDisplay}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className='h-[300px] min-w-0 p-1.5 sm:h-96 sm:p-2'>
+        {!props.loading && !chartData.distribution && (
+          <div className='text-muted-foreground grid h-full place-items-center text-sm'>
+            {t('No data available')}
           </div>
-        ))}
+        )}
+        {themeReady && chartData.distribution && (
+          <VChart
+            key={chartKey}
+            spec={{
+              ...chartData.distribution[chartType],
+              theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+              background: 'transparent',
+            }}
+            option={VCHART_OPTION}
+          />
+        )}
       </div>
     </div>
   )

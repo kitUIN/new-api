@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import { formatPercent } from '@/lib/format'
 import type { QuotaDataItem } from '../types'
 import { processChartData } from './charts'
+import { getSavedChartPreferences } from './filters'
 
 function getTooltipLabel(entry: {
   key: string | ((datum: Record<string, unknown>) => string)
@@ -25,6 +26,13 @@ function getTooltipValue(
 describe('processChartData', () => {
   const monday = new Date(2026, 11, 14, 12).getTime() / 1000
 
+  test('defaults to the combined line chart', () => {
+    assert.equal(
+      getSavedChartPreferences().consumptionDistributionChart,
+      'line'
+    )
+  })
+
   test('shows weighted cache hits alongside token totals for each model', () => {
     const first = { created_at: monday, model_name: 'alpha' }
     const charts = processChartData([
@@ -44,33 +52,57 @@ describe('processChartData', () => {
       },
     ])
 
-    assert.deepEqual(charts.spec_cache_bar.xField, ['Time', 'Model'])
-    for (const [cache, tokens] of [
-      [charts.spec_cache_bar, charts.spec_line],
-      [charts.spec_cache_area, charts.spec_area],
-    ]) {
-      assert.equal(cache.type, tokens.type)
-      assert.equal(cache.stack, false)
-      assert.deepEqual(cache.color, tokens.color)
-      assert.equal(
-        cache.title.subtext,
-        `usageLogs.cacheHitRate: ${formatPercent(10)}`
-      )
-      const points = cache.data[0].values as {
-        Model: string
-        CacheHitRate: number | null
-      }[]
-      const alpha = points.find(
-        (p) => p.Model === 'alpha' && p.CacheHitRate !== null
-      )
-      assert.equal(alpha?.CacheHitRate, 25)
-      assert.ok(points.some((p) => p.Model === 'beta' && p.CacheHitRate === 0))
-      assert.equal(
-        cache.tooltip.dimension.content[0].value(alpha),
-        formatPercent(25)
-      )
-      assert.equal(cache.axes[1].label.formatMethod(100), formatPercent(100))
+    assert.ok(charts.distribution)
+    const { line, bar } = charts.distribution
+    assert.equal(line.type, 'common')
+    assert.equal(line.data.length, 1)
+    assert.equal(line.series.length, 2)
+    const [tokens, cache] = line.series
+    for (const series of line.series) {
+      assert.equal(series.type, 'line')
+      assert.equal(series.dataId, line.data[0].id)
+      assert.equal(series.xField, 'Time')
+      assert.equal(series.seriesField, 'Model')
+      assert.equal(series.stack, false)
     }
+    assert.equal(tokens.yField, 'Tokens')
+    assert.equal(cache.yField, 'CacheHitRate')
+    assert.equal(cache.invalidType, 'break')
+    assert.equal(line.axes[1].seriesId, tokens.id)
+    const right = line.axes[2]
+    assert.equal(right.orient, 'right')
+    assert.equal(right.seriesId, cache.id)
+    assert.equal(right.min, 0)
+    assert.equal(right.max, 100)
+    assert.equal(right.label.formatMethod(100), formatPercent(100))
+    assert.equal(charts.cacheHitRateDisplay, formatPercent(10))
+
+    const points = line.data[0].values as {
+      Model: string
+      Tokens: number
+      CacheHitRate: number | null
+    }[]
+    const alpha = points.find(
+      (p) => p.Model === 'alpha' && p.CacheHitRate !== null
+    )
+    assert.equal(alpha?.CacheHitRate, 25)
+    assert.ok(points.some((p) => p.Model === 'beta' && p.CacheHitRate === 0))
+    const tooltip = line.tooltip.dimension.updateContent(
+      points.slice(-2).map((datum) => ({
+        key: datum.Model,
+        value: datum.Tokens,
+        datum,
+      }))
+    )
+    assert.deepEqual(
+      tooltip.map((item: { value: string }) => item.value),
+      ['320', `170 · ${formatPercent(25)}`, `150 · ${formatPercent(0)}`]
+    )
+
+    assert.equal(bar.type, 'bar')
+    assert.equal(bar.yField, 'Tokens')
+    assert.equal(bar.series, undefined)
+    assert.ok(!('CacheHitRate' in bar.data[0].values.at(-1)))
   })
 
   test('keeps sparse hourly buckets and aggregates the same calendar week', () => {
@@ -79,7 +111,7 @@ describe('processChartData', () => {
       { created_at: monday + 86400, prompt_tokens: 10, cache_read_tokens: 0 },
     ]
     const hourly = processChartData(rows, 'hour')
-    const points = hourly.spec_cache_bar.data[0].values as {
+    const points = hourly.distribution!.line.data[0].values as {
       CacheHitRate: number | null
     }[]
     assert.deepEqual(
@@ -87,10 +119,10 @@ describe('processChartData', () => {
       [50, 0]
     )
     const weekly = processChartData(rows, 'week')
-    const week = weekly.spec_cache_area.data[0].values.at(-1)
+    const week = weekly.distribution!.line.data[0].values.at(-1)
     assert.equal(week.Time, '12-14 - 12-20')
     assert.equal(week.CacheHitRate, 45)
-    assert.equal(weekly.spec_area.data[0].values.at(-1).Tokens, 100)
+    assert.equal(week.Tokens, 100)
   })
 
   test('calculates the Other series after combining model input and cache reads', () => {
@@ -114,7 +146,7 @@ describe('processChartData', () => {
         cache_read_tokens: 0,
       },
     ])
-    const other = charts.spec_cache_area.data[0].values.find(
+    const other = charts.distribution!.line.data[0].values.find(
       (p: { Model: string; PromptTokens: number }) =>
         p.Model === 'Other' && p.PromptTokens > 0
     )
@@ -123,13 +155,14 @@ describe('processChartData', () => {
 
   test('distinguishes missing input from a measured zero hit rate', () => {
     const empty = processChartData([])
-    assert.deepEqual(empty.spec_cache_bar.data[0].values, [])
-    assert.equal(empty.spec_cache_area.title.subtext, 'No data available')
+    assert.equal(empty.distribution, null)
+    assert.equal(empty.cacheHitRateDisplay, 'No data available')
     const noInput = processChartData([{ created_at: monday, prompt_tokens: 0 }])
-    for (const spec of [noInput.spec_cache_bar, noInput.spec_cache_area]) {
-      const points = spec.data[0].values as { CacheHitRate: number | null }[]
-      assert.ok(points.every((p) => p.CacheHitRate === null))
-    }
+    assert.equal(noInput.cacheHitRateDisplay, 'No data available')
+    const points = noInput.distribution!.line.data[0].values as {
+      CacheHitRate: number | null
+    }[]
+    assert.ok(points.every((p) => p.CacheHitRate === null))
   })
 
   test('shows model-first tooltip rows with cache write separated from output', () => {
@@ -148,7 +181,7 @@ describe('processChartData', () => {
     ]
 
     const chartData = processChartData(data)
-    const tooltip = chartData.spec_line.tooltip.mark.content as Array<{
+    const tooltip = chartData.distribution!.bar.tooltip.mark.content as Array<{
       key: string | ((datum: Record<string, unknown>) => string)
       value:
         | string

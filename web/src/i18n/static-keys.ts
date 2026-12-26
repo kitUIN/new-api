@@ -480,6 +480,8 @@ export const STATIC_I18N_KEYS = [
   'Dashboard',
   'Overview',
   'Model Call Analytics',
+  'Line Chart',
+  'Bar Chart',
   'dashboardWindows.title',
   'User Analytics',
   'Group Analytics',

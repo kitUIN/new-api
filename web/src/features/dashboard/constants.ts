@@ -25,7 +25,7 @@ export const DEFAULT_TIME_GRANULARITY = 'hour' as const
 export const MAX_CHART_TREND_POINTS = 7
 
 export const DEFAULT_DASHBOARD_CHART_PREFERENCES: DashboardChartPreferences = {
-  consumptionDistributionChart: 'bar',
+  consumptionDistributionChart: 'line',
   modelAnalyticsChart: 'trend',
   defaultTimeRangeDays: 1,
   defaultTimeGranularity: DEFAULT_TIME_GRANULARITY,
@@ -64,8 +64,8 @@ export const STATS_PERIODS = [
 ] as const
 
 export const CONSUMPTION_DISTRIBUTION_CHART_OPTIONS = [
+  { value: 'line', labelKey: 'Line Chart' },
   { value: 'bar', labelKey: 'Bar Chart' },
-  { value: 'area', labelKey: 'Area Chart' },
 ] as const
 
 export const MODEL_ANALYTICS_CHART_OPTIONS = [

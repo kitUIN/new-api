@@ -121,7 +121,7 @@ export interface DashboardFilters {
   username?: string
 }
 
-export type ConsumptionDistributionChartType = 'bar' | 'area'
+export type ConsumptionDistributionChartType = 'bar' | 'line'
 
 export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 
@@ -160,10 +160,8 @@ type VChartSpec = Record<string, any>
 
 export interface ProcessedChartData {
   spec_pie: VChartSpec
-  spec_line: VChartSpec
-  spec_area: VChartSpec
-  spec_cache_bar: VChartSpec
-  spec_cache_area: VChartSpec
+  distribution: Record<ConsumptionDistributionChartType, VChartSpec> | null
+  cacheHitRateDisplay: string
   spec_model_line: VChartSpec
   spec_rank_bar: VChartSpec
   totalQuotaDisplay: string
