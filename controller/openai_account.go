@@ -206,7 +206,7 @@ func CreateOpenAIAccountChannel(c *gin.Context) {
 		Name: strings.TrimSpace(req.Name), Type: constant.ChannelTypeCodex, OpenAIAccountID: id,
 		Models: strings.Join(models, ","), CreatedTime: common.GetTimestamp(), ConcurrencyLimit: req.ConcurrencyLimit,
 	}}
-	channels[0].SetSetting(dto.ChannelSettings{RequestBodyCompression: "none"})
+	channels[0].SetSetting(dto.ChannelSettings{RequestBodyCompression: "zstd"})
 	channels[0].SetOtherSettings(dto.ChannelOtherSettings{
 		AllowServiceTier:           true,
 		SupportsResponsesWebSocket: req.SupportsResponsesWebSocket,

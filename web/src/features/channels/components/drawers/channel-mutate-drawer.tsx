@@ -2884,7 +2884,7 @@ export function ChannelMutateDrawer({
                               </div>
                               <FormControl>
                                 <Switch
-                                  checked={field.value !== false}
+                                  checked={field.value === true}
                                   onCheckedChange={field.onChange}
                                 />
                               </FormControl>

@@ -466,8 +466,8 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	return channel, nil
 }
 
-// Write the new default only at creation. Existing channels without this key
-// keep their previous Juice schedule, including after unrelated edits.
+// Only new channels opt out by default. Missing keys on existing channels
+// still mean their previous schedules are enabled.
 func (channel *Channel) BeforeCreate(_ *gorm.DB) error {
 	var settings map[string]json.RawMessage
 	if strings.TrimSpace(channel.OtherSettings) != "" {
@@ -478,10 +478,16 @@ func (channel *Channel) BeforeCreate(_ *gorm.DB) error {
 	if settings == nil {
 		settings = make(map[string]json.RawMessage)
 	}
-	if value := settings["juice_test_enabled"]; value != nil && string(value) != "null" {
+	changed := false
+	for _, key := range []string{"auto_test_enabled", "juice_test_enabled"} {
+		if value := settings[key]; value == nil || string(value) == "null" {
+			settings[key] = json.RawMessage("false")
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
-	settings["juice_test_enabled"] = json.RawMessage("false")
 	data, err := common.Marshal(settings)
 	if err != nil {
 		return err

@@ -440,7 +440,7 @@ test('invalid client access rules are rejected by the form', () => {
   }
 })
 
-test('channel edits preserve explicit Juice and temporary URL settings', () => {
+test('channel edits preserve legacy schedules, explicit Juice and temporary URL settings', () => {
   const existing = channelSchema.parse({
     id: 1,
     name: 'Existing channel',
@@ -457,8 +457,20 @@ test('channel edits preserve explicit Juice and temporary URL settings', () => {
   })
   const form = transformChannelToFormDefaults(existing)
   const payload = transformFormDataToUpdatePayload(form, existing.id)
+  assert.equal(form.auto_test_enabled, true)
+  assert.equal(JSON.parse(payload.settings!).auto_test_enabled, true)
   assert.equal(JSON.parse(payload.setting!).responses_image_urls, true)
   assert.equal(JSON.parse(payload.settings!).juice_test_enabled, true)
+  const disabled = transformFormDataToUpdatePayload(
+    { ...form, auto_test_enabled: false },
+    existing.id
+  )
+  assert.ok(disabled.settings)
+  assert.equal(
+    transformChannelToFormDefaults({ ...existing, settings: disabled.settings })
+      .auto_test_enabled,
+    false
+  )
 })
 
 test('new channels start unassigned with Juice and temporary URLs off', () => {
@@ -495,6 +507,12 @@ test('new channels start unassigned with Juice and temporary URLs off', () => {
   })
 
   assert.equal(Object.hasOwn(CHANNEL_FORM_DEFAULT_VALUES, 'group'), false)
+  assert.equal(CHANNEL_FORM_DEFAULT_VALUES.auto_test_enabled, false)
+  const optedIn = transformFormDataToCreatePayload({
+    ...providerDefaults,
+    auto_test_enabled: true,
+  })
+  assert.equal(JSON.parse(optedIn.channel.settings!).auto_test_enabled, true)
   assert.equal(Object.hasOwn(providerDefaults, 'group'), false)
   assert.equal(
     Object.hasOwn(transformChannelToFormDefaults(sourceChannel), 'group'),
@@ -518,6 +536,11 @@ test('new channels start unassigned with Juice and temporary URLs off', () => {
       false
     )
     assert.equal(JSON.parse(request.channel.settings).juice_test_enabled, false)
+    assert.equal(JSON.parse(request.channel.settings).auto_test_enabled, false)
+    assert.equal(
+      JSON.parse(request.channel.setting).request_body_compression,
+      'zstd'
+    )
     assert.equal(Object.hasOwn(request.channel, 'group'), false)
     assert.equal(request.channel.provider_id, 58)
     assert.equal(request.channel.models, sourceChannel.models)

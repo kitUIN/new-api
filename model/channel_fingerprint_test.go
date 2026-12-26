@@ -9,14 +9,21 @@ import (
 
 func TestNewChannelDetectionDefaults(t *testing.T) {
 	truncateTables(t)
-	ch := &Channel{OtherSettings: `{"custom":1234567890123456789,"juice_test_enabled":null}`}
+	ch := &Channel{OtherSettings: `{"custom":1234567890123456789,"juice_test_enabled":null,"auto_test_enabled":null}`}
 	require.NoError(t, DB.Create(ch).Error)
+	require.False(t, ch.IsAutoTestEnabled())
 	require.False(t, ch.IsJuiceTestEnabled())
 	require.Contains(t, ch.OtherSettings, "1234567890123456789")
 	enabled := &Channel{OtherSettings: `{"juice_test_enabled":true}`, Setting: common.GetPointer(`{"responses_image_urls":true}`)}
 	require.NoError(t, DB.Create(enabled).Error)
 	require.True(t, enabled.IsJuiceTestEnabled())
+	require.False(t, enabled.IsAutoTestEnabled())
 	require.True(t, enabled.GetSetting().ResponsesImageURLs)
+	scheduled := &Channel{OtherSettings: `{"auto_test_enabled":true}`}
+	require.NoError(t, DB.Create(scheduled).Error)
+	require.True(t, scheduled.IsAutoTestEnabled())
+	require.False(t, scheduled.IsJuiceTestEnabled())
+	require.True(t, (&Channel{OtherSettings: "{}"}).IsAutoTestEnabled(), "legacy channels keep their schedule")
 }
 
 func TestChannelFingerprintScheduleAndResults(t *testing.T) {

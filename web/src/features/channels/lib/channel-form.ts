@@ -531,7 +531,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   hide_group_concurrency: false,
   test_model: '',
   auto_ban: 1,
-  auto_test_enabled: true,
+  auto_test_enabled: false,
   disabled_user_ids: [],
   codex_access: 'unrestricted',
   claude_code_access: 'unrestricted',
@@ -1115,10 +1115,8 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.hide_group_concurrency
   }
 
-  if (formData.auto_test_enabled === false) {
-    settingsObj.auto_test_enabled = false
-  } else if ('auto_test_enabled' in settingsObj) {
-    delete settingsObj.auto_test_enabled
+  if (formData.auto_test_enabled !== undefined) {
+    settingsObj.auto_test_enabled = formData.auto_test_enabled
   }
 
   if (formData.disabled_user_ids.length > 0) {

@@ -77,6 +77,8 @@ func TestAddChannelLeavesGroupsUnassigned(t *testing.T) {
 				}
 				require.Len(t, stored, count)
 				for _, created := range stored {
+					require.False(t, created.IsAutoTestEnabled())
+					require.Equal(t, "zstd", created.GetSetting().GetRequestBodyCompression())
 					require.False(t, created.IsJuiceTestEnabled())
 					require.False(t, created.GetSetting().ResponsesImageURLs)
 					require.Zero(t, created.Fingerprint.IntervalMinutes)
