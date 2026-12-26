@@ -79,6 +79,7 @@ test('hiding group concurrency preserves inherited, unlimited and explicit limit
 
 test('compression defaults to zstd and all three choices survive create and edit', () => {
   assert.equal(CHANNEL_FORM_DEFAULT_VALUES.request_body_compression, 'zstd')
+  assert.equal(CHANNEL_FORM_DEFAULT_VALUES.websocket_permessage_deflate, true)
   for (const compression of ['none', 'gzip', 'zstd'] as const) {
     const form = channelFormSchema.parse({
       ...CHANNEL_FORM_DEFAULT_VALUES,
@@ -95,6 +96,10 @@ test('compression defaults to zstd and all three choices survive create and edit
       compression
     )
     assert.equal(JSON.parse(payload.setting!).request_body_gzip, undefined)
+    assert.equal(
+      JSON.parse(payload.setting!).websocket_permessage_deflate,
+      true
+    )
     const stored = channelSchema.parse({
       ...payload,
       id: 1,
@@ -105,6 +110,22 @@ test('compression defaults to zstd and all three choices survive create and edit
     })
     const edit = transformChannelToFormDefaults(stored)
     assert.equal(edit.request_body_compression, compression)
+    assert.equal(edit.websocket_permessage_deflate, true)
+    const disabled = transformFormDataToUpdatePayload(
+      {
+        ...edit,
+        websocket_permessage_deflate: false,
+        responses_image_urls: true,
+      },
+      stored.id
+    )
+    const reopened = transformChannelToFormDefaults({
+      ...stored,
+      setting: disabled.setting,
+    })
+    assert.equal(reopened.websocket_permessage_deflate, false)
+    assert.equal(reopened.responses_image_urls, true)
+    assert.equal(reopened.request_body_compression, compression)
     for (const next of ['none', 'gzip', 'zstd'] as const) {
       const updated = transformFormDataToUpdatePayload(
         { ...edit, request_body_compression: next },
@@ -123,6 +144,7 @@ test('compression defaults to zstd and all three choices survive create and edit
         [false, 'none'],
       ])
       assert.equal(legacy.request_body_compression, expected.get(legacyGzip))
+      assert.equal(legacy.websocket_permessage_deflate, true)
       const migrated = transformFormDataToUpdatePayload(legacy, stored.id)
       assert.equal(
         JSON.parse(migrated.setting!).request_body_compression,

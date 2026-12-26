@@ -20,6 +20,7 @@ type RelayAssetRewriteOptions struct {
 	Model       string
 	UserID      int
 	BaseURL     string
+	ImagesOnly  bool
 }
 
 type assetReplacement struct {
@@ -48,6 +49,10 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 		}
 	}
 	put := func(mime, data string, file, gemini bool) string {
+		mime = strings.ToLower(mime)
+		if opt.ImagesOnly && !strings.HasPrefix(mime, "image/") {
+			return ""
+		}
 		maxSize := 20 << 20
 		if gemini {
 			maxSize = 15000000
@@ -59,7 +64,6 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 		if err != nil || len(decoded) < 64<<10 || len(decoded) > maxSize {
 			return ""
 		}
-		mime = strings.ToLower(mime)
 		ext, valid := validateRelayAsset(mime, decoded, file, gemini)
 		if !valid {
 			return ""
@@ -199,8 +203,8 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 		}
 	}
 	if len(edits) == 0 {
-		release()
-		return body, func() {}, 0
+		// An unchanged signed URL may still hold a lease for this request.
+		return body, release, 0
 	}
 	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 	var out bytes.Buffer

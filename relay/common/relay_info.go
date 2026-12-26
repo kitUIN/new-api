@@ -208,6 +208,7 @@ type RelayInfo struct {
 	UpstreamTransport             types.RelayTransport
 	ResponsesWebSocketState       string
 	ResponsesWebSocketLite        bool // Lite selected by the connection's handshake.
+	ResponsesWebSocketDeflate     bool // Negotiated on the upstream socket.
 	ResponsesWebSocketWarmup      bool // Whether this round explicitly requested generate: false.
 	TransportState
 	BillingState

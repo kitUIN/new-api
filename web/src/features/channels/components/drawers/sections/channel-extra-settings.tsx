@@ -494,6 +494,28 @@ export function ChannelExtraSettings({
             </FormItem>
           )}
         />
+        {supportsResponsesWS && (
+          <FormField
+            control={form.control}
+            name='websocket_permessage_deflate'
+            render={({ field }) => (
+              <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
+                <div className='space-y-0.5'>
+                  <FormLabel>{t('channels.wsDeflate.label')}</FormLabel>
+                  <FormDescription>
+                    {t('channels.wsDeflate.description')}
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value ?? true}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        )}
         <FormField
           control={form.control}
           name='responses_image_urls'
@@ -506,6 +528,9 @@ export function ChannelExtraSettings({
                 <FormDescription>
                   {t(
                     'Requires an upstream-reachable server address. Disable for random load balancing or Vertex VPC Service Controls.'
+                  )}
+                  {supportsResponsesWS && (
+                    <> {t('channels.wsImageURLs.description')}</>
                   )}
                 </FormDescription>
               </div>

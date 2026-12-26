@@ -193,9 +193,21 @@ type responsesWebSocketSession struct {
 	sse             *responsesSSEBridge
 	state           string
 	round           *relaycommon.RelayInfo
+	roundImages     wsImageLeases
 	roundNumber     int64
 	connectionModel string
 	steering        responsesWebSocketSteering
+}
+
+type wsImageLeases []func()
+
+func (leases *wsImageLeases) release() {
+	for _, release := range *leases {
+		if release != nil {
+			release()
+		}
+	}
+	*leases = nil
 }
 
 func RunResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *ResponsesWebSocketStart) error {
@@ -487,18 +499,23 @@ func (s *responsesWebSocketSession) writeCreate(payload []byte) *types.NewAPIErr
 	if s.sse != nil {
 		return s.startSSE(payload)
 	}
-	_ = s.upstream.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	payload, release, images := channel.RewriteResponsesWebSocketImages(s.round, payload)
+	if release != nil {
+		s.roundImages = append(s.roundImages, release)
+	}
 	// The connection handshake belongs to connectionInfo; usage logs are
 	// generated from a fresh RelayInfo for each response.create.
 	s.round.MarkUpstreamRequestStart()
 	s.round.UpstreamFrameSent = true
-	if err := s.upstream.WriteMessage(websocket.TextMessage, payload); err != nil {
+	compressed, err := channel.WriteResponsesWebSocketFrame(s.upstream, payload, s.connectionInfo.ResponsesWebSocketDeflate)
+	if err != nil {
 		s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, err)
 		s.refundRound()
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelResponsesWebSocketDialFailed, http.StatusBadGateway)
 	}
 	common.SetContextKey(s.c, constant.ContextKeyUpstreamRequestBodyInfo, common.RequestBodyInfo{
 		Size: common.GetPointer(int64(len(payload))), Encoding: "identity",
+		WSDeflate: compressed, WSImageURLs: images,
 	})
 	return nil
 }
@@ -574,6 +591,8 @@ func (s *responsesWebSocketSession) admitRound(round *relaycommon.RelayInfo, eve
 	if s.sse != nil {
 		s.sse.submitted = s.steering.pending
 	}
+	// The upstream consumes queued steering on the successor turn.
+	s.roundImages = s.steering.images
 	s.steering = responsesWebSocketSteering{
 		request:         event,
 		reasoningEffort: round.ReasoningEffort,
@@ -687,6 +706,7 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 	case dto.ResponsesOutputTypeItemDone:
 		s.round.ObserveResponsesTool(event.Item, event.OutputIndex)
 	case "response.cancelled", "response.canceled":
+		s.steering.images.release()
 		s.steering = responsesWebSocketSteering{}
 		s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, errors.New("upstream response cancelled"))
 		if event.Response != nil && event.Response.Usage != nil && (event.Response.Usage.TotalTokens > 0 || event.Response.Usage.InputTokens > 0 || event.Response.Usage.OutputTokens > 0) {
@@ -711,6 +731,7 @@ func (s *responsesWebSocketSession) handleUpstreamEvent(event dto.ResponsesStrea
 		if s.round != nil && s.round.ChannelMeta != nil && s.round.OpenAIAccountID > 0 {
 			channel.CaptureCodexInterruption(s.round, event)
 			if s.round.CodexInterruptedUsage != nil {
+				s.steering.images.release()
 				s.steering = responsesWebSocketSteering{}
 				s.markRoundDisconnect(relaycommon.StreamEndReasonUpstreamDisconnect, apiErr)
 				s.round.LastError = apiErr
@@ -746,6 +767,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 }
 
 func (s *responsesWebSocketSession) settleRound(usage *dto.Usage) {
+	s.roundImages.release()
 	if shouldRecordResponsesWebSocketConsumption(s.state, usage) {
 		if usage.TotalTokens > 0 && !s.round.PriceData.FreeModel && s.round.Billing == nil {
 			if apiErr := service.PreConsumeBilling(s.c, 0, s.round); apiErr != nil {
@@ -803,6 +825,8 @@ func (s *responsesWebSocketSession) refundRound() {
 }
 
 func (s *responsesWebSocketSession) abortRound(apiErr *types.NewAPIError) {
+	s.roundImages.release()
+	s.steering.images.release()
 	if s.round != nil {
 		s.round.MarkUpstreamRequestEnd()
 		if apiErr != nil && s.state != responsesWebSocketStateWarming {

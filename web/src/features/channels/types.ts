@@ -192,6 +192,7 @@ export type ChannelRequestBodyCompression = 'none' | 'gzip' | 'zstd'
 export interface ChannelSettings {
   request_body_gzip?: boolean
   request_body_compression?: ChannelRequestBodyCompression
+  websocket_permessage_deflate?: boolean
   responses_image_urls?: boolean
   force_format?: boolean
   thinking_to_content?: boolean

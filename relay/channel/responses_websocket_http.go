@@ -110,7 +110,6 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 		}
 	}
-	target.compress = target.compress || info.ChannelSetting.GetRequestBodyCompression() != "none"
 	wire := common.RequestBodyInfo{Encoding: "identity"}
 	planStart := time.Now()
 	turn, cached, delta := planResponsesContinuation(c, info, target, fields, &wire)
@@ -122,7 +121,7 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 		if cached != nil {
 			info.MarkUpstreamRequestStart()
 			body = newResponsesWebSocketBody(c.Request.Context(), cached.conn, info)
-			body.born, body.limit, body.deflate = cached.born, cached.limit, cached.deflate
+			body.born, body.limit, info.ResponsesWebSocketDeflate = cached.born, cached.limit, cached.deflate
 			body.frameMetadata = cached.frameMetadata
 			start := time.Now()
 			ready := body.preflight(cached)
@@ -162,19 +161,16 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			}
 		}
 		body.turn, body.automatic = turn, delta != nil
+		payload, body.releaseAssets, wire.WSImageURLs = RewriteResponsesWebSocketImages(info, payload)
 		if body.limit > 0 && int64(len(payload)) > body.limit {
 			wire.WSInputSaved = 0
 			common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, wire)
 			_ = body.Close()
 			return responsesWebSocketHTTPError(http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("upstream WebSocket message exceeds %d bytes", body.limit)), nil
 		}
-		// A WS text message must remain JSON. Use negotiated, no-context
-		// permessage-deflate for large frames, never HTTP Content-Encoding.
 		wire.WSReused, wire.WSDelta = cached != nil, delta != nil
-		wire.WSDeflate = body.deflate && len(payload) >= 32<<10
-		body.conn.EnableWriteCompression(wire.WSDeflate)
-		_ = body.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		if err = body.conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+		wire.WSDeflate, err = WriteResponsesWebSocketFrame(body.conn, payload, info.ResponsesWebSocketDeflate)
+		if err != nil {
 			wire.WSInputSaved = 0
 			common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, wire)
 			_ = body.Close()
@@ -195,6 +191,7 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			_ = body.Close()
 			wire.WSMissReason = "rejected"
 			wire.WSDelta, wire.WSReused, wire.WSDeflate = false, false, false
+			wire.WSImageURLs = 0
 			wire.Size = nil
 			body, cached, delta = nil, nil, nil
 			continue
@@ -262,7 +259,6 @@ func dialResponsesWebSocketBody(c *gin.Context, info *relaycommon.RelayInfo, tar
 	body := newResponsesWebSocketBody(c.Request.Context(), conn, info)
 	if handshake != nil {
 		body.frameMetadata = handshake.Header.Get(wsFrameMetadataHeader) == "client_metadata"
-		body.deflate = target.compress && strings.Contains(strings.ToLower(handshake.Header.Get("Sec-WebSocket-Extensions")), "permessage-deflate")
 		body.limit, _ = strconv.ParseInt(handshake.Header.Get(constant.ResponsesWebSocketLimitHeader), 10, 64)
 	}
 	return body, nil, nil
@@ -320,7 +316,7 @@ type responsesWebSocketBody struct {
 	turn          *wsContinuation
 	output        CodexOutput
 	automatic     bool
-	deflate       bool
+	releaseAssets func()
 	frameMetadata bool
 	born          time.Time
 	limit         int64
@@ -373,6 +369,10 @@ func (b *responsesWebSocketBody) Close() error {
 
 func (b *responsesWebSocketBody) finish(completed []byte) {
 	b.closeOnce.Do(func() {
+		if b.releaseAssets != nil {
+			b.releaseAssets()
+			b.releaseAssets = nil
+		}
 		// Detach the old cancellation/ping loop before the next request can lease the socket.
 		close(b.stop)
 		<-b.stopped

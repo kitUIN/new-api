@@ -3,15 +3,21 @@ package dto
 import "slices"
 
 type ChannelSettings struct {
-	RequestBodyGzip        *bool  `json:"request_body_gzip,omitempty"`
-	RequestBodyCompression string `json:"request_body_compression,omitempty"`
-	ResponsesImageURLs     bool   `json:"responses_image_urls,omitempty"`
-	ForceFormat            bool   `json:"force_format,omitempty"`
-	ThinkingToContent      bool   `json:"thinking_to_content,omitempty"`
-	Proxy                  string `json:"proxy"`
-	PassThroughBodyEnabled bool   `json:"pass_through_body_enabled,omitempty"`
-	SystemPrompt           string `json:"system_prompt,omitempty"`
-	SystemPromptOverride   bool   `json:"system_prompt_override,omitempty"`
+	RequestBodyGzip            *bool  `json:"request_body_gzip,omitempty"`
+	RequestBodyCompression     string `json:"request_body_compression,omitempty"`
+	WebSocketPerMessageDeflate *bool  `json:"websocket_permessage_deflate,omitempty"`
+	ResponsesImageURLs         bool   `json:"responses_image_urls,omitempty"`
+	ForceFormat                bool   `json:"force_format,omitempty"`
+	ThinkingToContent          bool   `json:"thinking_to_content,omitempty"`
+	Proxy                      string `json:"proxy"`
+	PassThroughBodyEnabled     bool   `json:"pass_through_body_enabled,omitempty"`
+	SystemPrompt               string `json:"system_prompt,omitempty"`
+	SystemPromptOverride       bool   `json:"system_prompt_override,omitempty"`
+}
+
+// Upstream WebSocket negotiation is independent of HTTP request compression.
+func (s ChannelSettings) IsWebSocketDeflateEnabled() bool {
+	return s.WebSocketPerMessageDeflate == nil || *s.WebSocketPerMessageDeflate
 }
 
 // GetRequestBodyCompression preserves explicit legacy gzip settings while new

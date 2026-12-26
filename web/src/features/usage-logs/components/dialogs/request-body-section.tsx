@@ -28,8 +28,31 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { formatBodySize, getRawRequestBodySize } from '../../lib/request-body'
-import type { LogOtherData } from '../../types'
+import type { LogOtherData, RequestBodyInfo } from '../../types'
 import { DetailSection } from './detail-section'
+
+function EncodingBadge(props: { info?: RequestBodyInfo | null }) {
+  const { t } = useTranslation()
+  const encoding = props.info?.ws_deflate
+    ? 'permessage-deflate'
+    : props.info?.encoding
+  if (!encoding) return <span className='text-muted-foreground'>-</span>
+  if (encoding === 'identity') {
+    return (
+      <Badge
+        variant='outline'
+        className='border-border/80 bg-muted/30 text-muted-foreground rounded-md font-mono font-normal'
+      >
+        {t('未压缩')} (identity)
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant='secondary' className='rounded-md font-mono font-medium'>
+      {encoding}
+    </Badge>
+  )
+}
 
 export function RequestBodySection(props: { other: LogOtherData | null }) {
   const { t } = useTranslation()
@@ -124,8 +147,10 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
             {t('usageLogs.wsSaved', { size: saved })}
           </Badge>
         )}
-        {upstream?.ws_deflate && (
-          <Badge variant='outline'>permessage-deflate</Badge>
+        {!!upstream?.ws_image_urls && (
+          <Badge variant='outline'>
+            {t('usageLogs.wsImageURLs', { total: upstream.ws_image_urls })}
+          </Badge>
         )}
         {reason && Object.hasOwn(reasons, reason) && (
           <span className='text-muted-foreground'>{reasons[reason]}</span>
@@ -156,23 +181,7 @@ export function RequestBodySection(props: { other: LogOtherData | null }) {
                   {formatBodySize(row.info?.size, true) ?? '-'}
                 </TableCell>
                 <TableCell>
-                  {row.info?.encoding === 'identity' ? (
-                    <Badge
-                      variant='outline'
-                      className='border-border/80 bg-muted/30 text-muted-foreground rounded-md font-mono font-normal'
-                    >
-                      {t('未压缩')} (identity)
-                    </Badge>
-                  ) : row.info?.encoding ? (
-                    <Badge
-                      variant='secondary'
-                      className='rounded-md font-mono font-medium'
-                    >
-                      {row.info.encoding}
-                    </Badge>
-                  ) : (
-                    <span className='text-muted-foreground'>-</span>
-                  )}
+                  <EncodingBadge info={row.info} />
                 </TableCell>
               </TableRow>
             ))}

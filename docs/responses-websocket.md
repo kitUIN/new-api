@@ -119,7 +119,14 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - `client_metadata` 随请求转发。匹配 Codex 的 `x-codex-turn-metadata` 时，有明确 `thread_id` 才忽略每回合变化的 `turn_id` 和链路跟踪字段。会话、线程、窗口、`request_kind`、子任务、未知选项和认证头仍需匹配。摘要不修改实际发送的字段。
 - 握手头不能在连接中途更新。若请求体已携带同一份回合元数据，下一帧保留新值。对于只有握手头的客户端，只有上游在握手响应声明 `X-Responses-WebSocket-Turn-Metadata: client_metadata` 时，复用帧才可把本轮获准转发的 `X-Codex-Turn-Metadata` 放入 `client_metadata.x-codex-turn-metadata`。旧上游仍要求实际头值不变。
 - Chat 工具调用按转换器实际生成的空助手占位消息匹配，不忽略其他消息。若本次回放仅缺少上轮推理项，而之前的输入及可见输出均精确匹配，并有线程标识或匹配的 Chat 工具调用 ID，可以只复用连接、完整发送，不添加 `previous_response_id`。变更密文、工具参数或调用 ID 均不能用该路径缩短输入。
-- 托管 OpenAI OAuth 账号的原生及桥接上游 WS 独立协商 `permessage-deflate`。其他渠道未关闭请求压缩时，桥接连接协商 `permessage-deflate`。双方支持时，桥接连接中 32 KiB 及以上的 `response.create` 使用无跨帧字典的压缩；小帧或不支持的对端仍用普通 JSON。不把 HTTP 的 zstd/gzip 编码直接写入 WS，不改写图片地址。上游公布的帧大小限制仍以压缩前大小校验，读取也限制解压后大小。HTTP 请求体压缩单独配置。
+
+### 压缩和图片 URL
+
+渠道额外设置中的 WebSocket 压缩开关对应 `setting.websocket_permessage_deflate`。OpenAI、Azure 和 Codex 的原生及桥接上游 Responses WS 默认协商 `permessage-deflate`，包括未配置此字段的旧渠道和托管 OAuth 账号。设为 `false` 可关闭协商。此开关独立于 HTTP 的 zstd/gzip 选项，不影响客户端连接和上游传输方式的选择。协商成功后，替换图片后仍达到 32 KiB 的消息使用无跨消息字典的压缩。较小消息或未协商成功的连接使用普通 JSON。
+
+开启渠道的临时 URL 替换（`setting.responses_image_urls`，新渠道默认关闭）后，网关会处理 `response.create` 和原生 `response.steer` 中符合条件的图片，包括工具返回的图片。配置 `RELAY_IMAGE_CDN_URL` 时使用该域名，否则沿用临时图片服务地址。上游需要能访问这些签名 URL。非图片文件在 WS 消息中保持原样。
+
+桥接连接先用原始输入匹配历史，再只改写要发送的内容。自动续接 ID 被明确拒绝时，按原始输入重新构建完整消息并替换图片。上游公布的消息大小限制按替换后、压缩前的 JSON 校验。读取也限制解压后的大小。修改压缩或图片开关后，新请求不会复用不同配置的空闲连接。
 
 ### 诊断与操作
 
@@ -130,7 +137,8 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 | `ws_reused` / `ws_delta` | 是否复用连接 / 是否合成续接 ID 并缩短输入。客户端显式 ID 不算自动增量。 |
 | `ws_input_saved_bytes` | 少发的 `input` 字节数，不是压缩节省量，也不代表减少了计费 Token。 |
 | `ws_dial_ms` / `ws_preflight_ms` | new-api 到直接上游的握手 / 复用探测耗时，缺失与 0 ms 不同。 |
-| `ws_deflate` | 使用 WS 帧压缩；`size` 仍是帧压缩前的 JSON 字节数。 |
+| `ws_deflate` | 本次使用 WS 帧压缩。`size` 为图片替换后、帧压缩前的 JSON 字节数。 |
+| `ws_image_urls` | 本次发出的 `response.create` 中实际替换或更新的图片 URL 数，零值省略。该计数不代表 CDN 缓存命中次数。 |
 | `ws_miss_reason` | `cold` 无同一用户令牌渠道的空闲连接（含占用或过期），`scope` 身份或路由变化，`headers` 握手头变化，`options` 选项变化，`history` 历史不匹配，`previous_id` 显式 ID 不匹配，`disabled` 复用关闭，`unsupported` 不适用，`stale` 探测失败，`rejected` 自动续接被拒后完整重发，`missing_reasoning` 仅复用传输。 |
 
 `prepare_stages_ms.ws_decode` 和 `ws_plan` 分别记录 WS 请求解析和匹配准备耗时。Sub2API 的 `ingress_ws_upstream_connected.dial_ms` 对应它到模型侧的建连，不要把 `conn_pick_ms` 当作建连耗时。同一连接后续回合不重新拨号，按 `ingress_ws_turn_timing` 统计回合和出站体积。`ingress_ws_idle_replaced`（1000）表示空闲连接正常让位，`ingress_ws_session_preempted`（1013）表示占用中的执行被替换。首字对比须按同一客户端、模型、推理档位、上下文长度及图片量分层，使用同一侧的相同计时字段。

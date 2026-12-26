@@ -359,6 +359,7 @@ export const channelFormSchema = z
     key_mode: z.enum(['append', 'replace']).optional(), // For editing multi-key channels
     // Channel extra settings (stored in setting JSON, not sent directly)
     request_body_compression: requestBodyCompressionSchema.optional(),
+    websocket_permessage_deflate: z.boolean().optional(),
     responses_image_urls: z.boolean().optional(),
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
@@ -550,6 +551,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   key_mode: 'append',
   // Channel extra settings
   request_body_compression: 'zstd',
+  websocket_permessage_deflate: true,
   responses_image_urls: false,
   force_format: false,
   thinking_to_content: false,
@@ -800,6 +802,7 @@ export function transformChannelToFormDefaults(
   // Parse channel extra settings from setting field
   let extraSettings = {
     request_body_compression: parseRequestBodyCompression(undefined),
+    websocket_permessage_deflate: true,
     responses_image_urls: false,
     force_format: false,
     thinking_to_content: false,
@@ -817,6 +820,8 @@ export function transformChannelToFormDefaults(
           parsed.request_body_compression,
           parsed.request_body_gzip
         ),
+        websocket_permessage_deflate:
+          parsed.websocket_permessage_deflate !== false,
         responses_image_urls: parsed.responses_image_urls ?? false,
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
@@ -997,6 +1002,7 @@ export function transformProviderToCreateDefaults(
 function buildSettingJSON(formData: ChannelFormValues): string {
   const settingObj = {
     request_body_compression: formData.request_body_compression ?? 'zstd',
+    websocket_permessage_deflate: formData.websocket_permessage_deflate ?? true,
     responses_image_urls: formData.responses_image_urls ?? false,
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,

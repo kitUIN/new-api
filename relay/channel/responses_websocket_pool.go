@@ -306,7 +306,8 @@ func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, targ
 		return nil, nil, nil
 	}
 	scope, err := common.Marshal([]any{info.UsingGroup, info.ChannelType, info.ChannelMultiKeyIndex,
-		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.compress, info.RelayFormat, info.OriginModelName, fields["model"],
+		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.compress, info.ChannelSetting.ResponsesImageURLs,
+		info.RelayFormat, info.OriginModelName, fields["model"],
 		c.GetHeader("Session_id"), c.GetHeader("Session-Id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID"),
 		c.GetHeader("Thread-Id"), c.GetHeader("X-Codex-Window-Id"), c.GetHeader("X-OpenAI-Subagent"), sourceMeta, metadata != nil, metadata})
 	if err != nil {
@@ -395,7 +396,7 @@ func (b *responsesWebSocketBody) cacheCompleted(data []byte) bool {
 	b.turn.complete(data)
 	upstreamResponsesSockets.put(&idleResponsesSocket{
 		wsContinuation: *b.turn, conn: b.conn, responseID: strings.Clone(id),
-		born: b.born, limit: b.limit, deflate: b.deflate, frameMetadata: b.frameMetadata,
+		born: b.born, limit: b.limit, deflate: b.info.ResponsesWebSocketDeflate, frameMetadata: b.frameMetadata,
 	})
 	return true
 }

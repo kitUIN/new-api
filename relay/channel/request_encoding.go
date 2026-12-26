@@ -18,6 +18,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -31,6 +32,29 @@ func (b *assetResponseBody) Close() error {
 	err := b.ReadCloser.Close()
 	b.once.Do(b.release)
 	return err
+}
+
+// RewriteResponsesWebSocketImages runs on the final full or incremental frame.
+// The caller holds the returned leases until the upstream finishes this turn.
+func RewriteResponsesWebSocketImages(info *relaycommon.RelayInfo, payload []byte) ([]byte, func(), int) {
+	if info.ChannelMeta == nil || !info.ChannelSetting.ResponsesImageURLs {
+		return payload, nil, 0
+	}
+	start := time.Now()
+	body, release, count := service.RewriteRelayAssetURLs(payload, service.RelayAssets, service.RelayAssetRewriteOptions{
+		Protocol: "responses", ImagesOnly: true, UserID: info.UserId, BaseURL: service.RelayAssetBaseURL(),
+	})
+	info.RecordPreparationDuration("asset_rewrite", time.Since(start))
+	return body, release, count
+}
+
+// WriteResponsesWebSocketFrame uses the size after image substitution. Toggle
+// compression on every write because consecutive messages can differ in size.
+func WriteResponsesWebSocketFrame(conn *websocket.Conn, payload []byte, negotiated bool) (bool, error) {
+	compress := negotiated && len(payload) >= 32<<10
+	conn.EnableWriteCompression(compress)
+	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	return compress, conn.WriteMessage(websocket.TextMessage, payload)
 }
 
 func upstreamAssetProtocol(req *http.Request) string {

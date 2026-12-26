@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/types"
-	"github.com/gorilla/websocket"
 )
 
 // Only the current (or most recently completed) response can be steered on
@@ -22,6 +22,7 @@ type responsesWebSocketSteering struct {
 	autoEffort      bool
 	responseID      string
 	pending         []dto.OpenAIResponsesWebSocketSteer
+	images          wsImageLeases // One per pending native steer, including nil for text.
 	waitingForInput bool
 }
 
@@ -64,11 +65,15 @@ func (s *responsesWebSocketSession) handleSteer(data []byte) *types.NewAPIError 
 		}
 		return nil
 	}
-	_ = s.upstream.SetWriteDeadline(time.Now().Add(30 * time.Second))
-	if err := s.upstream.WriteMessage(websocket.TextMessage, data); err != nil {
+	payload, release, _ := channel.RewriteResponsesWebSocketImages(s.connectionInfo, data)
+	if _, err := channel.WriteResponsesWebSocketFrame(s.upstream, payload, s.connectionInfo.ResponsesWebSocketDeflate); err != nil {
+		if release != nil {
+			release()
+		}
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeChannelResponsesWebSocketDialFailed, http.StatusBadGateway)
 	}
 	s.steering.pending = append(s.steering.pending, steer)
+	s.steering.images = append(s.steering.images, release)
 	return nil
 }
 
@@ -101,9 +106,11 @@ func (s *responsesWebSocketSession) observeSteeringEvent(event dto.OpenAIRespons
 			if pending.ID == event.Steer.ID {
 				// Pre-acceptance failures have no ID; acknowledgements for
 				// submissions to the same response arrive in submission order.
-				copy(s.steering.pending[i:], s.steering.pending[i+1:])
-				s.steering.pending[len(s.steering.pending)-1] = dto.OpenAIResponsesWebSocketSteer{}
-				s.steering.pending = s.steering.pending[:len(s.steering.pending)-1]
+				if release := s.steering.images[i]; release != nil {
+					release()
+				}
+				s.steering.images = slices.Delete(s.steering.images, i, i+1)
+				s.steering.pending = slices.Delete(s.steering.pending, i, i+1)
 				return
 			}
 		}

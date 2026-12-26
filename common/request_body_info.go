@@ -27,6 +27,7 @@ type RequestBodyInfo struct {
 	WSDialMS      *int64 `json:"ws_dial_ms,omitempty"`
 	WSPreflightMS *int64 `json:"ws_preflight_ms,omitempty"`
 	WSDeflate     bool   `json:"ws_deflate,omitempty"`
+	WSImageURLs   int    `json:"ws_image_urls,omitempty"`
 	WSInputSaved  int64  `json:"ws_input_saved_bytes,omitempty"`
 }
 

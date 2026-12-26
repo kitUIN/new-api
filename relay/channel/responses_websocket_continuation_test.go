@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ type observedRound struct {
 	size, items          int
 	parent, last         string
 	metadata, extensions string
+	imageURL             string
 }
 
 type wsUpstream struct {
@@ -47,6 +49,9 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 		}
 		if mode == "limit" {
 			header.Set(constant.ResponsesWebSocketLimitHeader, "64")
+		}
+		if mode == "images" {
+			header.Set(constant.ResponsesWebSocketLimitHeader, "1024")
 		}
 		conn, err := (&websocket.Upgrader{EnableCompression: mode == "compress"}).Upgrade(w, r, header)
 		if err != nil {
@@ -68,6 +73,9 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 			obs.extensions = r.Header.Get("Sec-WebSocket-Extensions")
 			if len(input) > 0 {
 				obs.last = strings.Clone(input[len(input)-1].Get("content").Str)
+				if mode == "images" || mode == "reject" {
+					obs.imageURL = input[0].Get("content.0.image_url").Str
+				}
 			}
 			u.observed <- obs
 			if seq == 2 && (mode == "reject" || mode == "late-error") {
@@ -442,13 +450,20 @@ func TestResponsesWebSocketCompressionAndTelemetry(t *testing.T) {
 	image := `{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("x", 256<<10) + `"}]}`
 	for _, tc := range []struct {
 		mode, setting     string
+		enabled           *bool
 		offer, compressed bool
 	}{
-		{"compress", "zstd", true, true}, {"compress", "none", false, false}, {"unavailable", "gzip", true, false},
+		{"compress", "none", nil, true, true},
+		{"compress", "zstd", common.GetPointer(false), false, false},
+		{"compress", "gzip", common.GetPointer(true), true, true},
+		{"unavailable", "gzip", nil, true, false},
 	} {
 		t.Run(tc.setting, func(t *testing.T) {
 			u := newWSUpstream(t, tc.mode)
-			cfg := func(_ *gin.Context, i *relaycommon.RelayInfo) { i.ChannelSetting.RequestBodyCompression = tc.setting }
+			cfg := func(_ *gin.Context, i *relaycommon.RelayInfo) {
+				i.ChannelSetting.RequestBodyCompression = tc.setting
+				i.ChannelSetting.WebSocketPerMessageDeflate = tc.enabled
+			}
 			first, w := u.traced(t, strings.Replace(start, user, image, 1), cfg)
 			require.Equal(t, tc.offer, strings.Contains(first.extensions, "permessage-deflate"))
 			require.Equal(t, tc.compressed, w.WSDeflate)
@@ -466,12 +481,95 @@ func TestResponsesWebSocketCompressionAndTelemetry(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketImageCDN(t *testing.T) {
+	t.Setenv("RELAY_IMAGE_BASE_URL", "https://origin.test")
+	t.Setenv("RELAY_IMAGE_CDN_URL", "https://img.test")
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64<<10)...)
+	cache, err := service.NewRelayImageCache(t.TempDir(), int64(len(png)), time.Minute)
+	require.NoError(t, err)
+	old := service.RelayAssets
+	service.RelayAssets = cache
+	t.Cleanup(func() { service.RelayAssets = old; cache.Close() })
+	image := `{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) + `"}]}`
+	initial := strings.Replace(start, user, image, 1)
+	replay := strings.Replace(follow, user, image, 1)
+	enable := func(_ *gin.Context, i *relaycommon.RelayInfo) {
+		i.ChannelSetting.ResponsesImageURLs = true
+		i.ChannelSetting.WebSocketPerMessageDeflate = common.GetPointer(false)
+	}
+	checkURL := func(t *testing.T, url string) {
+		t.Helper()
+		require.True(t, strings.HasPrefix(url, "https://img.test/relay-images/"))
+		w := httptest.NewRecorder()
+		cache.ServeHTTP(w, httptest.NewRequest(http.MethodGet, url, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, png, w.Body.Bytes())
+	}
+	t.Run("rewrite before message limit and retain original prefix", func(t *testing.T) {
+		u := newWSUpstream(t, "images")
+		first, wire := u.traced(t, initial, enable)
+		checkURL(t, first.imageURL)
+		require.Less(t, first.size, 1024)
+		require.Equal(t, 1, wire.WSImageURLs)
+		require.False(t, wire.WSDeflate)
+		second, wire := u.traced(t, replay, enable)
+		require.Equal(t, first.socket, second.socket)
+		require.Equal(t, "resp_1", second.parent)
+		require.Equal(t, 1, second.items)
+		require.Zero(t, wire.WSImageURLs)
+		require.True(t, wire.WSDelta)
+		next := strings.Replace(replay, more, more+`,`+answer+`,`+image, 1)
+		third, wire := u.traced(t, next, enable)
+		require.Equal(t, "resp_2", third.parent)
+		require.True(t, wire.WSDelta)
+		checkURL(t, third.imageURL)
+		require.Equal(t, 1, wire.WSImageURLs)
+	})
+	t.Run("full resend after synthetic ID rejection", func(t *testing.T) {
+		u := newWSUpstream(t, "reject")
+		u.traced(t, initial, enable)
+		delta, wire := u.traced(t, replay, enable)
+		require.Equal(t, "resp_1", delta.parent)
+		full := <-u.observed
+		require.Empty(t, full.parent)
+		checkURL(t, full.imageURL)
+		require.Equal(t, 1, wire.WSImageURLs)
+		require.Equal(t, "rejected", wire.WSMissReason)
+	})
+	t.Run("disable and close", func(t *testing.T) {
+		u := newWSUpstream(t, "compress")
+		first, wire := u.traced(t, initial, nil)
+		require.Greater(t, first.size, len(png))
+		require.Zero(t, wire.WSImageURLs)
+		require.True(t, wire.WSDeflate)
+		resp, c, _, err := u.request(t, initial, true, func(_ *gin.Context, i *relaycommon.RelayInfo) {
+			i.ChannelSetting.ResponsesImageURLs = true
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		wire = common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
+		require.Equal(t, 1, wire.WSImageURLs)
+		require.False(t, wire.WSDeflate)
+		// A competing user can evict the image only after the SSE response closes.
+		_, _, ok := cache.Put(2, "image/png", ".png", png, "https://origin.test")
+		require.False(t, ok)
+		require.NoError(t, resp.Body.Close())
+		_, release, ok := cache.Put(2, "image/png", ".png", png, "https://origin.test")
+		require.True(t, ok)
+		release()
+	})
+}
+
 func TestResponsesWebSocketMissReason(t *testing.T) {
 	for _, tc := range []struct {
 		reason, body string
 		cfg          func(*gin.Context, *relaycommon.RelayInfo)
 	}{
 		{"scope", follow, func(c *gin.Context, _ *relaycommon.RelayInfo) { c.Request.Header.Set("Thread-Id", "another") }},
+		{"scope", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) {
+			i.ChannelSetting.WebSocketPerMessageDeflate = common.GetPointer(false)
+		}},
+		{"scope", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.ChannelSetting.ResponsesImageURLs = true }},
 		{"headers", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.HeadersOverride["X-Upstream-Test"] = "another" }},
 		{"options", strings.Replace(follow, `"store":false`, `"store":true`, 1), nil},
 		{"history", strings.Replace(follow, "hello", "modified", 1), nil},

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,6 +61,7 @@ func TestManagedCodexNativeHandshake(t *testing.T) {
 	defer info.TargetWs.Close()
 	h := <-accepted
 	require.Contains(t, h.Get("Sec-WebSocket-Extensions"), "permessage-deflate")
+	require.True(t, info.ResponsesWebSocketDeflate)
 	require.Contains(t, h.Get("User-Agent"), "(Mac OS ")
 	require.NotContains(t, h.Get("User-Agent"), "example")
 	require.Equal(t, "codex_cli_rs", h.Get("Originator"))
@@ -71,6 +73,88 @@ func TestManagedCodexNativeHandshake(t *testing.T) {
 	require.Equal(t, h.Get("Thread-Id"), h.Get("X-Client-Request-Id"))
 	require.Equal(t, gjson.GetBytes(first.payload, "client_metadata.session_id").Str, h.Get("session_id"))
 	require.Equal(t, gjson.GetBytes(first.payload, "client_metadata.installation_id").Str, h.Get("X-Codex-Installation-Id"))
+
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
+		RequestBodyCompression: "zstd", WebSocketPerMessageDeflate: common.GetPointer(false),
+	})
+	_, apiErr = DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.Nil(t, apiErr)
+	defer info.TargetWs.Close()
+	require.Empty(t, (<-accepted).Get("Sec-WebSocket-Extensions"))
+	require.False(t, info.ResponsesWebSocketDeflate)
+}
+
+func TestNativeResponsesWebSocketImageCDN(t *testing.T) {
+	t.Setenv("RELAY_IMAGE_CDN_URL", "https://img.test")
+	t.Setenv("RELAY_IMAGE_BASE_URL", "https://origin.test")
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64<<10)...)
+	cache, err := service.NewRelayImageCache(t.TempDir(), int64(len(png)), time.Minute)
+	require.NoError(t, err)
+	old := service.RelayAssets
+	service.RelayAssets = cache
+	t.Cleanup(func() { service.RelayAssets = old; cache.Close() })
+
+	accepted := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{EnableCompression: true}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		accepted <- conn
+	}))
+	defer server.Close()
+	c, info := newResponsesWebSocketTestContext(t)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	// The test context has already created the connection's RelayInfo.
+	info.UserId = 7
+	common.SetContextKey(c, constant.ContextKeyUserId, info.UserId)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
+		RequestBodyCompression: "none", ResponsesImageURLs: true,
+	})
+	image := `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) + `"}]}]`
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","temperature":0,"input":` + image + `}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	first, apiErr := DialResponsesWebSocketUpstream(c, info, event, raw)
+	require.Nil(t, apiErr)
+	defer info.TargetWs.Close()
+	provider := <-accepted
+	defer provider.Close()
+	require.True(t, info.ResponsesWebSocketDeflate)
+	s := &responsesWebSocketSession{c: c, connectionInfo: info, upstream: info.TargetWs, round: first.round}
+	require.Nil(t, s.writeCreate(first.payload))
+	payload := readSteeringFrame(t, provider)
+	const path = "input.0.content.0.image_url"
+	url := gjson.Get(payload, path).Str
+	require.True(t, strings.HasPrefix(url, "https://img.test/relay-images/"))
+	require.Equal(t, "0", gjson.Get(payload, "temperature").Raw)
+	require.Equal(t, image, string(event.Input))
+	wire := common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo)
+	require.Equal(t, 1, wire.WSImageURLs)
+	require.False(t, wire.WSDeflate)
+	require.EqualValues(t, len(payload), *wire.Size)
+	s.roundImages.release()
+
+	s.steering = responsesWebSocketSteering{request: event, responseID: "resp_1"}
+	require.Nil(t, s.handleSteer([]byte(`{"type":"response.steer","previous_response_id":"resp_1","input":`+image+`}`)))
+	require.Equal(t, url, gjson.Get(readSteeringFrame(t, provider), path).Str)
+	require.Equal(t, image, string(s.steering.pending[0].Input))
+	_, _, ok := cache.Put(8, "image/png", ".png", png, "https://origin.test")
+	require.False(t, ok)
+	var failed dto.OpenAIResponsesWebSocketServerEvent
+	require.NoError(t, common.UnmarshalJsonStr(`{"type":"response.steer.failed","steer":{"previous_response_id":"resp_1"}}`, &failed))
+	s.observeSteeringEvent(failed)
+	require.Empty(t, s.steering.pending)
+	_, release, ok := cache.Put(8, "image/png", ".png", png, "https://origin.test")
+	require.True(t, ok)
+	release()
+
+	long := []byte(`{"type":"response.create","input":"` + strings.Repeat("x", 40<<10) + `"}`)
+	require.Nil(t, s.writeCreate(long))
+	require.Equal(t, string(long), readSteeringFrame(t, provider))
+	require.True(t, common.GetRequestBodyInfo(c, constant.ContextKeyUpstreamRequestBodyInfo).WSDeflate)
+	s.roundImages.release()
 }
 
 func TestResponsesWebSocketHandshakeSeparatesParallelThreads(t *testing.T) {

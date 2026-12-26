@@ -436,7 +436,8 @@ func prepareWebSocketTarget(a Adaptor, c *gin.Context, info *common.RelayInfo) (
 		targetHeader.Set("Content-Type", "application/json")
 	}
 	c.Set("upstream_request_headers", targetHeader.Clone())
-	return &webSocketTarget{url: fullRequestURL, header: targetHeader, compress: info.OpenAIAccountID > 0}, nil
+	compress := info.RelayMode == constant.RelayModeResponses && info.ChannelSetting.IsWebSocketDeflateEnabled()
+	return &webSocketTarget{url: fullRequestURL, header: targetHeader, compress: compress}, nil
 }
 
 func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*websocket.Conn, *http.Response, error) {
@@ -493,6 +494,8 @@ func (target *webSocketTarget) dial(c *gin.Context, info *common.RelayInfo) (*we
 		info.MarkUpstreamRequestEnd()
 		return nil, response, fmt.Errorf("dial failed to %s: %w", target.url, err)
 	}
+	info.ResponsesWebSocketDeflate = target.compress && response != nil &&
+		strings.Contains(strings.ToLower(response.Header.Get("Sec-WebSocket-Extensions")), "permessage-deflate")
 	info.MarkUpstreamResponseHeader()
 	return targetConn, response, nil
 }

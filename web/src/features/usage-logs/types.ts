@@ -156,6 +156,7 @@ export interface RequestBodyInfo {
   ws_dial_ms?: number
   ws_preflight_ms?: number
   ws_deflate?: boolean
+  ws_image_urls?: number
   ws_input_saved_bytes?: number
 }
 

@@ -39,3 +39,39 @@ func TestRelayImageCacheURLAndRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRelayWebSocketImageLeaseOnUnchangedURL(t *testing.T) {
+	t.Setenv("RELAY_IMAGE_CDN_URL", "https://cdn.test")
+	c, err := NewRelayImageCache(t.TempDir(), 256<<10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	const base = "https://origin.test"
+	image := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64<<10)...)
+	data := base64.StdEncoding.EncodeToString(image)
+	file := base64.StdEncoding.EncodeToString(append([]byte("%PDF-"), make([]byte, 64<<10)...))
+	body := []byte(`{"input":[{"type":"function_call_output","output":[{"type":"input_image","image_url":"data:image/png;base64,` + data + `"},{"type":"input_file","file_data":"data:application/pdf;base64,` + file + `"}]}]}`)
+	opt := RelayAssetRewriteOptions{Protocol: "responses", UserID: 7, BaseURL: base, ImagesOnly: true}
+	first, done, n := RewriteRelayAssetURLs(body, c, opt)
+	done()
+	if n != 1 || !strings.HasPrefix(gjson.GetBytes(first, "input.0.output.0.image_url").Str, "https://cdn.test/relay-images/") ||
+		gjson.GetBytes(first, "input.0.output.1.file_data").Str != "data:application/pdf;base64,"+file {
+		t.Fatal("expected only the tool image to be rewritten")
+	}
+	next, release, n := RewriteRelayAssetURLs(first, c, opt)
+	if n != 0 || string(next) != string(first) {
+		t.Fatal("a valid signed URL should stay stable")
+	}
+	// Pressure from another user must not evict an unchanged but active URL.
+	other := make([]byte, 256<<10)
+	if _, _, ok := c.Put(8, "image/png", ".png", other, base); ok {
+		t.Fatal("cache evicted a leased image")
+	}
+	release()
+	_, releaseOther, ok := c.Put(8, "image/png", ".png", other, base)
+	if !ok {
+		t.Fatal("cache did not release the image after the turn")
+	}
+	releaseOther()
+}
