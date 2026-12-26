@@ -81,12 +81,7 @@ func testConcurrentFunding(t *testing.T) {
 }
 
 func testConcurrentPayment(t *testing.T) {
-	schema := DB
-	if common.UsingMySQL {
-		// The stock MySQL 5.7 container defaults to latin1. Payment logs contain Chinese.
-		schema = schema.Set("gorm:table_options", "CHARACTER SET utf8mb4")
-	}
-	require.NoError(t, schema.AutoMigrate(&TopUp{}, &PaymentEvent{}, &WalletRefundApplication{}, &WalletRefund{}, &Log{}))
+	require.NoError(t, DB.AutoMigrate(&TopUp{}, &PaymentEvent{}, &WalletRefundApplication{}, &WalletRefund{}, &Log{}))
 	u := contentionUser(t)
 	order := TopUp{UserId: u.Id, Amount: 5 * money.Dollar, Money: 5, TradeNo: GenerateTaskID(), PaymentMethod: PaymentMethodXznPay, Status: common.TopUpStatusPending}
 	require.NoError(t, DB.Create(&order).Error)

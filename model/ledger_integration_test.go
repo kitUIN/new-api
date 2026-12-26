@@ -41,6 +41,11 @@ func TestLedgerDialects(t *testing.T) {
 			}()
 			db, err := gorm.Open(driver, &gorm.Config{})
 			require.NoError(t, err)
+			if name == "mysql" {
+				// MySQL 5.7 defaults to latin1. Whichever subtest creates logs
+				// first must allow Chinese payment messages.
+				db = db.Set("gorm:table_options", "CHARACTER SET utf8mb4").Session(&gorm.Session{})
+			}
 			DB, LOG_DB = db, db
 			common.UsingSQLite, common.UsingMySQL, common.UsingPostgreSQL = name == "sqlite", name == "mysql", name == "postgres"
 			initCol()
