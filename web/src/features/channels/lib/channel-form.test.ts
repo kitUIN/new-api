@@ -589,7 +589,7 @@ test('degradation checks retain non-streaming schedules and stay out of channel 
       decision: 'mismatch',
       checks: [
         { prompt: '叮咚鸡', expected: '大狗叫', status: 'passed' },
-        { prompt: 'ciallo', expected: 'Ciallo', status: 'mismatch' },
+        { prompt: 'ciallo', expected: '(∠・ω< )', status: 'mismatch' },
       ],
     },
   }

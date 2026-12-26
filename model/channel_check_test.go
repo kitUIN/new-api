@@ -57,7 +57,7 @@ func TestChannelCheckHistory(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, stale.FinishDegradation(false, DegradationResult{Decision: "passed"}))
 	check := DegradationResult{Model: "a", Decision: "mismatch", TestedAt: now, Checks: []DegradationCheck{
-		{Prompt: "ciallo", Expected: "Ciallo", Status: "mismatch", Reply: "ciallo", Truncated: true},
+		{Prompt: "ciallo", Expected: "(∠・ω< )", Status: "mismatch", Reply: "ciallo", Truncated: true},
 	}}
 	require.NoError(t, ch.FinishDegradation(false, check))
 	require.NoError(t, stored.LoadCheckHistory("degradation"))

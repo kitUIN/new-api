@@ -5597,7 +5597,7 @@
     "Group Health": "分组健康",
     "Juice": "Juice",
     "channels.degradation.title": "降智检测",
-    "channels.degradation.hint": "每轮发送 2 次请求，可能产生上游费用。「叮咚鸡」的回复须包含「大狗叫」，「ciallo」的回复须包含「Ciallo」，区分大小写。",
+    "channels.degradation.hint": "每轮发送 2 次请求，可能产生上游费用。「叮咚鸡」的回复须包含「大狗叫」，「ciallo」的回复须包含「(∠・ω< )」，右括号前有一个空格。",
     "channels.degradation.passed": "两题均通过",
     "channels.degradation.mismatch": "疑似降智",
     "channels.degradation.hit": "命中",

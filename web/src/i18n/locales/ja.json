@@ -5597,7 +5597,7 @@
     "Group Health": "Group Health",
     "Juice": "Juice",
     "channels.degradation.title": "モデル劣化検査",
-    "channels.degradation.hint": "各回に 2 件のリクエストを送信し、上流で料金が発生する場合があります。「叮咚鸡」への回答に「大狗叫」、「ciallo」への回答に「Ciallo」が含まれるかを、大文字と小文字を区別して確認します。",
+    "channels.degradation.hint": "各回に 2 件のリクエストを送信し、上流で料金が発生する場合があります。「叮咚鸡」への回答に「大狗叫」、「ciallo」への回答に「(∠・ω< )」（閉じ括弧の前に半角スペース 1 つ）が含まれるかを確認します。",
     "channels.degradation.passed": "両方の検査に合格",
     "channels.degradation.mismatch": "モデル劣化の疑い",
     "channels.degradation.hit": "一致",

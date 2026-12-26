@@ -83,7 +83,7 @@
     },
     {
       "prompt": "ciallo",
-      "expected": "Ciallo",
+      "expected": "(∠・ω< )",
       "status": "request_error",
       "duration_ms": 3170,
       "error_code": "http_502"

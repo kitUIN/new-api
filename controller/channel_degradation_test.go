@@ -42,16 +42,16 @@ func TestChannelDegradationAPI(t *testing.T) {
 		if !*req.Stream {
 			answer := "大狗叫！"
 			if prompt == "ciallo" {
-				answer = "private reply: ciallo"
+				answer = "private reply: Ciallo"
 			}
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"%s","reasoning_content":"Ciallo"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`, answer)
+			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"%s","reasoning_content":"(∠・ω< )"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`, answer)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		parts := []string{"大狗", "叫！"}
 		if prompt == "ciallo" {
-			parts = []string{"Ci", "allo～"}
+			parts = []string{"(∠・ω<", " )⌒☆"}
 		}
 		for _, part := range parts {
 			fmt.Fprintf(w, "data: "+`{"id":"test","model":"target","choices":[{"index":0,"delta":{"content":"%s"}}]}`+"\n\n", part)
@@ -102,7 +102,7 @@ func TestChannelDegradationAPI(t *testing.T) {
 	require.Equal(t, "mismatch", manual.ManualResult.Decision)
 	require.Equal(t, "other", manual.ManualResult.Model)
 	require.Len(t, manual.ManualResult.Checks, 2)
-	require.Equal(t, "private reply: ciallo", manual.ManualResult.Checks[1].Reply)
+	require.Equal(t, "private reply: Ciallo", manual.ManualResult.Checks[1].Reply)
 	require.Nil(t, manual.ScheduledResult)
 	require.Empty(t, degradationAlert(ch, false, *manual.ManualResult))
 	alert := degradationAlert(ch, true, *manual.ManualResult)

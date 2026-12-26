@@ -16,11 +16,14 @@ func TestDetectChannelDegradation(t *testing.T) {
 		name, first, second                 string
 		firstStatus, secondStatus, decision string
 	}{
-		{"both substrings", "叮咚鸡，大狗叫！", "Hello, Ciallo～", "passed", "passed", "passed"},
-		{"case sensitive", "大狗叫", "ciallo CIALLO", "passed", "mismatch", "mismatch"},
-		{"first mismatch", "大狗", "Ciallo", "mismatch", "passed", "mismatch"},
-		{"both wrong", "Ciallo", "大狗叫", "mismatch", "mismatch", "mismatch"},
-		{"empty reply", " ", "Ciallo", "request_error", "passed", "request_error"},
+		{"both substrings", "叮咚鸡，大狗叫！", "Ciallo～(∠・ω< )⌒☆", "passed", "passed", "passed"},
+		{"emoticon alone", "大狗叫", "(∠・ω< )", "passed", "passed", "passed"},
+		{"greeting alone", "大狗叫", "Ciallo", "passed", "mismatch", "mismatch"},
+		{"missing space", "大狗叫", "(∠・ω<)", "passed", "mismatch", "mismatch"},
+		{"case sensitive", "大狗叫", "(∠・Ω< )", "passed", "mismatch", "mismatch"},
+		{"first mismatch", "大狗", "(∠・ω< )", "mismatch", "passed", "mismatch"},
+		{"both wrong", "(∠・ω< )", "大狗叫", "mismatch", "mismatch", "mismatch"},
+		{"empty reply", " ", "(∠・ω< )", "request_error", "passed", "request_error"},
 		{"request failure", "大狗叫", "error", "passed", "request_error", "request_error"},
 		{"still run second", "error", "ciallo", "request_error", "mismatch", "mismatch"},
 		{"mismatch then failure", "叮咚鸡", "error", "mismatch", "request_error", "mismatch"},
@@ -33,19 +36,19 @@ func TestDetectChannelDegradation(t *testing.T) {
 				prompts = append(prompts, prompt)
 				answer := []string{tc.first, tc.second}[len(prompts)-1]
 				if answer == "error" {
-					return "大狗叫 Ciallo", errors.New("private upstream error")
+					return "private reply 大狗叫 (∠・ω< )", errors.New("private upstream error")
 				}
 				return answer, nil
 			})
 			require.Equal(t, []string{"叮咚鸡", "ciallo"}, prompts)
 			require.Equal(t, tc.decision, result.Decision)
 			require.Len(t, result.Checks, 2)
+			require.Equal(t, "(∠・ω< )", result.Checks[1].Expected)
 			require.Equal(t, tc.firstStatus, result.Checks[0].Status)
 			require.Equal(t, tc.secondStatus, result.Checks[1].Status)
 			raw, err := common.Marshal(result)
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), "private")
-			require.NotContains(t, string(raw), "大狗叫 Ciallo")
 			require.NotContains(t, string(raw), `"truncated"`)
 			for i, check := range result.Checks {
 				require.False(t, check.Truncated)
@@ -63,7 +66,7 @@ func TestDetectChannelDegradationReplyLimit(t *testing.T) {
 	prefix := strings.Repeat("猫", maxDegradationReplyRunes)
 	result := DetectChannelDegradation(t.Context(), func(_ context.Context, prompt string) (string, error) {
 		if prompt == "ciallo" {
-			return prefix + "Ciallo", nil
+			return prefix + "(∠・ω< )", nil
 		}
 		return prefix, nil
 	})

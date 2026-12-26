@@ -5597,7 +5597,7 @@
     "Group Health": "Group Health",
     "Juice": "Juice",
     "channels.degradation.title": "Détection de dégradation",
-    "channels.degradation.hint": "Chaque test envoie 2 requêtes qui peuvent être facturées. La réponse à « 叮咚鸡 » doit contenir « 大狗叫 » et celle à « ciallo » doit contenir « Ciallo ». La casse est prise en compte.",
+    "channels.degradation.hint": "Chaque test envoie 2 requêtes qui peuvent être facturées. La réponse à « 叮咚鸡 » doit contenir « 大狗叫 » et celle à « ciallo » doit contenir « (∠・ω< ) » avec une espace avant la parenthèse fermante.",
     "channels.degradation.passed": "Les deux tests ont réussi",
     "channels.degradation.mismatch": "Dégradation possible du modèle",
     "channels.degradation.hit": "Correspondance",

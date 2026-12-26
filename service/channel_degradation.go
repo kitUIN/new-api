@@ -16,7 +16,7 @@ func DetectChannelDegradation(ctx context.Context, sample ChannelSample) model.D
 		Decision: "passed",
 		Checks: []model.DegradationCheck{
 			{Prompt: "叮咚鸡", Expected: "大狗叫"},
-			{Prompt: "ciallo", Expected: "Ciallo"},
+			{Prompt: "ciallo", Expected: "(∠・ω< )"},
 		},
 	}
 	for i := range result.Checks {
