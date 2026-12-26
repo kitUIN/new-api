@@ -52,13 +52,13 @@ export function QuickSetupSettings(props: {
         </label>
         <p className='text-muted-foreground text-xs leading-relaxed'>
           {t(
-            'Each download creates a new key. The group must be accessible to the user and support the default model. Full access stays off.'
+            'Downloads use an existing key if it is valid and matches the name and group. The spending limit and lifetime apply only to new keys. The user must have access to the group and default model. Full access stays off.'
           )}
         </p>
       </div>
       <div className='grid gap-4 sm:grid-cols-2'>
         <label className='grid min-w-0 content-start gap-2'>
-          {t('New API key name')}
+          {t('API key name')}
           <Input required maxLength={50} {...register('quick_setup.name')} />
           {formState.errors.quick_setup?.name && (
             <span className='text-destructive text-xs'>
@@ -67,7 +67,7 @@ export function QuickSetupSettings(props: {
           )}
         </label>
         <label className='grid min-w-0 content-start gap-2'>
-          {t('Default API key group')}
+          {t('API key group')}
           <select
             className='bg-background h-8 w-full rounded-lg border px-2'
             {...register('quick_setup.group')}

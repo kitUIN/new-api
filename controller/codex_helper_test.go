@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
@@ -192,9 +193,76 @@ func TestCodexHelperQuickSetup(t *testing.T) {
 	require.False(t, result.FullAccess)
 	require.Nil(t, result.QuickSetup)
 
+	// A second download needs its own grant, but no free key slot.
+	remaining := quota / 2
+	require.NoError(t, db.Model(&token).Update("remain_quota", remaining).Error)
+	firstGrant := captured.value
+	_, err = s.Issue(ctx, user.Id, d)
+	require.NoError(t, err)
+	require.NotEqual(t, firstGrant, captured.value)
+	req.Phase = "check"
+	_, err = s.Redeem(ctx, req, captured.value, instance)
+	require.NoError(t, err)
+	req.Phase = "apply"
+	res, err = s.Redeem(ctx, req, captured.value, instance)
+	require.NoError(t, err)
+	require.Equal(t, result.APIKey, res.(h.Config).APIKey)
+	var reused model.Token
+	require.NoError(t, db.First(&reused, token.Id).Error)
+	require.Equal(t, remaining, reused.RemainQuota)
+	require.Equal(t, token.ExpiredTime, reused.ExpiredTime)
+
+	require.NoError(t, db.Model(&token).Update("status", common.TokenStatusDisabled).Error)
 	_, err = s.Issue(ctx, user.Id, d)
 	require.ErrorIs(t, err, h.ErrKeyLimit)
 	var grants int64
 	require.NoError(t, db.Model(&h.Grant{}).Count(&grants).Error)
-	require.EqualValues(t, 1, grants)
+	require.EqualValues(t, 2, grants)
+}
+
+func TestCodexHelperQuickSetupMatchesUsableKey(t *testing.T) {
+	db, cfg, user := helperTestDB(t)
+	require.NoError(t, db.Create(&model.Ability{Group: user.Group, Model: cfg.Model, ChannelId: 1, Enabled: true}).Error)
+	ctx := context.Background()
+	s, err := service.CodexHelper(ctx, "127.0.0.1")
+	require.NoError(t, err)
+	s.Publisher = new(captureGrant)
+	d := h.Download{QuickSetup: true, URL: cfg.URL, Arch: "x64"}
+	add := func(key string, edit func(*model.Token)) model.Token {
+		t.Helper()
+		token := model.Token{UserId: user.Id, Name: "Codex Helper", Key: key, UnlimitedQuota: true}
+		edit(&token)
+		require.NoError(t, db.Create(&token).Error)
+		return token
+	}
+	add("other-user", func(k *model.Token) { k.UserId++ })
+	add("other-name", func(k *model.Token) { k.Name = "codex helper" })
+	add("other-group", func(k *model.Token) { k.Group = "other" })
+	add("disabled", func(k *model.Token) { k.Status = common.TokenStatusDisabled })
+	add("expired", func(k *model.Token) { k.ExpiredTime = time.Now().Unix() - 1 })
+	add("empty-quota", func(k *model.Token) { k.UnlimitedQuota = false })
+	add("blocked-model", func(k *model.Token) { k.ModelLimitsEnabled, k.ModelLimits = true, "other" })
+	add("blocked-ip", func(k *model.Token) { k.AllowIps = common.GetPointer("192.0.2.1") })
+	_, err = s.Issue(ctx, user.Id, d)
+	require.NoError(t, err)
+	var created model.Token
+	require.NoError(t, db.Last(&created).Error)
+	require.Equal(t, user.Id, created.UserId)
+	require.Equal(t, "Codex Helper", created.Name)
+	require.Empty(t, created.Group)
+	require.Len(t, created.Key, 48)
+	var first h.Grant
+	require.NoError(t, db.Take(&first).Error)
+	require.Equal(t, created.Id, first.TokenID)
+
+	existing := add("matching", func(k *model.Token) {
+		k.AllowIps = common.GetPointer("127.0.0.0/8")
+		k.ModelLimitsEnabled, k.ModelLimits = true, cfg.Model
+	})
+	add("newer-expired", func(k *model.Token) { k.ExpiredTime = time.Now().Unix() - 1 })
+	_, err = s.Issue(ctx, user.Id, d)
+	require.NoError(t, err)
+	var second h.Grant
+	require.NoError(t, db.Where("digest <> ?", first.Digest).Take(&second).Error)
+	require.Equal(t, existing.Id, second.TokenID)
 }

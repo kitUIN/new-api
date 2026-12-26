@@ -49,7 +49,7 @@ export function QuickSetupDownload(props: { compact?: boolean }) {
     onSuccess: () => {
       invalidateApiKeys(queryClient)
       toast.success(
-        t('API key created. Run the downloaded EXE and do not share it.')
+        t('Your API key is ready. Run the downloaded EXE and do not share it.')
       )
     },
     onError: (error) => {
@@ -77,7 +77,7 @@ export function QuickSetupDownload(props: { compact?: boolean }) {
 
   if (!config?.quick_setup) return null
   const hint = t(
-    'Creates an API key and downloads your personal Windows installer.'
+    'Downloads your personal Windows installer. A new API key is created only if no matching key is available.'
   )
   const button = (
     <Button

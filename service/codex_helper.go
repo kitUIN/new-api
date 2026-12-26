@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"net"
 	"slices"
 	"time"
 
@@ -30,10 +29,7 @@ func (s helperStore) Credential(ctx context.Context, user, tokenID int, name str
 	if err != nil {
 		return "", err
 	}
-	if ips := token.GetIpLimits(); len(ips) > 0 && !common.IsIpInCIDRList(net.ParseIP(s.ip), ips) {
-		return "", h.ErrDenied
-	}
-	if token.ModelLimitsEnabled && !token.GetModelLimitsMap()[name] {
+	if !token.AllowsHelperRequest(s.ip, name) {
 		return "", h.ErrDenied
 	}
 	if err := checkHelperModel(&token, group, name); err != nil {
@@ -81,7 +77,7 @@ func (s helperStore) PrepareKey(ctx context.Context, user int, cfg h.Settings) (
 	if err := checkHelperModel(&token, group, cfg.Model); err != nil {
 		return nil, err
 	}
-	return model.HelperKey{Token: token, UserGroup: group, Revision: cfg.Revision}, nil
+	return model.HelperKey{Token: token, UserGroup: group, Revision: cfg.Revision, ClientIP: s.ip}, nil
 }
 
 func CodexHelper(ctx context.Context, ip string) (h.Service, error) {
