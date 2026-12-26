@@ -1,0 +1,17 @@
+{
+  "usageLogs.webSearch": "Web Search",
+  "Migrate to {{target}}": "迁移到{{target}}",
+  "Filter Responses image generation tool": "过滤 Responses 图像生成工具",
+  "Remove image_generation tools before forwarding Responses requests upstream": "转发 Responses 请求到上游前移除 image_generation 工具",
+  "Cached {{count}} groups": "已缓存 {{count}} 个分组",
+  "Filled {{name}} balance query template": "已填入 {{name}} 余额查询模板",
+  "Filled {{name}} group query template": "已填入 {{name}} 分组查询模板",
+  "Filled New API group query template": "已填入 New API 分组查询模板",
+  "New API template": "New API 模板",
+  "Request headers JSON": "请求头 JSON",
+  "sub2api template": "sub2api 模板",
+  "Supports {{baseUrl}}, {{accessToken}}, {{apiKey}}, and {{userId}} variables.": "支持 {{baseUrl}}、{{accessToken}}、{{apiKey}} 和 {{userId}} 变量。",
+  "Used for {{accessToken}}. Empty uses the channel key.": "用于替换 {{accessToken}}，为空时使用渠道密钥。",
+  "Used for {{userId}}. New API template sends it as New-Api-User.": "用于替换 {{userId}}，New API 模板会作为 New-Api-User 发送。",
+  "token/s": "token/s"
+}
