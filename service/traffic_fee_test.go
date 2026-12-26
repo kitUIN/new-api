@@ -122,6 +122,22 @@ func TestTrafficFeeSettlementSnapshot(t *testing.T) {
 	}
 }
 
+func TestOpenAIUsageExcludesGroupRatioAndTrafficFee(t *testing.T) {
+	c, info := setupTrafficFee(t)
+	info.OpenAIAccountID = 7
+	info.SetUpstreamWindows(relaycommon.UpstreamWindows{AccountID: 7, FiveHour: "short", SevenDay: "week"})
+	require.Nil(t, PreConsumeBilling(c, 0, info))
+	PostTextConsumeQuota(c, info, &dto.Usage{PromptTokens: 10, TotalTokens: 10}, nil)
+
+	// $0.01 at 2x plus the $0.005 request-body fee.
+	log := getLastLog(t)
+	require.Equal(t, money.Dollar/40, log.Quota)
+	require.Equal(t, int(money.Dollar-log.Quota), getUserQuota(t, 1))
+	require.NotNil(t, log.UpstreamWindow)
+	require.NotNil(t, log.UpstreamWindow.StandardCost)
+	require.Equal(t, money.Dollar/100, *log.UpstreamWindow.StandardCost)
+}
+
 func TestTrafficFeePreflightAndRefund(t *testing.T) {
 	c, info := setupTrafficFee(t)
 	info.IsCountTokens = true

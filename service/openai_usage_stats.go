@@ -42,10 +42,10 @@ var groupWindowTotals struct {
 	sync.Mutex
 	fiveHour, sevenDay []string
 	expires            time.Time
-	rows               map[string]model.UpstreamWindowTotals
+	rows               map[string]model.OpenAIWindowTotals
 }
 
-func (q *openAIUsageQuery) groupTotals(ctx context.Context) (map[string]model.UpstreamWindowTotals, error) {
+func (q *openAIUsageQuery) groupTotals(ctx context.Context) (map[string]model.OpenAIWindowTotals, error) {
 	cache := &groupWindowTotals
 	cache.Lock()
 	defer cache.Unlock()
@@ -64,7 +64,7 @@ func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
 	if len(q.windows) == 0 {
 		return
 	}
-	var rows map[string]model.UpstreamWindowTotals
+	var rows map[string]model.OpenAIWindowTotals
 	var err error
 	if group {
 		rows, err = q.groupTotals(ctx)
@@ -79,9 +79,9 @@ func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
 		if !ok {
 			continue
 		}
-		cost := row.Quota.Float64()
+		cost := row.StandardCost.Float64()
 		window.WindowStats = &UpstreamUsageStats{
-			Requests: &row.Requests, Tokens: row.PromptTokens + row.CompletionTokens,
+			Requests: &row.Requests, Tokens: row.Tokens,
 			Cost: cost, StandardCost: cost,
 		}
 	}

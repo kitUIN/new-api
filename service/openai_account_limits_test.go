@@ -73,10 +73,13 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	common.LogConsumeEnabled = true
 	t.Cleanup(func() { common.LogConsumeEnabled = oldLogging })
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: a.ID}, IsChannelTest: true}
-	record := func(quota int) {
+	record := func(price, ratio float64, charged money.USD) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
-		model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{RelayInfo: info, PromptTokens: 9, CompletionTokens: 3, Quota: money.USD(quota)})
+		model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{
+			RelayInfo: info, PromptTokens: 9, CompletionTokens: 3, Quota: charged,
+			Other: map[string]any{"model_price": price, "group_ratio": ratio},
+		})
 	}
 	read := func() *UpstreamUsageData {
 		accounts, err := ListOpenAIAccounts(t.Context(), true)
@@ -97,7 +100,7 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	require.NotEmpty(t, initial.FiveHour)
 	require.NotEmpty(t, initial.SevenDay)
 	require.Nil(t, read().FiveHour.WindowStats)
-	record(int(money.Dollar))
+	record(1, 0.25, money.Dollar/4)
 	ObserveCodexRateEvent(info, []byte(`{"rate_limits":{"secondary":{"window_minutes":300,"used_percent":22,"reset_after_seconds":1005}}}`))
 	require.Equal(t, initial, info.UpstreamWindows())
 	groups, err := ListGroupUpstreamUsage(t.Context(), common.RoleGuestUser)
@@ -108,12 +111,18 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	reset := captureCodexUsage(a.ID, []byte(`{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"reset_after_seconds":1000,"used_percent":0}}}`), false)
 	require.NotEqual(t, initial.FiveHour, reset.FiveHour)
 	require.Equal(t, initial.SevenDay, reset.SevenDay)
-	record(int(money.Dollar * 2))
+	record(2, 0, 0)
 	usage := read()
 	require.Nil(t, usage.FiveHour.WindowStats)
 	require.EqualValues(t, 2, *usage.SevenDay.WindowStats.Requests)
 	require.EqualValues(t, 24, usage.SevenDay.WindowStats.Tokens)
 	require.Equal(t, 3.0, usage.SevenDay.WindowStats.Cost)
+	require.Equal(t, 3.0, usage.SevenDay.WindowStats.StandardCost)
+	week := model.LocalOpenAIWindow(a.ID, initial.SevenDay)
+	audit, err := model.SumUpstreamWindows(t.Context(), []model.UpstreamWindow{*week}, "")
+	require.NoError(t, err)
+	require.Len(t, audit, 1)
+	require.Equal(t, money.Dollar/4, audit[0].Quota)
 	groups, err = ListGroupUpstreamUsage(t.Context(), common.RoleGuestUser)
 	require.NoError(t, err)
 	require.Nil(t, groups[0].Accounts[0].Usage.FiveHour.WindowStats)
@@ -121,7 +130,7 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	// No headers on the next round. The account snapshot still identifies
 	// both periods. A recorded zero charge must survive aggregation.
 	info.MarkUpstreamRequestStart()
-	record(0)
+	record(0, 2, 0)
 	usage = read()
 	require.EqualValues(t, 1, *usage.FiveHour.WindowStats.Requests)
 	require.Zero(t, usage.FiveHour.WindowStats.Cost)

@@ -36,6 +36,11 @@ type Usage struct {
 // Hosted tool costs have the group multiplier applied already. A custom
 // surcharge is added after per-request adjustments. Round only at the boundary.
 func (q Quote) Actual(u Usage) money.USD {
+	return money.Round(q.Amount(u))
+}
+
+// Amount returns the unrounded USD value of the captured usage.
+func (q Quote) Amount(u Usage) decimal.Decimal {
 	base := u.Prompt
 	if !u.SeparateCache {
 		base -= u.CacheRead + u.CacheWrite
@@ -50,5 +55,5 @@ func (q Quote) Actual(u Usage) money.USD {
 	for _, r := range q.Price.OtherRatios {
 		amount = amount.Mul(decimal.NewFromFloat(r))
 	}
-	return money.Round(amount.Add(u.Custom))
+	return amount.Add(u.Custom)
 }

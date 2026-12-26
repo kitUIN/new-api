@@ -27,6 +27,10 @@ func (log *Log) setUpstreamAccount(info *relaycommon.RelayInfo) {
 		}
 		log.UpstreamWindow = LocalOpenAIWindow(info.OpenAIAccountID, windows.SevenDay)
 		log.UpstreamWindow.FiveHourKey = LocalOpenAIFiveHourKey(info.OpenAIAccountID, windows.FiveHour)
+		if log.Type == LogTypeConsume {
+			cost := log.openAIStandardCost()
+			log.UpstreamWindow.StandardCost = &cost
+		}
 		return
 	}
 	log.UpstreamWindow = NewUpstreamWindow(info.ChannelBaseUrl, windows.AccountID, windows.SevenDay)

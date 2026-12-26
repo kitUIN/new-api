@@ -22,6 +22,9 @@ type UpstreamWindow struct {
 	BaseURL     string `json:"base_url" gorm:"type:text"`
 	AccountID   int64  `json:"account_id"`
 	WindowID    string `json:"window_id" gorm:"type:text"`
+	// Only local OAuth consumption has a price at 1x. A nil value on an
+	// older log is distinct from a recorded zero.
+	StandardCost *money.USD `json:"standard_cost,omitempty"`
 }
 
 func UpstreamWindowBaseURL(raw string) string {
@@ -200,54 +203,27 @@ func ActiveUpstreamWindows(ctx context.Context, start, end int64, username strin
 	return windows, err
 }
 
-// Both durations use the same settlement fields as the weekly audit. A
-// missing group means no attributed consumption, not a measured zero.
-func sumWindowKeys(ctx context.Context, keys []string, username string, fiveHour bool, totals map[string]UpstreamWindowTotals) error {
-	column := "upstream_window_key"
-	if fiveHour {
-		column = "upstream_five_hour_key"
-	}
-	for batch := range slices.Chunk(keys, 500) {
-		var rows []UpstreamWindowTotals
-		err := windowConsumption(ctx, username).Where(column+" IN ?", batch).
-			Select(column + ` AS window_key, COUNT(*) AS requests,
-				SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
-				SUM(quota) AS quota, MIN(created_at) AS first_call, MAX(created_at) AS last_call`).
-			Group(column).Scan(&rows).Error
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			totals[row.WindowKey] = row
-		}
-	}
-	return nil
-}
-
-func SumOpenAIWindowKeys(ctx context.Context, fiveHour, sevenDay []string) (map[string]UpstreamWindowTotals, error) {
-	if LOG_DB == nil {
-		return nil, nil
-	}
-	totals := make(map[string]UpstreamWindowTotals, len(fiveHour)+len(sevenDay))
-	if err := sumWindowKeys(ctx, sevenDay, "", false, totals); err != nil {
-		return nil, err
-	}
-	// During a rolling upgrade the new column may not be available yet.
-	// Keep already-read weekly totals if the short-window query fails.
-	err := sumWindowKeys(ctx, fiveHour, "", true, totals)
-	return totals, err
-}
-
 // Only sum the requested page. Dates select windows but never truncate their
-// retained logs; the username restriction applies to both phases.
+// retained logs. Reconciliation always uses the actual charged quota.
 func SumUpstreamWindows(ctx context.Context, windows []UpstreamWindow, username string) ([]UpstreamWindowTotals, error) {
 	keys := make([]string, len(windows))
 	for i, w := range windows {
 		keys[i] = w.WindowKey
 	}
 	byKey := make(map[string]UpstreamWindowTotals, len(keys))
-	if err := sumWindowKeys(ctx, keys, username, false, byKey); err != nil {
-		return nil, err
+	for batch := range slices.Chunk(keys, 500) {
+		var rows []UpstreamWindowTotals
+		err := windowConsumption(ctx, username).Where("upstream_window_key IN ?", batch).
+			Select(`upstream_window_key AS window_key, COUNT(*) AS requests,
+				SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
+				SUM(quota) AS quota, MIN(created_at) AS first_call, MAX(created_at) AS last_call`).
+			Group("upstream_window_key").Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			byKey[row.WindowKey] = row
+		}
 	}
 	result := make([]UpstreamWindowTotals, 0, len(windows))
 	for _, w := range windows {

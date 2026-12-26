@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/money"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +55,10 @@ func TestOpenAIWindowSettlement(t *testing.T) {
 			info.ChannelMeta = &relaycommon.ChannelMeta{OpenAIAccountID: 7}
 			require.Nil(t, BeginRequestLog(c, info, nil))
 			info.SetUpstreamWindows(relaycommon.UpstreamWindows{AccountID: 7, FiveHour: "short", SevenDay: "week"})
-			RecordConsumeLog(c, 42, RecordConsumeLogParams{Quota: 5, PromptTokens: 20, CompletionTokens: 3, RelayInfo: info})
+			RecordConsumeLog(c, 42, RecordConsumeLogParams{
+				Quota: money.Dollar / 2, PromptTokens: 20, CompletionTokens: 3, RelayInfo: info,
+				Other: map[string]any{"model_price": 2, "group_ratio": 0.25},
+			})
 			FinishRequestLog(c, info, nil)
 			if mode == "redis" {
 				require.NoError(t, flushRelayEvents(t.Context(), false))
@@ -64,9 +68,12 @@ func TestOpenAIWindowSettlement(t *testing.T) {
 			require.Len(t, logs, 1)
 			want := LocalOpenAIWindow(7, "week")
 			want.FiveHourKey = LocalOpenAIFiveHourKey(7, "short")
+			want.StandardCost = common.GetPointer(2 * money.Dollar)
 			require.Equal(t, want, logs[0].UpstreamWindow)
+			require.Equal(t, money.Dollar/2, logs[0].Quota)
 			encoded, err := common.Marshal(logs)
 			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "standard_cost")
 			require.NotContains(t, string(encoded), want.FiveHourKey)
 			require.NotContains(t, string(encoded), want.WindowKey)
 			info.MarkUpstreamRequestStart()

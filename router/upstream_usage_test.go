@@ -153,8 +153,10 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	current := model.LocalOpenAIWindow(direct.ID, "local-week")
 	current.FiveHourKey = model.LocalOpenAIFiveHourKey(direct.ID, "local-short")
 	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
-		{Type: model.LogTypeConsume, UpstreamWindow: current, PromptTokens: 120, CompletionTokens: 5, Quota: money.Dollar},
-		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800, Quota: money.Dollar * 2},
+		{Type: model.LogTypeConsume, UpstreamWindow: current, PromptTokens: 120, CompletionTokens: 5,
+			Quota: money.Dollar / 4, Other: `{"model_price":1,"group_ratio":0.25}`},
+		{Type: model.LogTypeConsume, UpstreamWindow: model.LocalOpenAIWindow(direct.ID, "local-week"), PromptTokens: 800,
+			Quota: 0, Other: `{"model_price":2,"group_ratio":0}`},
 		{Type: model.LogTypeError, UpstreamWindow: current, PromptTokens: 999},
 	}).Error)
 	const oauthPath = "/api/upstream-accounts/openai"
@@ -180,8 +182,8 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	require.NotContains(t, publicView, "Local")
 	adminGroups := request("GET", "/api/upstream-usage/groups", "", common.RoleAdminUser)
 	for _, view := range []string{inventory, publicView, localView, adminGroups} {
-		require.Contains(t, view, `"requests":1,"tokens":125,"cost":1,`)
-		require.Contains(t, view, `"requests":2,"tokens":925,"cost":3,`)
+		require.Contains(t, view, `"requests":1,"tokens":125,"cost":1,"standard_cost":1`)
+		require.Contains(t, view, `"requests":2,"tokens":925,"cost":3,"standard_cost":3`)
 		require.NotContains(t, view, current.FiveHourKey)
 	}
 	for _, view := range []string{publicView, localView, adminGroups} {
