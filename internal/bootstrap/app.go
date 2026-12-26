@@ -5,7 +5,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
-	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -88,12 +88,19 @@ func Run(buildFS embed.FS, indexPage []byte) {
 	jobs := common.NewScheduler(context.Background())
 	startGatewayJobs(jobs)
 
-	if os.Getenv("ENABLE_PPROF") == "true" {
+	if addr := pprofListenAddr(); addr != "" {
 		gopool.Go(func() {
-			log.Println(http.ListenAndServe("0.0.0.0:8005", nil))
+			listener, err := net.Listen("tcp", addr)
+			if err != nil {
+				common.SysError(fmt.Sprintf("pprof listen failed: %v", err))
+				return
+			}
+			common.SysLog("pprof listening on " + listener.Addr().String())
+			if err := http.Serve(listener, nil); err != nil {
+				common.SysError(fmt.Sprintf("pprof server stopped: %v", err))
+			}
 		})
 		go common.Monitor()
-		common.SysLog("pprof enabled")
 	}
 
 	err = common.StartPyroScope()
@@ -134,6 +141,16 @@ func Run(buildFS embed.FS, indexPage []byte) {
 	if err != nil {
 		common.FatalLog("HTTP server failed: " + err.Error())
 	}
+}
+
+func pprofListenAddr() string {
+	if os.Getenv("ENABLE_PPROF") != "true" {
+		return ""
+	}
+	if addr := strings.TrimSpace(os.Getenv("PPROF_ADDR")); addr != "" {
+		return addr
+	}
+	return "127.0.0.1:8005"
 }
 
 func injectUmamiAnalytics(indexPage []byte) []byte {
