@@ -311,13 +311,11 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 		if ctx.Err() != nil {
 			return
 		}
-		if err := scanner.Err(); err != nil {
-			if err != io.EOF {
-				logger.LogError(c, "scanner error: "+err.Error())
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
-			}
+		reason, err := streamScanEnd(c.Request.Context(), scanner.Err())
+		info.StreamStatus.SetEndReason(reason, err)
+		if reason == relaycommon.StreamEndReasonScannerErr {
+			logger.LogError(c, "scanner error: "+err.Error())
 		}
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
 	})
 
 	// 主循环等待完成或超时
@@ -329,5 +327,16 @@ func StreamScannerHandlerWithFirstResponse(c *gin.Context, resp *http.Response, 
 	case <-c.Request.Context().Done():
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 	}
+}
 
+func streamScanEnd(requestCtx context.Context, scanErr error) (relaycommon.StreamEndReason, error) {
+	// Request cancellation can unblock Scan before the main loop observes Done.
+	// Both paths must agree because the first end reason wins.
+	if err := requestCtx.Err(); err != nil {
+		return relaycommon.StreamEndReasonClientGone, err
+	}
+	if scanErr != nil && scanErr != io.EOF {
+		return relaycommon.StreamEndReasonScannerErr, scanErr
+	}
+	return relaycommon.StreamEndReasonEOF, nil
 }

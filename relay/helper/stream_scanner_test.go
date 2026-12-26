@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -446,6 +447,35 @@ func TestStreamScannerHandler_PingDisabledByRelayInfo(t *testing.T) {
 }
 
 // ---------- StreamStatus integration ----------
+
+func TestStreamScanEnd(t *testing.T) {
+	active := context.Background()
+	canceled, cancel := context.WithCancel(active)
+	cancel()
+	expired, stop := context.WithTimeout(active, 0)
+	defer stop()
+
+	for _, tt := range []struct {
+		name    string
+		request context.Context
+		scanErr error
+		reason  relaycommon.StreamEndReason
+		endErr  error
+	}{
+		{"client disconnect", canceled, context.Canceled, relaycommon.StreamEndReasonClientGone, context.Canceled},
+		{"body closed on disconnect", canceled, nil, relaycommon.StreamEndReasonClientGone, context.Canceled},
+		{"request deadline", expired, context.Canceled, relaycommon.StreamEndReasonClientGone, context.DeadlineExceeded},
+		{"upstream canceled", active, context.Canceled, relaycommon.StreamEndReasonScannerErr, context.Canceled},
+		{"upstream read error", active, io.ErrUnexpectedEOF, relaycommon.StreamEndReasonScannerErr, io.ErrUnexpectedEOF},
+		{"clean EOF", active, nil, relaycommon.StreamEndReasonEOF, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reason, err := streamScanEnd(tt.request, tt.scanErr)
+			require.Equal(t, tt.reason, reason)
+			require.ErrorIs(t, err, tt.endErr)
+		})
+	}
+}
 
 func TestStreamScannerHandler_StreamStatus_DoneReason(t *testing.T) {
 
