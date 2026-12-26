@@ -68,7 +68,7 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":0,"data":{"updated_at":"2026-09-28T11:09:17+08:00","five_hour":{"utilization":0,"remaining_seconds":0,"window_stats":{"requests":0}},"seven_day":{"utilization":30,"window_stats":{"requests":3998,"tokens":466280056,"cost":451.41,"standard_cost":451.41,"user_cost":63.19}}}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"updated_at":"2026-09-28T11:09:17+08:00","five_hour":{"utilization":0,"remaining_seconds":0,"window_stats":{"requests":0}},"seven_day":{"utilization":30,"window_stats":{"requests":3998,"tokens":466280056,"cost":451.41,"standard_cost":451.41,"cost_without_long_context":200,"user_cost":63.19}}}}`))
 	}))
 	defer server.Close()
 	input := model.UpstreamUsageProviderInput{BaseURL: server.URL, AccessToken: "old-access-secret", RefreshToken: "refresh-secret", IntervalMinutes: 5}
@@ -95,6 +95,8 @@ func TestUpstreamUsageRefreshPersistenceAndFailure(t *testing.T) {
 	require.Zero(t, *usage.FiveHour.WindowStats.Requests)
 	require.NotNil(t, usage.SevenDay.WindowStats.Requests)
 	require.Equal(t, int64(3998), *usage.SevenDay.WindowStats.Requests)
+	require.Equal(t, 451.41, usage.SevenDay.WindowStats.Cost)
+	require.Nil(t, usage.SevenDay.WindowStats.CostWithoutLongContext)
 	require.Equal(t, []string{"group-a"}, views[0].Accounts[0].Groups)
 	encoded, err := common.Marshal(views)
 	require.NoError(t, err)

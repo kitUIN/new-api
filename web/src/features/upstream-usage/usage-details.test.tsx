@@ -80,6 +80,33 @@ test('group usage shows the nickname and tier without admin account details', ()
   assert.match(html, /Aurora.*#104.*Pro 100/)
 })
 
+test('group health shows the adjusted cost and estimate in both windows, including a free base tier', () => {
+  const stats = { cost: 18, standard_cost: 18, tokens: 50000, requests: 7 }
+  const html = render(
+    {
+      id: -1,
+      available: true,
+      last_error: '',
+      usage: {
+        updated_at: '',
+        five_hour: {
+          ...windowData,
+          window_stats: { ...stats, cost_without_long_context: 0 },
+        },
+        seven_day: {
+          ...windowData,
+          window_stats: { ...stats, cost_without_long_context: 12 },
+        },
+      },
+    },
+    'card'
+  )
+  assert.match(html, /5h 限额.*0\.00.*50\.0K.*0\.00.*250\.0K/)
+  assert.match(html, /7d 限额.*12\.00.*50\.0K.*60\.00.*250\.0K/)
+  assert.match(html, /已用金额.*按普通档价格展示.*预测金额.*按普通档价格展示/)
+  assert.doesNotMatch(html, /18\.00|90\.00/)
+})
+
 test('group details keep current balances and mark the projected balances without logs', () => {
   const now = Date.now()
   const usage = {

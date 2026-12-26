@@ -9,9 +9,10 @@ import (
 
 // OpenAIWindowTotals measures account usage independently of the user's bill.
 type OpenAIWindowTotals struct {
-	Requests     int64
-	Tokens       int64
-	StandardCost money.USD
+	Requests         int64
+	Tokens           int64
+	StandardCost     money.USD
+	ContextSurcharge money.USD
 }
 
 func SumOpenAIWindowKeys(ctx context.Context, fiveHour, sevenDay []string) (map[string]OpenAIWindowTotals, error) {
@@ -33,18 +34,20 @@ func sumOpenAIWindows(ctx context.Context, column string, keys []string, totals 
 			OpenAIWindowTotals
 			WindowKey string
 			Priced    int64
+			Checked   int64
 		}
 		err := windowConsumption(ctx, "").Where(column+" IN ?", batch).
 			Select(column + ` AS window_key, COUNT(*) AS requests,
 				COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens,
-				COUNT(upstream_standard_cost) AS priced, SUM(upstream_standard_cost) AS standard_cost`).
+				COUNT(upstream_standard_cost) AS priced, SUM(upstream_standard_cost) AS standard_cost,
+				COUNT(upstream_context_surcharge) AS checked, SUM(upstream_context_surcharge) AS context_surcharge`).
 			Group(column).Scan(&rows).Error
 		if err != nil {
 			return err
 		}
 		var legacy []string
 		for _, row := range rows {
-			if row.Priced < row.Requests {
+			if row.Priced < row.Requests || row.Checked < row.Requests {
 				legacy = append(legacy, row.WindowKey)
 			}
 		}
@@ -53,7 +56,8 @@ func sumOpenAIWindows(ctx context.Context, column string, keys []string, totals 
 			return err
 		}
 		for _, row := range rows {
-			row.StandardCost += costs[row.WindowKey]
+			row.StandardCost += costs[row.WindowKey].StandardCost
+			row.ContextSurcharge += costs[row.WindowKey].ContextSurcharge
 			totals[row.WindowKey] = row.OpenAIWindowTotals
 		}
 	}
@@ -62,25 +66,38 @@ func sumOpenAIWindows(ctx context.Context, column string, keys []string, totals 
 
 // Only in-flight windows from before the upgrade need their log snapshots.
 // Stream those rows to avoid holding a week's worth of log metadata in memory.
-func legacyOpenAICosts(ctx context.Context, column string, keys []string) (map[string]money.USD, error) {
+func legacyOpenAICosts(ctx context.Context, column string, keys []string) (map[string]OpenAIWindowTotals, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	rows, err := windowConsumption(ctx, "").Where(column+" IN ? AND upstream_standard_cost IS NULL", keys).
+	// Logs from the previous version already have a 1x cost. Only read
+	// their snapshots for possible long-context matches, without rewriting them.
+	rows, err := windowConsumption(ctx, "").Where(column+" IN ?", keys).
+		Where("upstream_standard_cost IS NULL OR (upstream_context_surcharge IS NULL AND other LIKE ?)", "%long_context%").
 		Select(column + `, COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0),
-			COALESCE(cache_tokens, 0), COALESCE(cache_creation_tokens, 0), quota, COALESCE(other, '')`).Rows()
+			COALESCE(cache_tokens, 0), COALESCE(cache_creation_tokens, 0), quota, COALESCE(other, ''),
+			upstream_standard_cost, upstream_context_surcharge`).Rows()
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	costs := make(map[string]money.USD, len(keys))
+	costs := make(map[string]OpenAIWindowTotals, len(keys))
 	for rows.Next() {
 		var key string
 		var log Log
-		if err := rows.Scan(&key, &log.PromptTokens, &log.CompletionTokens, &log.CacheTokens, &log.CacheCreationTokens, &log.Quota, &log.Other); err != nil {
+		var stored, checked *money.USD
+		if err := rows.Scan(&key, &log.PromptTokens, &log.CompletionTokens, &log.CacheTokens, &log.CacheCreationTokens, &log.Quota, &log.Other, &stored, &checked); err != nil {
 			return nil, err
 		}
-		costs[key] += log.openAIStandardCost()
+		cost, surcharge := log.openAIWindowCosts()
+		missing := costs[key]
+		if stored == nil {
+			missing.StandardCost += cost
+		}
+		if checked == nil && (stored == nil || *stored == cost) {
+			missing.ContextSurcharge += surcharge
+		}
+		costs[key] = missing
 	}
 	return costs, rows.Err()
 }

@@ -1,12 +1,74 @@
 package model
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/stretchr/testify/require"
 )
+
+const contextPriceExpr = `len <= 272000 ? tier("standard", p * 8 + c * 40 + cr * 0.4) : tier("long_context", p * 16 + c * 60 + cr * 0.8)`
+
+func TestOpenAIContextSurcharge(t *testing.T) {
+	for _, tc := range []struct {
+		name, tier, expr, want string
+	}{
+		{"nonuniform rates with fast service", "long_context", contextPriceExpr, "0.584"},
+		{"normal tier", "standard", contextPriceExpr, "0"},
+		{"no snapshot", "long_context", "", "0"},
+		{"invalid expression", "long_context", "bad(", "0"},
+		{"unrelated tier", "long_context", `len <= 272000 ? tier("promo", p * 2) : tier("long_context", p * 16 + c * 60 + cr * 0.8)`, "0"},
+		{"inconsistent price", "long_context", `len <= 272000 ? tier("standard", p * 2) : tier("long_context", p * 10)`, "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := common.Marshal(map[string]any{
+				"matched_tier": tc.tier, "expr_b64": base64.StdEncoding.EncodeToString([]byte(tc.expr)),
+				"tiered_actual_quota_before_group": 1.208, "service_tier_multiplier": 2,
+				"group_ratio": 0, "cache_tokens": 280000, "web_search_price": 10, "web_search_call_count": 1,
+			})
+			require.NoError(t, err)
+			log := Log{PromptTokens: 300000, CompletionTokens: 1000, Other: string(data)}
+			cost, surcharge := log.openAIWindowCosts()
+			require.Equal(t, "1.218", cost.String())
+			require.Equal(t, tc.want, surcharge.String())
+		})
+	}
+}
+
+func TestOpenAIContextSurchargeAcrossLogVersions(t *testing.T) {
+	truncateTables(t)
+	legacy := LocalOpenAIWindow(7, "week")
+	legacy.FiveHourKey = LocalOpenAIFiveHourKey(7, "short")
+	old := *legacy
+	old.StandardCost = common.GetPointer(money.Dollar * 604 / 1000)
+	current := old
+	current.ContextSurcharge = common.GetPointer(money.Dollar * 292 / 1000)
+	data, err := common.Marshal(map[string]any{
+		"matched_tier": "long_context", "expr_b64": base64.StdEncoding.EncodeToString([]byte(contextPriceExpr)),
+		"tiered_actual_quota_before_group": 0.604, "group_ratio": 0.1,
+	})
+	require.NoError(t, err)
+	for _, ref := range []*UpstreamWindow{legacy, &old, &current} {
+		log := Log{Type: LogTypeConsume, UpstreamWindow: ref, PromptTokens: 300000, CompletionTokens: 1000, CacheTokens: 280000, Other: string(data)}
+		require.NoError(t, LOG_DB.Create(&log).Error)
+	}
+	other := *LocalOpenAIWindow(8, "other")
+	require.NoError(t, LOG_DB.Create(&Log{Type: LogTypeConsume, UpstreamWindow: &other, PromptTokens: 300000, CompletionTokens: 1000, CacheTokens: 280000, Other: string(data)}).Error)
+	rows, err := SumOpenAIWindowKeys(t.Context(), []string{legacy.FiveHourKey}, []string{legacy.WindowKey})
+	require.NoError(t, err)
+	for _, key := range []string{legacy.FiveHourKey, legacy.WindowKey} {
+		row := rows[key]
+		require.EqualValues(t, 3, row.Requests)
+		require.EqualValues(t, 903000, row.Tokens)
+		require.Equal(t, "1.812", row.StandardCost.String())
+		require.Equal(t, "0.936", (row.StandardCost - row.ContextSurcharge).String())
+	}
+	var count int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("upstream_context_surcharge IS NOT NULL").Count(&count).Error)
+	require.EqualValues(t, 1, count)
+}
 
 func TestOpenAIStandardCost(t *testing.T) {
 	for _, tc := range []struct {
@@ -25,7 +87,9 @@ func TestOpenAIStandardCost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := Log{PromptTokens: 1000000, CacheTokens: 200000, CompletionTokens: 100000, Quota: money.Dollar, Other: tc.other}
-			require.Equal(t, tc.want, log.openAIStandardCost().String())
+			cost, surcharge := log.openAIWindowCosts()
+			require.Equal(t, tc.want, cost.String())
+			require.Zero(t, surcharge)
 		})
 	}
 }

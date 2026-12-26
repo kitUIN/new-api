@@ -521,6 +521,7 @@
     "serviceProbe.noBeesHint": "Check Hive node configuration or change your search.",
     "serviceProbe.historyHint": "Online means connected to Hive. Each bar covers an equal time slice; any outage is red, otherwise unknown time is gray. Focus or hover for durations. Unknown time counts in the window, not as offline. Times use your local timezone.",
     "upstreamUsage.remainingLabel": "Remaining",
+    "upstreamUsage.standardContextHint": "Long-context requests are shown at standard rates. Billing is unchanged.",
     "upstreamUsage.usedAmount": "Used cost / tokens",
     "upstreamUsage.estimatedAmount": "Estimated cost / tokens",
     "upstreamUsage.estimateHint": "Estimated total capacity equals used cost and tokens divided by utilization. For reference only; unavailable at zero utilization.",

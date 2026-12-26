@@ -84,6 +84,10 @@ func (q *openAIUsageQuery) fill(ctx context.Context, group bool) {
 			Requests: &row.Requests, Tokens: row.Tokens,
 			Cost: cost, StandardCost: cost,
 		}
+		// Keep the original cost for weighting the multi-account battery.
+		if row.ContextSurcharge > 0 {
+			window.WindowStats.CostWithoutLongContext = common.GetPointer((row.StandardCost - row.ContextSurcharge).Float64())
+		}
 	}
 }
 

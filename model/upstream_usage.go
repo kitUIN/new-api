@@ -40,10 +40,11 @@ type UpstreamUsageAccount struct {
 
 // Local OAuth and remote accounts store the same usage snapshot.
 type UpstreamUsageStats struct {
-	Requests     *int64  `json:"requests,omitempty"`
-	Tokens       int64   `json:"tokens"`
-	Cost         float64 `json:"cost"`
-	StandardCost float64 `json:"standard_cost"`
+	Requests               *int64   `json:"requests,omitempty"`
+	Tokens                 int64    `json:"tokens"`
+	Cost                   float64  `json:"cost"`
+	StandardCost           float64  `json:"standard_cost"`
+	CostWithoutLongContext *float64 `json:"cost_without_long_context,omitempty"`
 }
 
 type UpstreamUsageWindow struct {

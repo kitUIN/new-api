@@ -248,6 +248,46 @@ test('OAuth estimates use the local costs and tokens for each window separately'
   assert.doesNotMatch(html, /本站消费日志|站外使用/)
 })
 
+test('OAuth shows standard context costs without changing tokens or utilization', () => {
+  const html = render(
+    {
+      ...usage,
+      five_hour: { ...fiveHour, utilization: 50 },
+      seven_day: { ...usage.seven_day, utilization: 25 },
+    },
+    undefined,
+    {
+      ...usage,
+      five_hour: {
+        ...fiveHour,
+        window_stats: {
+          cost: 15,
+          standard_cost: 15,
+          cost_without_long_context: 10,
+          tokens: 750000,
+          requests: 2,
+        },
+      },
+      seven_day: {
+        ...usage.seven_day,
+        window_stats: {
+          cost: 709.1677507,
+          standard_cost: 709.1677507,
+          cost_without_long_context: 557.6025235,
+          tokens: 843259662,
+          requests: 5557,
+        },
+      },
+    }
+  )
+  assert.match(html, /5h 限额.*10\.00.*750\.0K.*20\.00.*1\.5M/)
+  assert.match(
+    html,
+    /7d 限额.*aria-valuenow="75".*557\.60.*843\.3M.*5,557.*2,230\.41.*3\.4B/
+  )
+  assert.doesNotMatch(html, /709\.17|2,836\.67/)
+})
+
 test('late OAuth totals only apply to the matching period after a reset', () => {
   const totals = {
     ...usage,

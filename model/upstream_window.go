@@ -25,6 +25,9 @@ type UpstreamWindow struct {
 	// Only local OAuth consumption has a price at 1x. A nil value on an
 	// older log is distinct from a recorded zero.
 	StandardCost *money.USD `json:"standard_cost,omitempty"`
+	// Display-only adjustment. Nil means a pre-upgrade row, zero means
+	// there was no surcharge to remove from the 5h/7d card.
+	ContextSurcharge *money.USD `json:"context_surcharge,omitempty"`
 }
 
 func UpstreamWindowBaseURL(raw string) string {

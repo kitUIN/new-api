@@ -1,7 +1,7 @@
 package service
 
 import (
-	"github.com/QuantumNous/new-api/pkg/money"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/money"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -149,6 +150,60 @@ func TestOpenAIUsageTotalsAcrossResets(t *testing.T) {
 	usage = read()
 	require.Nil(t, usage.FiveHour.WindowStats)
 	require.Equal(t, 1.0, *usage.SevenDay.Utilization)
+}
+
+func TestOpenAIContextPricingInAccountAndGroupDetails(t *testing.T) {
+	setupLocalOpenAI(t)
+	logs := setupWindowLogDB(t)
+	a := &model.OpenAIAccount{Identity: "context-pricing"}
+	require.NoError(t, model.SaveOpenAIAccount(a))
+	require.NoError(t, model.SetOpenAIUsageGroups(a.ID, []string{"default"}))
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: a.ID}, IsChannelTest: true}
+	ObserveCodexHeaders(info, http.Header{
+		"X-Codex-Primary-Window-Minutes": {"300"}, "X-Codex-Primary-Used-Percent": {"50"},
+		"X-Codex-Primary-Reset-After-Seconds": {"1500"},
+		"X-Codex-Secondary-Window-Minutes":    {"10080"}, "X-Codex-Secondary-Used-Percent": {"25"},
+		"X-Codex-Secondary-Reset-After-Seconds": {"500000"},
+	}, http.StatusOK)
+	const expr = `len <= 272000 ? tier("standard", p * 8 + c * 40 + cr * 0.4 + cc * 10 + ai * 8) : tier("long_context", p * 16 + c * 80 + cr * 0.8 + cc * 20 + ai * 16)`
+	oldLogging := common.LogConsumeEnabled
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() { common.LogConsumeEnabled = oldLogging })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	model.RecordConsumeLog(c, 1, model.RecordConsumeLogParams{
+		RelayInfo: info, PromptTokens: 300000, CacheTokens: 280000, CompletionTokens: 1000, Quota: 634 * money.Dollar / 10000,
+		Other: map[string]any{
+			"matched_tier": "long_context", "expr_b64": base64.StdEncoding.EncodeToString([]byte(expr)),
+			"tiered_actual_quota_before_group": 0.624, "group_ratio": 0.1,
+			"web_search_price": 10, "web_search_call_count": 1,
+		},
+	})
+	var stored model.Log
+	require.NoError(t, logs.First(&stored).Error)
+	require.Equal(t, "0.634", stored.UpstreamWindow.StandardCost.String())
+	require.Equal(t, "0.312", stored.UpstreamWindow.ContextSurcharge.String())
+	stats, err := OpenAIAccountWindowStats(t.Context())
+	require.NoError(t, err)
+	groups, err := ListGroupUpstreamUsage(t.Context(), common.RoleGuestUser)
+	require.NoError(t, err)
+	for _, usage := range []*UpstreamUsageData{stats[a.ID], groups[0].Accounts[0].Usage} {
+		require.Equal(t, 50.0, *usage.FiveHour.Utilization)
+		require.Equal(t, 25.0, *usage.SevenDay.Utilization)
+		for _, window := range []*UpstreamUsageWindow{usage.FiveHour, usage.SevenDay} {
+			row := window.WindowStats
+			require.NotNil(t, row)
+			require.EqualValues(t, 1, *row.Requests)
+			require.EqualValues(t, 301000, row.Tokens)
+			require.Equal(t, 0.634, row.Cost)
+			require.Equal(t, 0.634, row.StandardCost)
+			require.NotNil(t, row.CostWithoutLongContext)
+			require.Equal(t, 0.322, *row.CostWithoutLongContext)
+		}
+	}
+	audit, err := model.SumUpstreamWindows(t.Context(), []model.UpstreamWindow{*stored.UpstreamWindow}, "")
+	require.NoError(t, err)
+	require.Equal(t, "0.0634", audit[0].Quota.String())
 }
 
 func TestOpenAIShortWindowWithoutWeeklyUsage(t *testing.T) {

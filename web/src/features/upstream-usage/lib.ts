@@ -64,7 +64,10 @@ export function projectWindowUsage(sample: {
 }
 
 // Estimate the full window's capacity from the upstream's reported usage ratio.
-export function estimateUsageCapacity(window: UsageWindow): {
+export function estimateUsageCapacity(
+  window: UsageWindow,
+  usedCost = window.window_stats?.cost
+): {
   cost: number
   tokens: number
 } | null {
@@ -75,13 +78,14 @@ export function estimateUsageCapacity(window: UsageWindow): {
     !Number.isFinite(window.utilization) ||
     window.utilization <= 0 ||
     window.utilization > 100 ||
-    !Number.isFinite(stats.cost) ||
+    usedCost == null ||
+    !Number.isFinite(usedCost) ||
     !Number.isFinite(stats.tokens) ||
-    stats.cost < 0 ||
+    usedCost < 0 ||
     stats.tokens < 0
   )
     return null
-  const cost = (stats.cost / window.utilization) * 100
+  const cost = (usedCost / window.utilization) * 100
   const tokens = (stats.tokens / window.utilization) * 100
   return Number.isFinite(cost) && Number.isFinite(tokens)
     ? { cost, tokens }

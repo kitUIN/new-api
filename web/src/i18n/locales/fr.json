@@ -521,6 +521,7 @@
     "serviceProbe.noBeesHint": "Vérifiez les nœuds du Hive ou modifiez la recherche.",
     "serviceProbe.historyHint": "En ligne signifie connecté au Hive. Chaque barre couvre une durée égale : rouge en cas de coupure, sinon gris si inconnu. Survolez ou sélectionnez pour les durées. Inconnu ne signifie pas hors ligne. Heure locale.",
     "upstreamUsage.remainingLabel": "Restant",
+    "upstreamUsage.standardContextHint": "Les requêtes à contexte long sont affichées au tarif standard. La facturation reste inchangée.",
     "upstreamUsage.usedAmount": "Coût / tokens utilisés",
     "upstreamUsage.estimatedAmount": "Coût / tokens estimés",
     "upstreamUsage.estimateHint": "Capacité totale estimée : coût et tokens utilisés divisés par le taux d’utilisation. Indicatif ; indisponible à 0 %.",

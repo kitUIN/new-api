@@ -219,6 +219,10 @@ func fetchUpstreamAccountUsage(ctx context.Context, p *model.UpstreamUsageProvid
 		if window == nil {
 			continue
 		}
+		if window.WindowStats != nil {
+			// Only local OAuth logs can supply this display override.
+			window.WindowStats.CostWithoutLongContext = nil
+		}
 		if window.UtilizationUnknown || (window.Utilization == nil && window.WindowID != "") {
 			window.UtilizationUnknown = true
 			window.Utilization = nil

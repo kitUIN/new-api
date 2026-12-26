@@ -521,6 +521,7 @@
     "serviceProbe.noBeesHint": "Kiểm tra cấu hình nút Hive hoặc đổi tìm kiếm.",
     "serviceProbe.historyHint": "Trực tuyến nghĩa là kết nối Hive. Mỗi thanh có cùng thời lượng: đỏ nếu có ngắt kết nối, nếu không thì xám khi có thời gian không rõ. Di chuột hoặc lấy tiêu điểm để xem chi tiết. Không rõ không được tính là ngoại tuyến. Giờ địa phương.",
     "upstreamUsage.remainingLabel": "Còn lại",
+    "upstreamUsage.standardContextHint": "Yêu cầu có ngữ cảnh dài được hiển thị theo giá tiêu chuẩn. Số tiền thực tế bị tính không thay đổi.",
     "upstreamUsage.usedAmount": "Chi phí / token đã dùng",
     "upstreamUsage.estimatedAmount": "Chi phí / token ước tính",
     "upstreamUsage.estimateHint": "Tổng dung lượng ước tính bằng chi phí và token đã dùng chia cho tỷ lệ sử dụng. Chỉ tham khảo; không khả dụng khi tỷ lệ bằng 0.",

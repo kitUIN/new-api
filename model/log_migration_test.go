@@ -65,6 +65,7 @@ func TestLogMigrationAddsMissingColumnsAndRequiredIndexes(t *testing.T) {
 	require.True(t, m.HasColumn(&Log{}, "upstream_window_key"))
 	require.True(t, m.HasColumn(&Log{}, "upstream_five_hour_key"))
 	require.True(t, m.HasColumn(&Log{}, "upstream_standard_cost"))
+	require.True(t, m.HasColumn(&Log{}, "upstream_context_surcharge"))
 	require.False(t, m.HasIndex(&Log{}, "idx_logs_five_hour_key"))
 	require.True(t, m.HasColumn(&Log{}, "heartbeat_at"))
 	require.True(t, m.HasIndex(&Log{}, "uidx_log_lifecycle"))

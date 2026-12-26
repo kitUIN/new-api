@@ -197,7 +197,11 @@ describe('upstream usage battery', () => {
   test('uses total spend and total estimated capacity for each window', () => {
     const first = account(1, 90, 20)
     const second = account(2, 10, 80)
-    first.usage!.seven_day!.window_stats = stats(20)
+    // Card-only pricing must not change the weights of the group battery.
+    first.usage!.seven_day!.window_stats = {
+      ...stats(20),
+      cost_without_long_context: 10,
+    }
     second.usage!.seven_day!.window_stats = stats(240)
     first.usage!.five_hour!.window_stats = stats(45)
     second.usage!.five_hour!.window_stats = stats(15)

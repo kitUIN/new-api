@@ -27,6 +27,7 @@ export type UsageWindow = {
     tokens: number
     cost: number
     standard_cost: number
+    cost_without_long_context?: number
   } | null
 }
 

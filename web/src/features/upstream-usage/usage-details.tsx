@@ -151,7 +151,8 @@ function WindowDetails(props: {
   const remaining = Math.min(100, Math.max(0, 100 - window.utilization))
   const tone = usageTone(remaining)
   const stats = window.window_stats
-  const estimate = estimateUsageCapacity(window)
+  const usedCost = stats?.cost_without_long_context ?? stats?.cost
+  const estimate = estimateUsageCapacity(window, usedCost)
 
   const money = (value: number | undefined) =>
     value !== undefined && Number.isFinite(value)
@@ -195,8 +196,12 @@ function WindowDetails(props: {
   const requestsLabel = `${t('upstreamUsage.requests')}: ${
     hasRequests ? Math.round(requests).toLocaleString(i18n.language) : '—'
   }`
-  const usedLabel = `${t('upstreamUsage.usedAmount')}: ${money(stats?.cost)} / ${tokens(stats?.tokens)} Tokens`
-  const estimatedLabel = `${t('upstreamUsage.estimatedAmount')}: ${money(estimate?.cost)} / ${tokens(estimate?.tokens)} Tokens. ${t('upstreamUsage.estimateHint')}`
+  const priceHint =
+    stats?.cost_without_long_context != null
+      ? ` ${t('upstreamUsage.standardContextHint')}`
+      : ''
+  const usedLabel = `${t('upstreamUsage.usedAmount')}: ${money(usedCost)} / ${tokens(stats?.tokens)} Tokens${priceHint}`
+  const estimatedLabel = `${t('upstreamUsage.estimatedAmount')}: ${money(estimate?.cost)} / ${tokens(estimate?.tokens)} Tokens. ${t('upstreamUsage.estimateHint')}${priceHint}`
   const WindowIcon = props.kind === 'five_hour' ? Clock : CalendarDays
 
   return (
@@ -272,7 +277,7 @@ function WindowDetails(props: {
           </div>
           <div className='truncate font-mono text-xs'>
             <span className='text-foreground font-semibold'>
-              {money(stats?.cost)}
+              {money(usedCost)}
             </span>
             <span className='text-muted-foreground/50 mx-1'>·</span>
             <span className='text-foreground/75'>{tokens(stats?.tokens)}</span>
