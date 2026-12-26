@@ -40,12 +40,15 @@ import {
   getSubscriptionExpiryInfo,
   maskEmail,
   parseSubscriptionTier,
+  parseTimestampMs,
+  projectWindowUsage,
   resolveAccountStatus,
   usageTone,
   type ResolvedAccountStatus,
   type SubscriptionTierTone,
 } from './lib'
 import type { UsageAccount, UsageWindow } from './types'
+import { UsageProgress } from './usage-progress'
 import { useUsageClock } from './use-usage-clock'
 
 export const DETAIL_BLOCK =
@@ -127,11 +130,17 @@ function WindowDetails(props: {
   label: string
   kind: 'five_hour' | 'seven_day'
   window: UsageWindow | null | undefined
+  updatedAt: string
+  unavailable?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const window = props.window
   if (!window) return null
-  if (window.utilization == null || !Number.isFinite(window.utilization)) {
+  if (
+    window.utilization_unknown ||
+    window.utilization == null ||
+    !Number.isFinite(window.utilization)
+  ) {
     return (
       <p className='text-muted-foreground text-xs'>
         {props.label} · {t('Unknown')}
@@ -227,22 +236,25 @@ function WindowDetails(props: {
         </span>
       </div>
 
-      <div
-        role='progressbar'
-        aria-label={`${props.label} · ${t('upstreamUsage.remainingLabel')}`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={remaining}
-        className='bg-foreground/8 dark:bg-foreground/12 h-2 overflow-hidden rounded-full'
-      >
-        <div
-          className={cn(
-            'h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none',
-            tone.bar
-          )}
-          style={{ width: `${remaining}%` }}
-        />
-      </div>
+      <UsageProgress
+        label={props.label}
+        measure='remaining'
+        value={remaining}
+        now={props.now}
+        projection={
+          props.unavailable
+            ? null
+            : projectWindowUsage({
+                used: window.utilization,
+                durationSeconds:
+                  props.kind === 'five_hour' ? 5 * 3600 : 7 * 86400,
+                resetAt: hasValidReset ? reset.valueOf() : null,
+                remainingSeconds: window.remaining_seconds,
+                updatedAt: parseTimestampMs(props.updatedAt),
+                now: props.now,
+              })
+        }
+      />
 
       <div className='grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 pt-0.5'>
         <div
@@ -490,7 +502,6 @@ export function SubscriptionExpiry(props: {
 export function UsageWindows(props: {
   usage: UsageAccount['usage']
   now: number
-  local?: boolean
   unavailable?: boolean
   lastError?: string
   showWindowId?: boolean
@@ -513,21 +524,20 @@ export function UsageWindows(props: {
             >
               <WindowDetails
                 now={props.now}
+                updatedAt={props.usage.updated_at}
+                unavailable={unavailable}
                 kind='five_hour'
                 label={t('upstreamUsage.fiveHourLimit')}
                 window={props.usage.five_hour}
               />
               <WindowDetails
                 now={props.now}
+                updatedAt={props.usage.updated_at}
+                unavailable={unavailable}
                 kind='seven_day'
                 label={t('upstreamUsage.weeklyLimit')}
                 window={props.usage.seven_day}
               />
-              {props.local && (
-                <p className='text-muted-foreground text-xs'>
-                  {t('upstreamUsage.localStatsHint')}
-                </p>
-              )}
             </div>
           )}
           {unavailable && (
@@ -663,7 +673,6 @@ export function UsageDetails(props: {
       <UsageWindows
         now={now}
         usage={account.usage}
-        local={account.id < 0}
         unavailable={unavailable}
         lastError={account.last_error}
         showWindowId={variant === 'embedded'}

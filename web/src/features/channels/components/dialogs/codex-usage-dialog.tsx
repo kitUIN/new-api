@@ -48,6 +48,11 @@ type CodexRateLimitWindow = {
   limit_window_seconds?: number
 }
 
+type RenderWindowProgress = (
+  title: string,
+  window: CodexRateLimitWindow
+) => React.ReactNode
+
 type CodexRateLimit = {
   plan_type?: string
   allowed?: boolean
@@ -88,6 +93,7 @@ type CodexUsageDialogProps = {
   accountName?: string
   channelId?: number
   response: CodexUsageDialogData | null
+  renderBaseProgress?: RenderWindowProgress
   onRefresh?: () => void
   isRefreshing?: boolean
 }
@@ -219,6 +225,7 @@ function windowLabel(windowData?: CodexRateLimitWindow | null) {
 type RateLimitWindowProps = {
   title: string
   window?: CodexRateLimitWindow | null
+  renderProgress?: RenderWindowProgress
 }
 
 function RateLimitWindow(props: RateLimitWindowProps) {
@@ -228,6 +235,8 @@ function RateLimitWindow(props: RateLimitWindowProps) {
     typeof props.window === 'object' &&
     Object.keys(props.window).length > 0
   const { percent, variant } = windowLabel(props.window)
+  const progress =
+    props.window && props.renderProgress?.(props.title, props.window)
 
   return (
     <div className='rounded-lg border p-4'>
@@ -236,10 +245,12 @@ function RateLimitWindow(props: RateLimitWindowProps) {
         <StatusBadge label={`${percent}%`} variant={variant} copyable={false} />
       </div>
       <div className='mt-3'>
-        <Progress
-          value={percent}
-          aria-label={`${props.title} usage: ${percent}%`}
-        />
+        {progress ?? (
+          <Progress
+            value={percent}
+            aria-label={`${props.title} usage: ${percent}%`}
+          />
+        )}
       </div>
       {hasData ? (
         <div className='text-muted-foreground mt-2 space-y-1 text-xs'>
@@ -267,6 +278,7 @@ type RateLimitGroupSectionProps = {
   description?: string
   source: RateLimitSource | null
   meteredFeature?: string
+  renderProgress?: RenderWindowProgress
 }
 
 function RateLimitGroupSection(props: RateLimitGroupSectionProps) {
@@ -292,8 +304,16 @@ function RateLimitGroupSection(props: RateLimitGroupSectionProps) {
         )}
       </div>
       <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-        <RateLimitWindow title={t('5-Hour Window')} window={fiveHourWindow} />
-        <RateLimitWindow title={t('Weekly Window')} window={weeklyWindow} />
+        <RateLimitWindow
+          title={t('5-Hour Window')}
+          window={fiveHourWindow}
+          renderProgress={props.renderProgress}
+        />
+        <RateLimitWindow
+          title={t('Weekly Window')}
+          window={weeklyWindow}
+          renderProgress={props.renderProgress}
+        />
       </div>
     </section>
   )
@@ -334,6 +354,7 @@ export function CodexUsageDialog({
   accountName,
   channelId,
   response,
+  renderBaseProgress,
   onRefresh,
   isRefreshing,
 }: CodexUsageDialogProps) {
@@ -486,6 +507,7 @@ export function CodexUsageDialog({
                 title={t('Base Limits')}
                 description={t('Base rate limit windows for this account.')}
                 source={payload}
+                renderProgress={renderBaseProgress}
               />
             </div>
 

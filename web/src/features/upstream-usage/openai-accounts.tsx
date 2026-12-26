@@ -50,7 +50,12 @@ import { SearchInput } from '@/components/search-input'
 import { CodexUsageDialog } from '@/features/channels/components/dialogs/codex-usage-dialog'
 import { AccountGroupBindings } from './account-group-bindings'
 import { AccountGroupsDialog } from './account-groups-dialog'
-import { localAccountUsage, type ResolvedAccountStatus } from './lib'
+import {
+  localAccountUsage,
+  parseTimestampMs,
+  projectWindowUsage,
+  type ResolvedAccountStatus,
+} from './lib'
 import {
   accountUsage,
   getLocalWindowStats,
@@ -75,6 +80,7 @@ import {
   UsageTimestamps,
   UsageWindows,
 } from './usage-details'
+import { UsageProgress } from './usage-progress'
 import { useUsageClock } from './use-usage-clock'
 
 function dateLabel(at: number) {
@@ -631,6 +637,28 @@ export function OpenAIAccounts(props: {
             }
           }}
           accountName={viewing.name}
+          renderBaseProgress={(label, window) => {
+            if (window.used_percent == null) return null
+            const current = Math.max(now, usage.dataUpdatedAt)
+            const projection = projectWindowUsage({
+              used: window.used_percent,
+              durationSeconds: window.limit_window_seconds,
+              resetAt: parseTimestampMs(window.reset_at),
+              remainingSeconds: window.reset_after_seconds,
+              updatedAt: usage.dataUpdatedAt,
+              now: current,
+            })
+            if (!projection) return null
+            return (
+              <UsageProgress
+                label={label}
+                measure='used'
+                value={window.used_percent}
+                now={current}
+                projection={projection}
+              />
+            )
+          }}
           response={
             usage.data ?? { success: false, message: usage.error?.message }
           }

@@ -27,6 +27,7 @@ import {
   nextUsageReset,
   parseSubscriptionTier,
   parseTimestampMs,
+  projectWindowUsage,
   remainingUsage,
   resolveAccountStatus,
   usageColor,
@@ -56,6 +57,56 @@ function account(id: number, five: number, seven: number): UsageAccount {
     },
   }
 }
+
+describe('usage projections', () => {
+  const hour = 3_600_000
+  const now = Date.parse('2026-12-27T02:00:00Z')
+  const sample = {
+    used: 20,
+    durationSeconds: 18000,
+    resetAt: now + 3 * hour,
+    remainingSeconds: 3 * 3600,
+    updatedAt: now,
+    now,
+  }
+
+  test('uses the individual snapshot even when the other window updates later', () => {
+    const later = now + hour
+    assert.deepEqual(
+      projectWindowUsage({ ...sample, updatedAt: later, now: later }),
+      { remaining: 50, at: now + 3 * hour }
+    )
+  })
+
+  test('uses the update time when the upstream omits the countdown', () => {
+    assert.deepEqual(
+      projectWindowUsage({
+        used: 50,
+        durationSeconds: 7 * 86400,
+        resetAt: now + 5 * 24 * hour,
+        updatedAt: now,
+        now: now + hour,
+      }),
+      { remaining: 0, at: now + 2 * 24 * hour }
+    )
+  })
+
+  test('skips invalid, idle, exhausted or stale samples', () => {
+    for (const used of [null, NaN, -1, 0, 100, 101]) {
+      assert.equal(projectWindowUsage({ ...sample, used }), null)
+    }
+    for (const patch of [
+      { durationSeconds: 86400 },
+      { resetAt: null },
+      { resetAt: now },
+      { remainingSeconds: 5 * 3600 },
+      { remainingSeconds: 2 * 3600 },
+      { used: 80, now: now + hour },
+    ]) {
+      assert.equal(projectWindowUsage({ ...sample, ...patch }), null)
+    }
+  })
+})
 
 describe('upstream usage battery', () => {
   const stats = (cost: number) => ({ cost, tokens: 100, standard_cost: 1 })

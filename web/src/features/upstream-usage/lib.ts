@@ -18,6 +18,51 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { UsageAccount, UsageWindow } from './types'
 
+export type UsageProjection = {
+  remaining: number
+  at: number
+}
+
+export function projectWindowUsage(sample: {
+  used: number | null | undefined
+  durationSeconds: number | undefined
+  resetAt: number | null
+  remainingSeconds?: number
+  updatedAt: number | null
+  now: number
+}): UsageProjection | null {
+  const { used, resetAt, now, durationSeconds } = sample
+  if (
+    (durationSeconds !== 5 * 3600 && durationSeconds !== 7 * 86400) ||
+    used == null ||
+    !Number.isFinite(used) ||
+    used <= 0 ||
+    used >= 100 ||
+    resetAt == null ||
+    !Number.isFinite(resetAt) ||
+    resetAt <= now ||
+    resetAt - now > durationSeconds * 1000
+  )
+    return null
+
+  // OAuth windows can be sampled independently. Prefer the countdown captured
+  // with this utilization so a clock tick alone doesn't change the average.
+  const duration = durationSeconds * 1000
+  const sampledAt =
+    sample.remainingSeconds && sample.remainingSeconds > 0
+      ? resetAt - sample.remainingSeconds * 1000
+      : (sample.updatedAt ?? now)
+  const elapsed = duration - (resetAt - sampledAt)
+  if (elapsed <= 0 || sampledAt > now) return null
+
+  const projectedUsed = (used * duration) / elapsed
+  if (projectedUsed < 100)
+    return { remaining: 100 - projectedUsed, at: resetAt }
+
+  const exhaustedAt = sampledAt + ((100 - used) * elapsed) / used
+  return exhaustedAt > now ? { remaining: 0, at: exhaustedAt } : null
+}
+
 // Estimate the full window's capacity from the upstream's reported usage ratio.
 export function estimateUsageCapacity(window: UsageWindow): {
   cost: number

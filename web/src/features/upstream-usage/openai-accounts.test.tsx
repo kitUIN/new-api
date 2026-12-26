@@ -186,9 +186,30 @@ test('local OAuth cards show both limits and the weekly battery without remote I
   assert.doesNotMatch(html, /上游 ID/)
   assert.match(html, /5h 限额.*aria-valuenow="100".*请求数: —/)
   assert.match(html, /7d 限额.*aria-valuenow="22".*codex-week/)
-  assert.doesNotMatch(html, /本站消费日志|站外使用/)
+  assert.doesNotMatch(html, /本站消费日志|站外使用|电池显示|竖线/)
   assert.match(html, /2026-12-24T07:28:00.000Z/)
   assert.doesNotMatch(html, /2024-01-01T00:00:00.000Z/)
+})
+
+test('OAuth bars show the quota forecast without waiting for log totals', () => {
+  const now = Date.now()
+  const html = render({
+    updated_at: new Date(now).toISOString(),
+    five_hour: {
+      ...fiveHour,
+      utilization: 50,
+      remaining_seconds: 4 * 3600,
+      resets_at: new Date(now + 4 * 3_600_000).toISOString(),
+    },
+    seven_day: {
+      ...usage.seven_day,
+      utilization: 30,
+      remaining_seconds: 4 * 86400,
+      resets_at: new Date(now + 4 * 86_400_000).toISOString(),
+    },
+  })
+  assert.match(html, /5h 限额.*1h 0m 后用尽额度.*left:0%/)
+  assert.match(html, /7d 限额.*已用 70%，剩余 30%.*left:30%/)
 })
 
 test('OAuth estimates use the local costs and tokens for each window separately', () => {

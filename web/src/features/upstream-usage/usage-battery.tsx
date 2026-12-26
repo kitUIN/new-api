@@ -207,10 +207,7 @@ export function UsageBattery(props: UsageBatteryProps) {
 
   if (props.inline) {
     return (
-      <span
-        className='inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums'
-        title={showCountdown ? undefined : t('upstreamUsage.batteryHint')}
-      >
+      <span className='inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums'>
         {!showCountdown && (
           <span className='sr-only'>
             7d {t('upstreamUsage.remainingLabel')}:{' '}
@@ -280,9 +277,6 @@ export function UsageBattery(props: UsageBatteryProps) {
               </span>
             </div>
           </div>
-          <p className='text-muted-foreground mt-1 text-xs leading-relaxed text-pretty'>
-            {t('upstreamUsage.batteryHint')}
-          </p>
         </div>
         <AccountDetails accounts={props.accounts} />
       </PopoverContent>

@@ -80,6 +80,35 @@ test('group usage shows the nickname and tier without admin account details', ()
   assert.match(html, /Aurora.*#104.*Pro 100/)
 })
 
+test('group details keep current balances and mark the projected balances without logs', () => {
+  const now = Date.now()
+  const usage = {
+    updated_at: new Date(now).toISOString(),
+    five_hour: {
+      ...windowData,
+      remaining_seconds: 3 * 3600,
+      resets_at: new Date(now + 3 * 3_600_000).toISOString(),
+    },
+    seven_day: {
+      ...windowData,
+      utilization: 50,
+      remaining_seconds: 5 * 86400,
+      resets_at: new Date(now + 5 * 86_400_000).toISOString(),
+    },
+  }
+  const html = render(
+    { id: -1, available: true, last_error: '', usage },
+    'card'
+  )
+  assert.match(
+    html,
+    /5h 限额.*aria-valuenow="80".*已用 50%，剩余 50%.*left:50%/
+  )
+  assert.match(html, /7d 限额.*aria-valuenow="50".*2d 0h 后用尽额度.*left:0%/)
+  assert.doesNotMatch(html, /本站消费日志|站外使用/)
+  assert.doesNotMatch(render({ usage }), /竖线|tabindex="0"/i)
+})
+
 test('one error covers both historical windows, not the account or window ID', () => {
   const html = render()
   assert.equal(html.match(/role="alert"/g)?.length, 1)
