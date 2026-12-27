@@ -17,11 +17,13 @@ func TestDetectChannelDegradation(t *testing.T) {
 		firstStatus, secondStatus, decision string
 	}{
 		{"both substrings", "叮咚鸡，大狗叫！", "Ciallo～(∠・ω< )⌒☆", "passed", "passed", "passed"},
+		{"single character", "狗", "(∠・ω< )", "passed", "passed", "passed"},
+		{"character in reply", "一只小狗在叫", "(∠・ω< )", "passed", "passed", "passed"},
 		{"emoticon alone", "大狗叫", "(∠・ω< )", "passed", "passed", "passed"},
 		{"greeting alone", "大狗叫", "Ciallo", "passed", "mismatch", "mismatch"},
 		{"missing space", "大狗叫", "(∠・ω<)", "passed", "mismatch", "mismatch"},
 		{"case sensitive", "大狗叫", "(∠・Ω< )", "passed", "mismatch", "mismatch"},
-		{"first mismatch", "大狗", "(∠・ω< )", "mismatch", "passed", "mismatch"},
+		{"first mismatch", "大猫叫", "(∠・ω< )", "mismatch", "passed", "mismatch"},
 		{"both wrong", "(∠・ω< )", "大狗叫", "mismatch", "mismatch", "mismatch"},
 		{"empty reply", " ", "(∠・ω< )", "request_error", "passed", "request_error"},
 		{"request failure", "大狗叫", "error", "passed", "request_error", "request_error"},
@@ -43,6 +45,7 @@ func TestDetectChannelDegradation(t *testing.T) {
 			require.Equal(t, []string{"叮咚鸡", "ciallo"}, prompts)
 			require.Equal(t, tc.decision, result.Decision)
 			require.Len(t, result.Checks, 2)
+			require.Equal(t, "狗", result.Checks[0].Expected)
 			require.Equal(t, "(∠・ω< )", result.Checks[1].Expected)
 			require.Equal(t, tc.firstStatus, result.Checks[0].Status)
 			require.Equal(t, tc.secondStatus, result.Checks[1].Status)

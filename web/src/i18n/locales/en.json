@@ -5609,7 +5609,7 @@
     "Group Health": "Group Health",
     "Juice": "Juice",
     "channels.degradation.title": "Model degradation check",
-    "channels.degradation.hint": "Each round sends 2 requests and may incur upstream charges. The reply to “叮咚鸡” must contain “大狗叫” and the reply to “ciallo” must contain “(∠・ω< )” with a space before the closing parenthesis.",
+    "channels.degradation.hint": "Each round sends 2 requests and may incur upstream charges. The reply to “叮咚鸡” must contain “狗” and the reply to “ciallo” must contain “(∠・ω< )” with a space before the closing parenthesis.",
     "channels.degradation.passed": "Both checks passed",
     "channels.degradation.mismatch": "Possible model degradation",
     "channels.degradation.hit": "Matched",

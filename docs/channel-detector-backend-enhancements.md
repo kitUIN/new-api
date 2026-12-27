@@ -77,7 +77,7 @@
   "checks": [
     {
       "prompt": "叮咚鸡",
-      "expected": "大狗叫",
+      "expected": "狗",
       "status": "passed",
       "duration_ms": 1650
     },

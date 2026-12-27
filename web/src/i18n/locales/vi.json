@@ -5609,7 +5609,7 @@
     "Group Health": "Group Health",
     "Juice": "Juice",
     "channels.degradation.title": "Kiểm tra suy giảm mô hình",
-    "channels.degradation.hint": "Mỗi lần kiểm tra gửi 2 yêu cầu và có thể phát sinh phí. Câu trả lời cho “叮咚鸡” phải chứa “大狗叫” và câu trả lời cho “ciallo” phải chứa “(∠・ω< )” với một dấu cách trước dấu ngoặc đóng.",
+    "channels.degradation.hint": "Mỗi lần kiểm tra gửi 2 yêu cầu và có thể phát sinh phí. Câu trả lời cho “叮咚鸡” phải chứa “狗” và câu trả lời cho “ciallo” phải chứa “(∠・ω< )” với một dấu cách trước dấu ngoặc đóng.",
     "channels.degradation.passed": "Đạt cả hai câu",
     "channels.degradation.mismatch": "Mô hình có thể bị suy giảm",
     "channels.degradation.hit": "Khớp",
