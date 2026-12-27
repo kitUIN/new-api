@@ -2,8 +2,8 @@ package service
 
 import "os"
 
-func reserveRelayAssetFile(f *os.File, capacity int64) error {
-	// Rewriting also verifies allocation of existing sparse or partially created files.
+// Truncate alone would leave holes in new or partially allocated caches.
+func writeRelayAssetZeros(f *os.File, capacity int64) error {
 	block := make([]byte, 1<<20)
 	for offset := int64(0); offset < capacity; {
 		next := min(int64(len(block)), capacity-offset)
@@ -12,6 +12,11 @@ func reserveRelayAssetFile(f *os.File, capacity int64) error {
 		}
 		offset += next
 	}
+	return syncRelayAssetFile(f, capacity)
+}
+
+func syncRelayAssetFile(f *os.File, capacity int64) error {
+	// Both allocation methods can extend the file but won't shrink it.
 	if err := f.Truncate(capacity); err != nil {
 		return err
 	}

@@ -3,8 +3,9 @@
 package service
 
 import (
-	"golang.org/x/sys/unix"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
 func openRelayAssetFile(path string, capacity int64) (*os.File, error) {
@@ -16,10 +17,8 @@ func openRelayAssetFile(path string, capacity int64) (*os.File, error) {
 		f.Close()
 		return nil, err
 	}
-	// Write the full extent: unlike Truncate, this reserves real disk blocks on
-	// all supported Unix filesystems, including those without fallocate.
-	err = reserveRelayAssetFile(f, capacity)
-	if err != nil {
+	// Only reset the cache after acquiring exclusive ownership of the file.
+	if err = reserveRelayAssetFile(f, capacity); err != nil {
 		f.Close()
 		return nil, err
 	}
