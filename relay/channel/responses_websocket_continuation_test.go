@@ -75,6 +75,8 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 				obs.last = strings.Clone(input[len(input)-1].Get("content").Str)
 				if mode == "images" || mode == "reject" {
 					obs.imageURL = input[0].Get("content.0.image_url").Str
+				} else if mode == "tool-images" {
+					obs.imageURL = input[0].Get("output.0.image_url").Str
 				}
 			}
 			u.observed <- obs
@@ -97,6 +99,13 @@ func newWSUpstream(t *testing.T, mode string) *wsUpstream {
 			}
 			if mode == "codex" && seq == 1 {
 				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"sealed","status":"completed"},{"type":"function_call","status":"completed","id":"fc_1","call_id":"call_1","name":"test","arguments":"{}"}],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
+			}
+			if mode == "codex-metadata" && seq == 1 {
+				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[
+					{"type":"reasoning","encrypted_content":"sealed","summary":[],"metadata":{"tag":1}},
+					{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}],"metadata":{"tag":1}},
+					{"type":"custom_tool_call","call_id":"call_1","name":"test","input":"value","metadata":{"tag":1},"internal_chat_message_metadata_passthrough":{"tag":1}}
+				],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
 			}
 			if mode == "tools" && seq == 1 {
 				terminal = `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"function_call","status":"completed","id":"fc_1","call_id":"call_1","name":"test","arguments":"{}"}],"usage":{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}`
@@ -395,6 +404,58 @@ func (u *wsUpstream) traced(t *testing.T, input string, configure func(*gin.Cont
 	return <-u.observed, wire
 }
 
+func TestManagedCodexOutputMetadataReplay(t *testing.T) {
+	const initial = `{"model":"gpt-test","input":[{"role":"developer","content":"rules"},` + user + `]}`
+	const result = `{"type":"custom_tool_call_output","call_id":"call_1","output":"ok"}`
+	const replay = `{"type":"reasoning","encrypted_content":"sealed"},` + answer +
+		`,{"type":"custom_tool_call","call_id":"call_1","name":"test","input":"value","internal_chat_message_metadata_passthrough":{"tag":2}}`
+	const echoed = `{"type":"reasoning","encrypted_content":"sealed","metadata":{"tag":1}},` +
+		`{"role":"assistant","content":"hello","metadata":{"tag":1}},` +
+		`{"type":"custom_tool_call","call_id":"call_1","name":"test","input":"value","metadata":{"tag":1}}`
+	for _, tc := range []struct {
+		name, items    string
+		managed, delta bool
+	}{
+		{"omitted server metadata", replay, true, true},
+		{"echoed metadata", echoed, true, true},
+		{"other provider", replay, false, false},
+		{"different ciphertext", strings.Replace(replay, "sealed", "other", 1), true, false},
+		{"added summary", strings.Replace(replay, `"sealed"`, `"sealed","summary":[{"type":"summary_text","text":"other"}]`, 1), true, false},
+		{"different text", strings.Replace(replay, "hello", "other", 1), true, false},
+		{"different tool input", strings.Replace(replay, "value", "other", 1), true, false},
+		{"different call ID", strings.Replace(replay, "call_1", "call_2", 1), true, false},
+		{"changed metadata", strings.Replace(echoed, `"tag":1`, `"tag":2`, 1), true, false},
+		{"unknown extension", strings.Replace(replay, `"name"`, `"extra":true,"name"`, 1), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newWSUpstream(t, "codex-metadata")
+			cfg := func(c *gin.Context, i *relaycommon.RelayInfo) {
+				c.Request.Header.Set("Thread-Id", "test-thread")
+				if tc.managed {
+					i.OpenAIAccountID = 7
+				}
+			}
+			first, _ := u.traced(t, initial, cfg)
+			body := strings.Replace(initial, user, user+","+tc.items+","+result, 1)
+			second, wire := u.traced(t, body, cfg)
+			require.Equal(t, tc.delta, wire.WSDelta)
+			if !tc.delta {
+				require.Equal(t, "history", wire.WSMissReason)
+				require.Empty(t, second.parent)
+				require.Equal(t, 6, second.items)
+				return
+			}
+			require.Equal(t, first.socket, second.socket)
+			require.Equal(t, "resp_1", second.parent)
+			require.Equal(t, 1, second.items)
+			third, wire := u.traced(t, strings.Replace(body, result, result+","+answer+","+more, 1), cfg)
+			require.True(t, wire.WSDelta)
+			require.Equal(t, "resp_2", third.parent)
+			require.Equal(t, 1, third.items)
+		})
+	}
+}
+
 func TestResponsesLiteTurnHeaderProjection(t *testing.T) {
 	u := newWSUpstream(t, "frames")
 	configure := func(turn string) func(*gin.Context, *relaycommon.RelayInfo) {
@@ -525,6 +586,16 @@ func TestResponsesWebSocketImageCDN(t *testing.T) {
 		checkURL(t, third.imageURL)
 		require.Equal(t, 1, wire.WSImageURLs)
 	})
+	t.Run("custom tool image in delta", func(t *testing.T) {
+		u := newWSUpstream(t, "tool-images")
+		u.traced(t, start, enable)
+		result := strings.Replace(image, `"role":"user","content"`, `"type":"custom_tool_call_output","call_id":"c1","output"`, 1)
+		second, wire := u.traced(t, strings.Replace(follow, more, result, 1), enable)
+		require.Equal(t, "resp_1", second.parent)
+		require.True(t, wire.WSDelta)
+		require.Equal(t, 1, wire.WSImageURLs)
+		checkURL(t, second.imageURL)
+	})
 	t.Run("full resend after synthetic ID rejection", func(t *testing.T) {
 		u := newWSUpstream(t, "reject")
 		u.traced(t, initial, enable)
@@ -570,6 +641,7 @@ func TestResponsesWebSocketMissReason(t *testing.T) {
 			i.ChannelSetting.WebSocketPerMessageDeflate = common.GetPointer(false)
 		}},
 		{"scope", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.ChannelSetting.ResponsesImageURLs = true }},
+		{"scope", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.OpenAIAccountID = 7 }},
 		{"headers", follow, func(_ *gin.Context, i *relaycommon.RelayInfo) { i.HeadersOverride["X-Upstream-Test"] = "another" }},
 		{"options", strings.Replace(follow, `"store":false`, `"store":true`, 1), nil},
 		{"history", strings.Replace(follow, "hello", "modified", 1), nil},

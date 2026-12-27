@@ -26,9 +26,41 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatBodySize, getRawRequestBodySize } from '../lib/request-body'
-import type { LogOtherData } from '../types'
+import {
+  formatBodySize,
+  getRawRequestBodySize,
+  getRequestBodyEncoding,
+} from '../lib/request-body'
+import type { LogOtherData, RequestBodyInfo } from '../types'
 import { RequestClientIcon } from './request-client-icon'
+
+function BodyTransferRow(props: { label: string; info?: RequestBodyInfo }) {
+  const { t } = useTranslation()
+  const encoding = getRequestBodyEncoding(props.info)
+  return (
+    <div className='space-y-1 border-t border-current/20 pt-1'>
+      <p className='font-medium'>{props.label}</p>
+      <div className='flex justify-between gap-4'>
+        <span>{t('请求体大小')}</span>
+        <span className='font-mono tabular-nums'>
+          {formatBodySize(props.info?.size, true) ?? t('未记录')}
+        </span>
+      </div>
+      <div className='flex justify-between gap-4'>
+        <span>{t('编码模式')}</span>
+        <span>
+          {encoding === 'identity'
+            ? `${t('未压缩')} (identity)`
+            : encoding || t('未记录')}
+        </span>
+      </div>
+      {props.info?.ws_delta && <p>{t('usageLogs.wsDelta')}</p>}
+      {!!props.info?.ws_image_urls && (
+        <p>{t('usageLogs.wsImageURLs', { total: props.info.ws_image_urls })}</p>
+      )}
+    </div>
+  )
+}
 
 export function RequestBodyCell(props: { other: LogOtherData | null }) {
   const { t } = useTranslation()
@@ -62,10 +94,6 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
     fee && fee.quota > 0
       ? `${t('usageLogs.trafficFee')}: ${formatLogQuota(fee.quota)}`
       : ''
-  const rows = [
-    { label: t('客户端 → 网关'), info: client },
-    { label: t('网关 → 上游'), info: upstream },
-  ]
 
   return (
     <span className='inline-flex items-center gap-1.5 whitespace-nowrap'>
@@ -98,30 +126,12 @@ export function RequestBodyCell(props: { other: LogOtherData | null }) {
                 </span>
               </div>
               {feeLabel && <div className='font-medium'>{feeLabel}</div>}
-              {rows.map((row) => (
-                <div
-                  key={row.label}
-                  className='space-y-1 border-t border-current/20 pt-1'
-                >
-                  <p className='font-medium'>{row.label}</p>
-                  <div className='flex justify-between gap-4'>
-                    <span>{t('请求体大小')}</span>
-                    <span className='font-mono tabular-nums'>
-                      {formatBodySize(row.info?.size, true) ?? t('未记录')}
-                    </span>
-                  </div>
-                  <div className='flex justify-between gap-4'>
-                    <span>{t('编码模式')}</span>
-                    <span>
-                      {row.info?.encoding === 'identity'
-                        ? `${t('未压缩')} (identity)`
-                        : row.info?.encoding || t('未记录')}
-                    </span>
-                  </div>
-                </div>
-              ))}
+              <BodyTransferRow label={t('客户端 → 网关')} info={client} />
+              <BodyTransferRow label={t('网关 → 上游')} info={upstream} />
               <p className='max-w-80 opacity-70'>
-                {t('记录编码后的请求体大小，不含请求头和传输协议开销。')}
+                {upstream?.ws_deflate
+                  ? t('usageLogs.wsDeflateNote')
+                  : t('记录编码后的请求体大小，不含请求头和传输协议开销。')}
               </p>
             </div>
           </TooltipContent>

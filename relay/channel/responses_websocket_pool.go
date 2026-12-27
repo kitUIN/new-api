@@ -38,8 +38,12 @@ type wsContinuation struct {
 	visibleCount   int
 	thread         bool
 	chat           bool
-	history        wsDigest
-	count          int // zero disables automatic history matching, not explicit continuation
+	managedCodex   bool
+	// Same input and output count as history, with server metadata omitted
+	// only from the last Codex output. Client-supplied metadata stays significant.
+	codexReplay wsDigest
+	history     wsDigest
+	count       int // zero disables automatic history matching, not explicit continuation
 }
 
 type idleResponsesSocket struct {
@@ -164,7 +168,8 @@ func (p *responsesSocketPool) take(turn *wsContinuation, parent string, prefixes
 			continue
 		}
 		reason = "history"
-		if matches(s.count, s.history) && (best == nil || s.count > best.count) {
+		matched := matches(s.count, s.history) || (s.managedCodex && matches(s.count, s.codexReplay))
+		if matched && (best == nil || s.count > best.count) {
 			best = s
 		}
 		if matches(s.visibleCount, s.visibleHistory) && (full == nil || s.visibleCount > full.visibleCount) {
@@ -184,24 +189,21 @@ func (p *responsesSocketPool) take(turn *wsContinuation, parent string, prefixes
 	return best, reason
 }
 
-// A Responses output message has server-only decorations which plain Chat
-// messages and some Responses clients omit. Normalize a single plain text
-// part and tool calls with a stable call_id. Never drop reasoning, nonempty
-// annotations, tool outputs or extra fields.
-func wsItemDigest(item gjson.Result) wsDigest {
-	raw := common.StringToByteSlice(item.Raw)
-	if len(raw) > 1<<20 {
-		return sha256.Sum256(raw)
+// Only normalize assistant messages, calls with a stable ID and sealed
+// reasoning. Other items, including tool results, must match byte-for-byte.
+func wsNormalizedItem(item gjson.Result) map[string]json.RawMessage {
+	if len(item.Raw) > 1<<20 {
+		return nil
 	}
 	kind := item.Get("type").Str
 	isTool := (kind == "function_call" || kind == "custom_tool_call") && item.Get("call_id").Str != ""
 	isReasoning := wsIsSealedReasoning(item)
 	if !isTool && !isReasoning && (item.Get("role").Str != "assistant" || (kind != "" && kind != "message")) {
-		return sha256.Sum256(raw)
+		return nil
 	}
 	var msg map[string]json.RawMessage
-	if common.Unmarshal(raw, &msg) != nil {
-		return sha256.Sum256(raw)
+	if common.Unmarshal(common.StringToByteSlice(item.Raw), &msg) != nil {
+		return nil
 	}
 	if string(msg["type"]) == `"message"` {
 		delete(msg, "type")
@@ -228,11 +230,41 @@ func wsItemDigest(item gjson.Result) wsDigest {
 			}
 		}
 	}
+	return msg
+}
+
+func wsItemDigest(item gjson.Result) wsDigest {
+	digest, _ := wsItemDigests(item, false)
+	return digest
+}
+
+// Only completed server output can have a second representation. Client
+// input is always hashed with its metadata intact.
+func wsItemDigests(item gjson.Result, managedOutput bool) (wsDigest, wsDigest) {
+	msg := wsNormalizedItem(item)
+	if msg == nil {
+		digest := sha256.Sum256(common.StringToByteSlice(item.Raw))
+		return digest, digest
+	}
+	if managedOutput {
+		// PrepareCodexAccountFields removes this field before matching input.
+		delete(msg, "internal_chat_message_metadata_passthrough")
+	}
 	normalized, err := common.Marshal(msg)
 	if err != nil {
-		return sha256.Sum256(raw)
+		digest := sha256.Sum256(common.StringToByteSlice(item.Raw))
+		return digest, digest
 	}
-	return sha256.Sum256(normalized)
+	digest := sha256.Sum256(normalized)
+	if managedOutput && msg["metadata"] != nil {
+		// Codex clients may omit top-level output metadata on replay. A
+		// different value must still miss both the exact and omitted forms.
+		delete(msg, "metadata")
+		if replay, err := common.Marshal(msg); err == nil {
+			return digest, sha256.Sum256(replay)
+		}
+	}
+	return digest, digest
 }
 
 func (turn *wsContinuation) append(digest wsDigest) {
@@ -252,6 +284,7 @@ func (turn *wsContinuation) complete(data []byte) {
 	output := gjson.GetBytes(data, "response.output")
 	before := turn.count
 	visible := *turn
+	replay := *turn
 	anchored := turn.thread
 	if output.IsArray() {
 		output.ForEach(func(_, item gjson.Result) bool {
@@ -264,19 +297,24 @@ func (turn *wsContinuation) complete(data []byte) {
 					empty := wsItemDigest(gjson.Parse(`{"role":"assistant","content":""}`))
 					turn.append(empty)
 					visible.append(empty)
+					replay.append(empty)
 				}
 				// The visible replay must match the complete call, including
 				// its ID and arguments. Missing reasoning never permits a delta.
 				anchored = true
 			}
-			digest := wsItemDigest(item)
+			digest, replayDigest := wsItemDigests(item, turn.managedCodex)
 			turn.append(digest)
+			if turn.managedCodex {
+				replay.append(replayDigest)
+			}
 			if kind != "reasoning" {
 				visible.append(digest)
 			}
 			return turn.count <= maxResponsesHistoryItems
 		})
 	}
+	turn.codexReplay = replay.history
 	if before == turn.count || turn.count > maxResponsesHistoryItems {
 		turn.count = 0
 	} else if anchored && visible.count > before && visible.count < turn.count {
@@ -306,7 +344,7 @@ func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, targ
 		return nil, nil, nil
 	}
 	scope, err := common.Marshal([]any{info.UsingGroup, info.ChannelType, info.ChannelMultiKeyIndex,
-		info.ApiKey, info.ChannelSetting.Proxy, target.url, target.compress, info.ChannelSetting.ResponsesImageURLs,
+		info.ApiKey, info.OpenAIAccountID, info.ChannelSetting.Proxy, target.url, target.compress, info.ChannelSetting.ResponsesImageURLs,
 		info.RelayFormat, info.OriginModelName, fields["model"],
 		c.GetHeader("Session_id"), c.GetHeader("Session-Id"), c.GetHeader("X-Session-ID"), c.GetHeader("X-Conversation-ID"),
 		c.GetHeader("Thread-Id"), c.GetHeader("X-Codex-Window-Id"), c.GetHeader("X-OpenAI-Subagent"), sourceMeta, metadata != nil, metadata})
@@ -319,8 +357,9 @@ func planResponsesContinuation(c *gin.Context, info *relaycommon.RelayInfo, targ
 	}
 	turn := &wsContinuation{
 		channelID: info.ChannelId, owner: sha256.Sum256(owner), scope: sha256.Sum256(scope), headers: sha256.Sum256(headerBytes),
-		chat:   info.RelayFormat == types.RelayFormatOpenAI,
-		thread: thread || sourceThread || strings.TrimSpace(c.GetHeader("Thread-Id")) != "",
+		chat:         info.RelayFormat == types.RelayFormatOpenAI,
+		managedCodex: info.OpenAIAccountID > 0,
+		thread:       thread || sourceThread || strings.TrimSpace(c.GetHeader("Thread-Id")) != "",
 	}
 	if fields["client_metadata"] == nil && target.header.Get(codexTurnHeader) != "" {
 		turn.handshake = sha256.Sum256([]byte(target.header.Get(codexTurnHeader)))

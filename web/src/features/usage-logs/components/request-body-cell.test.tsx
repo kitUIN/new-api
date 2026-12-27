@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
+import { getRequestBodyEncoding } from '../lib/request-body'
 import type { LogOtherData } from '../types'
 import { RequestBodyCell } from './request-body-cell'
 
@@ -69,4 +70,15 @@ test('size alone never implies a fee or audio in a legacy log', async () => {
     client_request_body: { encoding: 'identity', size: 40 * 1024 ** 2 },
   })
   assert.doesNotMatch(html, /流量费|音频数量|lucide-circle-dollar-sign/)
+})
+
+test('WS frame compression takes precedence over the HTTP encoding', () => {
+  const upstream = { encoding: 'identity', size: 4981111, ws_deflate: true }
+  assert.equal(getRequestBodyEncoding(upstream), 'permessage-deflate')
+  assert.equal(
+    getRequestBodyEncoding({ ...upstream, ws_deflate: false }),
+    'identity'
+  )
+  assert.equal(getRequestBodyEncoding({ encoding: 'zstd' }), 'zstd')
+  assert.equal(getRequestBodyEncoding(undefined), undefined)
 })

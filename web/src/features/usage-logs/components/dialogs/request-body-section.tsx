@@ -27,15 +27,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatBodySize, getRawRequestBodySize } from '../../lib/request-body'
+import {
+  formatBodySize,
+  getRawRequestBodySize,
+  getRequestBodyEncoding,
+} from '../../lib/request-body'
 import type { LogOtherData, RequestBodyInfo } from '../../types'
 import { DetailSection } from './detail-section'
 
 function EncodingBadge(props: { info?: RequestBodyInfo | null }) {
   const { t } = useTranslation()
-  const encoding = props.info?.ws_deflate
-    ? 'permessage-deflate'
-    : props.info?.encoding
+  const encoding = getRequestBodyEncoding(props.info)
   if (!encoding) return <span className='text-muted-foreground'>-</span>
   if (encoding === 'identity') {
     return (

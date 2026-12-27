@@ -118,9 +118,10 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - 首轮按原样发送。只有 `response.completed` 带响应 ID 的连接才可复用。保留连接、响应 ID 和 SHA-256 摘要，不在连接池中保存图片、输入或输出正文。空闲 2 分钟或连接年龄达到 55 分钟即淘汰（不打断正在生成的请求）；每进程最多 128 条空闲连接、每渠道最多 16 条。多副本部署应让同一会话尽量命中同一进程和渠道。
 - 客户端自带 `previous_response_id` 时，按 ID 匹配连接，保留输入和 ID，不自动删除或重放。连接不存在时照常转发；`store: false` 的跨连接续接可能失败，此时客户端需重建完整历史。
 - 发送完整数组 `input` 时，仅当用户、令牌、分组、渠道、上游凭证、握手身份、地址、模型、会话头和请求选项一致，且前缀匹配“上次完整输入 + 上次全部输出”时，才自动填入 `previous_response_id` 并只发送剩余项。例如上一轮 `[图片提问]` 返回 `[回答]`，本轮 `[图片提问, 回答, 追问]` 只传 `[追问]`。常规纯文本助手回复、具备 `call_id` 的函数调用和携带非空 `encrypted_content` 的推理项会忽略服务端附加的 ID 和完成标记。推理密文及非空摘要必须匹配。缺失推理项、历史有改动、连接忙或未命中时发送原请求，不靠 `prompt_cache_key` 猜测历史。Chat Completions 在转换为 Responses 之后使用同一规则。
+- 托管 Codex 账号按账号 ID 隔离连接。对上轮返回的助手消息、带 `call_id` 的工具调用和带密文的推理项，匹配时允许客户端原样回传或统一省略这些项的顶层 `metadata`。上游的 `internal_chat_message_metadata_passthrough` 按托管账号的输入规则移除后再比较。此前输入的元数据、工具调用 ID、参数、推理密文和消息内容仍须匹配。此处理仅用于计算摘要，不会改写返回给客户端的输出。
 - 即使渠道没有透传 `Session-Id`、`Thread-Id` 或 `X-Codex-Window-Id`，网关也会按客户端提供的这些标识隔离连接。并行线程可共享 `prompt_cache_key`，但每个线程应使用独立且跨回合稳定的 `Thread-Id`。
 - 空闲时继续处理 ping、pong 和关闭帧，收到关闭帧立即从池中移除。复用前用 ping/pong 确认连接有效。自动合成的 ID 在首个事件被明确拒绝为 `previous_response_not_found` 时，仅新建一次连接重发完整请求。已开始输出、写入后断线、取消或 `response.incomplete` 不入池、不做增量重放。预扣费仍基于客户端请求，结算依据上游 usage，传输减少并不等于计费 Token 减少。
-- 消费日志 → 请求体传输可查看实际发送字节数和“上游 WS · 增量发送”或“上游 WS · 连接复用”。对应 `upstream_request_body.ws_delta` 和 `ws_reused`。只统计这次发送的请求体，不含协议开销。客户端发到网关的完整历史没有缩短。
+- 消费日志 → 请求体传输可查看本次发送的 JSON 字节数和“上游 WS · 增量发送”或“上游 WS · 连接复用”。对应 `upstream_request_body.ws_delta` 和 `ws_reused`。日志悬浮提示、详情和导出均按 `ws_deflate` 显示帧压缩状态。大小按图片替换后、帧压缩前的 JSON 统计，不含协议开销。客户端发到网关的完整历史没有缩短。
 - 上游为 Sub2API 时，确认账号允许 Responses WS V2。若大首包触发上游的 WS → HTTP 桥接，Sub2API 必须能重建包含助手回复的完整历史；上线前分别验证图片追问和对上轮回答的追问。此时 Sub2API 到模型侧仍可能发送完整历史。
 
 ### Codex、Chat 复用边界
@@ -133,7 +134,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 
 渠道额外设置中的 WebSocket 压缩开关对应 `setting.websocket_permessage_deflate`。OpenAI、Azure 和 Codex 的原生及桥接上游 Responses WS 默认协商 `permessage-deflate`，包括未配置此字段的旧渠道和托管 OAuth 账号。设为 `false` 可关闭协商。此开关独立于 HTTP 的 zstd/gzip 选项，不影响客户端连接和上游传输方式的选择。协商成功后，替换图片后仍达到 32 KiB 的消息使用无跨消息字典的压缩。较小消息或未协商成功的连接使用普通 JSON。
 
-开启渠道的临时 URL 替换（`setting.responses_image_urls`，新渠道默认关闭）后，网关会处理 `response.create` 和原生 `response.steer` 中符合条件的图片，包括工具返回的图片。配置 `RELAY_IMAGE_CDN_URL` 时使用该域名，否则沿用临时图片服务地址。上游需要能访问这些签名 URL。非图片文件在 WS 消息中保持原样。
+开启渠道的临时 URL 替换（`setting.responses_image_urls`，新渠道默认关闭）后，网关会处理 `response.create` 和原生 `response.steer` 中符合条件的图片，包括 `function_call_output` 和 `custom_tool_call_output` 的 `output` 数组中的 `input_image`。解码后不足 64 KiB 的图片保持原样。配置 `RELAY_IMAGE_CDN_URL` 时使用该域名，否则沿用临时图片服务地址。上游需要能访问这些签名 URL。非图片文件在 WS 消息中保持原样。
 
 桥接连接先用原始输入匹配历史，再只改写要发送的内容。自动续接 ID 被明确拒绝时，按原始输入重新构建完整消息并替换图片。上游公布的消息大小限制按替换后、压缩前的 JSON 校验。读取也限制解压后的大小。修改压缩或图片开关后，新请求不会复用不同配置的空闲连接。
 

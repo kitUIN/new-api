@@ -52,7 +52,11 @@ import {
   taskActionMapper,
   taskStatusMapper,
 } from './mappers'
-import { formatBodySize, getRawRequestBodySize } from './request-body'
+import {
+  formatBodySize,
+  getRawRequestBodySize,
+  getRequestBodyEncoding,
+} from './request-body'
 import {
   fetchLogsByCategory,
   getChannelAffinitySessionKey,
@@ -166,8 +170,15 @@ function getCommonLogCell(
       const missing = context.t('未记录')
       return joinLines([
         `${context.t('原始大小')}: ${formatBodySize(getRawRequestBodySize(client), true) ?? missing}`,
-        `${context.t('客户端 → 网关')}: ${formatBodySize(client?.size, true) ?? missing} (${client?.encoding || missing})`,
-        `${context.t('网关 → 上游')}: ${formatBodySize(upstream?.size, true) ?? missing} (${upstream?.encoding || missing})`,
+        `${context.t('客户端 → 网关')}: ${formatBodySize(client?.size, true) ?? missing} (${getRequestBodyEncoding(client) || missing})`,
+        `${context.t('网关 → 上游')}: ${formatBodySize(upstream?.size, true) ?? missing} (${getRequestBodyEncoding(upstream) || missing})`,
+        upstream?.ws_delta ? context.t('usageLogs.wsDelta') : undefined,
+        upstream?.ws_deflate ? context.t('usageLogs.wsDeflateNote') : undefined,
+        upstream?.ws_image_urls
+          ? context.t('usageLogs.wsImageURLs', {
+              total: upstream.ws_image_urls,
+            })
+          : undefined,
         `${context.t('图片数量')}: ${client?.image_count ?? missing}`,
         client?.audio_count
           ? `${context.t('usageLogs.audioCount')}: ${client.audio_count}`

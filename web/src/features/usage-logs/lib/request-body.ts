@@ -18,6 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { RequestBodyInfo } from '../types'
 
+// WebSocket compression is negotiated separately from HTTP Content-Encoding.
+export function getRequestBodyEncoding(
+  info?: RequestBodyInfo | null
+): string | undefined {
+  return info?.ws_deflate ? 'permessage-deflate' : info?.encoding
+}
+
 export function formatBodySize(
   size: number | undefined,
   exact = false

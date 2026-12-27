@@ -193,7 +193,7 @@ func RewriteRelayAssetURLs(body []byte, cache *RelayImageCache, opt RelayAssetRe
 			switch item.Get("type").String() {
 			case "", "message":
 				content(item.Get("content"))
-			case "function_call_output":
+			case "function_call_output", "custom_tool_call_output":
 				content(item.Get("output"))
 			}
 		}
