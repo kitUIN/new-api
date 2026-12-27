@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -16,6 +17,24 @@ import (
 type UsageJournal struct {
 	ID      string `gorm:"primaryKey;size:36"`
 	Payload string `gorm:"type:text;not null"`
+}
+
+// Keep CreatedAt hourly for existing consumers. Older journal entries have
+// no OccurredAt and must not be attributed to the first second of the hour.
+type usageSample struct {
+	QuotaData
+	OccurredAt int64 `json:"occurred_at"`
+}
+
+// Only the two partial hours of a custom grant need this finer breakdown.
+// Quota is net of temporary credits, including signed task adjustments.
+type usageSecond struct {
+	CreatedAt int64  `gorm:"primaryKey;autoIncrement:false"`
+	UserID    int    `gorm:"primaryKey;autoIncrement:false"`
+	ModelName string `gorm:"primaryKey;size:64"`
+	Group     string `gorm:"primaryKey;size:64"`
+	Quota     money.USD
+	Count     int
 }
 
 // Separate index description so AutoMigrate can upgrade legacy tables with
@@ -33,7 +52,7 @@ func (usageBucket) TableName() string { return "quota_data" }
 var usageColumns = []string{"count", "quota", "dividend_quota", "token_used", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens"}
 
 func migrateUsageJournal(db *gorm.DB) error {
-	if err := db.AutoMigrate(&UsageJournal{}); err != nil {
+	if err := db.AutoMigrate(&UsageJournal{}, &usageSecond{}); err != nil {
 		return err
 	}
 	const index = "uidx_quota_bucket"
@@ -90,20 +109,35 @@ var failedUsage struct {
 }
 var usageFlushMu sync.Mutex
 
-func recordQuotaData(sample QuotaData) {
+func newUsageJournal(sample QuotaData) (UsageJournal, error) {
+	at := sample.CreatedAt
 	sample.CreatedAt -= sample.CreatedAt % 3600
-	sample.Count = 1
-	data, err := common.Marshal(sample)
+	data, err := common.Marshal(usageSample{QuotaData: sample, OccurredAt: at})
 	if err != nil {
-		common.SysError("encode usage: " + err.Error())
-		return
+		return UsageJournal{}, err
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		common.SysError("usage event ID: " + err.Error())
+		return UsageJournal{}, err
+	}
+	return UsageJournal{ID: id.String(), Payload: string(data)}, nil
+}
+
+func appendUsage(tx *gorm.DB, sample QuotaData) error {
+	event, err := newUsageJournal(sample)
+	if err != nil {
+		return err
+	}
+	return tx.Create(&event).Error
+}
+
+func recordQuotaData(sample QuotaData) {
+	sample.Count = 1
+	event, err := newUsageJournal(sample)
+	if err != nil {
+		common.SysError("create usage event: " + err.Error())
 		return
 	}
-	event := UsageJournal{ID: id.String(), Payload: string(data)}
 	// One atomic append. Only failed appends need a memory buffer.
 	if err := DB.Session(&gorm.Session{SkipDefaultTransaction: true}).Create(&event).Error; err != nil {
 		failedUsage.Lock()
@@ -131,11 +165,19 @@ func retryUsageAppends(db *gorm.DB) error {
 }
 
 func usageUpsert(db *gorm.DB) clause.OnConflict {
+	return usageIncrements(db, []string{"user_id", "created_at", "username", "model_name", "group"}, usageColumns)
+}
+
+func usageSecondUpsert(db *gorm.DB) clause.OnConflict {
+	return usageIncrements(db, []string{"created_at", "user_id", "model_name", "group"}, []string{"quota", "count"})
+}
+
+func usageIncrements(db *gorm.DB, dimensions, amounts []string) clause.OnConflict {
 	c := clause.OnConflict{}
-	for _, col := range []string{"user_id", "created_at", "username", "model_name", "group"} {
+	for _, col := range dimensions {
 		c.Columns = append(c.Columns, clause.Column{Name: col})
 	}
-	for _, col := range usageColumns {
+	for _, col := range amounts {
 		dest := clause.Column{Name: col}
 		existing := clause.Column{Table: clause.CurrentTable, Name: col}
 		expr := gorm.Expr("COALESCE(?,0) + ?", existing, clause.Column{Table: "excluded", Name: col})
@@ -150,19 +192,32 @@ func usageUpsert(db *gorm.DB) clause.OnConflict {
 func applyUsageBatch(tx *gorm.DB, events []UsageJournal) error {
 	buckets := make(map[usageBucket]int)
 	rows := make([]QuotaData, 0, len(events))
+	secondBuckets := make(map[usageBucket]int)
+	seconds := make([]usageSecond, 0, len(events))
 	ids := make([]string, 0, len(events))
 	for _, event := range events {
-		var sample QuotaData
+		var sample usageSample
 		if err := common.UnmarshalJsonStr(event.Payload, &sample); err != nil {
 			return err
 		}
 		ids = append(ids, event.ID)
+		if sample.OccurredAt > 0 {
+			key := usageBucket{UserID: sample.UserID, CreatedAt: sample.OccurredAt, ModelName: sample.ModelName, Group: sample.Group}
+			i, ok := secondBuckets[key]
+			if !ok {
+				i = len(seconds)
+				secondBuckets[key] = i
+				seconds = append(seconds, usageSecond{CreatedAt: key.CreatedAt, UserID: key.UserID, ModelName: key.ModelName, Group: key.Group})
+			}
+			seconds[i].Quota += sample.Quota - sample.DividendQuota
+			seconds[i].Count += sample.Count
+		}
 		key := usageBucket{UserID: sample.UserID, CreatedAt: sample.CreatedAt, Username: sample.Username, ModelName: sample.ModelName, Group: sample.Group}
 		i, ok := buckets[key]
 		if !ok {
 			buckets[key] = len(rows)
 			sample.Id = 0
-			rows = append(rows, sample)
+			rows = append(rows, sample.QuotaData)
 			continue
 		}
 		row := &rows[i]
@@ -188,7 +243,10 @@ func applyUsageBatch(tx *gorm.DB, events []UsageJournal) error {
 	if tx.Dialector.Name() == "sqlite" {
 		size = 40
 	}
-	return tx.Clauses(usageUpsert(tx)).CreateInBatches(&rows, size).Error
+	if err := tx.Clauses(usageUpsert(tx)).CreateInBatches(&rows, size).Error; err != nil || len(seconds) == 0 {
+		return err
+	}
+	return tx.Clauses(usageSecondUpsert(tx)).CreateInBatches(&seconds, size).Error
 }
 
 func FlushUsage(ctx context.Context) error {

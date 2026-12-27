@@ -19,6 +19,7 @@ def check(browser):
     page = browser.new_page(locale="en-US", viewport={"width": 1440, "height": 900})
     page.set_default_timeout(10000)
     errors, requests, held, payloads = [], [], [], []
+    grants = []
     expired = False
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
@@ -62,6 +63,18 @@ def check(browser):
         if path == "/pg/chat/completions":
             payloads.append(route.request.post_data_json)
             return route.fulfill(content_type="text/event-stream", body="data: [DONE]\n\n")
+        if path.startswith("/api/billing-audit/dividends/"):
+            body = route.request.post_data_json
+            grants.append((path, body))
+            amount = "1.000000001" if body.get("full_usage") else body["amount_usd"]
+            return route.fulfill(json={"success": True, "data": {
+                **body, "amount_usd": amount, "eligible": 1.000000001, "distributed": float(amount),
+                "recipients": 1, "excluded_users": [], "excluded_groups": [], "excluded_models": [],
+                "groups": ["default"], "models": ["sample-model"], "preview_id": "a" * 64,
+                "users": [{"user_id": 1, "username": "fixture", "usage": 1.000000001,
+                           "eligible": 1.000000001, "dividend": float(amount)}],
+                "paid_at": 1767225700 if any(p.endswith("/confirm") for p, _ in grants) else 0,
+            }})
         data = {
             "/api/notice": "",
             "/api/ticket/unread": {"unread_count": 0},
@@ -148,6 +161,34 @@ def check(browser):
         expect(page.locator('svg title:text-is("Cohere")').first).to_be_attached()
         assert not errors, errors
         print("PASS pricing lazy vendor icon")
+        page.goto(ORIGIN + "/temporary-quota")
+        amount = page.locator("#temporary-amount")
+        toggle = page.get_by_role("switch", name="Match eligible spending")
+        expect(toggle).not_to_be_checked()
+        amount.fill("3.21")
+        toggle.click()
+        expect(amount).not_to_be_editable()
+        toggle.click()
+        expect(amount).to_have_value("3.21")
+        amount.fill("")
+        toggle.click()
+        page.get_by_label("Credit description").fill("Test grant")
+        page.locator("#usage-from").fill("2026-01-01T08:00:01")
+        page.locator("#usage-to").fill("2026-01-01T08:00:47")
+        expect(amount).to_have_value("1.000000001")
+        preview = grants[-1][1]
+        assert preview["start_time"] == 1767225601 and preview["end_time"] == 1767225648, preview
+        assert preview["full_usage"] and preview["amount_usd"] == "", preview
+        page.get_by_role("button", name="Confirm grant").click()
+        confirm = page.get_by_role("alertdialog")
+        expect(confirm).to_contain_text("2026-01-01 08:00:47")
+        expect(confirm).to_contain_text("Match eligible spending")
+        confirm.get_by_role("button", name="Confirm grant").click()
+        expect(toggle).to_be_disabled()
+        issued = [body for path, body in grants if path.endswith("/confirm")]
+        assert len(issued) == 1 and issued[0]["full_usage"] and issued[0]["end_time"] == preview["end_time"], issued
+        assert not errors, errors
+        print("PASS second-precision grant preview and full spending confirmation")
         expired = True
         page.goto(ORIGIN + "/keys")
         expect(page.get_by_role("heading", name="Sign in", exact=True)).to_be_visible()

@@ -20,7 +20,7 @@ import { Coins, Info, Layers, Loader2, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
-import { auditMoney } from '../lib'
+import { grantMoney as money } from '../lib'
 import type { DividendPlan } from '../types'
 
 interface DividendSummaryProps {
@@ -54,7 +54,6 @@ export function DividendSummary({
   recalculating,
 }: DividendSummaryProps) {
   const { t } = useTranslation()
-  const money = (quota: number) => auditMoney(quota)
 
   const totalUsageQuota = plan.users.reduce((sum, user) => sum + user.usage, 0)
   const eligiblePct =
@@ -63,9 +62,7 @@ export function DividendSummary({
       : '0.0%'
 
   const avgPayoutUsd =
-    plan.recipients > 0
-      ? Math.round((plan.distributed / plan.recipients) * 100) / 100
-      : 0
+    plan.recipients > 0 ? plan.distributed / plan.recipients : 0
 
   const totalActiveUsers = plan.users.length
 
@@ -142,7 +139,7 @@ export function DividendSummary({
           </dd>
           <p className='text-muted-foreground mt-1.5 text-xs tabular-nums'>
             {plan.recipients > 0
-              ? t('dividend.avgPayout', { amount: auditMoney(avgPayoutUsd) })
+              ? t('dividend.avgPayout', { amount: money(avgPayoutUsd) })
               : t('dividend.noPayout')}
           </p>
         </div>
@@ -155,7 +152,11 @@ export function DividendSummary({
             className='mt-0.5 size-3.5 shrink-0 sm:mt-0'
             aria-hidden='true'
           />
-          <span>{t('dividend.formula')}</span>
+          <span>
+            {plan.full_usage
+              ? t('temporary.fullUsageHint')
+              : t('dividend.formula')}
+          </span>
         </div>
         {recalculating && (
           <span

@@ -141,6 +141,7 @@ export async function confirmDividend(plan: DividendPlan) {
           month: plan.month,
           request_key: plan.request_key,
           amount_usd: plan.amount_usd,
+          full_usage: plan.full_usage,
           description: plan.description,
           valid_days: plan.valid_days,
           start_time: plan.start_time,

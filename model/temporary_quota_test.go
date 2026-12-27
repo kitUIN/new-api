@@ -163,6 +163,107 @@ func TestTemporaryQuotaDistribution(t *testing.T) {
 	require.Contains(t, logs[0].Content, f.Description)
 }
 
+func TestTemporaryQuotaFullUsageBySecond(t *testing.T) {
+	setupTemporaryQuota(t)
+	require.NoError(t, migrateUsageJournal(DB))
+	require.NoError(t, DB.Create(&[]User{
+		{Id: 2, Username: "two", AffCode: "two"},
+		{Id: 3, Username: "three", AffCode: "three"},
+	}).Error)
+	const start = 7201
+	const end = 14402
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: start - 1, Quota: 1000, ModelName: "before"})
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: start, Quota: 81, DividendQuota: 10})
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: start, Quota: 30})
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: start + 1, Quota: 500, Group: "internal"})
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: start + 2, Quota: 700, ModelName: "skip"})
+	recordQuotaData(QuotaData{UserID: 2, CreatedAt: 10800, Quota: money.Dollar})
+	recordQuotaData(QuotaData{UserID: 2, CreatedAt: end - 1, Quota: 40})
+	recordQuotaData(QuotaData{UserID: 3, CreatedAt: end - 1, Quota: 200})
+	recordQuotaData(QuotaData{UserID: 2, CreatedAt: end, Quota: 1000, ModelName: "after"})
+	require.NoError(t, FlushUsage(t.Context()))
+	// A later task correction belongs to the original submission second.
+	require.NoError(t, appendUsage(DB, QuotaData{UserID: 1, CreatedAt: start, Quota: -12, DividendQuota: -2}))
+	require.NoError(t, FlushUsage(t.Context()))
+	f := DividendFilters{FullUsage: true, Description: "credit", RequestKey: "full-usage-distribution", ExcludedUsers: []int{3}, ExcludedGroups: []string{"internal"}, ExcludedModels: []string{"skip"}}
+	single, err := DistributeTemporaryQuota("", start, start+1, f, "", 7)
+	require.NoError(t, err)
+	require.Equal(t, "0.000000091", single.AmountUSD)
+	require.Equal(t, 1, single.Recipients)
+	require.EqualValues(t, 91, single.Users[0].Dividend)
+	require.Equal(t, []string{""}, single.Models)
+	p, err := DistributeTemporaryQuota("", start, end, f, "", 7)
+	require.NoError(t, err)
+	require.Equal(t, "1.000000131", p.AmountUSD)
+	require.Equal(t, p.Eligible, p.Distributed)
+	require.Equal(t, 2, p.Recipients)
+	require.EqualValues(t, 91, p.Users[0].Dividend)
+	require.Equal(t, money.Dollar+40, p.Users[1].Dividend)
+	require.Zero(t, p.Users[2].Dividend)
+	require.Equal(t, []string{"", "skip"}, p.Models)
+	manual := f
+	manual.FullUsage, manual.AmountUSD = false, "1"
+	_, err = DistributeTemporaryQuota("", start, end, manual, p.PreviewID, 7)
+	require.ErrorIs(t, err, ErrDividendChanged)
+	_, err = MonthlyDividend("2026-11", start, end, f, "", 7)
+	require.Error(t, err)
+	f.AmountUSD = "999" // Only the server may compute a full-usage total.
+	for range 2 {
+		paid, err := DistributeTemporaryQuota("", start, end, f, p.PreviewID, 7)
+		require.NoError(t, err)
+		require.True(t, paid.FullUsage)
+		require.Equal(t, p.AmountUSD, paid.AmountUSD)
+		require.Positive(t, paid.PaidAt)
+	}
+	user, err := GetUserById(1, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 101, user.DividendQuota)
+}
+
+func TestTemporaryQuotaPartialLegacyHour(t *testing.T) {
+	setupTemporaryQuota(t)
+	require.NoError(t, migrateUsageJournal(DB))
+	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: 7200, Quota: money.Dollar, Count: 1}).Error)
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: 7201, Quota: 15})
+	require.NoError(t, FlushUsage(t.Context()))
+	f := DividendFilters{FullUsage: true, Description: "credit", RequestKey: "legacy-distribution"}
+	_, err := DistributeTemporaryQuota("", 7200, 7202, f, "", 7)
+	require.ErrorIs(t, err, ErrUsagePrecision)
+	p, err := DistributeTemporaryQuota("", 7200, 10800, f, "", 7)
+	require.NoError(t, err)
+	require.Equal(t, money.Dollar+15, p.Distributed)
+}
+
+func TestTemporaryQuotaFullUsageRechecksPreview(t *testing.T) {
+	setupTemporaryQuota(t)
+	require.NoError(t, migrateUsageJournal(DB))
+	f := DividendFilters{FullUsage: true, Description: "credit", RequestKey: "full-usage-recheck"}
+	issue := func(id string) (*DividendPlan, error) {
+		return DistributeTemporaryQuota("", 3600, 3601, f, id, 7)
+	}
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: 3600, Quota: 10, DividendQuota: 10})
+	require.NoError(t, FlushUsage(t.Context()))
+	empty, err := issue("")
+	require.NoError(t, err)
+	require.Zero(t, empty.Distributed)
+	_, err = issue(empty.PreviewID)
+	require.ErrorIs(t, err, ErrNoDividend)
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: 3600, Quota: money.Dollar})
+	require.NoError(t, FlushUsage(t.Context()))
+	before, err := issue("")
+	require.NoError(t, err)
+	require.Equal(t, money.Dollar, before.Distributed)
+	// Even an equal fixed pool must not authorize a full-usage preview.
+	f.FullUsage, f.AmountUSD = false, "1"
+	_, err = issue(before.PreviewID)
+	require.ErrorIs(t, err, ErrDividendChanged)
+	f.FullUsage = true
+	recordQuotaData(QuotaData{UserID: 1, CreatedAt: 3600, Quota: 1})
+	require.NoError(t, FlushUsage(t.Context()))
+	_, err = issue(before.PreviewID)
+	require.ErrorIs(t, err, ErrDividendChanged)
+}
+
 func TestTemporaryQuotaLogRetry(t *testing.T) {
 	setupTemporaryQuota(t)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

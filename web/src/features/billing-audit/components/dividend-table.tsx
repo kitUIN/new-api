@@ -43,7 +43,7 @@ import {
 import { EmptyState } from '@/components/empty-state'
 import { SearchInput } from '@/components/search-input'
 import { StatusBadge } from '@/components/status-badge'
-import { auditMoney } from '../lib'
+import { grantMoney as money } from '../lib'
 import type { DividendPlan } from '../types'
 
 type FilterTab = 'all' | 'included' | 'excluded'
@@ -188,8 +188,6 @@ export function DividendTable({
   const current = Math.min(page, pages)
   const pageStart = (current - 1) * PAGE_SIZE
   const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE)
-
-  const money = (quota: number) => auditMoney(quota)
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {

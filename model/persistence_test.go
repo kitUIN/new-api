@@ -25,12 +25,19 @@ func TestUsageSQLDialects(t *testing.T) {
 			result := db.Clauses(usageUpsert(db)).Create(&[]QuotaData{{UserID: 1, Group: "g", Quota: 4, DividendQuota: 1, CreatedAt: 3600}})
 			require.NoError(t, result.Error)
 			sql := result.Statement.SQL.String()
+			seconds := db.Clauses(usageSecondUpsert(db)).Create(&[]usageSecond{{UserID: 1, Group: "g", Quota: 3, CreatedAt: 3601}})
+			require.NoError(t, seconds.Error)
+			secondSQL := seconds.Statement.SQL.String()
 			if dialect.Name() == "mysql" {
 				require.Contains(t, sql, "ON DUPLICATE KEY UPDATE")
 				require.Contains(t, sql, "VALUES(`dividend_quota`)")
+				require.Contains(t, secondSQL, "ON DUPLICATE KEY UPDATE")
+				require.Contains(t, secondSQL, "VALUES(`quota`)")
 			} else {
 				require.Contains(t, sql, `ON CONFLICT ("user_id","created_at","username","model_name","group")`)
 				require.Contains(t, sql, `COALESCE("quota_data"."dividend_quota",0) + "excluded"."dividend_quota"`)
+				require.Contains(t, secondSQL, `ON CONFLICT ("created_at","user_id","model_name","group")`)
+				require.Contains(t, secondSQL, `COALESCE("usage_seconds"."quota",0) + "excluded"."quota"`)
 			}
 		})
 	}

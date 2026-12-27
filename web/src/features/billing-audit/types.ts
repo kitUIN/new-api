@@ -118,6 +118,7 @@ export interface DistributionInput extends DividendFilters {
   start_time: number
   end_time: number
   amount_usd: string
+  full_usage?: boolean
   description: string
   valid_days: number
   request_key: string

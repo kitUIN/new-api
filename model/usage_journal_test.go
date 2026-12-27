@@ -39,24 +39,33 @@ func TestUsageJournalRollsBackAndSeparatesDimensions(t *testing.T) {
 	truncateTables(t)
 	recordQuotaData(QuotaData{UserID: 99, Username: "a", ModelName: "gpt-5-mini", Group: "vip", CreatedAt: 7200, Quota: 20, DividendQuota: 5})
 	recordQuotaData(QuotaData{UserID: 99, Username: "a", ModelName: "gpt-5", Group: "mini-vip", CreatedAt: 7200, Quota: 40, DividendQuota: 10})
-	fail := true
+	var failTable string
 	require.NoError(t, DB.Callback().Create().Before("gorm:create").Register("test:quota_rollback", func(tx *gorm.DB) {
-		if fail && tx.Statement.Table == "quota_data" {
+		if tx.Statement.Table == failTable {
 			tx.AddError(errors.New("simulated flush failure"))
 		}
 	}))
 	t.Cleanup(func() { DB.Callback().Create().Remove("test:quota_rollback") })
-	require.Error(t, FlushUsage(t.Context()))
-	var pending int64
-	require.NoError(t, DB.Model(&UsageJournal{}).Count(&pending).Error)
-	require.EqualValues(t, 2, pending)
-	fail = false
+	for _, table := range []string{"quota_data", "usage_seconds"} {
+		failTable = table
+		require.Error(t, FlushUsage(t.Context()))
+		var pending, hourly int64
+		require.NoError(t, DB.Model(&UsageJournal{}).Count(&pending).Error)
+		require.EqualValues(t, 2, pending)
+		require.NoError(t, DB.Model(&QuotaData{}).Count(&hourly).Error)
+		require.Zero(t, hourly)
+	}
+	failTable = ""
 	for range 2 {
 		require.NoError(t, FlushUsage(t.Context()))
 	}
 	rows, err := GetBillingGroupQuotas(7200, 10800)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []BillingGroupQuota{{Group: "vip", Quota: 15}, {Group: "mini-vip", Quota: 30}}, rows)
+	var seconds []usageSecond
+	require.NoError(t, DB.Find(&seconds).Error)
+	require.Len(t, seconds, 2)
+	require.EqualValues(t, 45, seconds[0].Quota+seconds[1].Quota)
 }
 
 func TestUsageJournalIndependentOfLogs(t *testing.T) {

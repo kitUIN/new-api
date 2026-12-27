@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/QuantumNous/new-api/pkg/money"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // The monthly primary key and the frozen payout snapshot commit in the same
@@ -47,6 +47,7 @@ type DividendFilters struct {
 	ExcludedModels []string `json:"excluded_models"`
 	ExcludedUsers  []int    `json:"excluded_users"`
 	AmountUSD      string   `json:"amount_usd"`
+	FullUsage      bool     `json:"full_usage,omitempty"`
 	Description    string   `json:"description"`
 	ValidDays      int      `json:"valid_days"`
 	RequestKey     string   `json:"request_key"`
@@ -84,7 +85,6 @@ var distributionAmount = regexp.MustCompile(`^[0-9]{1,15}(\.[0-9]{1,8})?$`)
 var distributionKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,48}$`)
 
 func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters DividendFilters) (*DividendPlan, error) {
-
 	if start <= 0 || end <= start {
 		return nil, errors.New("请选择有效的消费时间范围")
 	}
@@ -93,6 +93,9 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 	var err error
 	filters.Description = strings.TrimSpace(filters.Description)
 	if month != "" {
+		if filters.FullUsage {
+			return nil, errors.New("消耗全额发放仅适用于自定义发放")
+		}
 		auditExcluded, err = getBillingAuditExcludedGroups(tx, month)
 		if err != nil {
 			return nil, err
@@ -102,16 +105,14 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 			filters.Description = "分红"
 		}
 	} else {
-		if !distributionAmount.MatchString(filters.AmountUSD) || !distributionKey.MatchString(filters.RequestKey) {
+		if !distributionKey.MatchString(filters.RequestKey) || (!filters.FullUsage && !distributionAmount.MatchString(filters.AmountUSD)) {
 			return nil, errors.New("临时额度金额或请求标识无效")
 		}
-		amount, err := decimal.NewFromString(filters.AmountUSD)
-		if err != nil || !amount.IsPositive() {
-			return nil, ErrNoDividend
-		}
-		pool = amount
-		if !pool.IsPositive() {
-			return nil, ErrNoDividend
+		if !filters.FullUsage {
+			pool, err = decimal.NewFromString(filters.AmountUSD)
+			if err != nil || !pool.IsPositive() {
+				return nil, ErrNoDividend
+			}
 		}
 	}
 	if err := validateTemporaryQuota(filters.Description, filters.ValidDays); err != nil {
@@ -136,21 +137,7 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 	slices.Sort(filters.ExcludedModels)
 	filters.ExcludedModels = slices.Compact(filters.ExcludedModels)
 	plan := &DividendPlan{Month: month, StartTime: start, EndTime: end, DividendFilters: filters, Groups: []string{}, Models: []string{}, Users: []DividendUser{}}
-	var rows []struct {
-		UserID    int
-		Username  string
-		Group     string
-		ModelName string
-		Quota     money.USD
-	}
-	groupCol := clause.Column{Table: "quota_data", Name: "group"}
-	// Include historical consumption of deleted users in profit, while only
-	// accounts that still exist can receive a credit.
-	err = tx.Table("quota_data").Joins("LEFT JOIN users ON users.id = quota_data.user_id AND users.deleted_at IS NULL").
-		Select("quota_data.user_id, COALESCE(users.username, '') AS username, ?, quota_data.model_name, "+billingUsageSum+" AS quota", groupCol).
-		Where("quota_data.created_at >= ? AND quota_data.created_at < ?", start, end).
-		Clauses(clause.GroupBy{Columns: []clause.Column{groupCol, {Table: "quota_data", Name: "model_name"}, {Table: "quota_data", Name: "user_id"}, {Table: "users", Name: "username"}}}).
-		Scan(&rows).Error
+	rows, err := dividendUsage(tx, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +177,13 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 	slices.Sort(plan.Models)
 	for _, user := range users {
 		user.Eligible = max(0, user.Eligible)
+		if user.Eligible > math.MaxInt64-plan.Eligible {
+			return nil, errors.New("临时额度超出钱包上限")
+		}
+		if filters.FullUsage && user.Eligible > 0 {
+			user.Dividend = user.Eligible
+			plan.Recipients++
+		}
 		plan.Users = append(plan.Users, *user)
 		plan.Eligible += user.Eligible
 	}
@@ -206,7 +200,10 @@ func buildDividendPlan(tx *gorm.DB, month string, start, end int64, filters Divi
 		plan.Profit = pool
 		plan.AmountUSD = plan.Profit.String()
 	}
-	if pool.IsPositive() && plan.Eligible > 0 {
+	if filters.FullUsage {
+		plan.Distributed = plan.Eligible
+		plan.AmountUSD = plan.Eligible.String()
+	} else if pool.IsPositive() && plan.Eligible > 0 {
 		usd, err := money.FromDecimal(pool)
 		if err != nil {
 			return nil, errors.New("临时额度超出钱包上限")

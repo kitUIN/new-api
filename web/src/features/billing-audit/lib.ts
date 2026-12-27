@@ -49,15 +49,49 @@ export function currentAuditMonth(): string {
 
 export function auditMoney(
   value: string | number,
-  minimumFractionDigits = 2
+  minimumFractionDigits = 2,
+  maximumFractionDigits = 6
 ): string {
   return new Intl.NumberFormat(undefined, {
     style: 'currency',
     currency: 'USD',
     currencyDisplay: 'narrowSymbol',
     minimumFractionDigits,
-    maximumFractionDigits: 6,
+    maximumFractionDigits,
   }).format(Number(value))
+}
+
+export function grantMoney(value: number): string {
+  return auditMoney(value, 2, 9)
+}
+
+// datetime-local drops trailing zero seconds. Always interpret the wall
+// clock in Shanghai, independently of the administrator's browser timezone.
+export function grantTimestamp(value: string): number {
+  if (
+    !isBillingDate(value.slice(0, 10)) ||
+    !/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value.slice(10))
+  )
+    return NaN
+  return Date.parse(`${value}+08:00`) / 1000
+}
+
+export function grantDateTime(timestamp: number): string {
+  return new Date((timestamp + 8 * 3600) * 1000).toISOString().slice(0, 19)
+}
+
+export function grantPeriod(start: string, end: string) {
+  // Both seconds are inclusive on screen. The API uses [start, end).
+  return {
+    start_time: grantTimestamp(start),
+    end_time: grantTimestamp(end) + 1,
+  }
+}
+
+export function monthlyGrantPeriod(month: string) {
+  const next = Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1)
+  const lastDate = new Date(next - 1000).toISOString().slice(0, 10)
+  return { start: `${month}-01T00:00:00`, end: `${lastDate}T23:59:59` }
 }
 
 export function auditTime(timestamp: number): string {

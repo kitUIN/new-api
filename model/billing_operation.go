@@ -1,7 +1,6 @@
 package model
 
 import (
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/money"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -30,17 +29,4 @@ func (c *RelayCharge) ensureRound() {
 
 func (c *RelayCharge) record(tx *gorm.DB, kind string, amount, dividend money.USD, subscription int) error {
 	return tx.Create(&BillingOperation{RoundID: c.RoundID, Step: c.step, RequestID: c.RequestID, Kind: kind, UserID: c.UserID, TokenID: c.TokenID, SubscriptionID: subscription, Amount: amount, DividendAmount: dividend}).Error
-}
-
-func appendUsage(tx *gorm.DB, sample QuotaData) error {
-	sample.CreatedAt -= sample.CreatedAt % 3600
-	data, err := common.Marshal(sample)
-	if err != nil {
-		return err
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
-	return tx.Create(&UsageJournal{ID: id.String(), Payload: string(data)}).Error
 }

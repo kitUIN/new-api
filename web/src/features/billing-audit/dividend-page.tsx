@@ -49,6 +49,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
@@ -64,7 +65,13 @@ import {
   DividendTable,
   DividendTableSkeleton,
 } from './components/dividend-table'
-import { auditMoney, auditTime, isBillingDate } from './lib'
+import {
+  auditTime,
+  grantDateTime,
+  grantMoney,
+  grantPeriod,
+  monthlyGrantPeriod,
+} from './lib'
 import type { DividendFilters, DividendPlan } from './types'
 
 const amountSchema = z
@@ -75,24 +82,28 @@ const amountSchema = z
 const grantSchema = z
   .object({
     amount: z.string(),
+    fullUsage: z.boolean(),
     description: z.string().trim().min(1).max(120),
     days: z
       .string()
       .regex(/^\d+$/)
       .refine((v) => Number(v) <= 36500),
-    start: z.string().refine(isBillingDate),
-    end: z.string().refine(isBillingDate),
+    start: z.string(),
+    end: z.string(),
   })
-  .refine((v) => v.start <= v.end)
+  .refine((v) => {
+    const period = grantPeriod(v.start, v.end)
+    return period.start_time < period.end_time
+  })
 
 function initialFields(month?: string) {
-  const start = month ? `${month}-01` : ''
-  const end = month
-    ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0))
-        .toISOString()
-        .slice(0, 10)
-    : ''
-  return { amount: '', description: month ? '分红' : '', days: '0', start, end }
+  return {
+    amount: '',
+    fullUsage: false,
+    description: month ? '分红' : '',
+    days: '0',
+    ...(month ? monthlyGrantPeriod(month) : { start: '', end: '' }),
+  }
 }
 
 export function DividendPage(props: { month?: string }) {
@@ -106,27 +117,25 @@ export function DividendPage(props: { month?: string }) {
     mode: 'onChange',
   })
   const fields = form.watch()
+  const automatic = Boolean(month) || fields.fullUsage
   const amount = useDebounce(fields.amount, 300)
   const description = useDebounce(fields.description, 300)
   const days = useDebounce(fields.days, 300)
   const editing =
-    amount !== fields.amount ||
+    (!automatic && amount !== fields.amount) ||
     description !== fields.description ||
     days !== fields.days
-  const valid =
-    grantSchema.safeParse(fields).success &&
-    (Boolean(month) || amountSchema.safeParse(fields.amount).success)
-  const startTime = Date.parse(`${fields.start}T00:00:00+08:00`) / 1000
-  const endTime = Date.parse(`${fields.end}T00:00:00+08:00`) / 1000 + 86400
+  const validAmount = automatic || amountSchema.safeParse(fields.amount).success
+  const valid = grantSchema.safeParse(fields).success && validAmount
   const [filters, setFilters] = useState<DividendFilters>({})
   const [confirmation, setConfirmation] = useState<DividendPlan | null>(null)
   const input = {
     ...filters,
     month,
     request_key: requestKey,
-    start_time: startTime,
-    end_time: endTime,
-    amount_usd: amount,
+    ...grantPeriod(fields.start, fields.end),
+    amount_usd: automatic ? '' : amount,
+    full_usage: fields.fullUsage,
     description: description.trim(),
     valid_days: Number(days),
   }
@@ -136,7 +145,16 @@ export function DividendPage(props: { month?: string }) {
     queryKey,
     queryFn: () => getDividendPreview(input),
     enabled: valid && !editing,
-    placeholderData: (previous) => (previous?.paid_at ? undefined : previous),
+    placeholderData: (previous) => {
+      if (
+        previous?.paid_at ||
+        Boolean(previous?.full_usage) !== fields.fullUsage ||
+        previous?.start_time !== input.start_time ||
+        previous.end_time !== input.end_time
+      )
+        return undefined
+      return previous
+    },
     retry: false,
     refetchOnWindowFocus: false,
   })
@@ -284,24 +302,38 @@ export function DividendPage(props: { month?: string }) {
           >
             <div className='grid gap-4 lg:grid-cols-3'>
               <div className='min-w-0 space-y-2'>
-                <Label htmlFor='temporary-amount'>
-                  {t('temporary.amount')} (USD)
-                </Label>
-                {month ? (
-                  <Input
-                    key='monthly'
-                    id='temporary-amount'
-                    readOnly
-                    value={plan?.amount_usd ?? ''}
-                  />
-                ) : (
-                  <Input
-                    key='custom'
-                    id='temporary-amount'
-                    inputMode='decimal'
-                    placeholder='0.00'
-                    {...form.register('amount')}
-                  />
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <Label htmlFor='temporary-amount'>
+                    {t('temporary.amount')} (USD)
+                  </Label>
+                  {!month && (
+                    <Label className='gap-2 text-xs'>
+                      <Switch
+                        size='sm'
+                        checked={fields.fullUsage}
+                        disabled={paid || issue.isPending}
+                        onCheckedChange={(checked) =>
+                          form.setValue('fullUsage', checked)
+                        }
+                      />
+                      {t('temporary.fullUsage')}
+                    </Label>
+                  )}
+                </div>
+                <Input
+                  id='temporary-amount'
+                  inputMode='decimal'
+                  readOnly={automatic}
+                  placeholder={automatic ? '—' : '0.00'}
+                  value={automatic ? (plan?.amount_usd ?? '') : fields.amount}
+                  onChange={(event) =>
+                    form.setValue('amount', event.target.value)
+                  }
+                />
+                {fields.fullUsage && !plan && (
+                  <p className='text-muted-foreground text-xs'>
+                    {t('temporary.fullUsageHint')}
+                  </p>
                 )}
               </div>
               <TemporaryQuotaFields
@@ -314,28 +346,30 @@ export function DividendPage(props: { month?: string }) {
                 onDaysChange={(v) => form.setValue('days', v)}
               />
             </div>
-            <div className='flex flex-wrap items-end gap-3'>
-              <div className='min-w-0 flex-1 space-y-2 sm:max-w-56'>
+            <div className='grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[17rem_17rem_auto]'>
+              <div className='min-w-0 space-y-2'>
                 <Label htmlFor='usage-from'>{t('temporary.from')}</Label>
                 <Input
                   id='usage-from'
-                  type='date'
+                  type='datetime-local'
+                  step={1}
                   readOnly={!!month}
-                  min='2000-01-01'
-                  max={fields.end || '9998-12-31'}
+                  min='2000-01-01T00:00:00'
+                  max={fields.end || '9998-12-31T23:59:59'}
                   {...form.register('start', {
                     onChange: () => setFilters({}),
                   })}
                 />
               </div>
-              <div className='min-w-0 flex-1 space-y-2 sm:max-w-56'>
+              <div className='min-w-0 space-y-2'>
                 <Label htmlFor='usage-to'>{t('temporary.to')}</Label>
                 <Input
                   id='usage-to'
-                  type='date'
+                  type='datetime-local'
+                  step={1}
                   readOnly={!!month}
-                  min={fields.start || '2000-01-01'}
-                  max='9998-12-31'
+                  min={fields.start || '2000-01-01T00:00:00'}
+                  max='9998-12-31T23:59:59'
                   {...form.register('end', { onChange: () => setFilters({}) })}
                 />
               </div>
@@ -345,7 +379,9 @@ export function DividendPage(props: { month?: string }) {
             </div>
             {!valid && (
               <p role='status' className='text-muted-foreground text-sm'>
-                {t('temporary.missing')}
+                {automatic
+                  ? t('temporary.missingAutomatic')
+                  : t('temporary.missing')}
               </p>
             )}
           </fieldset>
@@ -361,6 +397,7 @@ export function DividendPage(props: { month?: string }) {
           {valid && preview.isError && !plan && (
             <ErrorState
               title={t('billingAudit.loadFailed')}
+              description={preview.error.message}
               onRetry={() => void preview.refetch()}
             />
           )}
@@ -524,7 +561,7 @@ export function DividendPage(props: { month?: string }) {
             title={t('dividend.confirm')}
             desc={t('dividend.confirmDetails', {
               count: confirmation.recipients,
-              amount: auditMoney(confirmation.distributed),
+              amount: grantMoney(confirmation.distributed),
             })}
             confirmText={t('dividend.confirm')}
             isLoading={issue.isPending}
@@ -532,12 +569,15 @@ export function DividendPage(props: { month?: string }) {
           >
             <div className='space-y-3'>
               <dl className='bg-muted/40 divide-border/60 divide-y rounded-lg border text-sm'>
-                <div className='flex items-center justify-between px-3.5 py-2.5'>
+                <div className='flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5'>
                   <dt className='text-muted-foreground'>
                     {t('dividend.confirmSummaryMonth')}
+                    <span className='block text-xs'>Asia/Shanghai</span>
                   </dt>
-                  <dd className='font-mono font-medium tabular-nums'>
-                    {fields.start} – {fields.end}
+                  <dd className='text-right font-mono font-medium tabular-nums'>
+                    {grantDateTime(confirmation.start_time).replace('T', ' ')}
+                    <br />
+                    {grantDateTime(confirmation.end_time - 1).replace('T', ' ')}
                   </dd>
                 </div>
                 <div className='flex items-center justify-between gap-3 px-3.5 py-2.5'>
@@ -575,9 +615,14 @@ export function DividendPage(props: { month?: string }) {
                 <div className='flex items-center justify-between px-3.5 py-2.5'>
                   <dt className='font-medium'>
                     {t('dividend.confirmSummaryTotal')}
+                    {confirmation.full_usage && (
+                      <span className='text-muted-foreground block text-xs'>
+                        {t('temporary.fullUsage')}
+                      </span>
+                    )}
                   </dt>
                   <dd className='text-success font-mono text-base font-bold tabular-nums'>
-                    {auditMoney(confirmation.distributed)}
+                    {grantMoney(confirmation.distributed)}
                   </dd>
                 </div>
               </dl>
