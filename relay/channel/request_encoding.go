@@ -89,7 +89,11 @@ func prepareUpstreamJSONBody(c *gin.Context, req *http.Request, info *relaycommo
 		return noop, nil
 	}
 	compression := info.ChannelSetting.GetRequestBodyCompression()
-	compress := compression != "none"
+	// Images endpoints can reject Content-Encoding with HTTP 415. Keep URL
+	// rewriting independent and allow multimodal chat and Responses to compress.
+	compress := compression != "none" &&
+		info.RelayMode != relayconstant.RelayModeImagesGenerations &&
+		info.RelayMode != relayconstant.RelayModeImagesEdits
 	rewrite := info.ChannelSetting.ResponsesImageURLs
 	if !compress && !rewrite {
 		return noop, nil

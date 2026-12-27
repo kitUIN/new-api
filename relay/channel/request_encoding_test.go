@@ -7,12 +7,14 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
@@ -24,21 +26,34 @@ func TestDoRequestRecordsFinalBodyInfo(t *testing.T) {
 	previousMode := common.LogRequestDetailMode.Load()
 	common.LogRequestDetailMode.Store(common.RequestDetailLogOff)
 	t.Cleanup(func() { common.LogRequestDetailMode.Store(previousMode) })
+	imageURL := "data:image/png;base64," + strings.Repeat("A", 2048)
 	for _, tc := range []struct {
-		name, compression, contentType, encoding string
-		payload                                  []byte
-		chunked                                  bool
+		name, path, compression, contentType, encoding string
+		payload                                        []byte
+		chunked, rewrite                               bool
 	}{
 		{name: "default zstd", contentType: "application/json", encoding: "zstd"},
 		{name: "gzip", compression: "gzip", contentType: "application/json", encoding: "gzip"},
 		{name: "disabled", compression: "none", contentType: "application/json", encoding: "identity"},
 		{name: "small", contentType: "application/json", encoding: "identity", payload: []byte(`{"input":"你好"}`)},
 		{name: "chunked multipart", contentType: "multipart/form-data; boundary=test", encoding: "identity", chunked: true},
+		{name: "image generation default zstd", path: "/v1/images/generations", contentType: "application/json", encoding: "identity", rewrite: true},
+		{name: "image generation gzip", path: "/v1/images/generations", compression: "gzip", contentType: "application/json", encoding: "identity"},
+		{name: "image edit zstd", path: "/v1/images/edits", compression: "zstd", contentType: "application/json", encoding: "identity"},
+		{name: "image edit gzip", path: "/v1/images/edits", compression: "gzip", contentType: "application/json", encoding: "identity"},
+		{name: "responses with image", path: "/v1/responses", contentType: "application/json", encoding: "zstd",
+			payload: []byte(`{"input":[{"role":"user","content":[{"type":"input_image","image_url":"` + imageURL + `"}]}]}`)},
+		{name: "chat with image", path: "/v1/chat/completions", compression: "gzip", contentType: "application/json", encoding: "gzip",
+			payload: []byte(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + imageURL + `"}}]}]}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			path := tc.path
+			if path == "" {
+				path = "/v1/responses"
+			}
 			payload := tc.payload
 			if payload == nil {
-				payload = bytes.Repeat([]byte("payload"), 1024)
+				payload = []byte(`{"prompt":"` + strings.Repeat("payload", 256) + `"}`)
 			}
 			received := make(chan common.RequestBodyInfo, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +62,9 @@ func TestDoRequestRecordsFinalBodyInfo(t *testing.T) {
 					t.Error(err)
 				}
 				encoding := r.Header.Get("Content-Encoding")
+				if tc.encoding == "identity" && (encoding != "" || !bytes.Equal(payload, data)) {
+					t.Errorf("expected unchanged body without Content-Encoding, got %d bytes with encoding %q", len(data), encoding)
+				}
 				if encoding == "" {
 					encoding = "identity"
 				}
@@ -55,16 +73,19 @@ func TestDoRequestRecordsFinalBodyInfo(t *testing.T) {
 			}))
 			defer server.Close()
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(payload))
-			req, err := http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(payload))
+			ctx.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+			req, err := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewReader(payload))
 			require.NoError(t, err)
 			if tc.chunked {
 				req.ContentLength = -1
 			}
 			req.Header.Set("Content-Type", tc.contentType)
-			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-				ChannelSetting: dto.ChannelSettings{RequestBodyCompression: tc.compression},
-			}}
+			info := &relaycommon.RelayInfo{
+				RelayMode: relayconstant.Path2RelayMode(path),
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelSetting: dto.ChannelSettings{RequestBodyCompression: tc.compression, ResponsesImageURLs: tc.rewrite},
+				},
+			}
 			resp, err := doRequest(ctx, req, info)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
