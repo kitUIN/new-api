@@ -67,7 +67,10 @@ def check(browser):
             "/api/ticket/unread": {"unread_count": 0},
             "/api/user/refund/pending": {"pending_count": 0},
             "/api/setup": {"status": True},
-            "/api/status": {"system_name": "Fixture", "password_login_enabled": True},
+            "/api/status": {
+                "system_name": "Fixture", "password_login_enabled": True,
+                "chats": [{"Fixture chat": "https://chat.test/"}],
+            },
             "/api/user/self": USER,
             "/api/user/models": ["sample-model"],
             "/api/user/self/groups": {"default": {"ratio": 1, "desc": "", "models": ["sample-model"]}},
@@ -103,7 +106,10 @@ def check(browser):
         expect(drawer).to_have_count(0)
         expect(first.get_by_role("button", name="CC Switch one-click import")).to_have_count(0)
         first.get_by_role("button", name="Open menu").click()
-        page.get_by_role("menuitem", name="CC Switch one-click import").click()
+        menu = page.get_by_role("menu")
+        expect(menu).to_be_visible()
+        expect(menu.get_by_role("menuitem", name="Chat", exact=True)).to_have_count(0)
+        menu.get_by_role("menuitem", name="CC Switch one-click import").click()
         page.locator("#cc-switch-name").fill("Custom name")
         model = page.locator("#cc-switch-model")
         model.fill("custom-model")
