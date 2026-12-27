@@ -194,10 +194,12 @@ export function getFastModeLabel(
   other: LogOtherData | null,
   t: (key: string) => string
 ): string {
-  if (getServiceTierBillingMultiplier(other) <= 1) return ''
-  return getServiceTierLabel(other) === 'ultrafast'
-    ? t('Ultrafast')
-    : t('Fast Mode')
+  const tier = getServiceTierLabel(other)
+  if (tier !== 'fast' && tier !== 'ultrafast') return ''
+  if (other?.service_tier_multiplier === 1) {
+    return tier === 'ultrafast' ? t('Free UltraFast') : t('Free Fast')
+  }
+  return tier === 'ultrafast' ? t('Ultrafast') : t('Fast Mode')
 }
 
 /**

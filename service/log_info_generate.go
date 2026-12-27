@@ -242,7 +242,10 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other map[string]interf
 			other["matched_tier"] = snap.EstimatedTier
 		}
 	}
-	if relayInfo.ChannelMeta != nil && relaycommon.SupportsOpenAIServiceTierBilling(relayInfo.ChannelType) {
+	if relayInfo.ForcedServiceTier != "" {
+		other["service_tier"] = relayInfo.ForcedServiceTier
+		other["service_tier_multiplier"] = 1.0
+	} else if relayInfo.ChannelMeta != nil && relaycommon.SupportsOpenAIServiceTierBilling(relayInfo.ChannelType) {
 		multiplier := relayInfo.GetServiceTierBillingMultiplier()
 		serviceTier := "default"
 		if multiplier > 1 {

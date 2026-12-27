@@ -114,15 +114,21 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		}
 		if len(filteredResponsesToolTypes) == 0 && storage.IsDisk() && !channel.UseResponsesWebSocket(info) {
 			// The request owns storage across retries. Do not transfer Close to HTTP.
-			requestBody = common.ReaderOnly(storage)
+			requestBody, err = passthroughTextBody(storage, info.ChannelOtherSettings)
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
 		} else {
 			rawBody, err := storage.Bytes()
 			if err != nil {
 				return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
 			}
-			jsonData := rawBody
+			jsonData, err := relaycommon.RemoveDisabledFields(rawBody, info.ChannelOtherSettings, true)
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
 			if len(filteredResponsesToolTypes) > 0 {
-				jsonData, err = removeResponsesToolsFromBody(rawBody, filteredResponsesToolTypes...)
+				jsonData, err = removeResponsesToolsFromBody(jsonData, filteredResponsesToolTypes...)
 				if err != nil {
 					return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 				}
@@ -155,7 +161,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		// apply param override
 		if len(info.ParamOverride) > 0 {
 			stageStart = time.Now()
-			jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
+			jsonData, err = applyTextParamOverride(jsonData, info)
 			info.RecordPreparationDuration("param_override", time.Since(stageStart))
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)

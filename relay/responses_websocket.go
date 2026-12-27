@@ -922,7 +922,7 @@ func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 		return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 	if len(round.ParamOverride) > 0 {
-		payload, err = relaycommon.ApplyParamOverrideWithRelayInfo(payload, round)
+		payload, err = applyTextParamOverride(payload, round)
 		if err != nil {
 			return nil, nil, newAPIErrorFromParamOverride(err)
 		}

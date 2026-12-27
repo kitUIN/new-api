@@ -924,6 +924,15 @@ func (channel *Channel) ValidateSettings() error {
 		if err := common.UnmarshalJsonStr(channel.OtherSettings, &settings); err != nil {
 			return err
 		}
+		if settings.ServiceTierMode != "" && !settings.ServiceTierMode.Valid() {
+			return errors.New("invalid service_tier_mode")
+		}
+		if change := settings.ServiceTierSchedule; change != nil {
+			const lastSecondUTC8 = 253402271999 // 9999-12-31 23:59:59 UTC+8
+			if !change.Mode.Valid() || change.At <= 0 || change.At > lastSecondUTC8 {
+				return errors.New("service_tier_schedule requires a valid mode and a Unix timestamp in seconds")
+			}
+		}
 		for _, userID := range settings.DisabledUserIDs {
 			if userID <= 0 {
 				return errors.New("disabled_user_ids must contain only positive integers")

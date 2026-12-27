@@ -76,6 +76,28 @@ func TestPrepareResponsesWebSocketRoundPreservesEnvelopeAndExplicitZero(t *testi
 	require.JSONEq(t, `"evt_1"`, string(output["client_event_id"]))
 }
 
+func TestResponsesWebSocketScheduledTierUsesRoundStart(t *testing.T) {
+	c, connection := newResponsesWebSocketTestContext(t)
+	at := time.Now().Unix() - 60
+	connection.StartTime = time.Unix(at-60, 0)
+	common.SetContextKey(c, constant.ContextKeyRequestStartTime, connection.StartTime)
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{
+		ServiceTierMode: dto.ServiceTierFast, ServiceTierSchedule: &dto.ServiceTierSchedule{At: at, Mode: dto.ServiceTierPassthrough},
+	})
+	connection.InitChannelMeta(c)
+	require.Equal(t, "fast", connection.ForcedServiceTier)
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":[],"service_tier":"ultrafast"}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	round, payload, apiErr := prepareResponsesWebSocketRound(c, connection, event, raw, 2)
+	require.Nil(t, apiErr)
+	require.Empty(t, round.ForcedServiceTier)
+	require.Equal(t, 8.0, round.GetServiceTierBillingMultiplier())
+	var output map[string]json.RawMessage
+	require.NoError(t, common.Unmarshal(payload, &output))
+	require.JSONEq(t, `"ultrafast"`, string(output["service_tier"]))
+}
+
 func TestResponsesWebSocketWarmupMarkerIsPerRound(t *testing.T) {
 	c, info := newResponsesWebSocketTestContext(t)
 	for i, raw := range []string{

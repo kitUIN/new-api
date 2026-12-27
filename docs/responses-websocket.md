@@ -268,7 +268,7 @@ PY
 ### 本地 OpenAI OAuth 账号的续接与结算
 
 - 直连 Codex 的 HTTP 请求和 WebSocket `response.create`（含预热）统一发送 `stream: true`、`store: false`。客户端仍按原请求接收 JSON、SSE 或 WS 事件。Compact 不发送这两个字段。手填密钥的 Codex 渠道沿用原行为。
-- 普通 Responses 请求缺省 `instructions` 时不补空字符串。保留客户端提供的 `prompt_cache_options`、`request_country` 和 `access_programs`。流式选项只保留 `stream_options.reasoning_summary_delivery: "sequential_cutoff"`。默认仍过滤 `service_tier`，可通过渠道的 `allow_service_tier` 开关允许转发。
+- 普通 Responses 请求缺省 `instructions` 时不补空字符串。保留客户端提供的 `prompt_cache_options`、`request_country` 和 `access_programs`。流式选项只保留 `stream_options.reasoning_summary_delivery: "sequential_cutoff"`。每轮按开始时间应用[渠道的服务层级和定时切换设置](upstream-usage.md)，固定 `fast` 或 `ultrafast` 时不收取加速费。
 - 客户端传入 `previous_response_id` 时，网关会核对本站用户、令牌、实际分组和本地上游账号。归属记录有效期一小时。启用 Redis 时由各节点共享，未启用时仅保存在本进程内。升级前的响应、已过期或无法验证的记录不能续接，网关会返回 400。此时请清空父响应 ID 并发送完整历史。渠道偏好和连接复用仍需分别检查。普通 HTTP 直连依然要求完整历史。
 - 对 HTTP、SSE、WebSocket 及其桥接请求，`response.failed`、终止错误和取消事件带有有效用量时按已报告的用量结算一次，保留客户端错误，不再重放。终帧未提供有效计数时使用本轮已报告的累计用量。无用量时退回预扣。其他渠道沿用原有错误退款规则。
 - 只有 `total_tokens` 且缺少可核对的输入输出拆分时，结算按输入 token 计，日志标明 `codex_total_only`，保留客户端的原始用量格式。图片工具按实际返回的结果去重，按每张图的质量和尺寸分别计费。失败或没有产物的图片项不加收图片费。

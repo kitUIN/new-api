@@ -38,6 +38,31 @@ func shouldConvertChatToResponses(info *relaycommon.RelayInfo, request *dto.Gene
 		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)
 }
 
+func passthroughTextBody(storage common.BodyStorage, settings dto.ChannelOtherSettings) (io.Reader, error) {
+	if settings.ResolveServiceTierMode(true) == dto.ServiceTierPassthrough {
+		return common.ReaderOnly(storage), nil
+	}
+	body, err := storage.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	body, err = relaycommon.RemoveDisabledFields(body, settings, true)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewBuffer(body), nil
+}
+
+// Keep an explicit tier policy authoritative even if a parameter override
+// sets or deletes service_tier. Other fields retain their override values.
+func applyTextParamOverride(data []byte, info *relaycommon.RelayInfo) ([]byte, error) {
+	result, err := relaycommon.ApplyParamOverrideWithRelayInfo(data, info)
+	if err != nil {
+		return nil, err
+	}
+	return relaycommon.RemoveDisabledFields(result, info.ChannelOtherSettings, true)
+}
+
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -122,7 +147,10 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 				println("requestBody: ", string(debugBytes))
 			}
 		}
-		requestBody = common.ReaderOnly(storage)
+		requestBody, err = passthroughTextBody(storage, info.ChannelOtherSettings)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
 	} else {
 		convertedRequest, err := adaptor.ConvertOpenAIRequest(c, info, request)
 		if err != nil {
@@ -185,7 +213,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 		// apply param override
 		if len(info.ParamOverride) > 0 {
-			jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
+			jsonData, err = applyTextParamOverride(jsonData, info)
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}

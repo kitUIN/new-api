@@ -17,6 +17,42 @@ func TestRemoveDisabledFieldsPreservesUnchangedJSON(t *testing.T) {
 	require.True(t, &input[0] == &out[0], "no-op filtering should reuse the original bytes")
 }
 
+func TestServiceTierModes(t *testing.T) {
+	const original = `{"service_tier":"priority","input":{"service_tier":"nested","id":9007199254740993},"speed":"fast","store":false}`
+	for _, tc := range []struct {
+		mode dto.ServiceTierMode
+		want string
+	}{
+		{dto.ServiceTierDisabled, ""},
+		{dto.ServiceTierPassthrough, "priority"},
+		{dto.ServiceTierFast, "fast"},
+		{dto.ServiceTierUltrafast, "ultrafast"},
+	} {
+		for _, raw := range []bool{false, true} {
+			settings := dto.ChannelOtherSettings{ServiceTierMode: tc.mode, AllowServiceTier: tc.mode != dto.ServiceTierPassthrough}
+			body := []byte(original)
+			out, err := RemoveDisabledFields(body, settings, raw)
+			require.NoError(t, err)
+			require.Equal(t, original, string(body))
+			require.Equal(t, tc.want, gjson.GetBytes(out, "service_tier").Str)
+			require.Equal(t, tc.want != "", gjson.GetBytes(out, "service_tier").Exists())
+			require.Equal(t, raw, gjson.GetBytes(out, "speed").Exists())
+			require.Equal(t, "false", gjson.GetBytes(out, "store").Raw)
+			require.Equal(t, gjson.Get(original, "input").Raw, gjson.GetBytes(out, "input").Raw)
+			out, err = RemoveDisabledFields([]byte(`{"temperature":0}`), settings, raw)
+			require.NoError(t, err)
+			require.Equal(t, tc.mode.IsForced(), gjson.GetBytes(out, "service_tier").Exists())
+			if tc.mode.IsForced() {
+				require.Equal(t, tc.want, gjson.GetBytes(out, "service_tier").Str)
+			}
+		}
+	}
+	out, err := RemoveDisabledFields([]byte(`{"service_tier":"priority","service_\u0074ier":"fast"}`),
+		dto.ChannelOtherSettings{ServiceTierMode: dto.ServiceTierUltrafast}, true)
+	require.NoError(t, err)
+	require.Equal(t, `{"service_tier":"ultrafast"}`, string(out))
+}
+
 func TestRemoveDisabledFieldsPreservesRawValuesWhenChanged(t *testing.T) {
 	input := []byte(`{"service_tier":"priority","safety_identifier":"private","store":false,"stream_options":{"include_obfuscation":false,"include_usage":false},"input":{"id":9007199254740993,"zero":0,"exponent":1e+09,"flag":false}}`)
 	original := string(input)

@@ -232,7 +232,7 @@ type ClaudeRequest struct {
 	// This field is filtered by default and can be enabled via channel setting allow_speed.
 	Speed json.RawMessage `json:"speed,omitempty"`
 	// ServiceTier specifies upstream service level and may affect billing.
-	// This field is filtered by default and can be enabled via channel setting allow_service_tier.
+	// Channel service_tier_mode controls filtering, passthrough or a fixed tier.
 	ServiceTier string `json:"service_tier,omitempty"`
 }
 

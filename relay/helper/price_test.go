@@ -253,6 +253,11 @@ func TestModelPriceHelperOpenAIFastModeMultipliers(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, multiplier, info.GetServiceTierBillingMultiplier())
 			require.Equal(t, billingexpr.QuotaRound(standardPrice.QuotaToPreConsume.Float64()*multiplier), price.QuotaToPreConsume)
+			ctx := newOpenAIFastPricingContext(body)
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{ServiceTierMode: dto.ServiceTierMode(tier)})
+			price, err = ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+			require.NoError(t, err)
+			require.Equal(t, standardPrice.QuotaToPreConsume, price.QuotaToPreConsume)
 		})
 	}
 }
@@ -277,19 +282,24 @@ func TestModelPriceHelperTieredFastModeDoesNotStackExistingTierRule(t *testing.T
 	for _, tc := range []struct {
 		channelType int
 		tier        string
+		mode        dto.ServiceTierMode
 		multiplier  float64
 	}{
-		{constant.ChannelTypeOpenAI, "fast", 2.5},
-		{constant.ChannelTypeOpenAI, "ultrafast", 8},
-		{constant.ChannelTypeCodex, "priority", 2.5},
-		{constant.ChannelTypeCodex, "ultrafast", 8},
+		{constant.ChannelTypeOpenAI, "fast", "", 2.5},
+		{constant.ChannelTypeOpenAI, "ultrafast", "", 8},
+		{constant.ChannelTypeCodex, "priority", dto.ServiceTierPassthrough, 2.5},
+		{constant.ChannelTypeCodex, "ultrafast", dto.ServiceTierPassthrough, 8},
+		{constant.ChannelTypeOpenAI, "ultrafast", dto.ServiceTierFast, 1},
+		{constant.ChannelTypeCodex, "priority", dto.ServiceTierUltrafast, 1},
 	} {
-		t.Run(constant.GetChannelTypeName(tc.channelType)+"/"+tc.tier, func(t *testing.T) {
+		t.Run(constant.GetChannelTypeName(tc.channelType)+"/"+tc.tier+"/"+string(tc.mode), func(t *testing.T) {
 			body, err := common.Marshal(map[string]string{"service_tier": tc.tier})
 			require.NoError(t, err)
 			ctx := newOpenAIFastPricingContext(body)
 			common.SetContextKey(ctx, constant.ContextKeyChannelType, tc.channelType)
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{ServiceTierMode: tc.mode, AllowServiceTier: true})
 			info := &relaycommon.RelayInfo{
+				Request:         &dto.OpenAIResponsesRequest{ServiceTier: tc.tier},
 				OriginModelName: modelName,
 				UserGroup:       "default",
 				UsingGroup:      "default",

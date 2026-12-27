@@ -143,11 +143,18 @@ func TestManagedCodexResponsesWireFields(t *testing.T) {
 	for _, tc := range []struct {
 		name                               string
 		ws, passthrough, allowTier, manual bool
+		mode                               dto.ServiceTierMode
+		wantTier                           string
 	}{
 		{name: "http"},
-		{name: "http priority", allowTier: true},
-		{name: "http passthrough", passthrough: true},
+		{name: "http priority", allowTier: true, wantTier: "priority"},
+		{name: "http passthrough", passthrough: true, wantTier: "priority"},
+		{name: "raw http disabled", passthrough: true, mode: dto.ServiceTierDisabled},
+		{name: "raw http ultrafast", passthrough: true, mode: dto.ServiceTierUltrafast, wantTier: "ultrafast"},
+		{name: "http fast", mode: dto.ServiceTierFast, wantTier: "priority"},
 		{name: "ws", ws: true},
+		{name: "ws ultrafast", ws: true, mode: dto.ServiceTierUltrafast, wantTier: "ultrafast"},
+		{name: "ws fast", ws: true, mode: dto.ServiceTierFast, wantTier: "priority"},
 		{name: "manual key", manual: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,7 +167,10 @@ func TestManagedCodexResponsesWireFields(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyChannelKey, `{"access_token":"local","account_id":"test"}`)
 			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
 			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.passthrough, RequestBodyCompression: "none"})
-			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allowTier})
+			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allowTier, ServiceTierMode: tc.mode})
+			if tc.mode.IsForced() && !tc.passthrough {
+				common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"service_tier": "flex"})
+			}
 			var got []byte
 			if tc.ws {
 				raw := []byte(`{"type":"response.create","generate":false,` + body[1:])
@@ -182,7 +192,8 @@ func TestManagedCodexResponsesWireFields(t *testing.T) {
 				got = <-sent
 			}
 			out := gjson.ParseBytes(got)
-			require.Equal(t, tc.allowTier || tc.passthrough, out.Get("service_tier").Exists())
+			require.Equal(t, tc.wantTier != "", out.Get("service_tier").Exists())
+			require.Equal(t, tc.wantTier, out.Get("service_tier").Str)
 			require.JSONEq(t, gjson.Get(body, "input").Raw, out.Get("input").Raw)
 			if tc.manual {
 				require.Equal(t, `""`, out.Get("instructions").Raw)

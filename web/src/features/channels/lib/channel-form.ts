@@ -26,14 +26,16 @@ import {
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
-import type {
-  AddChannelRequest,
-  BalanceQueryConfig,
-  Channel,
-  ChannelClientAccess,
-  ChannelRequestBodyCompression,
-  GroupQueryConfig,
-  ProviderRow,
+import {
+  serviceTierModeSchema,
+  type AddChannelRequest,
+  type BalanceQueryConfig,
+  type Channel,
+  type ChannelClientAccess,
+  type ChannelRequestBodyCompression,
+  type ChannelServiceTierMode,
+  type GroupQueryConfig,
+  type ProviderRow,
 } from '../types'
 
 // ============================================================================
@@ -43,6 +45,22 @@ import type {
 const clientAccessSchema = z.enum(['unrestricted', 'deny', 'allow_only'])
 const disabledUserIdsSchema = z.array(z.number().int().positive())
 const requestBodyCompressionSchema = z.enum(['none', 'gzip', 'zstd'])
+const storedTierSchedule = z.object({
+  at: z.number().int().positive().max(253402271999),
+  mode: serviceTierModeSchema,
+})
+
+// The channel editor uses the same UTC+8 wall clock as timed pricing.
+function tierSwitchTime(seconds: number): string {
+  return new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 19)
+}
+
+function tierSwitchTimestamp(input: string): number {
+  const full = input.length === 16 ? `${input}:00` : input
+  const seconds = Date.parse(`${full}+08:00`) / 1000
+  if (!Number.isFinite(seconds) || tierSwitchTime(seconds) !== full) return NaN
+  return seconds
+}
 
 function parseRequestBodyCompression(
   value: unknown,
@@ -376,7 +394,10 @@ export const channelFormSchema = z
     use_responses_websocket: z.boolean().optional(),
     reuse_responses_websocket: z.boolean().optional(),
     // Field passthrough controls (stored in settings JSON)
-    allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
+    service_tier_mode: serviceTierModeSchema.optional(),
+    service_tier_schedule: z
+      .object({ at: z.string(), mode: serviceTierModeSchema })
+      .nullish(),
     disable_store: z.boolean().optional(), // OpenAI only
     allow_safety_identifier: z.boolean().optional(), // OpenAI only
     allow_include_obfuscation: z.boolean().optional(), // OpenAI: include usage obfuscation
@@ -451,6 +472,17 @@ export const channelFormSchema = z
     group_query_last_error: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.service_tier_schedule && [1, 14, 57].includes(data.type)) {
+      const at = tierSwitchTimestamp(data.service_tier_schedule.at)
+      if (!Number.isFinite(at) || at * 1000 <= Date.now()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['service_tier_schedule', 'at'],
+          message: 'Choose a future switch time.',
+        })
+      }
+    }
+
     if ([3, 8, 36, 45].includes(data.type) && !data.base_url?.trim()) {
       addRequiredIssue(
         ctx,
@@ -568,7 +600,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   use_responses_websocket: false,
   reuse_responses_websocket: true,
   // Field passthrough controls
-  allow_service_tier: false,
+  service_tier_mode: 'disabled',
+  service_tier_schedule: null,
   disable_store: false,
   allow_safety_identifier: false,
   allow_include_obfuscation: false,
@@ -841,7 +874,12 @@ export function transformChannelToFormDefaults(
   let azureResponsesVersion = ''
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
-  let allowServiceTier = channel.type === 57 && !!channel.openai_account_id
+  let serviceTierMode: ChannelServiceTierMode =
+    extraSettings.pass_through_body_enabled ||
+    (channel.type === 57 && !!channel.openai_account_id)
+      ? 'passthrough'
+      : 'disabled'
+  let serviceTierSchedule: ChannelFormValues['service_tier_schedule'] = null
   let disableStore = false
   let allowSafetyIdentifier = false
   let allowIncludeObfuscation = false
@@ -875,8 +913,25 @@ export function transformChannelToFormDefaults(
         : ''
     isEnterpriseAccount = parsed.openrouter_enterprise === true
     awsKeyType = parsed.aws_key_type === 'api_key' ? 'api_key' : 'ak_sk'
-    if (typeof parsed.allow_service_tier === 'boolean') {
-      allowServiceTier = parsed.allow_service_tier
+    const tierMode = serviceTierModeSchema.safeParse(parsed.service_tier_mode)
+    if (tierMode.success) {
+      serviceTierMode = tierMode.data
+    } else if (
+      !extraSettings.pass_through_body_enabled &&
+      typeof parsed.allow_service_tier === 'boolean'
+    ) {
+      serviceTierMode = parsed.allow_service_tier ? 'passthrough' : 'disabled'
+    }
+    const schedule = storedTierSchedule.safeParse(parsed.service_tier_schedule)
+    if (schedule.success) {
+      if (schedule.data.at * 1000 <= Date.now()) {
+        serviceTierMode = schedule.data.mode
+      } else {
+        serviceTierSchedule = {
+          at: tierSwitchTime(schedule.data.at),
+          mode: schedule.data.mode,
+        }
+      }
     }
     disableStore = parsed.disable_store === true
     allowSafetyIdentifier = parsed.allow_safety_identifier === true
@@ -964,7 +1019,8 @@ export function transformChannelToFormDefaults(
     use_responses_websocket: useResponsesWebSocket,
     reuse_responses_websocket: reuseResponsesWebSocket,
     aws_key_type: awsKeyType,
-    allow_service_tier: allowServiceTier,
+    service_tier_mode: serviceTierMode,
+    service_tier_schedule: serviceTierSchedule,
     disable_store: disableStore,
     allow_include_obfuscation: allowIncludeObfuscation,
     allow_inference_geo: allowInferenceGeo,
@@ -1054,11 +1110,22 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   }
 
   // Field passthrough controls:
-  // - OpenAI, Anthropic and Codex: allow_service_tier
+  // - OpenAI, Anthropic and Codex: service_tier_mode and legacy switch
   // - OpenAI only: disable_store, allow_safety_identifier
+  delete settingsObj.service_tier_schedule
   if (formData.type === 1 || formData.type === 14 || formData.type === 57) {
-    settingsObj.allow_service_tier = formData.allow_service_tier === true
-  } else if ('allow_service_tier' in settingsObj) {
+    settingsObj.service_tier_mode = formData.service_tier_mode ?? 'disabled'
+    settingsObj.allow_service_tier =
+      formData.service_tier_mode === 'passthrough'
+    const schedule = formData.service_tier_schedule
+    if (schedule) {
+      settingsObj.service_tier_schedule = {
+        at: tierSwitchTimestamp(schedule.at),
+        mode: schedule.mode,
+      }
+    }
+  } else {
+    delete settingsObj.service_tier_mode
     delete settingsObj.allow_service_tier
   }
 

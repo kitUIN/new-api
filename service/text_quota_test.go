@@ -380,22 +380,26 @@ func TestCodexResponsesServiceTierSettlement(t *testing.T) {
 	for _, tc := range []struct {
 		name, tier string
 		allow      bool
+		mode       dto.ServiceTierMode
 		wantTier   string
 		multiplier float64
 		wantUSD    string
 	}{
-		{"priority", "priority", true, "fast", 2.5, "0.075355"},
-		{"fast", "fast", true, "fast", 2.5, "0.075355"},
-		{"ultrafast", "ultrafast", true, "ultrafast", 8, "0.241136"},
-		{"filtered", "priority", false, "default", 1, "0.030142"},
-		{"absent", "", true, "default", 1, "0.030142"},
+		{"priority", "priority", true, "", "fast", 2.5, "0.075355"},
+		{"fast", "fast", true, "", "fast", 2.5, "0.075355"},
+		{"ultrafast", "ultrafast", true, "", "ultrafast", 8, "0.241136"},
+		{"filtered", "priority", false, "", "default", 1, "0.030142"},
+		{"absent", "", true, "", "default", 1, "0.030142"},
+		{"free fast", "ultrafast", true, dto.ServiceTierFast, "fast", 1, "0.030142"},
+		{"free ultrafast", "", false, dto.ServiceTierUltrafast, "ultrafast", 1, "0.030142"},
+		{"free priority upgrade", "priority", true, dto.ServiceTierUltrafast, "ultrafast", 1, "0.030142"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = httptest.NewRequest("POST", "/v1/responses", nil)
 			common.SetContextKey(ctx, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
 			common.SetContextKey(ctx, constant.ContextKeyChannelOpenAIAccountID, 1)
-			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allow})
+			common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AllowServiceTier: tc.allow, ServiceTierMode: tc.mode})
 			info := relaycommon.GenRelayInfoResponses(ctx, &dto.OpenAIResponsesRequest{ServiceTier: tc.tier})
 			info.InitChannelMeta(ctx)
 			info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{

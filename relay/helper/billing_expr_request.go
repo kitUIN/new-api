@@ -8,7 +8,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/sjson"
 )
 
 func ResolveIncomingBillingExprRequestInput(c *gin.Context, info *relaycommon.RelayInfo) (billingexpr.RequestInput, error) {
@@ -57,7 +56,8 @@ func RemoveServiceTierFromBillingExprRequestInput(input billingexpr.RequestInput
 		return input, nil
 	}
 
-	bodyBytes, err := sjson.DeleteBytes(input.Body, "service_tier")
+	// Match the outbound filter even for duplicate or escaped field names.
+	bodyBytes, err := relaycommon.RemoveDisabledFields(input.Body, dto.ChannelOtherSettings{ServiceTierMode: dto.ServiceTierDisabled}, true)
 	if err != nil {
 		return billingexpr.RequestInput{}, err
 	}

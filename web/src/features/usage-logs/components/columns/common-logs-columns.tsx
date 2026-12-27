@@ -103,21 +103,40 @@ function renderFastModeIcon(
   if (!label) return null
 
   const isUltrafast = getServiceTierLabel(other) === 'ultrafast'
+  const isFree = other?.service_tier_multiplier === 1
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center',
-        isUltrafast ? 'text-purple-400 dark:text-purple-300' : 'text-amber-500'
-      )}
-      role='img'
-      aria-label={label}
-      title={label}
-    >
-      <Zap className='size-3 fill-current' aria-hidden='true' />
-      {isUltrafast && (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            className={cn(
+              'relative inline-flex shrink-0 cursor-help items-center',
+              isFree && 'pr-1.5',
+              isUltrafast
+                ? 'text-purple-400 dark:text-purple-300'
+                : 'text-amber-500'
+            )}
+            role='img'
+            aria-label={label}
+            tabIndex={0}
+          />
+        }
+      >
         <Zap className='size-3 fill-current' aria-hidden='true' />
-      )}
-    </span>
+        {isUltrafast && (
+          <Zap className='size-3 fill-current' aria-hidden='true' />
+        )}
+        {isFree && (
+          <span
+            aria-hidden='true'
+            className='absolute -top-0.5 right-0 font-sans text-xs leading-none font-bold'
+          >
+            *
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -566,8 +585,13 @@ export function buildDetailSegments(
   const tieredSummary = getTieredBillingSummary(other)
   const serviceTier = getServiceTierLabel(other)
   let acceleratedTierLabel: string | undefined
-  if (serviceTier === 'ultrafast') acceleratedTierLabel = t('Ultrafast')
-  if (serviceTier === 'fast') acceleratedTierLabel = t('Fast')
+  if (other.service_tier_multiplier === 1) {
+    acceleratedTierLabel = getFastModeLabel(other, t)
+  } else if (serviceTier === 'ultrafast') {
+    acceleratedTierLabel = t('Ultrafast')
+  } else if (serviceTier === 'fast') {
+    acceleratedTierLabel = t('Fast')
+  }
   // Regular model requests can also report web_search as a tool call.
   if (other.request_path === '/v1/alpha/search') {
     segments.push({ text: t('usageLogs.webSearch') })
@@ -1783,19 +1807,18 @@ function createCommonLogsColumns(
 
         return (
           <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <div
-                    tabIndex={0}
-                    className='flex cursor-help flex-col gap-0.5 font-mono tabular-nums'
-                  />
-                }
-              >
-                <span className='border-border/80 bg-muted/60 inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold'>
+            <span className='border-border/80 bg-muted/60 inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums'>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      tabIndex={0}
+                      className='inline-flex cursor-help items-center gap-1'
+                    />
+                  }
+                >
                   {formatLogQuota(quota)}
                   {trafficIcon}
-                  {tierIcon}
                   {temporaryUsed > 0 && (
                     <Coins
                       className='size-3 shrink-0 text-teal-600 dark:text-teal-400'
@@ -1803,10 +1826,11 @@ function createCommonLogsColumns(
                       aria-label={`${temporaryLabel}: ${formatLogQuota(temporaryUsed)}`}
                     />
                   )}
-                </span>
-              </TooltipTrigger>
-              {costTooltip}
-            </Tooltip>
+                </TooltipTrigger>
+                {costTooltip}
+              </Tooltip>
+              {tierIcon}
+            </span>
           </TooltipProvider>
         )
       },

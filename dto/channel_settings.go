@@ -50,10 +50,55 @@ const (
 	AwsKeyTypeApiKey AwsKeyType = "api_key"
 )
 
+type ServiceTierMode string
+
+const (
+	ServiceTierDisabled    ServiceTierMode = "disabled"
+	ServiceTierPassthrough ServiceTierMode = "passthrough"
+	ServiceTierFast        ServiceTierMode = "fast"
+	ServiceTierUltrafast   ServiceTierMode = "ultrafast"
+)
+
+func (mode ServiceTierMode) IsForced() bool {
+	return mode == ServiceTierFast || mode == ServiceTierUltrafast
+}
+
+func (mode ServiceTierMode) Valid() bool {
+	return mode == ServiceTierDisabled || mode == ServiceTierPassthrough || mode.IsForced()
+}
+
+type ServiceTierSchedule struct {
+	At   int64           `json:"at"` // Unix seconds, inclusive
+	Mode ServiceTierMode `json:"mode"`
+}
+
+// Resolve the one-time change on a copy. Cached channels and other in-flight
+// requests must retain the schedule until their own start time is evaluated.
+func (s ChannelOtherSettings) WithServiceTierAt(unix int64) ChannelOtherSettings {
+	if change := s.ServiceTierSchedule; change != nil && unix >= change.At {
+		s.ServiceTierMode = change.Mode
+	}
+	return s
+}
+
+// Explicit modes also apply to raw bodies. Keep the original passthrough
+// precedence for channels saved before service_tier_mode was introduced.
+func (s ChannelOtherSettings) ResolveServiceTierMode(bodyPassthrough bool) ServiceTierMode {
+	if s.ServiceTierMode != "" {
+		return s.ServiceTierMode
+	}
+	if s.AllowServiceTier || bodyPassthrough {
+		return ServiceTierPassthrough
+	}
+	return ServiceTierDisabled
+}
+
 type ChannelOtherSettings struct {
 	HideGroupConcurrency bool                       `json:"hide_group_concurrency,omitempty"`
 	ClientRestrictions   *ChannelClientRestrictions `json:"client_restrictions,omitempty"`
 	DisabledUserIDs      []int                      `json:"disabled_user_ids,omitempty"`
+	ServiceTierMode      ServiceTierMode            `json:"service_tier_mode,omitempty"`
+	ServiceTierSchedule  *ServiceTierSchedule       `json:"service_tier_schedule,omitempty"`
 
 	DisableClaudeCode                     bool          `json:"disable_claude_code,omitempty"`
 	AzureResponsesVersion                 string        `json:"azure_responses_version,omitempty"`
@@ -63,7 +108,7 @@ type ChannelOtherSettings struct {
 	VertexKeyType                         VertexKeyType `json:"vertex_key_type,omitempty"` // "json" or "api_key"
 	OpenRouterEnterprise                  *bool         `json:"openrouter_enterprise,omitempty"`
 	ClaudeBetaQuery                       bool          `json:"claude_beta_query,omitempty"`         // Claude 渠道是否强制追加 ?beta=true
-	AllowServiceTier                      bool          `json:"allow_service_tier"`                  // 是否允许 service_tier 透传（默认过滤以避免额外计费）
+	AllowServiceTier                      bool          `json:"allow_service_tier"`                  // 兼容旧版渠道开关
 	AllowInferenceGeo                     bool          `json:"allow_inference_geo,omitempty"`       // 是否允许 inference_geo 透传（仅 Claude，默认过滤以满足数据驻留合规
 	AllowSpeed                            bool          `json:"allow_speed,omitempty"`               // 是否允许 speed 透传（仅 Claude，默认过滤以避免意外切换推理速度模式）
 	AllowSafetyIdentifier                 bool          `json:"allow_safety_identifier,omitempty"`   // 是否允许 safety_identifier 透传（默认过滤以保护用户隐私）

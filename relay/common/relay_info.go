@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 type ThinkingContentInfo struct {
@@ -199,6 +200,7 @@ type RelayInfo struct {
 	// ReasoningEffortAuto 表示思考等级由系统自动填充或调整
 	ReasoningEffortAuto           bool
 	ServiceTier                   string
+	ForcedServiceTier             string
 	ServiceTierPassthroughEnabled bool
 	ServiceTierBillingMultiplier  float64
 	UserSetting                   dto.UserSetting
@@ -305,10 +307,7 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 		channelMeta.ChannelSetting = channelSetting
 	}
 
-	channelOtherSettings, ok := common.GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
-	if ok {
-		channelMeta.ChannelOtherSettings = channelOtherSettings
-	}
+	channelMeta.ChannelOtherSettings = info.channelSettingsAtStart(c)
 
 	if streamSupportedChannels[channelMeta.ChannelType] {
 		channelMeta.SupportStreamOptions = true
@@ -992,99 +991,63 @@ func possibleDisabledField(data []byte, disabled map[string]bool, checkOptions b
 }
 
 // RemoveDisabledFields 从请求 JSON 数据中移除渠道设置中禁用的字段
-// service_tier: 服务层级字段，可能导致额外计费（OpenAI、Claude、Responses API 支持）
+// service_tier: 服务层级按渠道设置过滤、透传或固定（OpenAI、Claude、Responses API 支持）
 // inference_geo: Claude 数据驻留推理区域字段（仅 Claude 支持，默认过滤）
 // speed: Claude 推理速度模式字段（仅 Claude 支持，默认过滤）
 // store: 数据存储授权字段，涉及用户隐私（仅 OpenAI、Responses API 支持，默认允许透传，禁用后可能导致 Codex 无法使用）
 // safety_identifier: 安全标识符，用于向 OpenAI 报告违规用户（仅 OpenAI 支持，涉及用户隐私）
 // stream_options.include_obfuscation: 响应流混淆控制字段（仅 OpenAI Responses API 支持）
 func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOtherSettings, channelPassThroughEnabled bool) ([]byte, error) {
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelPassThroughEnabled {
+	passthrough := model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelPassThroughEnabled
+	mode := channelOtherSettings.ResolveServiceTierMode(passthrough)
+	if passthrough && mode == dto.ServiceTierPassthrough {
 		return jsonData, nil
 	}
 
 	// Probe only the top-level fields first. Most requests need no filtering;
 	// avoid decoding and re-encoding their (potentially multi-MB) input images.
 	disabled := map[string]bool{
-		"service_tier":      !channelOtherSettings.AllowServiceTier,
-		"inference_geo":     !channelOtherSettings.AllowInferenceGeo,
-		"speed":             !channelOtherSettings.AllowSpeed,
-		"store":             channelOtherSettings.DisableStore,
-		"safety_identifier": !channelOtherSettings.AllowSafetyIdentifier,
+		"service_tier":      mode != dto.ServiceTierPassthrough,
+		"inference_geo":     !passthrough && !channelOtherSettings.AllowInferenceGeo,
+		"speed":             !passthrough && !channelOtherSettings.AllowSpeed,
+		"store":             !passthrough && channelOtherSettings.DisableStore,
+		"safety_identifier": !passthrough && !channelOtherSettings.AllowSafetyIdentifier,
 	}
-	// A quote scan skips long base64 strings in one pass. If any string
-	// contains escapes, fall back to JSON decoding to resolve escaped keys.
-	if !possibleDisabledField(jsonData, disabled, !channelOtherSettings.AllowIncludeObfuscation) {
-		return jsonData, nil
-	}
-	needsFiltering := false
-	root := gjson.ParseBytes(jsonData)
-	root.ForEach(func(key, value gjson.Result) bool {
-		if disabled[key.String()] {
-			needsFiltering = true
+	filterOptions := !passthrough && !channelOtherSettings.AllowIncludeObfuscation
+	if !needsFieldFiltering(jsonData, disabled, filterOptions) {
+		if mode.IsForced() {
+			return sjson.SetBytes(jsonData, "service_tier", string(mode))
 		}
-		if key.String() == "stream_options" && !channelOtherSettings.AllowIncludeObfuscation && value.IsObject() {
-			options := value.Map()
-			_, hasObfuscation := options["include_obfuscation"]
-			needsFiltering = needsFiltering || hasObfuscation || len(options) == 0
-		}
-		return !needsFiltering
-	})
-	if !needsFiltering && root.IsObject() && gjson.ValidBytes(jsonData) {
 		return jsonData, nil
 	}
 
 	// Preserve unrelated values as raw JSON, including large integer IDs and
-	// explicit false/zero values, when filtering is actually necessary.
+	// explicit false/zero values. Decode existing tiers to collapse duplicate
+	// or escaped keys before replacing them.
 	var data map[string]json.RawMessage
 	if err := common.Unmarshal(jsonData, &data); err != nil {
-		common.SysError("RemoveDisabledFields Unmarshal error :" + err.Error())
-		return jsonData, nil
+		if channelOtherSettings.ServiceTierMode == "" {
+			common.SysError("RemoveDisabledFields Unmarshal error :" + err.Error())
+			return jsonData, nil
+		}
+		return nil, err
 	}
-
-	// 默认移除 service_tier，除非明确允许（避免额外计费风险）
-	if !channelOtherSettings.AllowServiceTier {
-		if _, exists := data["service_tier"]; exists {
-			delete(data, "service_tier")
+	for key, remove := range disabled {
+		if remove {
+			delete(data, key)
 		}
 	}
-
-	// 默认移除 inference_geo，除非明确允许（避免在未授权情况下透传数据驻留区域）
-	if !channelOtherSettings.AllowInferenceGeo {
-		if _, exists := data["inference_geo"]; exists {
-			delete(data, "inference_geo")
+	if mode.IsForced() {
+		if data == nil {
+			return nil, errors.New("service_tier requires a JSON object")
 		}
+		data["service_tier"], _ = common.Marshal(mode)
 	}
-
-	// 默认移除 speed，除非明确允许（避免意外切换 Claude 推理速度模式）
-	if !channelOtherSettings.AllowSpeed {
-		if _, exists := data["speed"]; exists {
-			delete(data, "speed")
-		}
-	}
-
-	// 默认允许 store 透传，除非明确禁用（禁用可能影响 Codex 使用）
-	if channelOtherSettings.DisableStore {
-		if _, exists := data["store"]; exists {
-			delete(data, "store")
-		}
-	}
-
-	// 默认移除 safety_identifier，除非明确允许（保护用户隐私，避免向 OpenAI 报告用户信息）
-	if !channelOtherSettings.AllowSafetyIdentifier {
-		if _, exists := data["safety_identifier"]; exists {
-			delete(data, "safety_identifier")
-		}
-	}
-
-	// 默认移除 stream_options.include_obfuscation，除非明确允许（避免关闭响应流混淆保护）
-	if !channelOtherSettings.AllowIncludeObfuscation {
+	if filterOptions {
 		if streamOptionsRaw, exists := data["stream_options"]; exists {
 			var streamOptions map[string]json.RawMessage
 			if common.GetJsonType(streamOptionsRaw) == "object" && common.Unmarshal(streamOptionsRaw, &streamOptions) == nil {
-				if _, includeExists := streamOptions["include_obfuscation"]; includeExists {
-					delete(streamOptions, "include_obfuscation")
-				}
+				delete(streamOptions, "include_obfuscation")
 				if len(streamOptions) == 0 {
 					delete(data, "stream_options")
 				} else {
@@ -1093,13 +1056,29 @@ func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOther
 			}
 		}
 	}
+	return common.Marshal(data)
+}
 
-	jsonDataAfter, err := common.Marshal(data)
-	if err != nil {
-		common.SysError("RemoveDisabledFields Marshal error :" + err.Error())
-		return jsonData, nil
+func needsFieldFiltering(jsonData []byte, disabled map[string]bool, filterOptions bool) bool {
+	// A quote scan skips long base64 strings in one pass. If any string
+	// contains escapes, fall back to JSON decoding to resolve escaped keys.
+	if !possibleDisabledField(jsonData, disabled, filterOptions) {
+		return false
 	}
-	return jsonDataAfter, nil
+	needsFiltering := false
+	root := gjson.ParseBytes(jsonData)
+	root.ForEach(func(key, value gjson.Result) bool {
+		if disabled[key.String()] {
+			needsFiltering = true
+		}
+		if key.String() == "stream_options" && filterOptions && value.IsObject() {
+			options := value.Map()
+			_, hasObfuscation := options["include_obfuscation"]
+			needsFiltering = needsFiltering || hasObfuscation || len(options) == 0
+		}
+		return !needsFiltering
+	})
+	return needsFiltering || !root.IsObject() || !gjson.ValidBytes(jsonData)
 }
 
 // RemoveGeminiDisabledFields removes disabled fields from Gemini request JSON data

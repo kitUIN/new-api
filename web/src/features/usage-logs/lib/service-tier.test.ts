@@ -42,6 +42,38 @@ test('log prices use the recorded multiplier ahead of tier defaults', () => {
   assert.equal(getServiceTierLabel({ service_tier: 'priority' }), 'fast')
 })
 
+test('forced tiers show free acceleration without changing the group price', () => {
+  for (const [tier, label] of [
+    ['fast', 'Free Fast'],
+    ['ultrafast', 'Free UltraFast'],
+  ]) {
+    const other = {
+      service_tier: tier,
+      service_tier_multiplier: 1,
+      group_ratio: 0.3,
+    }
+    assert.equal(
+      getFastModeLabel(other, (key) => key),
+      label
+    )
+    assert.equal(getLogGroupPricing(other).settlement, 0.3)
+  }
+  assert.equal(
+    getFastModeLabel(
+      { service_tier: 'default', service_tier_multiplier: 1 },
+      (key) => key
+    ),
+    ''
+  )
+  assert.equal(
+    getFastModeLabel(
+      { service_tier: 'fast', service_tier_multiplier: 2.5 },
+      (key) => key
+    ),
+    'Fast Mode'
+  )
+})
+
 test('settlement uses the frozen group before applying the service tier once', () => {
   const pricing = getLogGroupPricing({
     original_group_ratio: 0.22,

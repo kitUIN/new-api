@@ -379,21 +379,112 @@ test('managed Codex tiers default on and preserve an explicit opt-out', () => {
     settings: '{}',
   })
   const form = transformChannelToFormDefaults(channel)
-  assert.equal(form.allow_service_tier, true)
-  const update = transformFormDataToUpdatePayload(
-    { ...form, allow_service_tier: false },
-    channel.id
-  )
-  assert.equal(JSON.parse(update.settings!).allow_service_tier, false)
+  assert.equal(form.service_tier_mode, 'passthrough')
   assert.equal(
-    transformChannelToFormDefaults({ ...channel, ...update })
-      .allow_service_tier,
-    false
+    transformChannelToFormDefaults({
+      ...channel,
+      settings: '{"allow_service_tier":false}',
+    }).service_tier_mode,
+    'disabled'
   )
   assert.equal(
     transformChannelToFormDefaults({ ...channel, openai_account_id: 0 })
-      .allow_service_tier,
-    false
+      .service_tier_mode,
+    'disabled'
+  )
+  assert.equal(
+    transformChannelToFormDefaults({
+      ...channel,
+      type: 1,
+      settings: '{"allow_service_tier":true}',
+    }).service_tier_mode,
+    'passthrough'
+  )
+  for (const mode of [
+    'disabled',
+    'passthrough',
+    'fast',
+    'ultrafast',
+  ] as const) {
+    const update = transformFormDataToUpdatePayload(
+      { ...form, service_tier_mode: mode },
+      channel.id
+    )
+    const settings = JSON.parse(update.settings!)
+    assert.equal(settings.service_tier_mode, mode)
+    assert.equal(settings.allow_service_tier, mode === 'passthrough')
+    assert.equal(
+      transformChannelToFormDefaults({ ...channel, ...update })
+        .service_tier_mode,
+      mode
+    )
+  }
+})
+
+test('service tier schedules preserve UTC+8 seconds, support cancellation and expire into the target mode', () => {
+  const form = channelFormSchema.parse({
+    ...CHANNEL_FORM_DEFAULT_VALUES,
+    type: 1,
+    name: 'Scheduled channel',
+    models: 'gpt-test',
+    key: 'test-key',
+    other: 'test',
+    remark: 'test',
+    service_tier_mode: 'fast',
+    service_tier_schedule: { at: '2099-01-02T03:04:05', mode: 'passthrough' },
+  })
+  const payload = transformFormDataToCreatePayload(form).channel
+  const settings = JSON.parse(payload.settings!)
+  assert.deepEqual(settings.service_tier_schedule, {
+    at: Date.UTC(2099, 0, 1, 19, 4, 5) / 1000,
+    mode: 'passthrough',
+  })
+  const channel = channelSchema.parse({
+    ...payload,
+    id: 12,
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+  })
+  const edit = transformChannelToFormDefaults(channel)
+  assert.deepEqual(edit.service_tier_schedule, form.service_tier_schedule)
+  assert.equal(edit.service_tier_mode, 'fast')
+  const cancel = transformFormDataToUpdatePayload(
+    { ...edit, service_tier_schedule: null },
+    channel.id
+  )
+  assert.equal(JSON.parse(cancel.settings!).service_tier_schedule, undefined)
+  assert.equal(JSON.parse(cancel.settings!).service_tier_mode, 'fast')
+  settings.service_tier_schedule.at = 1
+  const expired = transformChannelToFormDefaults({
+    ...channel,
+    settings: JSON.stringify(settings),
+  })
+  assert.equal(expired.service_tier_mode, 'passthrough')
+  assert.equal(expired.service_tier_schedule, null)
+  const saved = transformFormDataToUpdatePayload(expired, channel.id)
+  assert.equal(JSON.parse(saved.settings!).service_tier_mode, 'passthrough')
+  assert.equal(JSON.parse(saved.settings!).service_tier_schedule, undefined)
+  for (const at of ['', '2020-01-01T01:02:03', '2099-02-30T00:00:00']) {
+    assert.equal(
+      channelFormSchema.safeParse({
+        ...form,
+        service_tier_schedule: { at, mode: 'disabled' },
+      }).success,
+      false
+    )
+  }
+  const zeroSeconds = transformFormDataToUpdatePayload(
+    {
+      ...edit,
+      service_tier_schedule: { at: '2099-01-02T03:04', mode: 'fast' },
+    },
+    channel.id
+  )
+  assert.equal(
+    JSON.parse(zeroSeconds.settings!).service_tier_schedule.at,
+    Date.UTC(2099, 0, 1, 19, 4) / 1000
   )
 })
 

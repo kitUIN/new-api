@@ -78,7 +78,8 @@ func TestBuildBillingExprRequestInputFromRequest(t *testing.T) {
 }
 
 func TestRemoveServiceTierFromBillingExprRequestInputPreservesOtherValues(t *testing.T) {
-	body := []byte(`{"request_id":9007199254740993,"service_tier":"fast","temperature":0}`)
+	const raw = `{"request_id":9007199254740993,"service_tier":"fast","service_\u0074ier":"ultrafast","temperature":0,"speed":"slow"}`
+	body := []byte(raw)
 	input := billingexpr.RequestInput{
 		Headers: map[string]string{"Content-Type": "application/json"},
 		Body:    body,
@@ -90,7 +91,8 @@ func TestRemoveServiceTierFromBillingExprRequestInputPreservesOtherValues(t *tes
 	require.False(t, gjson.GetBytes(filtered.Body, "service_tier").Exists())
 	require.Equal(t, "9007199254740993", gjson.GetBytes(filtered.Body, "request_id").Raw)
 	require.Equal(t, float64(0), gjson.GetBytes(filtered.Body, "temperature").Float())
+	require.Equal(t, "slow", gjson.GetBytes(filtered.Body, "speed").Str)
 	require.Equal(t, "vip", filtered.Group)
 	require.Equal(t, "application/json", filtered.Headers["Content-Type"])
-	require.Equal(t, []byte(`{"request_id":9007199254740993,"service_tier":"fast","temperature":0}`), input.Body)
+	require.Equal(t, []byte(raw), input.Body)
 }

@@ -289,6 +289,13 @@ export type ChannelProviderSettings = {
 }
 
 export type ChannelClientAccess = 'unrestricted' | 'deny' | 'allow_only'
+export const serviceTierModeSchema = z.enum([
+  'disabled',
+  'passthrough',
+  'fast',
+  'ultrafast',
+])
+export type ChannelServiceTierMode = z.infer<typeof serviceTierModeSchema>
 
 export interface ChannelOtherSettings {
   hide_group_concurrency?: boolean
@@ -305,6 +312,8 @@ export interface ChannelOtherSettings {
   vertex_key_type?: 'json' | 'api_key'
   openrouter_enterprise?: boolean
   aws_key_type?: 'ak_sk' | 'api_key'
+  service_tier_mode?: ChannelServiceTierMode
+  service_tier_schedule?: { at: number; mode: ChannelServiceTierMode }
   allow_service_tier?: boolean
   disable_store?: boolean
   allow_safety_identifier?: boolean

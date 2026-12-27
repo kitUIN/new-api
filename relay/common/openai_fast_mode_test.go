@@ -1,8 +1,10 @@
 package common
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	rootcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -182,6 +184,69 @@ func TestRefreshOpenAIFastModeBillingRequiresOpenAIPassthrough(t *testing.T) {
 			require.Equal(t, tt.wantPassthrough, info.ServiceTierPassthroughEnabled)
 			require.Equal(t, tt.wantMultiplier, info.GetServiceTierBillingMultiplier())
 		})
+	}
+}
+
+func TestForcedServiceTierDoesNotLeakIntoRetriedChannel(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	rootcommon.SetContextKey(ctx, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	rootcommon.SetContextKey(ctx, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: true})
+	info := &RelayInfo{Request: &dto.OpenAIResponsesRequest{ServiceTier: "ultrafast"}, ServiceTier: "ultrafast"}
+	for _, mode := range []dto.ServiceTierMode{dto.ServiceTierFast, dto.ServiceTierUltrafast, dto.ServiceTierDisabled, dto.ServiceTierPassthrough} {
+		rootcommon.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{ServiceTierMode: mode})
+		info.RefreshOpenAIFastModeBilling(ctx)
+		require.Equal(t, "ultrafast", info.ServiceTier)
+		require.True(t, info.ShouldStripServiceTierFromBillingInput())
+		if mode.IsForced() {
+			require.Equal(t, string(mode), info.ForcedServiceTier)
+		} else {
+			require.Empty(t, info.ForcedServiceTier)
+		}
+		if mode == dto.ServiceTierPassthrough {
+			require.Equal(t, 8.0, info.GetServiceTierBillingMultiplier())
+		} else {
+			require.Equal(t, 1.0, info.GetServiceTierBillingMultiplier())
+		}
+	}
+}
+
+func TestScheduledServiceTierUsesRequestStartForBothPriceAndPayload(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	rootcommon.SetContextKey(ctx, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	const at int64 = 1840000021
+	for _, tc := range []struct {
+		before, after dto.ServiceTierMode
+	}{
+		{dto.ServiceTierFast, dto.ServiceTierPassthrough},
+		{dto.ServiceTierPassthrough, dto.ServiceTierUltrafast},
+		{dto.ServiceTierUltrafast, dto.ServiceTierDisabled},
+	} {
+		rootcommon.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{
+			ServiceTierMode: tc.before, ServiceTierSchedule: &dto.ServiceTierSchedule{At: at, Mode: tc.after},
+		})
+		for _, when := range []time.Time{time.Unix(at, -1), time.Unix(at, 0), time.Unix(at+60, 0)} {
+			want := tc.before
+			if when.Unix() >= at {
+				want = tc.after
+			}
+			info := GenRelayInfoResponses(ctx, &dto.OpenAIResponsesRequest{ServiceTier: "priority"})
+			info.StartTime = when
+			info.RefreshOpenAIFastModeBilling(ctx)
+			expectedRate := 1.0
+			if want == dto.ServiceTierPassthrough {
+				expectedRate = OpenAIFastModeBillingMultiplier
+			}
+			require.Equal(t, expectedRate, info.GetServiceTierBillingMultiplier())
+			info.InitChannelMeta(ctx)
+			require.Equal(t, expectedRate, info.GetServiceTierBillingMultiplier())
+			require.Equal(t, want, info.ChannelOtherSettings.ServiceTierMode)
+			if want.IsForced() {
+				require.Equal(t, string(want), info.ForcedServiceTier)
+			} else {
+				require.Empty(t, info.ForcedServiceTier)
+			}
+		}
 	}
 }
 
