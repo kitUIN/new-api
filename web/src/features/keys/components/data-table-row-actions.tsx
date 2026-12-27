@@ -25,6 +25,7 @@ import {
   ArrowRightLeft,
   Copy,
   Link,
+  Loader2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -191,18 +192,6 @@ export function DataTableRowActions<TData>({
           setOpen('update')
         }}
       />
-      <TableActionButton
-        label={t('CC Switch one-click import')}
-        icon={ArrowRightLeft}
-        loading={isRealKeyLoading}
-        onClick={async () => {
-          const realKey = await resolveRealKey(apiKey.id)
-          if (!realKey) return
-          setResolvedKey(realKey)
-          setCurrentRow(apiKey)
-          setOpen('cc-switch')
-        }}
-      />
       <ToggleStatusAction
         enabled={isEnabled}
         loading={isTogglingStatus}
@@ -210,7 +199,10 @@ export function DataTableRowActions<TData>({
       />
       <DropdownMenu modal={false} onOpenChange={handleMenuOpenChange}>
         <RowMenuTrigger />
-        <DropdownMenuContent align='end' className='w-[200px]'>
+        <DropdownMenuContent
+          align='end'
+          className='w-max max-w-(--available-width) min-w-[200px]'
+        >
           <DropdownMenuItem
             onClick={async () => {
               const realKey = getCachedRealKey()
@@ -239,6 +231,26 @@ export function DataTableRowActions<TData>({
             {t('Copy Connection Info')}
             <DropdownMenuShortcut>
               <Link size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={isRealKeyLoading}
+            aria-busy={isRealKeyLoading}
+            onClick={async () => {
+              const realKey = await resolveRealKey(apiKey.id)
+              if (!realKey) return
+              setResolvedKey(realKey)
+              setCurrentRow(apiKey)
+              setOpen('cc-switch')
+            }}
+          >
+            {t('CC Switch one-click import')}
+            <DropdownMenuShortcut>
+              {isRealKeyLoading ? (
+                <Loader2 size={16} className='animate-spin' />
+              ) : (
+                <ArrowRightLeft size={16} />
+              )}
             </DropdownMenuShortcut>
           </DropdownMenuItem>
           {hasChatPresets && (
