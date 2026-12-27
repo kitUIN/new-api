@@ -21,18 +21,18 @@ func (info *RelayInfo) ObserveResponsesTool(item *dto.ResponsesOutput, index *in
 	}
 	switch item.Type {
 	case dto.ResponsesOutputTypeImageGenerationCall:
-		if info.ChannelMeta != nil && info.OpenAIAccountID > 0 && item.ImageResultKey != "" {
-			if info.CodexImages == nil {
-				info.CodexImages = make(map[string]CodexImage)
+		if info.ChannelMeta != nil && item.ImageResultKey != "" {
+			if info.GeneratedImages == nil {
+				info.GeneratedImages = make(map[string]GeneratedImage)
 			}
-			image := info.CodexImages[item.ImageResultKey]
-			if item.Quality != "" {
+			image := info.GeneratedImages[item.ImageResultKey]
+			if item.Quality != "" && item.Quality != "auto" {
 				image.Quality = item.Quality
 			}
-			if item.Size != "" {
+			if item.Size != "" && item.Size != "auto" {
 				image.Size = item.Size
 			}
-			info.CodexImages[item.ImageResultKey] = image
+			info.GeneratedImages[item.ImageResultKey] = image
 		}
 		return
 	case dto.BuildInCallWebSearchCall, dto.BuildInCallFileSearchCall, dto.BuildInCallFunctionCall, dto.BuildInCallToolUse:
@@ -68,9 +68,24 @@ func (info *RelayInfo) ObserveResponsesTool(item *dto.ResponsesOutput, index *in
 }
 
 func (info *RelayInfo) ObserveResponsesOutput(response *dto.OpenAIResponsesResponse) {
-	if response != nil {
-		for i := range response.Output {
-			info.ObserveResponsesTool(&response.Output[i], &i)
+	if info == nil || response == nil {
+		return
+	}
+	for i := range response.Output {
+		info.ObserveResponsesTool(&response.Output[i], &i)
+	}
+	if info.ChannelMeta == nil || len(info.GeneratedImages) == 0 {
+		return
+	}
+	// tool_usage.image_gen covers the whole round, including items already
+	// observed on the stream. Never multiply it by the number of images.
+	if response.ToolUsage != nil && response.ToolUsage.ImageGen != nil {
+		info.ImageGenerationUsage = response.ToolUsage.ImageGen
+	}
+	for _, raw := range response.Tools {
+		if tool, ok := raw.(map[string]any); ok && tool["type"] == dto.BuildInToolImageGeneration {
+			info.ImageGenerationModel, _ = tool["model"].(string)
+			break
 		}
 	}
 }

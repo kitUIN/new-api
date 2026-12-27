@@ -762,7 +762,7 @@ func (s *responsesWebSocketSession) completeRound(response *dto.OpenAIResponsesR
 	usage := &dto.Usage{}
 	if response != nil && response.Usage != nil {
 		usage.ApplyResponsesUsage(response.Usage)
-		if response.HasImageGenerationCall() && (s.round.ChannelMeta == nil || s.round.OpenAIAccountID == 0 || len(s.round.CodexImages) > 0) {
+		if response.HasImageGenerationCall() && s.round.ChannelMeta != nil && len(s.round.GeneratedImages) > 0 {
 			s.c.Set("image_generation_call", true)
 			s.c.Set("image_generation_call_quality", response.GetQuality())
 			s.c.Set("image_generation_call_size", response.GetSize())

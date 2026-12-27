@@ -30,6 +30,7 @@ func TestManagedCodexClientParity(t *testing.T) {
 	const add = `{"type":"response.output_item.added","output_index":1,"item":` + fn + `}`
 	const done = `{"type":"response.output_item.done","output_index":1,"item":` + fn + `}`
 	const image = `{"type":"response.output_item.done","output_index":0,"item":{"type":"image_generation_call","id":"img_1","status":"completed","result":"aW1n","quality":"high","size":"1024x1024"}}`
+	const imageUsage = `"tool_usage":{"image_gen":{"output_tokens":1234}}`
 	complete := func(items string) string {
 		return `{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[` + items + `],` + usage + `}}`
 	}
@@ -52,7 +53,8 @@ func TestManagedCodexClientParity(t *testing.T) {
 		{"max_output_tokens", true, []string{delta, incomplete("max_output_tokens")}},
 		{"content_filter", true, []string{delta, incomplete("content_filter")}},
 		{"partial_output", false, []string{delta, `{"type":"response.output_item.done","output_index":0,"item":` + msg + `}`, add, done, complete(msg)}},
-		{"image_done", false, []string{image, complete("")}},
+		{"image_done", false, []string{image, strings.Replace(complete(""), usage, usage+","+imageUsage, 1)}},
+		{"image_early_usage", false, []string{image, `{"type":"response.in_progress","response":{` + imageUsage + `}}`, complete("")}},
 		{"cancel_usage", false, []string{delta, `{"type":"response.cancelled","response":{"id":"resp_1","status":"cancelled",` + usage + `}}`}},
 		{"early_usage", false, []string{`{"type":"response.in_progress","response":{"id":"resp_1",` + usage + `}}`, `{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[` + msg + `]}}`}},
 	} {
@@ -169,9 +171,14 @@ func TestManagedCodexClientParity(t *testing.T) {
 				case "partial_output":
 					require.EqualValues(t, 2, out)
 					require.Contains(t, body, "call_1")
-				case "image_done":
+				case "image_done", "image_early_usage":
 					require.True(t, c.GetBool("image_generation_call"))
 					require.Equal(t, "high", c.GetString("image_generation_call_quality"))
+					require.Len(t, info.GeneratedImages, 1)
+					require.NotNil(t, info.ImageGenerationUsage)
+					require.Equal(t, 1234, info.ImageGenerationUsage.OutputTokens)
+					info.PriceData.GroupRatioInfo.GroupRatio = 1
+					require.Equal(t, "0.03702", service.ChannelTestCost(c, info, u).String())
 				}
 			}
 		})

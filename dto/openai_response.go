@@ -305,6 +305,23 @@ type OutputTokenDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens"`
 }
 
+// ToolUsage reports cumulative Responses tool usage separately from model usage.
+type ToolUsage struct {
+	ImageGen *ImageGenerationUsage `json:"image_gen,omitempty"`
+}
+
+type ImageGenerationUsage struct {
+	InputTokens         int                 `json:"input_tokens"`
+	InputTokensDetails  InputTokenDetails   `json:"input_tokens_details"`
+	OutputTokens        int                 `json:"output_tokens"`
+	OutputTokensDetails *OutputTokenDetails `json:"output_tokens_details,omitempty"`
+	CachedTokens        int                 `json:"cached_tokens,omitempty"`
+	CachedTokensDetails *struct {
+		ImageTokens int `json:"cached_image_tokens"`
+		TextTokens  int `json:"cached_text_tokens"`
+	} `json:"cached_tokens_details,omitempty"`
+}
+
 type OpenAIResponsesResponse struct {
 	ID                 string             `json:"id"`
 	Object             string             `json:"object"`
@@ -326,6 +343,7 @@ type OpenAIResponsesResponse struct {
 	TopP               float64            `json:"top_p"`
 	Truncation         json.RawMessage    `json:"truncation"`
 	Usage              *Usage             `json:"usage"`
+	ToolUsage          *ToolUsage         `json:"tool_usage,omitempty"`
 	User               json.RawMessage    `json:"user"`
 	Metadata           json.RawMessage    `json:"metadata"`
 }

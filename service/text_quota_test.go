@@ -632,9 +632,97 @@ func TestManagedCodexImageProducts(t *testing.T) {
 	require.Zero(t, calculateTextQuotaSummary(c, info, &dto.Usage{}).Quota)
 	info.ObserveResponsesTool(&response.Output[0], common.GetPointer(0))
 	info.ObserveResponsesOutput(&response)
-	require.Len(t, info.CodexImages, 2)
+	require.Len(t, info.GeneratedImages, 2)
 	summary := calculateTextQuotaSummary(c, info, &dto.Usage{})
-	price := operation_setting.GetGPTImage1PriceOnceCall("high", "1024x1024") + operation_setting.GetGPTImage1PriceOnceCall("low", "1024x1536")
-	require.InDelta(t, price, summary.ImageGenerationCallPrice, 0.000001)
-	require.InDelta(t, price, summary.Quota.Float64(), 1e-9)
+	require.True(t, summary.ImageGenerationUsage.Estimated)
+	require.Equal(t, 7024+158, summary.ImageGenerationUsage.ImageOutput)
+	require.Equal(t, "0.21546", summary.ImageGenerationCallPrice.String())
+	require.Equal(t, summary.ImageGenerationCallPrice, summary.Quota)
+}
+
+func TestResponsesImageGenerationSettlement(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	const expr = `tier("standard", p * 0.1 + c * 0.5 + cr * 0.01)`
+	const image = `{"type":"image_generation_call","id":"img","status":"completed","size":"1536x1024","quality":"medium","result":"abc"}`
+	for _, accountID := range []int{0, 12} {
+		info := &relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: accountID},
+			PriceData: types.PriceData{
+				TokenPrices:    &types.TokenPrices{Input: 0.1, Output: 0.5},
+				GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.17},
+			},
+		}
+		var response dto.OpenAIResponsesResponse
+		require.NoError(t, common.UnmarshalJsonStr(`{"output":[`+image+`],"usage":{"input_tokens":3100,"output_tokens":367}}`, &response))
+		info.ObserveResponsesTool(&response.Output[0], common.GetPointer(0))
+		info.ObserveResponsesOutput(&response)
+		usage := &dto.Usage{}
+		usage.ApplyResponsesUsage(response.Usage)
+		summary := calculateTextQuotaSummary(ctx, info, usage)
+		require.Equal(t, 1372, summary.ImageGenerationUsage.ImageOutput)
+		require.True(t, summary.ImageGenerationUsage.Estimated)
+		require.Equal(t, "0.04116", summary.ImageGenerationCallPrice.String())
+		require.Equal(t, "0.007081095", summary.Quota.String())
+		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+			BillingMode: "tiered_expr", ModelName: "gpt-6-luna", GroupRatio: 0.17,
+			ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), ExprVersion: billingexpr.ExprVersion(expr),
+		}
+		tiered := calculateTextQuotaSummary(ctx, info, usage)
+		require.NotNil(t, applyTieredTextQuota(info, &tiered, usage))
+		require.Equal(t, summary.Quota, tiered.Quota)
+	}
+}
+
+func TestResponsesImageGenerationReportedUsage(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 12},
+		PriceData:   types.PriceData{GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.17}},
+	}
+	var response dto.OpenAIResponsesResponse
+	require.NoError(t, common.UnmarshalJsonStr(`{
+		"tool_usage":{"image_gen":{
+			"input_tokens":300,"input_tokens_details":{"text_tokens":100,"image_tokens":200},
+			"cached_tokens":70,"cached_tokens_details":{"cached_text_tokens":20,"cached_image_tokens":50},
+			"output_tokens":1460,"output_tokens_details":{"image_tokens":1450,"text_tokens":10}
+		}},
+		"output":[
+			{"type":"image_generation_call","id":"a","result":"abc"},
+			{"type":"image_generation_call","id":"b","result":"def"}
+		]
+	}`, &response))
+	info.ObserveResponsesTool(&response.Output[0], common.GetPointer(0))
+	info.ObserveResponsesOutput(&response)
+	info.ObserveResponsesOutput(&response)
+	summary := calculateTextQuotaSummary(ctx, info, &dto.Usage{})
+	require.False(t, summary.ImageGenerationUsage.Estimated)
+	require.Equal(t, 1450, summary.ImageGenerationUsage.ImageOutput)
+	// (80*5 + 20*1.25 + 150*8 + 50*2 + 1450*30) / 1e6 for both images.
+	require.Equal(t, "0.045225", summary.ImageGenerationCallPrice.String())
+	require.Equal(t, "0.00768825", summary.Quota.String())
+
+	// Do not carry either the images or cumulative usage to a retry.
+	info.ChannelMeta = &relaycommon.ChannelMeta{OpenAIAccountID: 13}
+	response.Output = nil
+	info.ObserveResponsesOutput(&response)
+	require.Zero(t, calculateTextQuotaSummary(ctx, info, &dto.Usage{}).Quota)
+}
+
+func TestResponsesImageGenerationPartialUsage(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 12},
+		PriceData:   types.PriceData{GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
+	}
+	var response dto.OpenAIResponsesResponse
+	require.NoError(t, common.UnmarshalJsonStr(`{
+		"tools":["custom",{"type":"image_generation","model":"gpt-image-2.6-flare"}],
+		"tool_usage":{"image_gen":{"input_tokens":100,"cached_tokens":20,"output_tokens":-1}},
+		"output":[{"id":"a","type":"image_generation_call","quality":"medium","size":"1536x1024","result":"abc"}]
+	}`, &response))
+	info.ObserveResponsesOutput(&response)
+	summary := calculateTextQuotaSummary(ctx, info, &dto.Usage{})
+	require.True(t, summary.ImageGenerationUsage.Estimated)
+	require.Equal(t, 1132, summary.ImageGenerationUsage.ImageOutput)
+	require.Equal(t, "0.034385", summary.Quota.String())
 }

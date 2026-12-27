@@ -25,6 +25,16 @@
 - 费用按互不重叠的 token 数分别乘以单价，求和后除以 1,000,000。上述模型处理 1,000 个普通输入和 200 个输出 token，分组系数为 1 时计费 0.00075 美元。
 - `GET /api/pricing` 的按量模型提供 `token_prices`。开放 `GET /api/ratio_config` 后可获取 `token_prices` 和 `model_price` 两张表。上游同步把 OpenRouter 的每 token 价格换成每百万 token 价格，models.dev 直接使用每百万 token 价格。旧网关的倍率仅在导入时解读。
 
+## Responses 图片生成工具
+
+Responses（含 Codex 和经 Responses 转换的 Chat）按本轮实际生成的图片计费。流中的完成事件与最终响应按产物去重，工具声明、预览、失败项和无结果的调用不收费。独立的 `/v1/images/*` 继续使用对应渠道的模型定价。
+
+优先使用上游 [`tool_usage.image_gen`](https://developers.openai.com/api/reference/resources/responses/methods/retrieve) 的整轮用量。它和主模型的 `usage` 分开计费，多张图共用一次汇总。按 [OpenAI 标准价格](https://developers.openai.com/api/docs/pricing#image-generation)，每百万 token 的图片输出为 $30，文本和图片输入分别为 $5 和 $8，缓存命中部分分别为 $1.25 和 $2。只返回输入总数时按文本价计算，只有缓存总数时优先抵扣图片输入。没有报告的输入用量不估算。
+
+缺少有效图片输出用量时，按[官方计算器](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs)逐张估算并求和。默认采用 [Codex 使用的 GPT-Image-2](https://learn.chatgpt.com/docs/image-generation)，上游工具明确返回 GPT-Image-2.5 或 GPT-Image-2.6 时使用相应公式。画质或尺寸缺失、为 `auto` 或无效时，分别按 `medium` 或 `1024x1024` 估算。分组倍率只应用一次。例如，GPT-Image-2 生成一张 `medium`、`1536x1024` 的图片估算为 1,372 个输出 token，原价 $0.04116，倍率 0.17 后为 $0.0069972，另计主模型用量和已报告的生图输入。
+
+消费日志的 `other.image_generation_call_price` 保留倍率前的整轮工具金额，`image_generation_call_count` 为去重后的图片数，`image_generation_usage` 记录计价用量，其中 `estimated_output` 标明是否估算输出。历史账单沿用原金额。
+
 ## 金额与升级
 
 钱包、临时额度、令牌余额、订阅用量、退款和日志中的 `quota` 等金额字段均按美元读写，JSON 使用数字。`money.USD` 在账本边界保留 9 位小数。人民币与自定义币种用于展示和支付换算，支付渠道的分币字段仍保持其约定。统计中的 token 数量仍为整数。

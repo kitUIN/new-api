@@ -72,6 +72,12 @@ func (o *CodexOutput) Process(info *relaycommon.RelayInfo, raw []byte, e *dto.Re
 	switch e.Type {
 	case "response.completed", "response.done", "response.incomplete", "response.cancelled", "response.canceled", "response.failed", "response.error", "error":
 	default:
+		// Some streams only report the cumulative tool counters before the
+		// terminal. These are not billable without a completed image.
+		if e.Response != nil && e.Response.ToolUsage != nil && e.Response.ToolUsage.ImageGen != nil &&
+			info != nil && info.ChannelMeta != nil {
+			info.ImageGenerationUsage = e.Response.ToolUsage.ImageGen
+		}
 		if u != nil {
 			p := &o.progressive
 			if u.InputTokens > 0 {

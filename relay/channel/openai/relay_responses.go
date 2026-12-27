@@ -230,7 +230,7 @@ func responsesStreamEndError(info *relaycommon.RelayInfo, receivedTerminal bool)
 
 func observeResponseProducts(c *gin.Context, info *relaycommon.RelayInfo, response *dto.OpenAIResponsesResponse) {
 	info.ObserveResponsesOutput(response)
-	if response.HasImageGenerationCall() && (info.ChannelMeta == nil || info.OpenAIAccountID == 0 || len(info.CodexImages) > 0) {
+	if response.HasImageGenerationCall() && info.ChannelMeta != nil && len(info.GeneratedImages) > 0 {
 		c.Set("image_generation_call", true)
 		c.Set("image_generation_call_quality", response.GetQuality())
 		c.Set("image_generation_call_size", response.GetSize())

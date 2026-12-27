@@ -50,7 +50,8 @@ type textQuotaSummary struct {
 	ClaudeWebSearchCallCount int
 	FileSearchPrice          float64
 	FileSearchCallCount      int
-	ImageGenerationCallPrice float64
+	ImageGenerationCallPrice money.USD
+	ImageGenerationUsage     pricing.ImageGeneration
 	ToolSurchargeItems       []ToolSurchargeItem
 	ToolCallSurchargeQuota   decimal.Decimal
 }
@@ -62,7 +63,7 @@ type ToolSurchargeItem struct {
 }
 
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.StandaloneSearch || s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero() || s.ManagedToolUsage
+	return s.StandaloneSearch || s.TotalTokens > 0 || !s.ToolCallSurchargeQuota.IsZero() || s.ManagedToolUsage || s.ImageGenerationCallPrice > 0
 }
 
 func calculateCustomToolCallSurcharge(relayInfo *relaycommon.RelayInfo, summary *textQuotaSummary) decimal.Decimal {
@@ -149,8 +150,7 @@ func calculateTieredToolSurchargeQuota(summary textQuotaSummary) money.USD {
 			Mul(dGroupRatio))
 	}
 	if summary.ImageGenerationCallPrice > 0 {
-		surcharge = surcharge.Add(decimal.NewFromFloat(summary.ImageGenerationCallPrice).
-			Mul(dGroupRatio))
+		surcharge = surcharge.Add(summary.ImageGenerationCallPrice.Decimal().Mul(dGroupRatio))
 	}
 	surcharge = surcharge.Add(summary.ToolCallSurchargeQuota)
 
@@ -316,16 +316,10 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	}
 
 	var dImageGenerationCallQuota decimal.Decimal
-	if relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 {
-		for _, image := range relayInfo.CodexImages {
-			price := operation_setting.GetGPTImage1PriceOnceCall(image.Quality, image.Size)
-			dImageGenerationCallQuota = dImageGenerationCallQuota.Add(decimal.NewFromFloat(price))
-		}
-		summary.ImageGenerationCallPrice = dImageGenerationCallQuota.InexactFloat64()
-		dImageGenerationCallQuota = dImageGenerationCallQuota.Mul(dGroupRatio)
-	} else if ctx.GetBool("image_generation_call") {
-		summary.ImageGenerationCallPrice = operation_setting.GetGPTImage1PriceOnceCall(ctx.GetString("image_generation_call_quality"), ctx.GetString("image_generation_call_size"))
-		dImageGenerationCallQuota = decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(dGroupRatio)
+	if relayInfo.ChannelMeta != nil && len(relayInfo.GeneratedImages) > 0 {
+		summary.ImageGenerationUsage = imageGenerationUsage(relayInfo)
+		summary.ImageGenerationCallPrice = money.Round(summary.ImageGenerationUsage.CostUSD())
+		dImageGenerationCallQuota = summary.ImageGenerationCallPrice.Decimal().Mul(dGroupRatio)
 	}
 
 	quote := pricing.Quote{Price: relayInfo.PriceData, Tier: relayInfo.GetServiceTierBillingMultiplier()}
@@ -345,8 +339,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 
 	if relayInfo.ChannelMeta != nil && relayInfo.OpenAIAccountID > 0 {
 		// Completed hosted calls can be the only billable product of the round.
-		summary.ManagedToolUsage = summary.ImageGenerationCallPrice > 0 ||
-			(summary.WebSearchCallCount > 0 && summary.WebSearchPrice > 0 && relayInfo.ResponsesUsageInfo != nil) ||
+		summary.ManagedToolUsage = (summary.WebSearchCallCount > 0 && summary.WebSearchPrice > 0 && relayInfo.ResponsesUsageInfo != nil) ||
 			(summary.FileSearchCallCount > 0 && summary.FileSearchPrice > 0)
 	}
 	if !summary.hasBillableUsage() {
@@ -414,7 +407,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		extraContent = append(extraContent, fmt.Sprintf("File Search 调用 %d 次，调用花费 %s", summary.FileSearchCallCount, decimal.NewFromFloat(summary.FileSearchPrice).Mul(decimal.NewFromInt(int64(summary.FileSearchCallCount))).Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(summary.GroupRatio)).String()))
 	}
 	if summary.ImageGenerationCallPrice > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("Image Generation Call 花费 %s", decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(decimal.NewFromFloat(summary.GroupRatio)).String()))
+		extraContent = append(extraContent, fmt.Sprintf("Image Generation Call 花费 %s", summary.ImageGenerationCallPrice.Decimal().Mul(decimal.NewFromFloat(summary.GroupRatio)).String()))
 	}
 	for _, item := range summary.ToolSurchargeItems {
 		cost := decimal.NewFromFloat(item.Price).
@@ -508,8 +501,10 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if summary.ImageGenerationCallPrice > 0 {
 		other["image_generation_call"] = true
 		other["image_generation_call_price"] = summary.ImageGenerationCallPrice
-		if relayInfo.ChannelMeta != nil && len(relayInfo.CodexImages) > 0 {
-			other["image_generation_call_count"] = len(relayInfo.CodexImages)
+		other["image_generation_call_count"] = len(relayInfo.GeneratedImages)
+		other["image_generation_usage"] = summary.ImageGenerationUsage
+		if relayInfo.ImageGenerationModel != "" {
+			other["image_generation_model"] = relayInfo.ImageGenerationModel
 		}
 	}
 	if len(summary.ToolSurchargeItems) > 0 {
