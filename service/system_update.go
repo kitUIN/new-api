@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -211,6 +212,42 @@ func selectSystemUpdateAssets(release githubRelease) (*githubReleaseAsset, *gith
 	return binaryAsset, checksumsAsset
 }
 
+// Both legacy continuous-99-abcdef0 and padded continuous-r00000102-abcdef0 tags
+// carry the workflow run number. Zero denotes a different release scheme.
+var continuousTagPattern = regexp.MustCompile(`^continuous-r?([0-9]+)-[0-9a-f]{7}$`)
+
+func continuousRunNumber(tag string) uint64 {
+	match := continuousTagPattern.FindStringSubmatch(tag)
+	if match == nil {
+		return 0
+	}
+	run, err := strconv.ParseUint(match[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return run
+}
+
+func selectSystemUpdateRelease(releases []githubRelease, currentVersion string) (*githubRelease, bool) {
+	var latest *githubRelease
+	var latestRun uint64
+	for i := range releases {
+		release := &releases[i]
+		if release.Draft || release.TagName == "" {
+			continue
+		}
+		run := continuousRunNumber(release.TagName)
+		if latest == nil && run == 0 {
+			// Preserve GitHub's first published release for other tag schemes.
+			return release, release.TagName != currentVersion
+		}
+		if run > latestRun {
+			latest, latestRun = release, run
+		}
+	}
+	return latest, latestRun > continuousRunNumber(currentVersion)
+}
+
 func checkSystemUpdate(ctx context.Context, repository string) (*SystemUpdateInfo, *githubReleaseAsset, *githubReleaseAsset, error) {
 	normalizedRepository, err := NormalizeGitHubRepository(repository)
 	if err != nil {
@@ -222,13 +259,7 @@ func checkSystemUpdate(ctx context.Context, repository string) (*SystemUpdateInf
 		return nil, nil, nil, err
 	}
 
-	var latest *githubRelease
-	for index := range releases {
-		if !releases[index].Draft {
-			latest = &releases[index]
-			break
-		}
-	}
+	latest, updateAvailable := selectSystemUpdateRelease(releases, common.Version)
 	if latest == nil {
 		return nil, nil, nil, errors.New("no published releases found in the configured repository")
 	}
@@ -238,7 +269,7 @@ func checkSystemUpdate(ctx context.Context, repository string) (*SystemUpdateInf
 		Repository:      normalizedRepository,
 		CurrentVersion:  common.Version,
 		LatestVersion:   latest.TagName,
-		UpdateAvailable: latest.TagName != "" && latest.TagName != common.Version,
+		UpdateAvailable: updateAvailable,
 		CanUpdate:       binaryAsset != nil && checksumsAsset != nil,
 		Platform:        runtime.GOOS + "/" + runtime.GOARCH,
 		ReleaseURL:      latest.HTMLURL,

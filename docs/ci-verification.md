@@ -64,6 +64,7 @@ python3 scripts/gateway-smoke.py "$bin"
 
 ## 发布和性能报告
 
+- `nacho` 分支的[持续发布](../.github/workflows/continuous-release.yml)使用 `continuous-r00000103-abcdef0` 格式。按标签字符串降序排列时，`r` 让新标签排在旧数字标签之前，构建号补齐到八位以保持数字顺序。系统更新兼容 `continuous-99-ee877e1` 等旧标签，在连续构建之间按构建号判断是否有更新，避免误降级。
 - 同一次运行通过 `web-dist` 传递已验证的前端。普通 Docker 构建默认从源码生成前端，发布任务显式选择 `FRONTEND_SOURCE=verified`。
 - Linux、macOS、Windows 和适用的 Electron 安装包分别上传产物。Linux arm64 在原生 Runner 上验证。Docker 按架构验证镜像摘要和启动结果，签名后使用这两个摘要生成多架构清单。只有符合 `v1.2.3` 或 `1.2.3` 格式的标签更新 `latest`。
 - [基准测试](backend-modular-monolith-plan.md#71-可复用的验证命令) 每项运行三次。报告使用中位数，记录请求准备和首字节 P95、每请求 SQL 次数、分配量及耗时。夜间任务保存基线，仅在 CPU 型号匹配时展示变化，暂不按波动百分比阻断发布。对比前检查环境和负载，排队时间见 `lifecycle` 产物。

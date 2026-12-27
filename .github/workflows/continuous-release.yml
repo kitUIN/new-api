@@ -19,7 +19,10 @@ jobs:
       version: ${{ steps.tag.outputs.version }}
     steps:
       - id: tag
-        run: echo "version=continuous-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        # The r prefix sorts above legacy numeric tags. Pad the run number for lexical ordering.
+        shell: bash
+        run: |
+          printf 'version=continuous-r%08d-%s\n' "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
   verify:
     needs: metadata
     with:

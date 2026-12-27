@@ -116,6 +116,49 @@ func TestChecksumForAsset(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestSelectSystemUpdateRelease(t *testing.T) {
+	// GitHub returned the two-digit runs before the three-digit runs.
+	releases := []githubRelease{
+		{TagName: "continuous-99-ee877e1"},
+		{TagName: "continuous-98-10bb5a1"},
+		{TagName: "continuous-102-1cc3581"},
+		{TagName: "continuous-101-d666c40"},
+		{TagName: "continuous-100-b69ee2a"},
+		{TagName: "continuous-r00000104-ab12345", Draft: true},
+	}
+	latest, available := selectSystemUpdateRelease(releases, releases[0].TagName)
+	require.Same(t, &releases[2], latest)
+	require.True(t, available)
+
+	_, available = selectSystemUpdateRelease(releases, releases[2].TagName)
+	require.False(t, available)
+	_, available = selectSystemUpdateRelease(releases[:2], releases[2].TagName)
+	require.False(t, available, "a stale release list must not offer a downgrade")
+
+	releases = append(releases, githubRelease{TagName: "continuous-r00000103-abcdef0"})
+	latest, available = selectSystemUpdateRelease(releases, "continuous-102-1cc3581")
+	require.Same(t, &releases[6], latest)
+	require.True(t, available)
+	_, available = selectSystemUpdateRelease(releases, "continuous-r00000104-ab12345")
+	require.False(t, available)
+}
+
+func TestSelectSystemUpdateReleaseOtherTags(t *testing.T) {
+	releases := []githubRelease{
+		{TagName: "v2.1.0", Draft: true},
+		{TagName: "v2.0.0"},
+		{TagName: "continuous-102-1cc3581"},
+	}
+	latest, available := selectSystemUpdateRelease(releases, "v1.0.0")
+	require.Same(t, &releases[1], latest)
+	require.True(t, available)
+	_, available = selectSystemUpdateRelease(releases, "v2.0.0")
+	require.False(t, available)
+	latest, available = selectSystemUpdateRelease(releases[:1], "v2.0.0")
+	require.Nil(t, latest)
+	require.False(t, available)
+}
+
 func TestSelectSystemUpdateAssets(t *testing.T) {
 	release := githubRelease{Assets: []githubReleaseAsset{
 		{Name: "other-binary", Size: 1234},
