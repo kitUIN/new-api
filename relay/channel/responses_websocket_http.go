@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -59,12 +61,16 @@ func responsesWebSocketFields(requestBody io.Reader) (map[string]json.RawMessage
 	}
 	delete(payload, "background")
 	delete(payload, "stream")
-	payload["type"] = json.RawMessage(`"response.create"`)
 	return payload, nil
 }
 
 func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (httpResponse *http.Response, requestErr error) {
+	info.UpstreamTransport = types.RelayTransportWebSocket
 	defer func() {
+		// A fallback POST owns its own timing and response capture.
+		if info.UpstreamTransport == types.RelayTransportHTTP {
+			return
+		}
 		if requestErr != nil || (httpResponse != nil && httpResponse.StatusCode != http.StatusOK) {
 			info.MarkUpstreamRequestEnd()
 		}
@@ -83,7 +89,13 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 	if err != nil {
 		return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
 	}
-	info.UpstreamTransport = types.RelayTransportWebSocket
+	if service.ResponsesSSEFallbackActive(c.Request.Context(), info.ChannelId) {
+		return doResponsesHTTP(a, c, info, fields, true)
+	}
+	// Keep the converted request before WS-only fields, scoped identifiers
+	// and automatic deltas. RawMessage values are replaced, never edited.
+	fallbackFields := maps.Clone(fields)
+	fields["type"] = json.RawMessage(`"response.create"`)
 	if info.OpenAIAccountID > 0 {
 		headers, headerErr := ResolveHeaderOverride(info, c)
 		if headerErr != nil {
@@ -156,6 +168,13 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			body, httpResponse, err = dialResponsesWebSocketBody(c, info, target)
 			wire.WSDialMS = common.GetPointer(time.Since(start).Milliseconds())
 			if body == nil {
+				if httpResponse != nil && httpResponse.StatusCode == http.StatusForbidden {
+					info.ResponsesSSEFallbackStarted = service.StartResponsesSSEFallback(c.Request.Context(), info.ChannelId)
+					if fallbackFields != nil {
+						_ = httpResponse.Body.Close()
+						return doResponsesHTTP(a, c, info, fallbackFields, true)
+					}
+				}
 				common.SetContextKey(c, constant.ContextKeyUpstreamRequestBodyInfo, wire)
 				return httpResponse, err
 			}
@@ -169,6 +188,9 @@ func doResponsesWebSocketRequest(a Adaptor, c *gin.Context, info *relaycommon.Re
 			return responsesWebSocketHTTPError(http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("upstream WebSocket message exceeds %d bytes", body.limit)), nil
 		}
 		wire.WSReused, wire.WSDelta = cached != nil, delta != nil
+		// Even a later redial after a rejected synthetic parent must not
+		// switch transports once a frame was sent.
+		fallbackFields = nil
 		wire.WSDeflate, err = WriteResponsesWebSocketFrame(body.conn, payload, info.ResponsesWebSocketDeflate)
 		if err != nil {
 			wire.WSInputSaved = 0

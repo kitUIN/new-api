@@ -411,6 +411,7 @@
     "网关 → 上游": "Passerelle → Amont",
     "图片数量": "Nombre d’images",
     "usageLogs.warmup": "Préchauffage",
+    "WS → SSE · 5 min": "WS → SSE · 5 min",
     "请求体传输": "Transfert du corps de requête",
     "客户端传入": "Depuis le client",
     "发送给上游": "Vers le fournisseur",

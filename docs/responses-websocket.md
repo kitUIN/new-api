@@ -42,7 +42,16 @@ curl "$BASE_URL/v1/alpha/search" \
 
 原「启用 Responses WebSocket」改为「客户端 WS 优先使用上游 WebSocket」。旧渠道保留配置。网关仅在连接时将 `https/http` 转为 `wss/ws`，不会改写 Base URL。
 
-上游握手返回 200、204、400、404、405、426 或 501 时，网关在同一渠道改用 SSE。401、403、429、网络故障和其他握手错误沿用原有错误处理和渠道重试规则。一旦发送过 `response.create`，网关不会因中断改走 SSE 重发。
+客户端使用 WebSocket 时，上游握手返回 200、204、400、404、405、426 或 501 会让本次连接改用同一渠道的 SSE。401、429、网络故障和其他握手错误沿用原有错误处理和渠道重试规则。403 按下方规则处理。
+
+### 上游握手 403 时按渠道回退 5 分钟
+
+原生 WebSocket 和 HTTP/SSE 桥接共用同一个渠道计时器。上游 Responses WebSocket 握手返回 403 时，网关用同一渠道、账号和代理改发流式 POST。客户端仍收到原来请求的 WS、SSE 或 JSON 格式。回退沿用本次请求的并发名额和计费流程。
+
+- 从首次 403 开始计时，5 分钟内该渠道的新请求和新连接直接走 SSE，跳过 WS 握手和空闲连接复用。并发返回的 403 不延长计时。到期后新请求按原配置使用 WS，再遇到握手 403 就重新计时。已建立的客户端 WS 会话继续使用原先选定的上游传输。
+- 仅管理员能在通用日志列表和详情里看到触发计时的那条记录上的「WS → SSE · 5 分钟」标记（`other.ws_sse_fallback_started: true`）。个人日志、令牌日志及个人日志刷新接口均不返回此字段。客户端的请求模式仍按实际接入方式显示。握手 403 不单独生成错误记录。若 SSE 也失败，按实际失败原因处理。
+- 已经写入 `response.create` 的回合不会因 403 或断线改走 SSE 重发。普通 HTTP 403 和 WS 帧内的错误不会启动回退。托管 Codex 账号走 SSE 时，只有 `previous_response_id` 和增量输入的请求仍需补全历史。
+- 启用 Redis 时各节点共享计时。未启用或 Redis 不可用时，在本进程内计时。回退不会修改渠道设置。
 
 ### WebSocket 客户端连接 SSE 上游
 
@@ -79,7 +88,7 @@ OpenAI、Azure、Codex 渠道新增“上游使用 WebSocket 连接”开关，�
 - `response.completed`、`response.incomplete` 结束当前请求并按 usage 结算；流开始后的错误和非正常断连不会重试生成。
 - 若上游在 `response.completed`（含 `response.done`）或 `response.incomplete` 中返回的 `response.output` 为空数组、`null` 或缺失，网关会按 `output_index` 排序，用本轮 `response.output_item.done` 的原始 `item` 补齐 SSE 终止事件或非流式 JSON。相同索引取最后一项，无索引项按收到的顺序追加。只有本地 OAuth 直连渠道还会用文本增量恢复缺少完成项的内容。本地 OAuth 直连也会修复仅包含部分已完成项的终帧。其他渠道已有非空输出时保留原值。补齐后超出 WS 消息或 SSE 单行限制时保留上游结果。索引缺失、不连续或使用增量重建时，下一轮不会据此自动缩短输入。
 - 不支持 `background: true`。发送 WebSocket 请求前移除 `background: false`、`stream` 和 `stream_options`，其余参数保留显式零值和 `false`。本地 OAuth 直连按下文的 Codex 规则单独设置流式参数。
-- `/v1/responses/compact` 和其他 API 保持原有连接方式。上游不支持 WebSocket 时返回错误，不自动回退 HTTP。
+- `/v1/responses/compact` 和其他 API 保持原有连接方式。HTTP/SSE 桥接仅在上游 WS 握手返回 403 或该渠道处于上述 5 分钟回退期时改走 SSE。
 
 渠道 `settings` JSON 对应字段：
 

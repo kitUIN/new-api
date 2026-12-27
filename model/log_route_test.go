@@ -74,6 +74,41 @@ func TestUsageLogRouteVisibilityAcrossRetry(t *testing.T) {
 	}
 }
 
+func TestResponsesSSEFallbackMarkerOnlyVisibleToAdmins(t *testing.T) {
+	truncateTables(t)
+	// The client used SSE throughout. Only the channel transport changed.
+	log := &Log{
+		UserId: 42, TokenId: 7, Type: LogTypeConsume, IsStream: true, Status: "completed",
+		Other: `{"ws_sse_fallback_started":true,"stream_status":{"status":"ok"},"admin_info":{"local_count_tokens":true}}`,
+	}
+	require.NoError(t, LOG_DB.Create(log).Error)
+	check := func(rows []*Log, admin bool) {
+		t.Helper()
+		require.Len(t, rows, 1)
+		require.True(t, rows[0].IsStream)
+		require.Equal(t, "completed", rows[0].Status)
+		if admin {
+			require.JSONEq(t, log.Other, rows[0].Other)
+		} else {
+			require.JSONEq(t, `{"stream_status":{"status":"ok"},"admin_info":{"local_count_tokens":true}}`, rows[0].Other)
+		}
+	}
+	rows, _, err := GetUserLogs(42, 0, 0, 0, "", "", 0, 10, "", "", UsageLogFilter{})
+	require.NoError(t, err)
+	check(rows, false)
+	rows, err = GetLogByTokenId(7)
+	require.NoError(t, err)
+	check(rows, false)
+	for _, owner := range []int{42, 0} {
+		rows, err = RefreshUsageLogs(owner, []int{log.Id}, nil)
+		require.NoError(t, err)
+		check(rows, owner == 0)
+	}
+	rows, _, err = GetAllLogs(0, 0, 0, "", "", 0, 10, 0, "", "", UsageLogFilter{})
+	require.NoError(t, err)
+	check(rows, true)
+}
+
 func TestChannelRouteReflectsActualSelectionPool(t *testing.T) {
 	truncateTables(t)
 	original := common.MemoryCacheEnabled

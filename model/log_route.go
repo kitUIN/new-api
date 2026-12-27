@@ -128,20 +128,21 @@ func (log *Log) refreshRouteTrace(c *gin.Context) {
 }
 
 // Personal and token endpoints historically return other admin_info fields.
-// Strip the new selection details at the API boundary, including live rows.
-func hideChannelRoute(logs []*Log) {
+// Omit channel selection and upstream fallback details, including on live rows.
+func hideAdminChannelDetails(logs []*Log) {
 	for _, log := range logs {
-		if !strings.Contains(log.Other, `"channel_route"`) && !strings.Contains(log.Other, `"route_decision"`) {
-			continue
+		for _, field := range []string{"admin_info.channel_route", "admin_info.route_decision", "ws_sse_fallback_started"} {
+			key := strings.TrimPrefix(field, "admin_info.")
+			if !strings.Contains(log.Other, `"`+key+`"`) {
+				continue
+			}
+			other, err := sjson.Delete(log.Other, field)
+			if err != nil {
+				log.Other = ""
+				break
+			}
+			log.Other = other
 		}
-		other, err := sjson.Delete(log.Other, "admin_info.channel_route")
-		if err == nil {
-			other, err = sjson.Delete(other, "admin_info.route_decision")
-		}
-		if err != nil {
-			other = ""
-		}
-		log.Other = other
 	}
 }
 

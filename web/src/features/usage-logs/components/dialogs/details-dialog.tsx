@@ -909,6 +909,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {compaction && (
               <StatusBadge label={compaction} variant='info' copyable={false} />
             )}
+            {props.isAdmin && other?.ws_sse_fallback_started && (
+              <StatusBadge
+                label={t('WS → SSE · 5 min')}
+                variant='info'
+                size='sm'
+                copyable={false}
+              />
+            )}
             {requestModeLabel && (
               <Badge
                 variant='outline'

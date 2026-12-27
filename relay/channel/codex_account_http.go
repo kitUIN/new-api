@@ -70,25 +70,42 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 	if err := common.DecodeJson(body, &fields); err != nil {
 		return nil, err
 	}
-	headers, err := ResolveHeaderOverride(info, c)
-	if err != nil {
-		return nil, err
+	return doResponsesHTTP(a, c, info, fields, false)
+}
+
+// Managed Codex requests and WS fallbacks both use upstream SSE even for
+// JSON clients. Apply account-specific normalization to the original fields.
+func doResponsesHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, fields map[string]json.RawMessage, fallback bool) (*http.Response, error) {
+	if fallback {
+		if generate := fields["generate"]; generate != nil && !gjson.ParseBytes(generate).Bool() {
+			return responsesWebSocketHTTPError(http.StatusBadRequest, "invalid_request_error", "generate:false requires Responses WebSocket"), nil
+		}
+		for _, key := range []string{"type", "generate", "stream_id", "client_event_id", "event_id"} {
+			delete(fields, key)
+		}
+		fields["stream"] = json.RawMessage("true")
 	}
-	lite := strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
-	if err := PrepareCodexAccountFields(fields, info, false, lite); err != nil {
-		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	if info.OpenAIAccountID > 0 {
+		headers, err := ResolveHeaderOverride(info, c)
+		if err != nil {
+			return nil, err
+		}
+		lite := strings.EqualFold(strings.TrimSpace(headers[strings.ToLower(constant.ResponsesLiteHeader)]), "true")
+		if err := PrepareCodexAccountFields(fields, info, false, lite); err != nil {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 	}
 	compact := info.RelayMode == relayconstant.RelayModeResponsesCompact
 	payload, err := common.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := DoApiRequest(a, c, info, bytes.NewReader(payload))
+	resp, err := doAPIRequestHTTP(a, c, info, bytes.NewReader(payload), fallback)
 	if err != nil || compact || info.IsStream || resp.StatusCode != http.StatusOK ||
 		!strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		return resp, err
 	}
-	buffered, err := collectCodexResponse(c.Request.Context(), resp, info)
+	buffered, err := collectResponsesSSE(c.Request.Context(), resp, info)
 	if err != nil {
 		var apiErr *types.NewAPIError
 		if errors.As(err, &apiErr) {
@@ -103,7 +120,7 @@ func DoCodexAccountHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, 
 
 // The regular SSE handler writes client headers and keepalives. A JSON client
 // must instead receive just the final response, with its original usage.
-func collectCodexResponse(ctx context.Context, resp *http.Response, info *relaycommon.RelayInfo) (*http.Response, error) {
+func collectResponsesSSE(ctx context.Context, resp *http.Response, info *relaycommon.RelayInfo) (*http.Response, error) {
 	body := resp.Body
 	closeBody := sync.OnceFunc(func() { _ = body.Close() })
 	defer closeBody()
@@ -134,7 +151,14 @@ func collectCodexResponse(ctx context.Context, resp *http.Response, info *relayc
 		if err := common.Unmarshal(raw, &event); err != nil {
 			return nil, err
 		}
-		raw = output.Process(info, raw, &event, limit)
+		if info.OpenAIAccountID > 0 {
+			raw = output.Process(info, raw, &event, limit)
+		} else {
+			output.observeBounded(raw, event, limit)
+			if event.Response != nil && len(event.Response.Output) == 0 && (event.Type == "response.completed" || event.Type == "response.done" || event.Type == "response.incomplete") {
+				raw = output.restore(raw, limit, nil)
+			}
+		}
 		kind := event.Type
 		if strings.HasSuffix(kind, ".delta") || kind == dto.ResponsesOutputTypeItemAdded || kind == dto.ResponsesOutputTypeItemDone {
 			started = true
@@ -153,10 +177,10 @@ func collectCodexResponse(ctx context.Context, resp *http.Response, info *relayc
 		case "response.completed", "response.done", "response.incomplete":
 			response := gjson.GetBytes(raw, "response")
 			if !response.IsObject() || !gjson.ValidBytes(raw) {
-				return nil, errors.New("invalid Codex terminal response")
+				return nil, errors.New("invalid Responses terminal event")
 			}
 			if len(response.Get("output").Array()) == 0 && (output.overflow || output.size > 0) {
-				return nil, errors.New("could not restore Codex output within response limit")
+				return nil, errors.New("could not restore output within response limit")
 			}
 			resp.Body = io.NopCloser(strings.NewReader(response.Raw))
 			resp.Header.Set("Content-Type", "application/json")
@@ -171,7 +195,7 @@ func collectCodexResponse(ctx context.Context, resp *http.Response, info *relayc
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("Codex stream closed without a terminal response")
+	return nil, errors.New("upstream stream closed without a terminal response")
 }
 
 // Keep credentials, cookies and account-specific state on the server.

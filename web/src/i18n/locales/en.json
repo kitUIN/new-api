@@ -411,6 +411,7 @@
     "网关 → 上游": "Gateway → Upstream",
     "图片数量": "Image count",
     "usageLogs.warmup": "Warmup",
+    "WS → SSE · 5 min": "WS → SSE · 5 min",
     "请求体传输": "Request body transfer",
     "客户端传入": "From client",
     "发送给上游": "To upstream",

@@ -231,6 +231,7 @@ export interface LogOtherData {
   request_conversion?: string[]
   ws?: boolean
   ws_warmup?: boolean
+  ws_sse_fallback_started?: boolean
   audio?: boolean
   audio_input?: number
   audio_output?: number

@@ -97,7 +97,8 @@ type ChannelMeta struct {
 	CodexInterruptedUsage *dto.Usage            `json:"-"`
 
 	// Per-attempt: restore the client's instructions if the adapter moved them into input.
-	ResponsesInstructionsEcho json.RawMessage `json:"-"`
+	ResponsesInstructionsEcho   json.RawMessage `json:"-"`
+	ResponsesSSEFallbackStarted bool            `json:"-"`
 }
 
 type TokenCountMeta struct {

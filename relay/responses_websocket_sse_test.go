@@ -35,8 +35,9 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
 	}
-	for _, auto := range []bool{true, false} {
-		t.Run(fmt.Sprintf("automatic=%t", auto), func(t *testing.T) {
+	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusForbidden, 0} {
+		t.Run(fmt.Sprintf("handshake=%d", status), func(t *testing.T) {
+			auto := status != 0
 			s, client, _, db := newSteeringTestSession(t)
 			var gets, posts atomic.Int32
 			release := make(chan struct{})
@@ -44,7 +45,7 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
 					gets.Add(1)
-					w.WriteHeader(http.StatusMethodNotAllowed)
+					w.WriteHeader(status)
 					return
 				}
 				n := posts.Add(1)
@@ -108,6 +109,10 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 			c, info := s.c, s.connectionInfo
+			if status == http.StatusForbidden {
+				// Isolate this process-local cooldown from other tests.
+				common.SetContextKey(c, constant.ContextKeyChannelId, int(time.Now().UnixNano()))
+			}
 			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
 			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{RequestBodyCompression: "none"})
 			common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"operations": []any{map[string]any{"mode": "set_header", "path": "X-Test", "value": "test"}}})
@@ -124,6 +129,16 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 			first, apiErr := DialResponsesWebSocketUpstream(c, info, event, []byte(firstRaw))
 			require.Nil(t, apiErr)
 			require.Equal(t, types.RelayTransportHTTP, info.UpstreamTransport)
+			if status == http.StatusForbidden {
+				next, connection := newResponsesWebSocketTestContext(t)
+				common.SetContextKey(next, constant.ContextKeyChannelId, info.ChannelId)
+				common.SetContextKey(next, constant.ContextKeyChannelBaseUrl, upstream.URL)
+				again, err := DialResponsesWebSocketUpstream(next, connection, event, []byte(firstRaw))
+				require.Nil(t, err)
+				require.Equal(t, types.RelayTransportHTTP, connection.UpstreamTransport)
+				require.False(t, again.round.ResponsesSSEFallbackStarted)
+				require.EqualValues(t, 1, gets.Load())
+			}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -203,6 +218,9 @@ func TestResponsesWebSocketSSE(t *testing.T) {
 			require.Equal(t, "user_interrupted", logs[6].Status)
 			var charged money.USD
 			for i, log := range logs {
+				require.Equal(t, status == http.StatusForbidden && i == 0, gjson.Get(log.Other, "ws_sse_fallback_started").Exists())
+				require.NotContains(t, log.Content, "403")
+				require.False(t, gjson.Get(log.Other, "admin_info.retry_errors").Exists())
 				if i == 0 || i == 4 {
 					require.Equal(t, "completed", log.Status)
 					require.Positive(t, log.Quota)

@@ -303,10 +303,16 @@ func applyHeaderOverrideToRequest(req *http.Request, headerOverride map[string]s
 }
 
 func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
-	info.UpstreamTransport = types.RelayTransportHTTP
 	if UseResponsesWebSocket(info) && info.RelayMode == constant.RelayModeResponses {
 		return doResponsesWebSocketRequest(a, c, info, requestBody)
 	}
+	return doAPIRequestHTTP(a, c, info, requestBody, false)
+}
+
+// A rejected upgrade can issue a POST without changing the channel preference
+// or dispatching through the WebSocket bridge again.
+func doAPIRequestHTTP(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader, forceSSE bool) (*http.Response, error) {
+	info.UpstreamTransport = types.RelayTransportHTTP
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
@@ -331,6 +337,13 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	}
 	applyHeaderOverrideToRequest(req, headerOverride)
 	finalizeCodexHeaders(info, headers, c.Request.Header, false)
+	if forceSSE {
+		headers.Set("Accept", "text/event-stream")
+		headers.Set("Content-Type", "application/json")
+		if strings.Contains(headers.Get("OpenAI-Beta"), "responses_websockets") {
+			headers.Del("OpenAI-Beta")
+		}
+	}
 	if info.RelayMode == constant.RelayModeAlphaSearch {
 		// Standalone Codex SearchClient does not send Responses session state.
 		for _, name := range []string{globalconstant.ResponsesLiteHeader, "OpenAI-Beta", "Session_ID", "Conversation_ID", "X-Codex-Beta-Features", "X-Codex-Turn-State"} {

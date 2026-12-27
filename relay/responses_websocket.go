@@ -112,7 +112,8 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 	info.InitChannelMeta(c)
 	info.TargetWs = nil
 	info.UpstreamTransport = types.RelayTransportWebSocket
-	if !info.ChannelOtherSettings.IsResponsesWebSocketEnabled() || !channel.SupportsResponsesWebSocketUpstream(info.ChannelType) {
+	if !info.ChannelOtherSettings.IsResponsesWebSocketEnabled() || !channel.SupportsResponsesWebSocketUpstream(info.ChannelType) ||
+		service.ResponsesSSEFallbackActive(c.Request.Context(), info.ChannelId) {
 		info.UpstreamTransport = types.RelayTransportHTTP
 	}
 	if event == nil {
@@ -144,9 +145,13 @@ func DialResponsesWebSocketUpstream(c *gin.Context, info *relaycommon.RelayInfo,
 		var upstream *types.NewAPIError
 		if errors.As(err, &upstream) {
 			dialErr.UpstreamStatusCode = upstream.UpstreamStatusCode
-			if unsupportedResponsesWebSocketHandshake(upstream.UpstreamStatusCode) {
+			forbidden := upstream.UpstreamStatusCode == http.StatusForbidden
+			if forbidden || unsupportedResponsesWebSocketHandshake(upstream.UpstreamStatusCode) {
 				// No create has been sent. Reuse the conversion and overrides
 				// from this attempt, before WS-only Codex normalization.
+				if forbidden {
+					first.round.ResponsesSSEFallbackStarted = service.StartResponsesSSEFallback(c.Request.Context(), info.ChannelId)
+				}
 				info.UpstreamTransport = types.RelayTransportHTTP
 				first.payload, apiErr = prepareResponsesSSEPayload(first.round, first.converted, raw)
 				if apiErr != nil {

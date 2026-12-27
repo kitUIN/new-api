@@ -776,7 +776,8 @@ function createCommonLogsColumns(
         const log = row.original
         const timestamp = row.getValue('created_at') as number
         const config = getLogTypeConfig(log.type, log.status)
-        const compaction = getLogCompactionLabel(parseLogOther(log.other), t)
+        const other = parseLogOther(log.other)
+        const compaction = getLogCompactionLabel(other, t)
 
         return (
           <div className='flex flex-col gap-0.5'>
@@ -794,6 +795,14 @@ function createCommonLogsColumns(
                 <StatusBadge
                   label={compaction}
                   variant='info'
+                  copyable={false}
+                />
+              )}
+              {isAdmin && other?.ws_sse_fallback_started && (
+                <StatusBadge
+                  label={t('WS → SSE · 5 min')}
+                  variant='info'
+                  size='sm'
                   copyable={false}
                 />
               )}

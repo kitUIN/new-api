@@ -179,6 +179,9 @@ func AppendRelayTransportInfo(relayInfo *relaycommon.RelayInfo, other map[string
 	if relayInfo.UpstreamTransport == types.RelayTransportWebSocket {
 		other["upstream_ws"] = true
 	}
+	if relayInfo.ChannelMeta != nil && relayInfo.ResponsesSSEFallbackStarted {
+		other["ws_sse_fallback_started"] = true
+	}
 }
 
 func appendParamOverrideInfo(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {

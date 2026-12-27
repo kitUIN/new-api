@@ -72,7 +72,7 @@ const (
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order("id desc").Limit(common.MaxRecentItems).Find(&logs).Error
-	hideChannelRoute(logs)
+	hideAdminChannelDetails(logs)
 	return logs, err
 }
 
@@ -764,7 +764,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	if err = fillLogUserProfiles(logs); err != nil {
 		return nil, 0, err
 	}
-	hideChannelRoute(logs)
+	hideAdminChannelDetails(logs)
 	return logs, total, err
 }
 
