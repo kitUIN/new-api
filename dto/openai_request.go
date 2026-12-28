@@ -2,7 +2,9 @@ package dto
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -932,10 +934,60 @@ func (r *OpenAIResponsesRequest) RemoveTools(filteredToolTypes ...string) error 
 	if err != nil {
 		return err
 	}
+	if len(r.ToolChoice) > 0 && slices.Contains(filteredToolTypes, OpenAIResponsesToolTypeImageGeneration) {
+		choice, err := r.filterImageGenerationChoice(removed && len(tools) == 0)
+		if err != nil {
+			return err
+		}
+		r.ToolChoice = choice
+	}
 	if removed {
 		r.Tools = tools
 	}
 	return nil
+}
+
+var ErrResponsesImageGenerationDisabled = errors.New("tool_choice requires image_generation, which is disabled on this channel")
+
+// A forced choice must not silently fall back to text or a different tool.
+func (r *OpenAIResponsesRequest) filterImageGenerationChoice(removedAll bool) (json.RawMessage, error) {
+	choice := gjson.ParseBytes(r.ToolChoice)
+	switch choice.Str {
+	case OpenAIResponsesToolTypeImageGeneration:
+		return nil, ErrResponsesImageGenerationDisabled
+	case "required":
+		if removedAll && gjson.GetBytes(r.Tools, `#[type="image_generation"]`).Exists() {
+			return nil, ErrResponsesImageGenerationDisabled
+		}
+	}
+	if !choice.IsObject() {
+		return r.ToolChoice, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := common.Unmarshal(r.ToolChoice, &fields); err != nil {
+		return nil, err
+	}
+	switch gjson.ParseBytes(fields["type"]).Str {
+	case OpenAIResponsesToolTypeImageGeneration:
+		return nil, ErrResponsesImageGenerationDisabled
+	case "allowed_tools":
+		allowed, removed, err := FilterOpenAIResponsesImageGenerationTools(fields["tools"])
+		if err != nil {
+			return nil, err
+		}
+		if removed {
+			if len(allowed) == 0 {
+				if gjson.ParseBytes(fields["mode"]).Str == "required" {
+					return nil, ErrResponsesImageGenerationDisabled
+				}
+				// Dropping the allowlist would enable unrelated tools.
+				return json.RawMessage(`"none"`), nil
+			}
+			fields["tools"] = allowed
+			return common.Marshal(fields)
+		}
+	}
+	return r.ToolChoice, nil
 }
 
 func FilterOpenAIResponsesImageGenerationTools(tools json.RawMessage) (json.RawMessage, bool, error) {

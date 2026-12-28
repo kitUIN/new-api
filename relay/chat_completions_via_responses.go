@@ -137,6 +137,11 @@ func chatCompletionsViaResponses(c *gin.Context, info *relaycommon.RelayInfo, ad
 	if err != nil {
 		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
+	if !info.ChannelOtherSettings.DisableResponsesImageGenerationFilter {
+		if err := responsesReq.RemoveImageGenerationTools(); err != nil {
+			return nil, responsesToolFilterError(err)
+		}
+	}
 	info.AppendRequestConversion(types.RelayFormatOpenAIResponses)
 
 	savedRelayMode := info.RelayMode

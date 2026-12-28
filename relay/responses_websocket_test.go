@@ -76,6 +76,22 @@ func TestPrepareResponsesWebSocketRoundPreservesEnvelopeAndExplicitZero(t *testi
 	require.JSONEq(t, `"evt_1"`, string(output["client_event_id"]))
 }
 
+func TestResponsesWebSocketRejectsForcedImageGeneration(t *testing.T) {
+	c, info := newResponsesWebSocketTestContext(t)
+	raw := []byte(`{"type":"response.create","model":"gpt-4o","input":[],"tools":[{"type":"image_generation"}],"tool_choice":{"type":"image_generation"}}`)
+	event, err := dto.ParseOpenAIResponsesWebSocketEvent(raw)
+	require.NoError(t, err)
+	for _, n := range []int64{1, 2} {
+		_, payload, apiErr := prepareResponsesWebSocketRound(c, info, event, raw, n)
+		requireImageGenerationBlocked(t, apiErr)
+		require.Empty(t, payload)
+	}
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{DisableResponsesImageGenerationFilter: true})
+	_, payload, apiErr := prepareResponsesWebSocketRound(c, info, event, raw, 2)
+	require.Nil(t, apiErr)
+	require.Contains(t, string(payload), `"tool_choice":{"type":"image_generation"}`)
+}
+
 func TestResponsesWebSocketScheduledTierUsesRoundStart(t *testing.T) {
 	c, connection := newResponsesWebSocketTestContext(t)
 	at := time.Now().Unix() - 60

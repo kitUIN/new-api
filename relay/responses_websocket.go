@@ -890,7 +890,7 @@ func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 	filteredToolTypes := getFilteredResponsesToolTypes(round.ChannelOtherSettings)
 	if len(filteredToolTypes) > 0 {
 		if err = request.RemoveTools(filteredToolTypes...); err != nil {
-			return nil, nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return nil, nil, responsesToolFilterError(err)
 		}
 	}
 	if err = helper.ModelMappedHelper(c, round, request); err != nil {
@@ -930,7 +930,7 @@ func convertResponsesWebSocketRound(c *gin.Context, connectionInfo *relaycommon.
 	if len(filteredToolTypes) > 0 {
 		payload, err = removeResponsesToolsFromBody(payload, filteredToolTypes...)
 		if err != nil {
-			return nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			return nil, nil, responsesToolFilterError(err)
 		}
 	}
 	if roundNumber == 1 {

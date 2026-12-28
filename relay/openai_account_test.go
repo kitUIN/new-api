@@ -75,6 +75,19 @@ data: {"type":"response.completed","response":{"id":"resp_a","object":"response"
 	}
 }
 
+func TestOpenAIAccountChatViaResponsesRejectsForcedImageGeneration(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)
+	common.SetContextKey(c, constant.ContextKeyChannelOpenAIAccountID, 5)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "http://127.0.0.1:0")
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5")
+	var req dto.GeneralOpenAIRequest
+	require.NoError(t, common.UnmarshalJsonStr(`{"model":"gpt-5","messages":[{"role":"user","content":"hello"}],
+		"tools":[{"type":"image_generation"}],"tool_choice":"required"}`, &req))
+	requireImageGenerationBlocked(t, TextHelper(c, relaycommon.GenRelayInfoOpenAI(c, &req)))
+}
+
 func TestOpenAIAccountNativeWSFields(t *testing.T) {
 	c, info := newResponsesWebSocketTestContext(t)
 	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeCodex)

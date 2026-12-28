@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,7 +89,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	filteredResponsesToolTypes := getFilteredResponsesToolTypes(info.ChannelOtherSettings)
 	if len(filteredResponsesToolTypes) > 0 {
 		if err = request.RemoveTools(filteredResponsesToolTypes...); err != nil {
-			return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return responsesToolFilterError(err)
 		}
 	}
 
@@ -130,7 +131,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			if len(filteredResponsesToolTypes) > 0 {
 				jsonData, err = removeResponsesToolsFromBody(jsonData, filteredResponsesToolTypes...)
 				if err != nil {
-					return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+					return responsesToolFilterError(err)
 				}
 			}
 			requestBody = bytes.NewBuffer(jsonData)
@@ -175,7 +176,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			jsonData, err = removeResponsesToolsFromBody(jsonData, filteredResponsesToolTypes...)
 			info.RecordPreparationDuration("responses_filter", time.Since(stageStart))
 			if err != nil {
-				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+				return responsesToolFilterError(err)
 			}
 		}
 
@@ -280,49 +281,51 @@ func removeResponsesWebSearchToolsFromBody(jsonData []byte) ([]byte, error) {
 	return removeResponsesToolsFromBody(jsonData, dto.OpenAIResponsesToolTypeWebSearch)
 }
 
+func responsesToolFilterError(err error) *types.NewAPIError {
+	if errors.Is(err, dto.ErrResponsesImageGenerationDisabled) {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+}
+
 func removeResponsesToolsFromBody(jsonData []byte, filteredToolTypes ...string) ([]byte, error) {
-	// Tools are usually unchanged. Inspect only that value before allocating a
-	// RawMessage copy of every field (especially the large input field).
-	if gjson.ValidBytes(jsonData) {
-		root := gjson.ParseBytes(jsonData)
-		if root.IsObject() {
-			var tools gjson.Result
-			root.ForEach(func(key, value gjson.Result) bool {
-				if key.Str == "tools" {
-					tools = value
-				}
-				return true
-			})
-			_, removed, err := dto.FilterOpenAIResponsesTools([]byte(tools.Raw), filteredToolTypes...)
-			if err != nil {
-				return nil, err
-			}
-			if !removed {
-				return jsonData, nil
-			}
+	// Apply the same policy to passthrough bodies and parameter overrides
+	// without copying the (potentially large) input when nothing changes.
+	root := gjson.ParseBytes(jsonData)
+	if !root.IsObject() || !gjson.ValidBytes(jsonData) {
+		return nil, errors.New("invalid Responses request body")
+	}
+	var tools, choice string
+	var duplicate bool
+	root.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "tools":
+			duplicate = duplicate || tools != ""
+			tools = value.Raw
+		case "tool_choice":
+			duplicate = duplicate || choice != ""
+			choice = value.Raw
 		}
+		return true
+	})
+	req := dto.OpenAIResponsesRequest{Tools: json.RawMessage(tools), ToolChoice: json.RawMessage(choice)}
+	if err := req.RemoveTools(filteredToolTypes...); err != nil {
+		return nil, err
+	}
+	if !duplicate && string(req.Tools) == tools && string(req.ToolChoice) == choice {
+		return jsonData, nil
 	}
 	var request map[string]json.RawMessage
 	if err := common.Unmarshal(jsonData, &request); err != nil {
 		return nil, err
 	}
-
-	tools, ok := request["tools"]
-	if !ok {
-		return jsonData, nil
-	}
-
-	filteredTools, removed, err := dto.FilterOpenAIResponsesTools(tools, filteredToolTypes...)
-	if err != nil {
-		return nil, err
-	}
-	if !removed {
-		return jsonData, nil
-	}
-	if len(filteredTools) == 0 {
+	if len(req.Tools) == 0 {
 		delete(request, "tools")
 	} else {
-		request["tools"] = filteredTools
+		request["tools"] = req.Tools
+	}
+	if len(req.ToolChoice) > 0 {
+		request["tool_choice"] = req.ToolChoice
 	}
 	return common.Marshal(request)
 }
