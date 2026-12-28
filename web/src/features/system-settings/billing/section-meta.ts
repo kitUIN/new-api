@@ -25,6 +25,7 @@ export const billingSections = createSectionMeta(
     currency: 'Currency & Display',
     'model-pricing': 'Model Pricing',
     'group-pricing': 'Group Pricing',
+    'cc-switch': 'CC Switch profiles',
     payment: 'Payment Gateway',
     checkin: 'Check-in Rewards',
   },

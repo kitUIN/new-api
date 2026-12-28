@@ -89,6 +89,7 @@ type GroupFormValues = {
   UserUsableGroups: string
   GroupGroupRatio: string
   GroupTypes: string
+  CCSwitchBindings: string
   SubscriptionModelRatios: string
   GroupTimedRatios: string
   GroupDrawingResolutions: string
@@ -279,6 +280,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
               userUsableGroups={form.watch('UserUsableGroups')}
               groupGroupRatio={form.watch('GroupGroupRatio')}
               groupTypes={form.watch('GroupTypes')}
+              ccSwitchBindings={form.watch('CCSwitchBindings')}
               groupCombinations={form.watch('GroupCombinations')}
               autoGroups={form.watch('AutoGroups')}
               upstreamGroupRatioBindings={form.watch(
@@ -323,6 +325,24 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           </fieldset>
         ) : (
           <SettingsForm onSubmit={form.handleSubmit(channels.submit)}>
+            <FormField
+              control={form.control}
+              name='CCSwitchBindings'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('CC Switch profiles')}</FormLabel>
+                  <FormControl>
+                    <Textarea {...field} className='min-h-24 font-mono' />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Map group names to CC Switch profile IDs. Omit a group to use the default.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name='SubscriptionModelRatios'

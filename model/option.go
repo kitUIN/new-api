@@ -42,6 +42,8 @@ func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
 	common.OptionMap["RequestClientRules"] = common.DefaultRequestClientRules
+	common.OptionMap[ccProfilesKey] = emptyCCProfiles
+	common.OptionMap[ccBindingsKey] = "{}"
 	defaultHelper, _ := common.Marshal(HelperSettings{Settings: codexhelper.Defaults("")})
 	common.OptionMap[codexhelper.OptionKey] = string(defaultHelper)
 
@@ -233,11 +235,15 @@ func loadOptionsFromDatabase() error {
 	}
 	var requestDetailMode, legacyRequestDetailEnabled *Option
 	var prices []Option
+	var ccOptions []Option
 	for _, option := range options {
 		if ratio_setting.IsLegacyPriceOption(option.Key) {
 			continue
 		}
 		switch option.Key {
+		case ccProfilesKey, ccBindingsKey:
+			ccOptions = append(ccOptions, *option)
+			continue
 		case ratio_setting.TokenPricesKey, "ModelPrice":
 			prices = append(prices, *option)
 			continue
@@ -263,7 +269,7 @@ func loadOptionsFromDatabase() error {
 			common.SysLog("failed to update request detail log mode: " + err.Error())
 		}
 	}
-	return applyPriceOptions(prices, false)
+	return errors.Join(applyCCSwitchOptions(ccOptions, false), applyPriceOptions(prices, false))
 }
 
 func SyncOptions() {
@@ -280,6 +286,11 @@ func UpdateOption(key string, value string) error {
 	defer optionUpdateMutex.Unlock()
 	if strings.EqualFold(strings.TrimSpace(key), "RequestClientRules") {
 		key = "RequestClientRules"
+	}
+	for _, optionKey := range []string{ccProfilesKey, ccBindingsKey} {
+		if strings.EqualFold(strings.TrimSpace(key), optionKey) {
+			return applyCCSwitchOptions([]Option{{Key: optionKey, Value: value}}, true)
+		}
 	}
 	if key == "RequestClientRules" {
 		if err := common.CheckRequestClientRules(value); err != nil {

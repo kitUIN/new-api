@@ -24,6 +24,7 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import { splitPrices } from '../models/usd-prices'
 import type { BillingSettings } from '../types'
+import { CCSwitchProfilesSection } from './cc-switch-profiles'
 import { billingSections } from './section-meta'
 
 const getModelDefaults = (settings: BillingSettings) => ({
@@ -39,6 +40,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   GroupRatio: settings.GroupRatio,
   UserUsableGroups: settings.UserUsableGroups,
   GroupGroupRatio: settings.GroupGroupRatio,
+  CCSwitchBindings: settings.CCSwitchBindings,
   GroupTypes: settings.GroupTypes ?? '{}',
   GroupDrawingResolutions:
     settings['group_ratio_setting.group_drawing_resolutions'] ?? '{}',
@@ -118,6 +120,12 @@ export const getBillingSectionContent = billingSections.render<
       groupDefaults={getGroupDefaults(settings)}
       toolPricesDefault={settings['tool_price_setting.prices']}
       visibleTabs={['groups']}
+    />
+  ),
+  'cc-switch': (settings: BillingSettings) => (
+    <CCSwitchProfilesSection
+      profiles={settings.CCSwitchProfiles}
+      bindings={settings.CCSwitchBindings}
     />
   ),
   payment: (settings: BillingSettings) => (

@@ -122,6 +122,30 @@ func GetTokenKey(c *gin.Context) {
 	})
 }
 
+func GetTokenCCSwitch(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	userID := c.GetInt("id")
+	token, err := model.GetTokenByIds(id, userID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	group := token.Group
+	if group == "" {
+		user, err := model.GetUserCache(userID)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		group = user.Group
+	}
+	common.ApiSuccess(c, model.ResolveCCSwitchPreferences(group))
+}
+
 func ResetTokenFailover(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	userId := c.GetInt("id")

@@ -32,12 +32,15 @@ export function ApiKeysDialogs() {
         currentRow={open === 'update' ? currentRow || undefined : undefined}
       />
       <ApiKeysDeleteDialog />
-      <CCSwitchDialog
-        open={open === 'cc-switch'}
-        onOpenChange={(isOpen) => !isOpen && setOpen(null)}
-        tokenKey={resolvedKey}
-        tokenName={currentRow?.name}
-      />
+      {currentRow && open === 'cc-switch' && (
+        <CCSwitchDialog
+          key={currentRow.id}
+          tokenId={currentRow.id}
+          onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+          tokenKey={resolvedKey}
+          tokenName={currentRow.name}
+        />
+      )}
     </>
   )
 }

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { ccSwitchPreferences, type CCSwitchPreferences } from '@/lib/cc-switch'
 import { isHelperFile, type HelperArch } from './lib/codex-helper'
 import type {
   ApiKey,
@@ -89,6 +90,18 @@ export async function searchApiKeys(
     signal,
   })
   return res.data
+}
+
+export async function getTokenCCSwitch(
+  id: number,
+  signal: AbortSignal
+): Promise<CCSwitchPreferences | null> {
+  const res = await api.get<ApiResponse<CCSwitchPreferences | null>>(
+    `/api/token/${id}/cc-switch`,
+    { signal }
+  )
+  if (!res.data.success) throw new Error(res.data.message)
+  return ccSwitchPreferences.nullable().parse(res.data.data)
 }
 
 // Get single API key by ID

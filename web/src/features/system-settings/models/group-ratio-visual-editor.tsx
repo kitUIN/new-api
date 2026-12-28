@@ -83,6 +83,7 @@ import type {
   UpstreamGroupRatioBindingSourceType,
 } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
+import { CCSwitchBindingSelect } from './cc-switch-binding-select'
 import { GroupChannelsEditor } from './group-channels-editor'
 import {
   GroupCombinationDialog,
@@ -102,6 +103,7 @@ type GroupRatioVisualEditorProps = {
   groupGroupRatio: string
   groupTypes: string
   groupCombinations: string
+  ccSwitchBindings: string
   autoGroups: string
   upstreamGroupRatioBindings: string
   subscriptionModelRatios: string
@@ -129,6 +131,7 @@ type GroupPricingRow = {
   type: 'billing' | 'user'
   mode: 'standard' | 'combination'
   memberGroups: GroupCombinationMembers
+  ccSwitchProfile?: string
 }
 
 type GroupOverride = {
@@ -271,8 +274,13 @@ function buildGroupPricingRows(
   userUsableGroups: string,
   groupTypes: string,
   groupCombinations: string,
+  ccSwitchBindings: string,
   ids = new Map<string, string>()
 ): GroupPricingRow[] {
+  const profileMap =
+    safeJsonParse<Record<string, unknown>>(ccSwitchBindings, {
+      fallback: {},
+    }) ?? {}
   const ratioMap = safeJsonParse<Record<string, number>>(groupRatio, {
     fallback: {},
     context: 'group ratios',
@@ -316,7 +324,17 @@ function buildGroupPricingRows(
       ? 'combination'
       : 'standard',
     memberGroups: combinationsMap[name] ?? [],
+    ccSwitchProfile:
+      typeof profileMap[name] === 'string' ? profileMap[name] : '',
   }))
+}
+
+function serializeCCSwitchBindings(rows: GroupPricingRow[]): string {
+  const bindings = rows.flatMap((row) => {
+    const group = row.name.trim()
+    return group && row.ccSwitchProfile ? [[group, row.ccSwitchProfile]] : []
+  })
+  return JSON.stringify(Object.fromEntries(bindings), null, 2)
 }
 
 function serializeGroupPricingRows(rows: GroupPricingRow[]) {
@@ -344,6 +362,7 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
   }
 
   return {
+    CCSwitchBindings: serializeCCSwitchBindings(rows),
     GroupRatio: JSON.stringify(groupRatio, null, 2),
     UserUsableGroups: JSON.stringify(userUsableGroups, null, 2),
     GroupTypes: JSON.stringify(groupTypes, null, 2),
@@ -354,6 +373,10 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
 function groupPricingSignature(rows: GroupPricingRow[]): string {
   const serialized = serializeGroupPricingRows(rows)
   return JSON.stringify({
+    ccSwitchBindings: safeJsonParse(serialized.CCSwitchBindings, {
+      fallback: {},
+      silent: true,
+    }),
     groupRatio: safeJsonParse(serialized.GroupRatio, {
       fallback: {},
       silent: true,
@@ -377,9 +400,14 @@ function sourceGroupPricingSignature(
   groupRatio: string,
   userUsableGroups: string,
   groupTypes: string,
-  groupCombinations: string
+  groupCombinations: string,
+  ccSwitchBindings: string
 ): string {
   return JSON.stringify({
+    ccSwitchBindings: safeJsonParse(ccSwitchBindings, {
+      fallback: {},
+      silent: true,
+    }),
     groupRatio: safeJsonParse(groupRatio, { fallback: {}, silent: true }),
     userUsableGroups: safeJsonParse(userUsableGroups, {
       fallback: {},
@@ -402,6 +430,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   groupGroupRatio,
   groupTypes,
   groupCombinations,
+  ccSwitchBindings,
   autoGroups,
   upstreamGroupRatioBindings,
   subscriptionModelRatios,
@@ -657,6 +686,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         userUsableGroups={userUsableGroups}
         groupTypes={groupTypes}
         groupCombinations={groupCombinations}
+        ccSwitchBindings={ccSwitchBindings}
         upstreamGroupRatioBindings={upstreamGroupRatioBindings}
         subscriptionModelRatios={subscriptionModelRatios}
         subscriptionRatiosError={subscriptionRatiosError}
@@ -1008,6 +1038,7 @@ type GroupPricingTableProps = {
   userUsableGroups: string
   groupTypes: string
   groupCombinations: string
+  ccSwitchBindings: string
   upstreamGroupRatioBindings: string
   subscriptionModelRatios: string
   subscriptionRatiosError?: string
@@ -1025,6 +1056,7 @@ function GroupPricingTable({
   userUsableGroups,
   groupTypes,
   groupCombinations,
+  ccSwitchBindings,
   upstreamGroupRatioBindings,
   subscriptionModelRatios,
   subscriptionRatiosError,
@@ -1052,6 +1084,7 @@ function GroupPricingTable({
       userUsableGroups,
       groupTypes,
       groupCombinations,
+      ccSwitchBindings,
       new Map(Array.from(edits, ([id, draft]) => [draft.group, id]))
     )
   )
@@ -1107,7 +1140,8 @@ function GroupPricingTable({
       groupRatio,
       userUsableGroups,
       groupTypes,
-      groupCombinations
+      groupCombinations,
+      ccSwitchBindings
     )
     setRows((currentRows) => {
       if (groupPricingSignature(currentRows) === incomingSignature) {
@@ -1118,10 +1152,17 @@ function GroupPricingTable({
         userUsableGroups,
         groupTypes,
         groupCombinations,
+        ccSwitchBindings,
         new Map(currentRows.map((row) => [row.name.trim(), row._id]))
       )
     })
-  }, [groupRatio, userUsableGroups, groupTypes, groupCombinations])
+  }, [
+    groupRatio,
+    userUsableGroups,
+    groupTypes,
+    groupCombinations,
+    ccSwitchBindings,
+  ])
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
@@ -1132,6 +1173,7 @@ function GroupPricingTable({
       onChange('UserUsableGroups', serialized.UserUsableGroups)
       onChange('GroupTypes', serialized.GroupTypes)
       onChange('GroupCombinations', serialized.GroupCombinations)
+      onChange('CCSwitchBindings', serialized.CCSwitchBindings)
     },
     [onChange, syncRows]
   )
@@ -1176,6 +1218,15 @@ function GroupPricingTable({
       field: Exclude<keyof GroupPricingRow, '_id'>,
       value: string | number | boolean | GroupCombinationMembers
     ) => {
+      if (field === 'ccSwitchProfile') {
+        // A profile-only edit must not reserialize or save pricing settings.
+        const next = rows.map((row) =>
+          row._id === id ? { ...row, ccSwitchProfile: String(value) } : row
+        )
+        setRows(next)
+        onChange('CCSwitchBindings', serializeCCSwitchBindings(next))
+        return
+      }
       if (field === 'name' && typeof value === 'string') {
         const previous = rows.find((row) => row._id === id)?.name.trim()
         const next = value.trim()
@@ -1596,6 +1647,12 @@ function GroupPricingTable({
                           </Select>
                         </div>
                       </div>
+                      <CCSwitchBindingSelect
+                        value={row.ccSwitchProfile ?? ''}
+                        onChange={(value) =>
+                          updateRow(row._id, 'ccSwitchProfile', value)
+                        }
+                      />
                       <div className='space-y-2'>
                         {row.mode === 'combination' && (
                           <Label>{t('Channels')}</Label>

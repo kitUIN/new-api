@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { FileRoutesById } from '@/routeTree.gen'
+import { emptyCCSwitchProfiles } from '@/lib/cc-switch'
 import { SettingsPage } from '../components/settings-page'
 import type { BillingSettings } from '../types'
 import {
@@ -27,6 +28,8 @@ import {
 import { getBillingSectionContent } from './section-registry.tsx'
 
 const defaultBillingSettings: BillingSettings = {
+  CCSwitchProfiles: emptyCCSwitchProfiles,
+  CCSwitchBindings: '{}',
   QuotaForNewUser: 0,
   PreConsumedQuota: 0,
   QuotaForInviter: 0,

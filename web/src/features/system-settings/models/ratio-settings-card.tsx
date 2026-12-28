@@ -67,6 +67,14 @@ const modelSchema = z.object({
 })
 
 const groupSchema = z.object({
+  CCSwitchBindings: z.string().refine(
+    (value) =>
+      validateJsonString(value, {
+        allowEmpty: false,
+        predicate: isStringRecord,
+      }).valid,
+    'Invalid JSON format'
+  ),
   GroupRatio: z.string().superRefine((value, ctx) => {
     const result = validateJsonString(value)
     if (!result.valid) {
@@ -290,6 +298,7 @@ export function RatioSettingsCard({
     UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
     GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
     GroupTypes: normalizeJsonString(groupDefaults.GroupTypes),
+    CCSwitchBindings: normalizeJsonString(groupDefaults.CCSwitchBindings),
     GroupDrawingResolutions: normalizeJsonString(
       groupDefaults.GroupDrawingResolutions
     ),
@@ -344,6 +353,7 @@ export function RatioSettingsCard({
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
       GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
       GroupTypes: formatJsonForTextarea(groupDefaults.GroupTypes),
+      CCSwitchBindings: formatJsonForTextarea(groupDefaults.CCSwitchBindings),
       GroupDrawingResolutions: formatJsonForTextarea(
         groupDefaults.GroupDrawingResolutions
       ),
@@ -402,6 +412,7 @@ export function RatioSettingsCard({
       UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
       GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
       GroupTypes: normalizeJsonString(groupDefaults.GroupTypes),
+      CCSwitchBindings: normalizeJsonString(groupDefaults.CCSwitchBindings),
       GroupDrawingResolutions: normalizeJsonString(
         groupDefaults.GroupDrawingResolutions
       ),
@@ -434,6 +445,7 @@ export function RatioSettingsCard({
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
       GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
       GroupTypes: formatJsonForTextarea(groupDefaults.GroupTypes),
+      CCSwitchBindings: formatJsonForTextarea(groupDefaults.CCSwitchBindings),
       GroupDrawingResolutions: formatJsonForTextarea(
         groupDefaults.GroupDrawingResolutions
       ),
@@ -538,6 +550,7 @@ export function RatioSettingsCard({
         UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
         GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
         GroupTypes: normalizeJsonString(values.GroupTypes),
+        CCSwitchBindings: normalizeJsonString(values.CCSwitchBindings),
         GroupDrawingResolutions: normalizeJsonString(
           values.GroupDrawingResolutions
         ),

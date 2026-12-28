@@ -18,13 +18,21 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { getUserModels } from '@/lib/api'
+import type { CCSwitchPreferences } from '@/lib/cc-switch'
 import { openWithConfirmation } from '@/lib/confirmed-navigation'
+import { useCCSwitchForm } from '@/hooks/use-cc-switch-form'
 import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogContent,
@@ -35,12 +43,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { CCSwitchFields } from '@/components/cc-switch-fields'
 import { OptionCombobox } from '@/components/option-combobox'
 import { getAccessToken } from '@/features/profile/api'
-
-const USAGE_SCRIPT =
-  'KHsKICByZXF1ZXN0OiB7CiAgICB1cmw6ICJ7e2Jhc2VVcmx9fS9hcGkvdXNlci9zZWxmIiwKICAgIG1ldGhvZDogIkdFVCIsCiAgICBoZWFkZXJzOiB7CiAgICAgICJDb250ZW50LVR5cGUiOiAiYXBwbGljYXRpb24vanNvbiIsCiAgICAgICJBdXRob3JpemF0aW9uIjogIkJlYXJlciB7e2FjY2Vzc1Rva2VufX0iLAogICAgICAiTmV3LUFwaS1Vc2VyIjogInt7dXNlcklkfX0iCiAgICB9LAogIH0sCiAgZXh0cmFjdG9yOiBmdW5jdGlvbiAocmVzcG9uc2UpIHsKICAgIGlmIChyZXNwb25zZS5zdWNjZXNzICYmIHJlc3BvbnNlLmRhdGEpIHsKICAgICAgcmV0dXJuIHsKICAgICAgICBwbGFuTmFtZTogcmVzcG9uc2UuZGF0YS5ncm91cCB8fCAi6buY6K6k5aWX6aSQIiwKICAgICAgICByZW1haW5pbmc6IHJlc3BvbnNlLmRhdGEucXVvdGEgLyA1MDAwMDAsCiAgICAgICAgdXNlZDogcmVzcG9uc2UuZGF0YS51c2VkX3F1b3RhIC8gNTAwMDAwLAogICAgICAgIHRvdGFsOiAocmVzcG9uc2UuZGF0YS5xdW90YSArIHJlc3BvbnNlLmRhdGEudXNlZF9xdW90YSkgLyA1MDAwMDAsCiAgICAgICAgdW5pdDogIlVTRCIsCiAgICAgIH07CiAgICB9CiAgICByZXR1cm4gewogICAgICBpc1ZhbGlkOiBmYWxzZSwKICAgICAgaW52YWxpZE1lc3NhZ2U6IHJlc3BvbnNlLm1lc3NhZ2UgfHwgIuafpeivouWksei0pSIKICAgIH07CiAgfSwKfSk'
-const USAGE_AUTO_INTERVAL_MINUTES = 30
+import { getTokenCCSwitch } from '../../api'
+import { buildCCSwitchURL } from '../../lib/cc-switch'
 
 const APP_CONFIGS = {
   claude: {
@@ -54,7 +61,7 @@ const APP_CONFIGS = {
   },
   codex: {
     label: 'Codex',
-    modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
+    modelFields: [],
   },
   gemini: {
     label: 'Gemini',
@@ -129,59 +136,56 @@ function getDefaultBaseUrl(status?: Record<string, unknown> | null): string {
   )
 }
 
-function buildCCSwitchURL(
-  app: string,
-  name: string,
-  models: Record<string, string>,
-  apiKey: string,
-  accessToken: string,
-  userId: number,
-  baseUrl: string
-): string {
-  const serverAddress = normalizeBaseUrl(baseUrl) || getServerAddress()
-  const endpoint = app === 'codex' ? serverAddress + '/v1' : serverAddress
-  const params = new URLSearchParams()
-  params.set('resource', 'provider')
-  params.set('app', app)
-  params.set('name', name)
-  params.set('endpoint', endpoint)
-  params.set('apiKey', apiKey)
-  for (const [k, v] of Object.entries(models)) {
-    if (v) params.set(k, v)
-  }
-  params.set('homepage', serverAddress)
-  params.set('enabled', 'true')
-  params.set('usageEnabled', 'true')
-  params.set('usageApiKey', apiKey)
-  params.set('usageAccessToken', accessToken)
-  params.set('usageBaseUrl', serverAddress)
-  params.set('usageUserId', String(userId))
-  params.set('usageScript', USAGE_SCRIPT)
-  params.set('usageAutoInterval', String(USAGE_AUTO_INTERVAL_MINUTES))
-  return `ccswitch://v1/import?${params.toString()}`
-}
-
 function buildDefaultName(apiKeyName?: string): string {
   const trimmedName = apiKeyName?.trim()
   return `大猫猫站-${trimmedName || 'API Key'}`
 }
 
 interface Props {
-  open: boolean
   onOpenChange: (open: boolean) => void
+  tokenId: number
   tokenKey: string
   tokenName?: string
 }
 
 export function CCSwitchDialog(props: Props) {
-  return props.open ? <ImportForm {...props} /> : null
+  const { t } = useTranslation()
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const profile = useQuery({
+    queryKey: ['cc-switch', userId, props.tokenId],
+    queryFn: ({ signal }) => getTokenCCSwitch(props.tokenId, signal),
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  return (
+    <Dialog open onOpenChange={props.onOpenChange}>
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-md'>
+        <DialogHeader>
+          <DialogTitle>{t('CC Switch one-click import')}</DialogTitle>
+        </DialogHeader>
+        {profile.isPending && <p role='status'>{t('Loading...')}</p>}
+        {profile.isError && (
+          <div className='flex items-center justify-between gap-2'>
+            <p role='alert'>{t('Failed to load profile')}</p>
+            <Button variant='outline' onClick={() => void profile.refetch()}>
+              {t('Retry')}
+            </Button>
+          </div>
+        )}
+        {profile.isSuccess && <ImportForm {...props} profile={profile.data} />}
+      </DialogContent>
+    </Dialog>
+  )
 }
 
-function ImportForm(props: Props) {
+function ImportForm(props: Props & { profile: CCSwitchPreferences | null }) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const { status } = useStatus()
-  const [app, setApp] = useState<AppType>('claude')
+  const [app, setApp] = useState<AppType>(props.profile ? 'codex' : 'claude')
+  const [advanced, setAdvanced] = useState(!props.profile)
+  const codex = useCCSwitchForm(props.profile)
   const [name, setName] = useState<string>(() =>
     buildDefaultName(props.tokenName)
   )
@@ -193,7 +197,7 @@ function ImportForm(props: Props) {
   const { data: modelsData } = useQuery({
     queryKey: ['user-models-ccswitch', userId],
     queryFn: getUserModels,
-    enabled: !!userId,
+    enabled: !!userId && advanced,
     staleTime: 5 * 60 * 1000,
   })
 
@@ -230,8 +234,9 @@ function ImportForm(props: Props) {
     setModels({})
   }
 
-  const handleSubmit = async () => {
-    if (!models.model?.trim()) {
+  const submit = async (prefs?: CCSwitchPreferences) => {
+    if (!prefs && !models.model?.trim()) {
+      setAdvanced(true)
       toast.warning(t('Please select a primary model'))
       return
     }
@@ -261,7 +266,8 @@ function ImportForm(props: Props) {
         key,
         accessToken,
         userId,
-        baseUrl
+        baseUrl,
+        prefs
       )
       if (!(await openWithConfirmation(url, '_blank'))) return
       props.onOpenChange(false)
@@ -272,92 +278,108 @@ function ImportForm(props: Props) {
     }
   }
 
+  function handleSubmit() {
+    if (app === 'codex') {
+      void codex.handleSubmit(
+        (values) => submit(values),
+        () => setAdvanced(true)
+      )()
+    } else {
+      void submit()
+    }
+  }
+
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className='sm:max-w-md'>
-        <DialogHeader>
-          <DialogTitle>{t('CC Switch one-click import')}</DialogTitle>
-        </DialogHeader>
-
-        <div className='space-y-4'>
-          <div className='space-y-2'>
-            <Label id='cc-switch-application'>{t('Application')}</Label>
-            <RadioGroup
-              aria-labelledby='cc-switch-application'
-              value={app}
-              onValueChange={handleAppChange}
-              className='flex gap-4'
-            >
-              {(
-                Object.entries(APP_CONFIGS) as [
-                  AppType,
-                  (typeof APP_CONFIGS)[AppType],
-                ][]
-              ).map(([key, cfg]) => (
-                <div key={key} className='flex items-center gap-2'>
-                  <RadioGroupItem value={key} id={`app-${key}`} />
-                  <Label htmlFor={`app-${key}`} className='cursor-pointer'>
-                    {cfg.label}
-                  </Label>
-                </div>
-              ))}
-            </RadioGroup>
-          </div>
-
-          <div className='space-y-2'>
-            <Label htmlFor='cc-switch-base-url'>{t('Base URL')}</Label>
-            <OptionCombobox
-              id='cc-switch-base-url'
-              options={baseUrlOptions}
-              value={baseUrl}
-              onValueChange={setBaseUrl}
-              placeholder={t('Base URL')}
-              emptyText={t('No data')}
-            />
-          </div>
-
-          <div className='space-y-2'>
-            <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
-            <Input
-              id='cc-switch-name'
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={buildDefaultName(props.tokenName)}
-            />
-          </div>
-
-          {currentConfig.modelFields.map((field) => (
-            <div key={field.key} className='space-y-2'>
-              <Label htmlFor={'cc-switch-' + field.key}>
-                {t(field.labelKey)}
-                {field.required && (
-                  <span className='text-destructive ml-0.5'>*</span>
-                )}
-              </Label>
-              <OptionCombobox
-                id={'cc-switch-' + field.key}
-                allowCustomValue
-                options={modelOptions}
-                value={models[field.key] || ''}
-                onValueChange={(v) =>
-                  setModels((prev) => ({ ...prev, [field.key]: v }))
-                }
-                placeholder={t('Select or enter model name')}
-                emptyText={t('No models found')}
-              />
-            </div>
-          ))}
+    <>
+      <div className='space-y-4'>
+        <div className='space-y-2'>
+          <Label htmlFor='cc-switch-base-url'>{t('Base URL')}</Label>
+          <OptionCombobox
+            id='cc-switch-base-url'
+            options={baseUrlOptions}
+            value={baseUrl}
+            onValueChange={setBaseUrl}
+            placeholder={t('Base URL')}
+            emptyText={t('No data')}
+          />
         </div>
 
-        <DialogFooter>
-          <Button variant='outline' onClick={() => props.onOpenChange(false)}>
-            {t('Cancel')}
-          </Button>
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
-            {isSubmitting ? t('Loading...') : t('CC Switch one-click import')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <Collapsible open={advanced} onOpenChange={setAdvanced}>
+          <CollapsibleTrigger className='group flex w-full cursor-pointer items-center gap-2 rounded-md py-1 text-sm font-medium'>
+            {t('Advanced')}
+            <ChevronDown className='size-4 transition-transform group-data-open:rotate-180' />
+          </CollapsibleTrigger>
+          <CollapsibleContent className='space-y-4 pt-3'>
+            <div className='space-y-2'>
+              <Label id='cc-switch-application'>{t('Application')}</Label>
+              <RadioGroup
+                aria-labelledby='cc-switch-application'
+                value={app}
+                onValueChange={handleAppChange}
+                className='flex gap-4'
+              >
+                {(
+                  Object.entries(APP_CONFIGS) as [
+                    AppType,
+                    (typeof APP_CONFIGS)[AppType],
+                  ][]
+                ).map(([key, cfg]) => (
+                  <div key={key} className='flex items-center gap-2'>
+                    <RadioGroupItem value={key} id={`app-${key}`} />
+                    <Label htmlFor={`app-${key}`} className='cursor-pointer'>
+                      {cfg.label}
+                    </Label>
+                  </div>
+                ))}
+              </RadioGroup>
+            </div>
+
+            <div className='space-y-2'>
+              <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
+              <Input
+                id='cc-switch-name'
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={buildDefaultName(props.tokenName)}
+              />
+            </div>
+
+            {app === 'codex' && (
+              <CCSwitchFields form={codex} models={modelOptions} />
+            )}
+            {currentConfig.modelFields.map((field) => (
+              <div key={field.key} className='space-y-2'>
+                <Label htmlFor={'cc-switch-' + field.key}>
+                  {t(field.labelKey)}
+                  {field.required && (
+                    <span className='text-destructive ml-0.5'>*</span>
+                  )}
+                </Label>
+                <OptionCombobox
+                  id={'cc-switch-' + field.key}
+                  allowCustomValue
+                  options={modelOptions}
+                  value={models[field.key] || ''}
+                  onValueChange={(v) =>
+                    setModels((prev) => ({ ...prev, [field.key]: v }))
+                  }
+                  placeholder={t('Select or enter model name')}
+                  emptyText={t('No models found')}
+                />
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+      </div>
+
+      <DialogFooter>
+        <Button variant='outline' onClick={() => props.onOpenChange(false)}>
+          {t('Cancel')}
+        </Button>
+        <Button onClick={handleSubmit} disabled={isSubmitting}>
+          {isSubmitting ? t('Loading...') : t('CC Switch one-click import')}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

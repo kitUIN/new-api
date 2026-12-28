@@ -247,6 +247,8 @@ export type ModelSettings = {
 }
 
 export type BillingSettings = {
+  CCSwitchProfiles: string
+  CCSwitchBindings: string
   QuotaForNewUser: number
   PreConsumedQuota: number
   QuotaForInviter: number

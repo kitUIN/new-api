@@ -1,7 +1,8 @@
 """Offline production-bundle checks. Run from web with Python Playwright and Chromium."""
+import base64
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -20,6 +21,8 @@ def check(browser):
     page.set_default_timeout(10000)
     errors, requests, held, payloads = [], [], [], []
     grants = []
+    settings = {"GroupRatio": '{"default":1}', "UserUsableGroups": '{"default":""}',
+                "AutoGroups": "[]", "CCSwitchBindings": "{}"}
     expired = False
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
@@ -27,6 +30,7 @@ def check(browser):
         localStorage.setItem('i18nextLng', 'en')
         localStorage.setItem('user',JSON.stringify(%s))
         localStorage.setItem('uid','1')
+        window.open = url => { window.lastOpened = url }
     """ % json.dumps(USER))
 
     def respond(route):
@@ -45,8 +49,19 @@ def check(browser):
             return route.fulfill(status=401, json={"success": False})
         if path == "/api/option/":
             if route.request.method == "PUT":
+                change = route.request.post_data_json
+                if change["key"] in ("CCSwitchProfiles", "CCSwitchBindings"):
+                    settings[change["key"]] = change["value"]
+                    return route.fulfill(json={"success": True})
                 return route.fulfill(json={"success": False, "message": "Invalid value"})
-            return route.fulfill(json={"success": True, "data": []})
+            return route.fulfill(json={"success": True, "data": [
+                {"key": k, "value": v} for k, v in settings.items()
+            ]})
+        if path == "/api/token/1/cc-switch":
+            config = json.loads(settings.get("CCSwitchProfiles", "{}"))
+            selected = json.loads(settings["CCSwitchBindings"]).get("default", config.get("default_id"))
+            profile = next((p for p in config.get("profiles", []) if p["id"] == selected), None)
+            return route.fulfill(json={"success": True, "data": profile})
         if path == "/api/pricing":
             return route.fulfill(json={
                 "success": True, "data": [
@@ -82,10 +97,16 @@ def check(browser):
             "/api/setup": {"status": True},
             "/api/status": {
                 "system_name": "Fixture", "password_login_enabled": True,
+                "api_info": [{"url": "https://other.test/v1", "route": "Alternate"}],
                 "chats": [{"Fixture chat": "https://chat.test/"}],
             },
             "/api/user/self": USER,
             "/api/user/models": ["sample-model"],
+            "/api/user/token/self": "fixture-token",
+            "/api/channel/models_enabled": ["sample-model"],
+            "/api/channel/group_options": [],
+            "/api/channel/group_query_sources": [],
+            "/api/group/": ["default"],
             "/api/user/self/groups": {"default": {"ratio": 1, "desc": "", "models": ["sample-model"]}},
             "/api/token/": {"items": KEYS, "total": len(KEYS)},
             "/api/token/1/key": {"key": "fixture"},
@@ -130,6 +151,71 @@ def check(browser):
         expect(model).to_have_value("custom-model")
         expect(page.locator("#cc-switch-name")).to_have_value("Custom name")
         print("PASS status request, out-of-order edits, custom CC Switch fields")
+        page.goto(ORIGIN + "/system-settings/billing/cc-switch")
+        for title in ("Fallback", "Bound"):
+            page.get_by_role("button", name="New CC Switch profile").click()
+            page.locator("#cc-profile-name").fill(title)
+            page.locator("#cc-switch-model").fill(title + "-model")
+            page.locator("#cc-switch-model").press("Tab")
+            if title == "Bound":
+                page.locator("#cc-context_window").fill("1000000")
+                page.locator("#cc-auto_compact_token_limit").fill("800000")
+                page.get_by_role("switch", name="WebSocket").click()
+                page.locator("#cc-effort").click()
+                page.get_by_role("option", name="xhigh", exact=True).click()
+            drawer.get_by_role("button", name="Save changes").click()
+            expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+        config = json.loads(settings["CCSwitchProfiles"])
+        assert config["default_id"] == config["profiles"][0]["id"]
+        page.goto(ORIGIN + "/group-pricing")
+        selector = page.locator("#cc-switch-binding")
+        expect(selector).to_contain_text("Fallback")
+        selector.click()
+        page.get_by_role("option", name="Bound · Bound-model").click()
+        with page.expect_response(lambda r: r.url == ORIGIN + "/api/option/" and r.request.method == "PUT"):
+            page.get_by_role("button", name="Save group ratios").click()
+        assert json.loads(settings["CCSwitchBindings"]) == {"default": config["profiles"][1]["id"]}
+        page.goto(ORIGIN + "/keys")
+        for override in (False, True):
+            first.get_by_role("button", name="Open menu").click()
+            menu.get_by_role("menuitem", name="CC Switch one-click import").click()
+            expect(page.locator("#cc-switch-base-url")).to_be_visible()
+            expect(model).not_to_be_visible()
+            if override:
+                page.locator("#cc-switch-base-url").click()
+                page.get_by_role("option", name="Alternate (https://other.test/v1)").click()
+                drawer.get_by_role("button", name="Advanced").click()
+                expect(model).to_have_value("Bound-model")
+                page.get_by_role("switch", name="WebSocket").click()
+                page.locator("#cc-auto_compact_token_limit").fill("700000")
+                drawer.get_by_role("button", name="Advanced").click()
+                expect(model).not_to_be_visible()
+            drawer.get_by_role("button", name="CC Switch one-click import").click()
+            page.get_by_role("alertdialog").get_by_role("button", name="Continue").click()
+            expect(drawer).to_have_count(0)
+            link = urlsplit(page.evaluate("window.lastOpened"))
+            assert link.scheme == "ccswitch"
+            params = parse_qs(link.query)
+            assert params["endpoint"] == [("https://other.test" if override else ORIGIN) + "/v1"]
+            assert params["model"] == ["Bound-model"] and params["app"] == ["codex"]
+            toml = base64.b64decode(params["config"][0]).decode()
+            assert 'name = "OpenAI"' in toml and 'wire_api = "responses"' in toml
+            assert 'model_reasoning_effort = "xhigh"' in toml and "model_context_window = 1000000" in toml
+            assert "model_auto_compact_token_limit = " + ("700000" if override else "800000") in toml
+            assert "supports_websockets = " + ("false" if override else "true") in toml
+        page.goto(ORIGIN + "/group-pricing")
+        expect(selector).to_contain_text("Bound-model")
+        selector.click()
+        page.get_by_role("option", name="Use default (Fallback)").click()
+        with page.expect_response(lambda r: r.url == ORIGIN + "/api/option/" and r.request.method == "PUT"):
+            page.get_by_role("button", name="Save group ratios").click()
+        assert json.loads(settings["CCSwitchBindings"]) == {}
+        page.goto(ORIGIN + "/keys")
+        first.get_by_role("button", name="Open menu").click()
+        menu.get_by_role("menuitem", name="CC Switch one-click import").click()
+        drawer.get_by_role("button", name="Advanced").click()
+        expect(model).to_have_value("Fallback-model")
+        print("PASS CC Switch profiles, group binding, advanced overrides and default fallback")
         page.evaluate("""() => {
             const other = JSON.stringify([{key:'a',from:'user',versions:[{content:'other-account'}]}])
             localStorage.setItem('playground_messages:2', other)

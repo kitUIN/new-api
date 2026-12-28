@@ -303,6 +303,7 @@ export const STATIC_I18N_KEYS = [
   'Monthly',
 
   // CC Switch dialog
+  'CC Switch profiles',
   'CC Switch one-click import',
   'Primary Model',
   'Haiku Model',
