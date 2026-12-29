@@ -79,10 +79,10 @@ export async function deleteUserAccount(
   return res.data
 }
 
-/**
- * Get existing system access token
- */
-export async function getAccessToken(): Promise<ApiResponse<string>> {
+type AccessTokenResponse = ApiResponse<string> & { t3code_token?: string }
+
+/** Get existing system access token and its read-only quota token. */
+export async function getAccessToken(): Promise<AccessTokenResponse> {
   const res = await api.get('/api/user/token/self')
   return res.data
 }
@@ -90,7 +90,7 @@ export async function getAccessToken(): Promise<ApiResponse<string>> {
 /**
  * Generate/regenerate system access token
  */
-export async function generateAccessToken(): Promise<ApiResponse<string>> {
+export async function generateAccessToken(): Promise<AccessTokenResponse> {
   const res = await api.get('/api/user/token')
   return res.data
 }

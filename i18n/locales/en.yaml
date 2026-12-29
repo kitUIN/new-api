@@ -10,6 +10,8 @@ ticket.image_too_large: "Each image must be nonempty and no larger than 2 MB."
 ticket.invalid_image: "Invalid image. Use PNG, JPEG, GIF or WebP, up to 25 megapixels."
 ticket.invalid_upload: "Invalid ticket form or upload size exceeded."
 
+t3code.balance: "My balance"
+
 # Common messages
 common.invalid_params: "Invalid parameters"
 common.database_error: "Database error, please contact the administrator"

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
@@ -26,24 +26,24 @@ import { generateAccessToken, getAccessToken } from '../api'
 // Access Token Hook
 // ============================================================================
 
-export function useAccessToken(initialToken = '') {
-  const [token, setToken] = useState<string>(initialToken)
+export function useAccessToken() {
+  const [tokens, setTokens] = useState({ token: '', t3CodeToken: '' })
   const [loading, setLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
   const { copyToClipboard } = useCopyToClipboard({ notify: false })
-
-  useEffect(() => {
-    setToken(initialToken)
-  }, [initialToken])
 
   // Load existing access token without regenerating it
   const load = useCallback(async (): Promise<boolean> => {
     try {
       setLoading(true)
+      setTokens({ token: '', t3CodeToken: '' })
       const response = await getAccessToken()
 
       if (response.success) {
-        setToken(response.data || '')
+        setTokens({
+          token: response.data || '',
+          t3CodeToken: response.t3code_token || '',
+        })
         return true
       }
 
@@ -66,7 +66,10 @@ export function useAccessToken(initialToken = '') {
       const response = await generateAccessToken()
 
       if (response.success && response.data) {
-        setToken(response.data)
+        setTokens({
+          token: response.data,
+          t3CodeToken: response.t3code_token || '',
+        })
         copyToClipboard(response.data)
         toast.success(i18next.t('Token regenerated and copied to clipboard'))
         return true
@@ -85,7 +88,7 @@ export function useAccessToken(initialToken = '') {
   }, [copyToClipboard])
 
   return {
-    token,
+    ...tokens,
     loading,
     generating,
     load,

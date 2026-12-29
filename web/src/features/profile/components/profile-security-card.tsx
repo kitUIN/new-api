@@ -138,11 +138,11 @@ export function ProfileSecurityCard({
       />
 
       <AccessTokenDialog
+        key={profile.id}
         open={dialogs.isOpen('token')}
         onOpenChange={(open) =>
           open ? dialogs.open('token') : dialogs.close('token')
         }
-        accessToken={profile.access_token}
         onTokenRegenerated={onProfileUpdate}
       />
 

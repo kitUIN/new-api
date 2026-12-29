@@ -47,6 +47,8 @@ def check(browser):
         requests.append(path)
         if expired and path == "/api/token/":
             return route.fulfill(status=401, json={"success": False})
+        if path == "/api/user/token/self":
+            return route.fulfill(json={"success": True, "data": "fixture-token", "t3code_token": "fixture-read-only"})
         if path == "/api/option/":
             if route.request.method == "PUT":
                 change = route.request.post_data_json
@@ -102,7 +104,6 @@ def check(browser):
             },
             "/api/user/self": USER,
             "/api/user/models": ["sample-model"],
-            "/api/user/token/self": "fixture-token",
             "/api/channel/models_enabled": ["sample-model"],
             "/api/channel/group_options": [],
             "/api/channel/group_query_sources": [],
@@ -275,6 +276,17 @@ def check(browser):
         assert len(issued) == 1 and issued[0]["full_usage"] and issued[0]["end_time"] == preview["end_time"], issued
         assert not errors, errors
         print("PASS second-precision grant preview and full spending confirmation")
+        page.goto(ORIGIN + "/profile")
+        page.evaluate("navigator.clipboard.writeText = async value => { window.testCopy = value }")
+        page.get_by_role("button", name="Access Token").first.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.locator("#t3code-quota-url")).to_have_value(ORIGIN + "/api/usage/t3code")
+        dialog.get_by_role("button", name="Copy URL").click()
+        assert page.evaluate("window.testCopy") == ORIGIN + "/api/usage/t3code"
+        dialog.get_by_role("button", name="Copy read-only Bearer token").click()
+        assert page.evaluate("window.testCopy") == "fixture-read-only"
+        assert not errors, errors
+        print("PASS T3 Code copies the quota endpoint and read-only token")
         expired = True
         page.goto(ORIGIN + "/keys")
         expect(page.get_by_role("heading", name="Sign in", exact=True)).to_be_visible()

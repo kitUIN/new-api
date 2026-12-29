@@ -3565,6 +3565,54 @@
         ]
       }
     },
+    "/api/usage/t3code": {
+      "get": {
+        "summary": "查询 T3 Code 个人余额和上游账号配额",
+        "description": "在「个人资料 → 安全 → 访问令牌」复制 T3 Code 只读 Bearer 令牌。首行展示个人可用美元余额（包括有效临时额度），windows 为空数组。后续每个账号展示用户可用分组内的 5h 和 7d 快照，usedPercent 为已用百分比。已过期、未知或读取失败的窗口会被省略。",
+        "tags": ["令牌管理"],
+        "security": [{ "T3CodeQuota": [] }],
+        "parameters": [
+          {
+            "name": "group",
+            "in": "query",
+            "description": "按已绑定的分组名筛选上游账号。省略时显示所有可用分组，同一账号只显示一次。",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "providerInstanceId",
+            "in": "query",
+            "description": "可选的 T3 Code 提供方实例 ID，将上游配额绑定到会话详情。",
+            "schema": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "T3 Code HTTP 配额来源 v1",
+            "content": {
+              "application/json": {
+                "example": {
+                  "version": 1,
+                  "accounts": [
+                    { "id": "wallet", "label": "我的余额 · $5.25", "windows": [] },
+                    {
+                      "id": "upstream-7",
+                      "label": "default · work",
+                      "windows": [
+                        { "id": "5h", "kind": "session", "label": "5h", "usedPercent": 25, "resetsAt": "2027-01-01T05:00:00Z" },
+                        { "id": "7d", "kind": "weekly", "label": "7d", "usedPercent": 71.25, "resetsAt": "2027-01-04T00:00:00Z" }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "description": "提供方实例 ID 格式错误" },
+          "401": { "description": "只读令牌无效或账号不可用" },
+          "500": { "description": "读取用量失败" }
+        }
+      }
+    },
     "/api/usage/token/": {
       "get": {
         "summary": "获取令牌使用情况",
@@ -5124,6 +5172,11 @@
     },
     "responses": {},
     "securitySchemes": {
+      "T3CodeQuota": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅接受 T3 Code 专用只读令牌。重新生成系统访问令牌后，旧的只读令牌失效。"
+      },
       "SessionAuth1": {
         "type": "apiKey",
         "in": "cookie",

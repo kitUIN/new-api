@@ -1,6 +1,7 @@
 package i18n
 
 const (
+	MsgT3CodeBalance         = "t3code.balance"
 	MsgTicketOperationFailed = "ticket.operation_failed"
 	MsgTicketNotFound        = "ticket.not_found"
 	MsgTicketClosed          = "ticket.closed"

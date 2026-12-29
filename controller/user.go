@@ -322,12 +322,7 @@ func GenerateAccessToken(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    token,
-	})
-	return
+	writeAccessToken(c, id, token)
 }
 
 func generateAndSaveUserAccessToken(user *model.User) (string, error) {
@@ -375,12 +370,16 @@ func GetAccessToken(c *gin.Context) {
 		}
 	}
 
+	writeAccessToken(c, id, token)
+}
+
+func writeAccessToken(c *gin.Context, userID int, token string) {
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    token,
+		"success":      true,
+		"message":      "",
+		"data":         token,
+		"t3code_token": model.T3CodeUsageToken(userID, token),
 	})
-	return
 }
 
 type TransferAffQuotaRequest struct {

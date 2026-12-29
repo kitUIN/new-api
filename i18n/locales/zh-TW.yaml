@@ -11,6 +11,8 @@ ticket.image_too_large: "圖片不能為空且每張不能超過 2 MB"
 ticket.invalid_image: "圖片格式無效，僅支援 PNG、JPEG、GIF、WebP，最多 2500 萬像素"
 ticket.invalid_upload: "工單表單無效或上傳內容過大"
 
+t3code.balance: "我的餘額"
+
 # Common messages
 common.invalid_params: "無效的參數"
 common.database_error: "資料庫出錯，請聯繫管理員"

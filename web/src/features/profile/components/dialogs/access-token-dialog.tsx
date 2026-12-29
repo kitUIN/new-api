@@ -40,19 +40,18 @@ import { useAccessToken } from '../../hooks'
 interface AccessTokenDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  accessToken?: string
   onTokenRegenerated?: () => void | Promise<void>
 }
 
 export function AccessTokenDialog({
   open,
   onOpenChange,
-  accessToken = '',
   onTokenRegenerated,
 }: AccessTokenDialogProps) {
   const { t } = useTranslation()
-  const { token, loading, generating, load, generate } =
-    useAccessToken(accessToken)
+  const { token, t3CodeToken, loading, generating, load, generate } =
+    useAccessToken()
+  const quotaUrl = new URL('/api/usage/t3code', window.location.origin).href
 
   useEffect(() => {
     if (open) {
@@ -69,7 +68,7 @@ export function AccessTokenDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-md'>
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-md'>
         <DialogHeader>
           <DialogTitle>{t('Access Token')}</DialogTitle>
           <DialogDescription>
@@ -79,7 +78,7 @@ export function AccessTokenDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className='my-6 space-y-4'>
+        <div className='space-y-5'>
           <div className='space-y-2'>
             <Label htmlFor='token'>{t('Token')}</Label>
             <div className='flex gap-2'>
@@ -104,6 +103,43 @@ export function AccessTokenDialog({
               {t('Use this token for API authentication')}
             </p>
           </div>
+          {t3CodeToken && (
+            <div className='space-y-3 border-t pt-4'>
+              <p className='text-sm font-medium'>
+                {t('T3 Code HTTP quota source')}
+              </p>
+              <div className='space-y-1.5'>
+                <Label htmlFor='t3code-quota-url'>{t('Endpoint URL')}</Label>
+                <div className='flex gap-2'>
+                  <Input
+                    id='t3code-quota-url'
+                    readOnly
+                    value={quotaUrl}
+                    className='font-mono text-xs'
+                  />
+                  <CopyButton
+                    value={quotaUrl}
+                    variant='outline'
+                    className='size-9'
+                    tooltip={t('Copy URL')}
+                  />
+                </div>
+              </div>
+              <CopyButton
+                value={t3CodeToken}
+                variant='outline'
+                size='sm'
+                disabled={loading || generating}
+              >
+                {t('Copy read-only Bearer token')}
+              </CopyButton>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Shows your balance and upstream 5h and 7d limits. Regenerating the access token invalidates this read-only token.'
+                )}
+              </p>
+            </div>
+          )}
         </div>
 
         <DialogFooter>
