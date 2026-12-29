@@ -6,11 +6,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -110,6 +113,89 @@ func TestExtractFingerprintStreamText(t *testing.T) {
 	responses, err := extractDetectorStreamText(string(constant.EndpointTypeOpenAIResponse), []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"123 \"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"321\"}\n\ndata: {\"type\":\"response.completed\"}\n"))
 	require.NoError(t, err)
 	require.Equal(t, "123 321", responses)
+}
+
+func TestScheduledFingerprintMismatchNotifiesGroup(t *testing.T) {
+	setupChannelTestDB(t)
+	ch := &model.Channel{Id: 1, Name: "test-channel", Key: "private-key", Models: "gpt-6.3-astra"}
+	require.NoError(t, model.DB.Create(ch).Error)
+	require.NoError(t, ch.SetFingerprintSchedule(ch.Models, 1, common.GetTimestamp()-300))
+
+	notify := config.GlobalConfig.Get("qq_group_change_notify_setting").(*setting.QQGroupChangeNotifySetting)
+	original := *notify
+	address, token, group := common.QQCallbackAddress, common.QQCallbackAccessToken, common.QQNotificationGroup
+	t.Cleanup(func() {
+		*notify = original
+		common.QQCallbackAddress, common.QQCallbackAccessToken, common.QQNotificationGroup = address, token, group
+	})
+	messages := make(chan map[string]string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/nachoai/send_group_message" {
+			t.Errorf("unexpected notification endpoint: %s", r.URL.Path)
+		}
+		var payload map[string]string
+		if err := common.DecodeJson(r.Body, &payload); err != nil {
+			t.Error(err)
+		}
+		messages <- payload
+	}))
+	t.Cleanup(server.Close)
+	common.QQCallbackAddress, common.QQCallbackAccessToken, common.QQNotificationGroup = server.URL, "test-token", "123456"
+	notify.FingerprintMismatchEnabled = true
+	notify.FingerprintMismatchTarget = setting.QQGroupChangeNotifyTargetGroup
+
+	detector := fingerprintDetector
+	detector.detect = func(context.Context, service.ChannelSample) model.FingerprintResult {
+		return model.FingerprintResult{
+			Decision: "scored", Prediction: "gpt-6.2-astra", Probability: common.GetPointer(0.5255), UsedOutputs: 3,
+		}
+	}
+	detector.testDue()
+	select {
+	case payload := <-messages:
+		require.Equal(t, common.QQNotificationGroup, payload["to"])
+		require.Contains(t, payload["message"], "#1 test-channel")
+		require.Contains(t, payload["message"], ch.Models)
+		require.Contains(t, payload["message"], "gpt-6.2-astra")
+		require.Contains(t, payload["message"], "52.55%")
+		require.NotContains(t, payload["message"], ch.Key)
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing QQ fingerprint mismatch notification")
+	}
+}
+
+func TestFingerprintAlert(t *testing.T) {
+	ch := &model.Channel{Id: 1}
+	result := model.FingerprintResult{Model: "model", Decision: "scored", Prediction: "other", UsedOutputs: 3}
+	require.Empty(t, fingerprintAlert(ch, false, result))
+	alert := fingerprintAlert(ch, true, result)
+	require.Contains(t, alert, result.Prediction)
+	require.NotContains(t, alert, "置信度")
+
+	result.Decision, result.UsedOutputs = "partial", 2
+	alert = fingerprintAlert(ch, true, result)
+	require.Contains(t, alert, result.Prediction)
+	require.Contains(t, alert, "2 份有效样本")
+	require.NotContains(t, alert, "置信度")
+	require.Empty(t, fingerprintAlert(ch, false, result))
+
+	result.Decision = "not_model"
+	require.Contains(t, fingerprintAlert(ch, true, result), "不符合模型回复特征")
+	require.Empty(t, fingerprintAlert(ch, false, result))
+}
+
+func TestFingerprintAlertSkipsMatchesAndInconclusiveResults(t *testing.T) {
+	ch := &model.Channel{Id: 1}
+	for _, decision := range []string{"scored", "partial"} {
+		for _, candidate := range []string{"model", " MODEL ", "", "  "} {
+			result := model.FingerprintResult{Model: " model ", Decision: decision, Prediction: candidate}
+			require.Empty(t, fingerprintAlert(ch, true, result), "%s %q", decision, candidate)
+		}
+	}
+	for _, decision := range []string{"unscorable", "invalid_model", "request_error", "reference_error", "detector_error"} {
+		result := model.FingerprintResult{Model: "model", Decision: decision, Prediction: "other"}
+		require.Empty(t, fingerprintAlert(ch, true, result), decision)
+	}
 }
 
 func TestChannelFingerprintAPI(t *testing.T) {

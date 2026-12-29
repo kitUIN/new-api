@@ -295,7 +295,7 @@
     "允许负余额": "Cho phép số dư âm",
     "指纹不符通知": "Thông báo dấu vân tay không khớp",
     "Fingerprint mismatch push": "Thông báo dấu vân tay không khớp",
-    "Push when a scheduled channel fingerprint check does not match a language model": "Gửi thông báo khi kiểm tra dấu vân tay định kỳ không khớp với mô hình ngôn ngữ",
+    "Notify when a scheduled fingerprint check finds a different model as the closest match or the reply lacks language model characteristics": "Thông báo khi kiểm tra dấu vân tay định kỳ cho thấy mô hình gần nhất khác với mô hình đã chọn hoặc phản hồi không có đặc điểm của mô hình ngôn ngữ",
     "开启后，即使钱包余额不足，该用户仍可继续使用并按实际用量扣费。": "Người dùng có thể tiếp tục sử dụng khi số dư ví không đủ. Phí được tính theo mức sử dụng thực tế.",
     "最大负余额": "Số dư âm tối đa",
     "输入正数金额，0 表示不限制负余额。": "Nhập số dương. 0 nghĩa là không giới hạn số dư âm.",

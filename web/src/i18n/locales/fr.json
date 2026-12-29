@@ -295,7 +295,7 @@
     "允许负余额": "Autoriser un solde négatif",
     "指纹不符通知": "Notification d empreinte non concordante",
     "Fingerprint mismatch push": "Notification d empreinte non concordante",
-    "Push when a scheduled channel fingerprint check does not match a language model": "Notifier lorsqu une verification planifiee ne correspond pas a un modele de langage",
+    "Notify when a scheduled fingerprint check finds a different model as the closest match or the reply lacks language model characteristics": "Notifier si la vérification planifiée de l’empreinte trouve un autre modèle comme meilleur candidat ou si la réponse ne présente pas les caractéristiques d’un modèle de langage",
     "开启后，即使钱包余额不足，该用户仍可继续使用并按实际用量扣费。": "Permet à cet utilisateur de continuer à utiliser le service même si le solde de son portefeuille est insuffisant. Les frais sont calculés selon la consommation réelle.",
     "最大负余额": "Solde négatif maximal",
     "输入正数金额，0 表示不限制负余额。": "Saisissez un montant positif. 0 signifie sans limite de solde négatif.",

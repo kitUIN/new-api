@@ -52,11 +52,11 @@ export function detectorRecords(
 }
 
 export function fingerprintMismatch(result: FingerprintResult): boolean {
+  const prediction = result.prediction?.trim()
   return (
     (result.decision === 'scored' || result.decision === 'partial') &&
-    Boolean(result.prediction) &&
-    result.prediction?.trim().toLowerCase() !==
-      result.model.trim().toLowerCase()
+    !!prediction &&
+    prediction.toLowerCase() !== result.model.trim().toLowerCase()
   )
 }
 
@@ -93,7 +93,7 @@ export function detectorDecision(
       }
     case 'scored':
     case 'partial': {
-      if (!fingerprint || !result.prediction)
+      if (!fingerprint || !result.prediction?.trim())
         return failure(t('channels.fingerprint.unscorable'))
       const summary = t('channels.fingerprint.closest', {
         model: result.prediction,

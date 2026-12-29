@@ -1208,7 +1208,7 @@ export function OAuthSection({ defaultValues }: OAuthSectionProps) {
                         event: 'fingerprint_mismatch',
                         label: t('Fingerprint mismatch push'),
                         description: t(
-                          'Push when a scheduled channel fingerprint check does not match a language model'
+                          'Notify when a scheduled fingerprint check finds a different model as the closest match or the reply lacks language model characteristics'
                         ),
                       },
                       {

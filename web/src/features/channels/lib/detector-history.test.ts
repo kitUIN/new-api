@@ -79,10 +79,17 @@ test('dot and detail status distinguish mismatches from inconclusive checks', as
     used_outputs: 3,
   }
   assert.equal(detectorDecision(scored, t).variant, 'success')
-  assert.equal(
-    detectorDecision({ ...scored, prediction: 'b' }, t).variant,
-    'danger'
-  )
+  for (const decision of ['scored', 'partial']) {
+    const result = { ...scored, decision }
+    assert.equal(
+      detectorDecision({ ...result, prediction: 'b' }, t).variant,
+      'danger'
+    )
+    assert.equal(
+      detectorDecision({ ...result, prediction: '  ' }, t).variant,
+      'warning'
+    )
+  }
   assert.equal(
     detectorDecision({ ...scored, decision: 'not_model' }, t).variant,
     'danger'

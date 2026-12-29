@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -42,8 +43,33 @@ func finishChannelFingerprint(ch *model.Channel, name string, scheduled bool, re
 	if err := ch.FinishFingerprint(scheduled, result); err != nil {
 		common.SysError(fmt.Sprintf("saving fingerprint for channel %d failed: %v", ch.Id, err))
 	}
-	if scheduled && result.Decision == "not_model" {
-		message := fmt.Sprintf("渠道指纹不符：渠道 #%d %s，模型 %s 的定时检测结果为不符合模型回复特征。", ch.Id, ch.Name, result.Model)
+	if message := fingerprintAlert(ch, scheduled, result); message != "" {
 		setting.SendQQGroupChangeNotification(setting.QQGroupChangeNotifyEventFingerprintMismatch, message, "fingerprint mismatch notify")
+	}
+}
+
+func fingerprintAlert(ch *model.Channel, scheduled bool, result model.FingerprintResult) string {
+	if !scheduled {
+		return ""
+	}
+	// Match the red fingerprint results in the channel's detection history.
+	switch result.Decision {
+	case "not_model":
+		return fmt.Sprintf("渠道指纹不符：渠道 #%d %s，模型 %s 的定时检测结果为不符合模型回复特征。", ch.Id, ch.Name, result.Model)
+	case "scored", "partial":
+		expected := strings.TrimSpace(result.Model)
+		candidate := strings.TrimSpace(result.Prediction)
+		if candidate == "" || strings.EqualFold(expected, candidate) {
+			return ""
+		}
+		detail := ""
+		if result.Decision == "partial" {
+			detail = fmt.Sprintf("，仅有 %d 份有效样本", result.UsedOutputs)
+		} else if result.Probability != nil {
+			detail = fmt.Sprintf("，库内置信度 %.2f%%", *result.Probability*100)
+		}
+		return fmt.Sprintf("渠道指纹不符：渠道 #%d %s，定时检测指定模型 %s，最相近的候选模型为 %s%s。", ch.Id, ch.Name, expected, candidate, detail)
+	default:
+		return ""
 	}
 }
