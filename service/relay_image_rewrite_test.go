@@ -2,13 +2,45 @@ package service
 
 import (
 	"encoding/base64"
-	"github.com/tidwall/gjson"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
+
+	"github.com/tidwall/gjson"
 )
+
+func TestRelayImageCacheDoesNotRetainRequestThroughMIME(t *testing.T) {
+	c, err := NewRelayImageCache(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	dataURL := "data:image/png;base64," + strings.Repeat("A", 1<<20)
+	mime := dataURL[len("data:"):len("data:image/png")]
+	_, release, ok := c.Put(7, mime, ".png", []byte("asset"), "https://origin.test")
+	if !ok {
+		t.Fatal("put failed")
+	}
+	release()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) != 1 {
+		t.Fatalf("expected one cached asset, got %d", len(c.entries))
+	}
+	for _, entry := range c.entries {
+		if entry.mime != mime {
+			t.Fatalf("cached MIME = %q, want %q", entry.mime, mime)
+		}
+		if unsafe.StringData(entry.mime) == unsafe.StringData(mime) {
+			t.Fatal("cached MIME still references the request buffer")
+		}
+	}
+}
 
 func TestRelayImageCacheURLAndRewrite(t *testing.T) {
 	dir := t.TempDir()

@@ -201,7 +201,8 @@ func (c *RelayImageCache) Put(user int, mime, ext string, data []byte, base stri
 		if n, err := c.file.WriteAt(data, offset); err != nil || n != len(data) {
 			return "", nil, false
 		}
-		e = &relayAssetEntry{id: id, userID: user, mime: mime, ext: ext, offset: offset, size: int64(len(data))}
+		// The MIME can be a substring of the entire request JSON. Keep only its bytes.
+		e = &relayAssetEntry{id: id, userID: user, mime: strings.Clone(mime), ext: ext, offset: offset, size: int64(len(data))}
 		c.entries[id] = e
 	}
 	return c.leaseURLLocked(e, base)
