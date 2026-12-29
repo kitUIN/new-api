@@ -62,6 +62,18 @@ func TestResponsesWebSocketManagedDeltaOutput(t *testing.T) {
 	require.Zero(t, b.turn.count)
 }
 
+func TestResponsesWebSocketManagedInterruptKeepsOnlyFinishedItems(t *testing.T) {
+	b := &responsesWebSocketBody{info: &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{OpenAIAccountID: 1}}}
+	readOutputFrame(t, b, `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"done"}}`)
+	readOutputFrame(t, b, `{"type":"response.output_text.delta","output_index":1,"item_id":"msg","delta":"unfinished"}`)
+	readOutputFrame(t, b, `{"type":"response.output_item.interrupted","output_index":1,"item_id":"msg"}`)
+	readOutputFrame(t, b, `{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"fn"}}`)
+	readOutputFrame(t, b, `{"type":"response.function_call_arguments.done","output_index":2,"item_id":"fn","arguments":"{}"}`)
+	result := readOutputFrame(t, b, `{"type":"response.incomplete","response":{"output":[],"incomplete_details":{"reason":"interrupted"},"usage":{"total_tokens":20}}}`)
+	require.JSONEq(t, `[{"type":"reasoning","id":"done"}]`, gjson.Get(result, "response.output").Raw)
+	require.EqualValues(t, 20, gjson.Get(result, "response.usage.total_tokens").Int())
+}
+
 func TestResponsesWebSocketOutputSizeLimits(t *testing.T) {
 	wsLimit, sseLimit := constant.ResponsesWebSocketMaxMessageMB, constant.StreamScannerMaxBufferMB
 	t.Cleanup(func() {

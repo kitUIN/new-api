@@ -74,8 +74,12 @@ func WriteResponsesWebSocketError(c *gin.Context, ws *websocket.Conn, status int
 		return errors.New("websocket connection is nil")
 	}
 	message := "request failed"
-	if err != nil {
-		message = err.Error()
+	if errors.Is(err, dto.ErrResponsesWebSocketCreateRequired) {
+		// Only the fixed local diagnostic is trusted. The generic domain
+		// filter otherwise hides the required event name as "***.create".
+		message = dto.ErrResponsesWebSocketCreateRequired.Error()
+	} else if err != nil {
+		message = common.MaskSensitiveInfo(err.Error())
 	}
 	if c != nil {
 		requestID := c.GetString(common.RequestIdKey)
@@ -83,7 +87,7 @@ func WriteResponsesWebSocketError(c *gin.Context, ws *websocket.Conn, status int
 			message = common.MessageWithRequestId(message, requestID)
 		}
 	}
-	message = types.LimitErrorMessageForResponse(common.MaskSensitiveInfo(message))
+	message = types.LimitErrorMessageForResponse(message)
 	if strings.TrimSpace(code) == "" {
 		code = string(types.ErrorCodeInvalidRequest)
 	}
@@ -308,13 +312,8 @@ func runResponsesWebSocket(c *gin.Context, info *relaycommon.RelayInfo, first *R
 				_ = writeWebSocketClose(session.upstream, websocket.CloseGoingAway, "client disconnected")
 				return frame.err
 			}
-			// Only the first create goes through the distributor. Count later
-			// client creates and steers as activity, excluding transport pings.
-			receivedAt := time.Now()
 			if apiErr := session.handleClientFrame(frame.messageType, frame.data); apiErr != nil {
 				_ = WriteResponsesWebSocketError(c, session.client, apiErr.StatusCode, string(apiErr.GetErrorCode()), apiErr)
-			} else {
-				service.RefreshRelaySessionActivity(c, receivedAt)
 			}
 		case frame := <-upstreamFrames:
 			if session.sse != nil {
@@ -447,6 +446,7 @@ func writeWebSocketClose(conn *websocket.Conn, code int, message string) error {
 }
 
 func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []byte) *types.NewAPIError {
+	receivedAt := time.Now()
 	if messageType != websocket.TextMessage {
 		return types.NewErrorWithStatusCode(errors.New("only text WebSocket messages are supported"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -456,9 +456,26 @@ func (s *responsesWebSocketSession) handleClientFrame(messageType int, data []by
 	if err := common.Unmarshal(data, &envelope); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	if envelope.Type == dto.OpenAIResponsesWebSocketEventTypeSteer {
-		return s.handleSteer(data)
+	var apiErr *types.NewAPIError
+	switch strings.TrimSpace(envelope.Type) {
+	case dto.OpenAIResponsesWebSocketEventTypeInterrupt:
+		return s.handleInterrupt(data)
+	case dto.OpenAIResponsesWebSocketEventTypeSteer:
+		apiErr = s.handleSteer(data)
+	case dto.OpenAIResponsesWebSocketEventTypeCreate:
+		apiErr = s.handleCreate(data)
+	default:
+		return types.NewErrorWithStatusCode(errors.New("unsupported Responses WebSocket event type"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
+	// Only the first create goes through the distributor. Refresh activity
+	// on accepted creates and steers, never on pings or interrupt retries.
+	if apiErr == nil {
+		service.RefreshRelaySessionActivity(s.c, receivedAt)
+	}
+	return apiErr
+}
+
+func (s *responsesWebSocketSession) handleCreate(data []byte) *types.NewAPIError {
 	if s.state != responsesWebSocketStateIdle || (len(s.steering.pending) > 0 && !s.steering.waitingForInput) {
 		return types.NewErrorWithStatusCode(errors.New("a response is already in progress on this connection"), types.ErrorCodeInvalidRequest, http.StatusConflict, types.ErrOptionWithSkipRetry())
 	}

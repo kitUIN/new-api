@@ -56,6 +56,12 @@ func (o *CodexOutput) Observe(raw []byte, event dto.ResponsesStreamResponse, lim
 		return
 	}
 	switch event.Type {
+	case "response.incomplete":
+		if event.Response != nil && event.Response.IncompleteDetails != nil && event.Response.IncompleteDetails.Reason == "interrupted" {
+			// discard_partial_items leaves completed output_item.done items
+			// intact. Never recreate discarded text or calls from their deltas.
+			o.messages, o.calls, o.callIndexes = nil, nil, nil
+		}
 	case dto.ResponsesOutputTypeItemAdded, "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		o.observeFunction(raw, event, idx)
 		if o.bytes > limit || len(o.calls) > maxResponsesHistoryItems {

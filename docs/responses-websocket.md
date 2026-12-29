@@ -278,6 +278,22 @@ PY
 
 非零 usage 的预热回合仍按实际用量结算，消费日志附加 `ws_warmup: true`，使用日志及导出中的“WS”显示为“预热”。该标记按每条请求的 `generate: false` 设置，不影响同一连接后续的正式生成回合；历史记录没有该标记时继续显示“WS”。
 
+## 中断响应（response.interrupt）
+
+首帧仍须发送带模型的 `response.create`。收到 `response.created` 后，客户端可以在同一连接上用该响应的 ID 请求中断。仅支持以下三个字段和 `discard_partial_items` 模式。
+
+```json
+{
+  "type": "response.interrupt",
+  "response_id": "resp_123",
+  "mode": "discard_partial_items"
+}
+```
+
+- 原生 WS 将当前响应的中断请求发给上游，并转发确认或拒绝事件。收到 `response.interrupt.accepted` 后仍需等本轮终止事件，才能提交下一轮。网关按终止事件结算，不为中断单独计费。托管 Codex 收到原因是 `interrupted` 的 `response.incomplete` 时，只用已完成项补齐输出，不从增量重建被丢弃的内容。
+- 如果最近的响应已经结束，网关在本地返回带对应 `response_id` 的 `response.interrupt.accepted`，不会再次结算或向上游重发。响应 ID 不匹配时返回 `response.interrupt.failed`，当前回合继续。
+- SSE 上游无法接收中断帧。生成中返回 `response.interrupt.failed`（`interrupt_not_supported`），原请求继续到终止事件。客户端可在本轮结束后继续使用同一连接。
+
 ## 执行中插话（Mid-turn steering）
 
 收到 `response.created` 后，可以在同一连接上向最近一次响应发送补充指令：

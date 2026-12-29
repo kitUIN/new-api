@@ -72,6 +72,28 @@ func TestParseOpenAIResponsesWebSocketEventRejectsOtherTypes(t *testing.T) {
 	require.ErrorContains(t, err, "response.create")
 }
 
+func TestResponsesWebSocketInterruptRequiresControlFieldsOnly(t *testing.T) {
+	raw := []byte(`{"type":"response.interrupt","mode":"discard_partial_items","response_id":"resp_1"}`)
+	_, err := ParseOpenAIResponsesWebSocketEvent(raw)
+	require.ErrorIs(t, err, ErrResponsesWebSocketCreateRequired, "the first event must still create a response")
+	event, err := ParseOpenAIResponsesWebSocketInterruptEvent(raw)
+	require.NoError(t, err)
+	encoded, err := common.Marshal(event)
+	require.NoError(t, err)
+	require.JSONEq(t, string(raw), string(encoded))
+	for _, invalid := range []string{
+		`{"type":"response.create","response_id":"resp_1","mode":"discard_partial_items"}`,
+		`{"type":"response.interrupt","response_id":" ","mode":"discard_partial_items"}`,
+		`{"type":"response.interrupt","response_id":"resp_1","mode":"unknown"}`,
+		`{"type":"response.interrupt","response_id":"resp_1"}`,
+		`{"type":"response.interrupt","response_id":"resp_1","mode":"discard_partial_items","model":"other"}`,
+		`{"type":"response.interrupt","response_id":1,"mode":"discard_partial_items"}`,
+	} {
+		_, err := ParseOpenAIResponsesWebSocketInterruptEvent([]byte(invalid))
+		require.Error(t, err, invalid)
+	}
+}
+
 func TestParseResponsesWebSocketSteer(t *testing.T) {
 	for _, input := range []string{
 		`"Please also cover failures"`,

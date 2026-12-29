@@ -9,9 +9,34 @@ import (
 )
 
 const (
-	OpenAIResponsesWebSocketEventTypeCreate = "response.create"
-	OpenAIResponsesWebSocketEventTypeSteer  = "response.steer"
+	OpenAIResponsesWebSocketEventTypeCreate    = "response.create"
+	OpenAIResponsesWebSocketEventTypeSteer     = "response.steer"
+	OpenAIResponsesWebSocketEventTypeInterrupt = "response.interrupt"
 )
+
+var ErrResponsesWebSocketCreateRequired = fmt.Errorf("event type must be %q", OpenAIResponsesWebSocketEventTypeCreate)
+
+// Interrupts control one response on the existing connection. Never merge
+// request parameters, model overrides or input into this frame.
+type OpenAIResponsesWebSocketInterruptEvent struct {
+	Type       string `json:"type"`
+	ResponseID string `json:"response_id"`
+	Mode       string `json:"mode"`
+}
+
+func ParseOpenAIResponsesWebSocketInterruptEvent(data []byte) (*OpenAIResponsesWebSocketInterruptEvent, error) {
+	var fields map[string]string
+	if err := common.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("invalid interrupt event: %w", err)
+	}
+	if len(fields) != 3 || fields["type"] != OpenAIResponsesWebSocketEventTypeInterrupt ||
+		strings.TrimSpace(fields["response_id"]) == "" || fields["mode"] != "discard_partial_items" {
+		return nil, fmt.Errorf("interrupt requires only type, response_id and mode discard_partial_items")
+	}
+	return &OpenAIResponsesWebSocketInterruptEvent{
+		Type: fields["type"], ResponseID: fields["response_id"], Mode: fields["mode"],
+	}, nil
+}
 
 // Steering is a control event, not a new create request. In particular, it
 // must not acquire a model, stream_id or channel parameter overrides.
@@ -117,7 +142,7 @@ func ParseOpenAIResponsesWebSocketEvent(data []byte) (*OpenAIResponsesWebSocketE
 		return nil, fmt.Errorf("invalid response.create event: %w", err)
 	}
 	if strings.TrimSpace(event.Type) != OpenAIResponsesWebSocketEventTypeCreate {
-		return nil, fmt.Errorf("event type must be %q", OpenAIResponsesWebSocketEventTypeCreate)
+		return nil, ErrResponsesWebSocketCreateRequired
 	}
 	return &event, nil
 }
