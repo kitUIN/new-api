@@ -20,12 +20,59 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gorilla/websocket"
 	reqclient "github.com/imroc/req/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestManagedCodexNonStreamResponseFormat(t *testing.T) {
+	const events = "event: response.completed\r\ndata: " + completedResponse + "\r\n\r\n"
+	for _, tc := range []struct {
+		name, contentType, body string
+		truncated               bool
+	}{
+		{"missing content type", "", events, false},
+		{"mislabeled JSON", "application/json", events, false},
+		{"data only", "text/plain; charset=utf-8", "data: " + completedResponse + "\n\n", false},
+		{"leading comment", "application/octet-stream", ": keepalive\n\n" + events, false},
+		{"actual JSON", "application/json", " \n" + gjson.Get(completedResponse, "response").Raw, false},
+		{"truncated", "text/plain", "event: response.created\ndata: {\"type\":\"response.created\"}\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
+				if tc.contentType == "" {
+					w.Header()["Content-Type"] = nil // suppress net/http's automatic detection
+				} else {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+			c, info, a := bridgeTestInfo(t, upstream.URL, constant.ChannelTypeCodex, false)
+			info.ChannelOtherSettings.UseResponsesWebSocket = false
+			info.OpenAIAccountID = 3
+			result, err := a.DoRequest(c, info, strings.NewReader(`{"model":"gpt-test","input":"hello","stream":false}`))
+			if tc.truncated {
+				var apiErr *types.NewAPIError
+				require.ErrorAs(t, err, &apiErr)
+				require.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+				require.True(t, types.IsSkipRetryError(apiErr))
+				return
+			}
+			require.NoError(t, err)
+			resp := result.(*http.Response)
+			usage, apiErr := a.DoResponse(c, resp, info)
+			require.Nil(t, apiErr)
+			require.Equal(t, "application/json", c.Writer.Header().Get("Content-Type"))
+			require.Equal(t, 11, usage.(*dto.Usage).TotalTokens)
+			require.False(t, info.IsStream)
+		})
+	}
+}
 
 // This test double accepts only the test credentials and a single loopback
 // origin. The request never controls the destination of the actual dial.

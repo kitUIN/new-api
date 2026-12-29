@@ -101,8 +101,7 @@ func doResponsesHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, fie
 		return nil, err
 	}
 	resp, err := doAPIRequestHTTP(a, c, info, bytes.NewReader(payload), fallback)
-	if err != nil || compact || info.IsStream || resp.StatusCode != http.StatusOK ||
-		!strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+	if err != nil || compact || info.IsStream || resp.StatusCode != http.StatusOK {
 		return resp, err
 	}
 	buffered, err := collectResponsesSSE(c.Request.Context(), resp, info)
@@ -118,12 +117,23 @@ func doResponsesHTTP(a Adaptor, c *gin.Context, info *relaycommon.RelayInfo, fie
 	return buffered, nil
 }
 
+func hasResponsesSSEPrefix(prefix []byte) bool {
+	field, _, ok := bytes.Cut(bytes.TrimSpace(prefix), []byte(":"))
+	if !ok {
+		return false
+	}
+	switch string(field) {
+	case "", "data", "event", "id", "retry": // An empty field starts a comment.
+		return true
+	}
+	return false
+}
+
 // The regular SSE handler writes client headers and keepalives. A JSON client
 // must instead receive just the final response, with its original usage.
 func collectResponsesSSE(ctx context.Context, resp *http.Response, info *relaycommon.RelayInfo) (*http.Response, error) {
 	body := resp.Body
 	closeBody := sync.OnceFunc(func() { _ = body.Close() })
-	defer closeBody()
 	stop := context.AfterFunc(ctx, closeBody)
 	defer stop()
 	idle := time.Duration(constant.StreamingTimeout) * time.Second
@@ -132,7 +142,29 @@ func collectResponsesSSE(ctx context.Context, resp *http.Response, info *relayco
 	}
 	timer := time.AfterFunc(idle, closeBody)
 	defer timer.Stop()
-	scanner := bufio.NewScanner(body)
+
+	// Both callers request SSE upstream. Some proxies omit or mislabel its
+	// Content-Type. Probe under the same idle timeout and keep the peeked
+	// bytes and the original closer for a genuine JSON response.
+	var input io.Reader = body
+	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		reader := bufio.NewReader(body)
+		prefix, err := reader.Peek(len("\r\n\r\nevent:"))
+		if err != nil && err != io.EOF {
+			closeBody()
+			return nil, err
+		}
+		if !hasResponsesSSEPrefix(prefix) {
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{reader, body}
+			return resp, nil
+		}
+		input = reader
+	}
+	defer closeBody()
+	scanner := bufio.NewScanner(input)
 	limit := helper.StreamScannerBufferSize()
 	scanner.Buffer(make([]byte, helper.InitialScannerBufferSize), limit)
 	var output CodexOutput
