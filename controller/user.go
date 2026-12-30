@@ -254,34 +254,30 @@ func userListItems(users []*model.User) []userListItem {
 }
 
 func GetAllUsers(c *gin.Context) {
-	pageInfo := common.GetPageQuery(c)
-	users, total, err := model.GetAllUsers(pageInfo)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(userListItems(users))
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	listUsers(c, model.UserListOptions{})
 }
 
 func SearchUsers(c *gin.Context) {
-	keyword := c.Query("keyword")
-	group := c.Query("group")
+	role, _ := strconv.Atoi(c.Query("role"))
+	status, _ := strconv.Atoi(c.Query("status"))
+	listUsers(c, model.UserListOptions{
+		Keyword: c.Query("keyword"), Group: c.Query("group"),
+		Role: role, Status: status,
+	})
+}
+
+func listUsers(c *gin.Context, opts model.UserListOptions) {
+	opts.SortBy = c.Query("sort_by")
+	opts.SortOrder = c.Query("sort_order")
 	pageInfo := common.GetPageQuery(c)
-	users, total, err := model.SearchUsers(keyword, group, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	users, total, err := model.ListUsers(pageInfo, opts)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(userListItems(users))
 	common.ApiSuccess(c, pageInfo)
-	return
 }
 
 func GetUser(c *gin.Context) {

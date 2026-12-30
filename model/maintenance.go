@@ -11,6 +11,11 @@ import (
 func StartMaintenance(jobs *common.Scheduler) {
 	ctx := jobs.Context
 	if common.IsMasterNode {
+		jobs.Every(time.Hour, true, func() {
+			if err := refreshUserLastUsed(ctx); err != nil && ctx.Err() == nil {
+				common.SysError("user last use refresh: " + err.Error())
+			}
+		})
 		jobs.Every(time.Minute, false, func() {
 			if err := maintainPayloads(ctx); err != nil && ctx.Err() == nil {
 				common.SysError("private payload maintenance: " + err.Error())

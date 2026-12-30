@@ -25,9 +25,6 @@ import {
   getCoreRowModel,
   getFacetedRowModel,
   getFacetedUniqueValues,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
 import { useMediaQuery } from '@/hooks'
@@ -45,7 +42,7 @@ import {
   getUserRoleOptions,
   isUserDeleted,
 } from '../constants'
-import type { User } from '../types'
+import type { GetUsersParams, User } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useUsersColumns } from './users-columns'
 import { useUsers } from './users-provider'
@@ -66,7 +63,9 @@ export function UsersTable() {
   const { groups, refreshTrigger } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const [rowSelection, setRowSelection] = useState({})
-  const [sorting, setSorting] = useState<SortingState>([])
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: 'last_used_at', desc: true },
+  ])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
 
   const {
@@ -100,13 +99,18 @@ export function UsersTable() {
   const statusFilter = getFilter('status')
   const roleFilter = getFilter('role')
   const groupFilter = getFilter('group')
+  const params: GetUsersParams = {
+    p: pagination.pageIndex + 1,
+    page_size: pagination.pageSize,
+    sort_by: sorting[0]?.id,
+    sort_order: sorting[0]?.desc ? 'desc' : 'asc',
+  }
 
   // Fetch data with React Query
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
       'users',
-      pagination.pageIndex + 1,
-      pagination.pageSize,
+      params,
       globalFilter,
       statusFilter,
       roleFilter,
@@ -116,11 +120,6 @@ export function UsersTable() {
     queryFn: async () => {
       const hasFilter =
         globalFilter?.trim() || statusFilter || roleFilter || groupFilter
-      const params = {
-        p: pagination.pageIndex + 1,
-        page_size: pagination.pageSize,
-      }
-
       const result = hasFilter
         ? await searchUsers({
             ...params,
@@ -158,32 +157,26 @@ export function UsersTable() {
       pagination,
     },
     enableRowSelection: true,
+    getRowId: (user) => String(user.id),
     onRowSelectionChange: setRowSelection,
-    onSortingChange: setSorting,
-    onColumnVisibilityChange: setColumnVisibility,
-    globalFilterFn: (row, _columnId, filterValue) => {
-      const searchValue = String(filterValue).toLowerCase()
-      const fields = [
-        row.getValue('username'),
-        row.original.display_name,
-        row.original.email,
-      ]
-      return fields.some((field) =>
-        String(field || '')
-          .toLowerCase()
-          .includes(searchValue)
-      )
+    enableMultiSort: false,
+    enableSortingRemoval: false,
+    onSortingChange: (updater) => {
+      setSorting(updater)
+      if (pagination.pageIndex > 0) {
+        onPaginationChange({ ...pagination, pageIndex: 0 })
+      }
     },
+    onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
     onPaginationChange,
     onGlobalFilterChange,
     onColumnFiltersChange,
     manualPagination: true,
+    manualSorting: true,
+    manualFiltering: true,
     pageCount: Math.ceil((data?.total || 0) / pagination.pageSize),
   })
 

@@ -26,11 +26,11 @@ type usageSample struct {
 	OccurredAt int64 `json:"occurred_at"`
 }
 
-// Only the two partial hours of a custom grant need this finer breakdown.
+// Partial hours of a custom grant and last-use times need this finer breakdown.
 // Quota is net of temporary credits, including signed task adjustments.
 type usageSecond struct {
-	CreatedAt int64  `gorm:"primaryKey;autoIncrement:false"`
-	UserID    int    `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt int64  `gorm:"primaryKey;autoIncrement:false;index:idx_usage_user_time,priority:2"`
+	UserID    int    `gorm:"primaryKey;autoIncrement:false;index:idx_usage_user_time,priority:1"`
 	ModelName string `gorm:"primaryKey;size:64"`
 	Group     string `gorm:"primaryKey;size:64"`
 	Quota     money.USD

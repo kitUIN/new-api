@@ -21,6 +21,7 @@ def check(browser):
     page.set_default_timeout(10000)
     errors, requests, held, payloads = [], [], [], []
     grants = []
+    user_queries = []
     settings = {"GroupRatio": '{"default":1}', "UserUsableGroups": '{"default":""}',
                 "AutoGroups": "[]", "CCSwitchBindings": "{}"}
     expired = False
@@ -49,6 +50,14 @@ def check(browser):
             return route.fulfill(status=401, json={"success": False})
         if path == "/api/user/token/self":
             return route.fulfill(json={"success": True, "data": "fixture-token", "t3code_token": "fixture-read-only"})
+        if path in ("/api/user/", "/api/user/search"):
+            query = parse_qs(urlsplit(route.request.url).query)
+            user_queries.append(query)
+            user = dict(USER, username="active-member", display_name="", status=1, quota=0,
+                        used_quota=0, request_count=1, last_used_at=1767312000)
+            if query.get("p") == ["2"]:
+                user.update(username="idle-member", last_used_at=0)
+            return route.fulfill(json={"success": True, "data": {"items": [user], "total": 21}})
         if path == "/api/option/":
             if route.request.method == "PUT":
                 change = route.request.post_data_json
@@ -287,6 +296,18 @@ def check(browser):
         assert page.evaluate("window.testCopy") == "fixture-read-only"
         assert not errors, errors
         print("PASS T3 Code copies the quota endpoint and read-only token")
+        page.goto(ORIGIN + "/users?page=2")
+        expect(page.get_by_role("row").filter(has_text="idle-member")).to_contain_text("—")
+        assert user_queries[-1]["sort_by"] == ["last_used_at"] and user_queries[-1]["sort_order"] == ["desc"]
+        page.get_by_role("button", name="Last API use", exact=True).click()
+        page.get_by_role("menuitem", name="Asc", exact=True).click()
+        expect(page.get_by_role("row").filter(has_text="active-member")).to_contain_text("2026-")
+        assert user_queries[-1]["p"] == ["1"] and user_queries[-1]["sort_order"] == ["asc"]
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/api/user/search"):
+            page.get_by_placeholder("Filter by username, name or email...").fill("active")
+        assert user_queries[-1]["keyword"] == ["active"] and user_queries[-1]["sort_order"] == ["asc"]
+        assert not errors, errors
+        print("PASS last API use, remote sorting, page reset and filtered user list")
         expired = True
         page.goto(ORIGIN + "/keys")
         expect(page.get_by_role("heading", name="Sign in", exact=True)).to_be_visible()

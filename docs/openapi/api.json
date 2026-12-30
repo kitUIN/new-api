@@ -1499,6 +1499,17 @@
         ],
         "parameters": [
           {
+            "name": "sort_by",
+            "in": "query",
+            "description": "最近使用时间 last_used_at 为 Unix 秒，按小时更新。无使用记录时为 0，按此字段排序时始终排在最后。",
+            "schema": { "type": "string", "enum": ["last_used_at", "id", "username", "quota", "group", "created_time", "accessed_time"], "default": "last_used_at" }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "desc" }
+          },
+          {
             "name": "p",
             "in": "query",
             "description": "",
@@ -1631,6 +1642,21 @@
           "用户管理"
         ],
         "parameters": [
+          {
+            "name": "sort_by",
+            "in": "query",
+            "description": "最近使用时间 last_used_at 为 Unix 秒，按小时更新。无使用记录时为 0，按此字段排序时始终排在最后。",
+            "schema": { "type": "string", "enum": ["last_used_at", "id", "username", "quota", "group", "created_time", "accessed_time"], "default": "last_used_at" }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "desc" }
+          },
+          { "name": "p", "in": "query", "schema": { "type": "integer" } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer" } },
+          { "name": "role", "in": "query", "schema": { "type": "integer" } },
+          { "name": "status", "in": "query", "schema": { "type": "integer" } },
           {
             "name": "keyword",
             "in": "query",

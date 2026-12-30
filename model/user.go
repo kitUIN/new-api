@@ -47,6 +47,7 @@ type User struct {
 	RequestCount     int                 `json:"request_count" gorm:"type:int;default:0;"`      // request number
 	CreatedTime      int64               `json:"created_time" gorm:"bigint;default:0"`
 	AccessedTime     int64               `json:"accessed_time" gorm:"bigint;default:0"`
+	LastUsedAt       int64               `json:"last_used_at" gorm:"->;type:bigint;not null;default:0;index"`
 	Group            string              `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode          string              `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount         int                 `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
@@ -205,92 +206,48 @@ func GetMaxUserId() int {
 	return user.Id
 }
 
-func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err error) {
-	// Start transaction
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return nil, 0, tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	// Get total count within transaction
-	err = tx.Unscoped().Model(&User{}).Count(&total).Error
-	if err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	// Get paginated users within same transaction
-	err = tx.Unscoped().Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Omit("password").Find(&users).Error
-	if err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	// Commit transaction
-	if err = tx.Commit().Error; err != nil {
-		return nil, 0, err
-	}
-
-	return users, total, nil
+type UserListOptions struct {
+	Keyword, Group    string
+	Role, Status      int
+	SortBy, SortOrder string
 }
 
-func SearchUsers(keyword string, group string, startIdx int, num int) ([]*User, int64, error) {
-	var users []*User
-	var total int64
-	var err error
-
-	// 开始事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return nil, 0, tx.Error
+func (opts UserListOptions) order(query *gorm.DB) *gorm.DB {
+	column, desc := opts.SortBy, opts.SortOrder != "asc"
+	switch column {
+	case "id", "username", "quota", "group", "created_time", "accessed_time", "last_used_at":
+	default:
+		column, desc = "last_used_at", true
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
+	if column == "last_used_at" && !desc {
+		// Keep users with no recorded usage at the end in both directions.
+		query = query.Order("CASE WHEN last_used_at = 0 THEN 1 ELSE 0 END")
+	}
+	query = query.Order(clause.OrderByColumn{Column: clause.Column{Name: column}, Desc: desc})
+	if column != "id" {
+		query = query.Order("id DESC")
+	}
+	return query
+}
+
+func ListUsers(page *common.PageInfo, opts UserListOptions) (users []*User, total int64, err error) {
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		query := tx.Unscoped().Model(&User{}).Where(&User{Group: opts.Group, Role: opts.Role, Status: opts.Status})
+		if opts.Keyword != "" {
+			const like = "username LIKE ? OR email LIKE ? OR display_name LIKE ?"
+			pattern := "%" + opts.Keyword + "%"
+			if id, err := strconv.Atoi(opts.Keyword); err == nil {
+				query = query.Where("(id = ? OR "+like+")", id, pattern, pattern, pattern)
+			} else {
+				query = query.Where("("+like+")", pattern, pattern, pattern)
+			}
 		}
-	}()
-
-	// 构建基础查询
-	query := tx.Unscoped().Model(&User{})
-
-	if group != "" {
-		query = query.Where(&User{Group: group})
-	}
-	if keyword != "" {
-		const likeCondition = "username LIKE ? OR email LIKE ? OR display_name LIKE ?"
-		pattern := "%" + keyword + "%"
-		if id, err := strconv.Atoi(keyword); err == nil {
-			query = query.Where("(id = ? OR "+likeCondition+")", id, pattern, pattern, pattern)
-		} else {
-			query = query.Where("("+likeCondition+")", pattern, pattern, pattern)
+		if err := query.Count(&total).Error; err != nil {
+			return err
 		}
-	}
-
-	// 获取总数
-	err = query.Count(&total).Error
-	if err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	// 获取分页数据
-	err = query.Omit("password").Order("id desc").Limit(num).Offset(startIdx).Find(&users).Error
-	if err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	// 提交事务
-	if err = tx.Commit().Error; err != nil {
-		return nil, 0, err
-	}
-
-	return users, total, nil
+		return opts.order(query).Omit("password").Limit(page.GetPageSize()).Offset(page.GetStartIdx()).Find(&users).Error
+	})
+	return
 }
 
 func GetUserById(id int, selectAll bool) (*User, error) {

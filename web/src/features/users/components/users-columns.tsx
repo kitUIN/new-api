@@ -237,6 +237,22 @@ export function useUsersColumns(): ColumnDef<User>[] {
       meta: { label: t('Quota') },
     },
     {
+      accessorKey: 'last_used_at',
+      header: ({ column }) => (
+        <div title={t('Updated hourly')}>
+          <DataTableColumnHeader column={column} title={t('Last API use')} />
+        </div>
+      ),
+      cell: ({ row }) => (
+        <span className='text-muted-foreground text-sm whitespace-nowrap tabular-nums'>
+          {row.original.last_used_at
+            ? formatTimestamp(row.original.last_used_at)
+            : '—'}
+        </span>
+      ),
+      meta: { label: t('Last API use') },
+    },
+    {
       accessorKey: 'group',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Group')} />

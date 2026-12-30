@@ -60,6 +60,7 @@ export const userSchema = z.object({
   role: userRoleSchema,
   created_time: z.number().optional(),
   accessed_time: z.number().optional(),
+  last_used_at: z.number().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
 })
@@ -81,6 +82,8 @@ export interface ApiResponse<T = unknown> {
 export interface GetUsersParams {
   p?: number
   page_size?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
 }
 
 export interface GetUsersResponse {
@@ -94,13 +97,11 @@ export interface GetUsersResponse {
   }
 }
 
-export interface SearchUsersParams {
+export interface SearchUsersParams extends GetUsersParams {
   keyword?: string
   group?: string
   role?: string
   status?: string
-  p?: number
-  page_size?: number
 }
 
 export interface UserFormData {
