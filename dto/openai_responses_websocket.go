@@ -15,6 +15,7 @@ const (
 )
 
 var ErrResponsesWebSocketCreateRequired = fmt.Errorf("event type must be %q", OpenAIResponsesWebSocketEventTypeCreate)
+var ErrResponsesWebSocketCreateTimeout = fmt.Errorf("timed out waiting for the complete first %s event. Reconnect and resend the request", OpenAIResponsesWebSocketEventTypeCreate)
 
 // Interrupts control one response on the existing connection. Never merge
 // request parameters, model overrides or input into this frame.

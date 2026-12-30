@@ -74,11 +74,14 @@ func WriteResponsesWebSocketError(c *gin.Context, ws *websocket.Conn, status int
 		return errors.New("websocket connection is nil")
 	}
 	message := "request failed"
-	if errors.Is(err, dto.ErrResponsesWebSocketCreateRequired) {
-		// Only the fixed local diagnostic is trusted. The generic domain
-		// filter otherwise hides the required event name as "***.create".
+	// Only fixed local diagnostics may bypass the domain filter, which
+	// otherwise hides the required event name as "***.create".
+	switch {
+	case errors.Is(err, dto.ErrResponsesWebSocketCreateRequired):
 		message = dto.ErrResponsesWebSocketCreateRequired.Error()
-	} else if err != nil {
+	case errors.Is(err, dto.ErrResponsesWebSocketCreateTimeout):
+		message = dto.ErrResponsesWebSocketCreateTimeout.Error()
+	case err != nil:
 		message = common.MaskSensitiveInfo(err.Error())
 	}
 	if c != nil {

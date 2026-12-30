@@ -1,5 +1,7 @@
 package constant
 
+import "time"
+
 var StreamingTimeout int
 var DifyDebug bool
 var MaxFileDownloadMB int
@@ -11,6 +13,7 @@ var GetMediaTokenNotStream bool
 var UpdateTask bool
 var MaxRequestBodyMB int
 var ResponsesWebSocketMaxMessageMB = 64
+var ResponsesWebSocketFirstFrameTimeoutSeconds = 60
 
 var AzureDefaultAPIVersion string
 var NotifyLimitCount int
@@ -37,4 +40,12 @@ func ResponsesWebSocketMessageLimit() int64 {
 		mb = 64
 	}
 	return int64(mb) << 20
+}
+
+func ResponsesWebSocketFirstFrameTimeout() time.Duration {
+	seconds := ResponsesWebSocketFirstFrameTimeoutSeconds
+	if seconds < 1 || seconds > 300 {
+		seconds = 60
+	}
+	return time.Duration(seconds) * time.Second
 }

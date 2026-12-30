@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -23,8 +24,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
-
-const responsesWebSocketFirstFrameTimeout = 15 * time.Second
 
 var responsesWebSocketUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -55,11 +54,18 @@ func relayResponsesWebSocket(c *gin.Context, limitAfterFrame bool) {
 	}
 	defer client.Close()
 	client.SetReadLimit(limit)
-	_ = client.SetReadDeadline(time.Now().Add(responsesWebSocketFirstFrameTimeout))
+	timeout := constant.ResponsesWebSocketFirstFrameTimeout()
+	_ = client.SetReadDeadline(time.Now().Add(timeout))
 	messageType, firstFrame, err := client.ReadMessage()
 	_ = client.SetReadDeadline(time.Time{})
 	if err != nil {
-		_ = relay.WriteResponsesWebSocketError(c, client, http.StatusBadRequest, string(types.ErrorCodeInvalidRequest), fmt.Errorf("failed to read first response.create event: %w", err))
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			logger.LogWarn(c, fmt.Sprintf("Responses WebSocket first response.create timed out after %s", timeout))
+			_ = relay.WriteResponsesWebSocketError(c, client, http.StatusRequestTimeout, string(types.ErrorCodeRequestTimeout), dto.ErrResponsesWebSocketCreateTimeout)
+			return
+		}
+		_ = relay.WriteResponsesWebSocketError(c, client, http.StatusBadRequest, string(types.ErrorCodeInvalidRequest), errors.New("failed to read the first WebSocket message"))
 		return
 	}
 	if messageType != websocket.TextMessage {
