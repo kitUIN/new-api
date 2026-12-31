@@ -82,7 +82,9 @@ func TestLedgerDialects(t *testing.T) {
 			token := Token{UserId: u.Id, Name: "token", Key: id, RemainQuota: 5000000000}
 			require.NoError(t, db.Create(&token).Error)
 			ctx := t.Context()
-			task := Task{TaskID: id, UserId: u.Id, Status: TaskStatusSubmitted, Quota: 1000000001, PrivateData: TaskPrivateData{TokenId: token.Id}}
+			// A zero submit time lets GORM date the hourly usage row at flush time.
+			const submittedAt int64 = 1_700_000_000
+			task := Task{TaskID: id, UserId: u.Id, SubmitTime: submittedAt, Status: TaskStatusSubmitted, Quota: 1000000001, PrivateData: TaskPrivateData{TokenId: token.Id}}
 			_, err = ReserveTask(ctx, &task, "wallet_only", false)
 			require.NoError(t, err)
 			_, err = ReserveTask(ctx, &task, "wallet_only", false)
@@ -156,7 +158,7 @@ func TestLedgerDialects(t *testing.T) {
 			t.Run("last_use", func(t *testing.T) {
 				require.NoError(t, db.AutoMigrate(&QuotaData{}))
 				require.NoError(t, migrateUsageJournal(db))
-				at := time.Now().Unix()
+				const at = submittedAt + 1
 				require.NoError(t, appendUsage(db, QuotaData{UserID: u.Id, CreatedAt: at, Count: 1}))
 				require.NoError(t, refreshUserLastUsed(t.Context()))
 				require.NoError(t, db.First(&u, u.Id).Error)
