@@ -155,12 +155,12 @@ func LocalOpenAIWindowID(id int) string {
 // are negative in this combined view to keep remote account row keys unique.
 func BoundOpenAIUsage(role int) (UpstreamUsageProvider, error) {
 	p := UpstreamUsageProvider{IntervalMinutes: 5}
-	columns := []string{"id", "groups_json", "usage_json", "fetched_at"}
+	columns := []string{"id", "groups_json", "usage_json", "fetched_at", "quota_percent"}
 	if role >= common.RoleCommonUser {
 		columns = append(columns, "name", "plan_type")
 	}
 	if role >= common.RoleAdminUser {
-		columns = append(columns, "email", "subscription_expires_at", "limited_until", "quota_percent", "quota_retry_until", "retry_after", "reauth_required")
+		columns = append(columns, "email", "subscription_expires_at", "limited_until", "quota_retry_until", "retry_after", "reauth_required")
 	}
 	var rows []OpenAIAccount
 	err := DB.Select(columns).Where("groups_json <> '' AND groups_json <> ?", "[]").Order("id").Find(&rows).Error
@@ -179,6 +179,7 @@ func BoundOpenAIUsage(role int) (UpstreamUsageProvider, error) {
 			ID: -a.ID, AccountID: int64(a.ID), Name: a.Name, Email: a.Email, Status: status,
 			SubscriptionTier: a.PlanType, SubscriptionExpiresAt: a.SubscriptionExpiresAt,
 			GroupsJSON: a.GroupsJSON, UsageJSON: a.UsageJSON, FetchedAt: a.FetchedAt,
+			QuotaPercent: a.QuotaPercent,
 		})
 	}
 	return p, err

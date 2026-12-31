@@ -398,7 +398,12 @@ export function OpenAIAccounts(props: {
                   />
 
                   {snapshot ? (
-                    <UsageWindows usage={snapshot} now={now} showWindowId />
+                    <UsageWindows
+                      usage={snapshot}
+                      quotaPercent={account.quota_percent}
+                      now={now}
+                      showWindowId
+                    />
                   ) : (
                     <p className='text-muted-foreground text-xs'>
                       {t('upstreamUsage.fetchLocalLimits', {
@@ -638,7 +643,11 @@ export function OpenAIAccounts(props: {
           }}
           accountName={viewing.name}
           renderBaseProgress={(label, window) => {
-            if (window.used_percent == null) return null
+            if (
+              window.used_percent == null ||
+              !Number.isFinite(window.used_percent)
+            )
+              return null
             const current = Math.max(now, usage.dataUpdatedAt)
             const projection = projectWindowUsage({
               used: window.used_percent,
@@ -648,12 +657,12 @@ export function OpenAIAccounts(props: {
               updatedAt: usage.dataUpdatedAt,
               now: current,
             })
-            if (!projection) return null
             return (
               <UsageProgress
                 label={label}
                 measure='used'
-                value={window.used_percent}
+                value={Math.min(100, Math.max(0, window.used_percent))}
+                quotaPercent={viewing.quota_percent}
                 now={current}
                 projection={projection}
               />

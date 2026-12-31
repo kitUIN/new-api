@@ -529,6 +529,7 @@
     "upstreamUsage.usedAmount": "已用金额 / 已用量",
     "upstreamUsage.estimatedAmount": "预测金额 / 预测量",
     "upstreamUsage.estimateHint": "按已用金额和 Tokens 除以已用比例估算总额度，仅供参考；使用率为 0 时无法预测。",
+    "upstreamUsage.frozenQuota": "用量上限为 {{limit}}%，浅蓝色部分是已冻结的 {{frozen}}% 额度，无法使用。",
     "upstreamUsage.projectedRemaining": "竖线标出重置前的预计值。按本周期平均速度，{{time}} 后重置时预计已用 {{used}}%，剩余 {{remaining}}%。",
     "upstreamUsage.projectedExhaustion": "按本周期平均速度，预计 {{time}} 后用尽额度。竖线表示重置前已用 100%，剩余 0%。",
     "upstreamUsage.fetchLocalLimits": "点击「{{action}}」查询 5h 和 7d 限额。",

@@ -529,6 +529,7 @@
     "upstreamUsage.usedAmount": "使用金額 / トークン数",
     "upstreamUsage.estimatedAmount": "推定金額 / トークン数",
     "upstreamUsage.estimateHint": "使用金額とトークン数を使用率で割った総容量の推定値です。参考値であり、使用率 0% では推定できません。",
+    "upstreamUsage.frozenQuota": "使用上限は {{limit}}% です。水色の部分は凍結されている {{frozen}}% の枠で、使用できません。",
     "upstreamUsage.projectedRemaining": "縦線はリセット直前の予測値です。今期の平均消費ペースでは、{{time}} 後に {{used}}% を使用し、残りは {{remaining}}% となる見込みです。",
     "upstreamUsage.projectedExhaustion": "今期の平均消費ペースでは、約 {{time}} 後に上限に達する見込みです。縦線はリセット直前の使用率 100%、残り 0% を示します。",
     "upstreamUsage.fetchLocalLimits": "「{{action}}」を選択して、5時間と7日間の上限を確認してください。",

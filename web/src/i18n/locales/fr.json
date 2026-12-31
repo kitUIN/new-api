@@ -529,6 +529,7 @@
     "upstreamUsage.usedAmount": "Coût / tokens utilisés",
     "upstreamUsage.estimatedAmount": "Coût / tokens estimés",
     "upstreamUsage.estimateHint": "Capacité totale estimée : coût et tokens utilisés divisés par le taux d’utilisation. Indicatif ; indisponible à 0 %.",
+    "upstreamUsage.frozenQuota": "L’utilisation est limitée à {{limit}} %. La partie bleu clair indique les {{frozen}} % du quota qui sont gelés et inutilisables.",
     "upstreamUsage.projectedRemaining": "Le trait indique la prévision avant réinitialisation. Au rythme moyen actuel, {{used}} % du quota sera utilisé et il restera {{remaining}} % dans {{time}}.",
     "upstreamUsage.projectedExhaustion": "Au rythme moyen actuel, le quota sera épuisé dans environ {{time}}. Le trait indique 100 % utilisés et 0 % restants avant la réinitialisation.",
     "upstreamUsage.fetchLocalLimits": "Sélectionnez « {{action}} » pour consulter les limites de 5 h et de 7 j.",

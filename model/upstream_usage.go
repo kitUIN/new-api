@@ -36,6 +36,7 @@ type UpstreamUsageAccount struct {
 	UsageJSON             string `json:"-" gorm:"type:text"`
 	FetchedAt             int64  `json:"fetched_at"`
 	LastError             string `json:"last_error" gorm:"type:text"`
+	QuotaPercent          int    `json:"-" gorm:"-"` // From the local OAuth account, never part of the usage snapshot.
 }
 
 // Local OAuth and remote accounts store the same usage snapshot.

@@ -529,6 +529,7 @@
     "upstreamUsage.usedAmount": "Used cost / tokens",
     "upstreamUsage.estimatedAmount": "Estimated cost / tokens",
     "upstreamUsage.estimateHint": "Estimated total capacity equals used cost and tokens divided by utilization. For reference only; unavailable at zero utilization.",
+    "upstreamUsage.frozenQuota": "Usage is capped at {{limit}}%. The light blue section marks the frozen {{frozen}}% that this account cannot use.",
     "upstreamUsage.projectedRemaining": "The line marks the forecast just before reset. At the average rate so far, expect {{used}}% used and {{remaining}}% left in {{time}}.",
     "upstreamUsage.projectedExhaustion": "At the average rate so far, the quota will run out in about {{time}}. The line marks 100% used and 0% left before reset.",
     "upstreamUsage.fetchLocalLimits": "Select “{{action}}” to check the 5h and 7d limits.",

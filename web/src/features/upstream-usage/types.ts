@@ -54,6 +54,7 @@ export type UsageAccount = {
   fetched_at: number
   last_error: string
   available: boolean
+  quota_percent?: number
   /** Full in admin inventory, masked in admin group details, absent in public metrics. */
   email?: string | null
   /** Subscription tier, e.g. "pro200", "pro100", "pro500", "plus". */

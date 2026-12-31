@@ -24,6 +24,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
 import type { UsageAccount } from './types'
 import { UsageDetails } from './usage-details'
+import { UsageProgress } from './usage-progress'
 
 const i18n = createInstance()
 void i18n.init({ lng: 'zh', resources: { zh }, initAsync: false })
@@ -134,6 +135,38 @@ test('group details keep current balances and mark the projected balances withou
   assert.match(html, /7d 限额.*aria-valuenow="50".*2d 0h 后用尽额度.*left:0%/)
   assert.doesNotMatch(html, /本站消费日志|站外使用/)
   assert.doesNotMatch(render({ usage }), /竖线|tabindex="0"/i)
+
+  const limited = render(
+    { id: -1, available: true, last_error: '', usage, quota_percent: 90 },
+    'card'
+  )
+  assert.equal(limited.match(/已冻结的 10%/g)?.length, 2)
+  assert.match(limited, /用量上限为 90%[^"]*已用 50%，剩余 50%/)
+  assert.match(limited, /用量上限为 90%[^"]*后用尽额度/)
+  assert.doesNotMatch(
+    render({ usage, quota_percent: 90 }),
+    /已冻结|tabindex="0"/i
+  )
+})
+
+test('OAuth usage dialog marks the high end of the used scale and keeps the forecast', () => {
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <UsageProgress
+        label='5h'
+        measure='used'
+        value={40}
+        quotaPercent={85}
+        now={0}
+        projection={{ remaining: 20, at: 3600000 }}
+      />
+    </I18nextProvider>
+  )
+  assert.match(html, /aria-valuenow="40".*用量上限为 85%.*已冻结的 15%/)
+  assert.match(
+    html,
+    /已用 80%，剩余 20%.*right-0[^"]*" style="width:15%".*left:80%/
+  )
 })
 
 test('one error covers both historical windows, not the account or window ID', () => {

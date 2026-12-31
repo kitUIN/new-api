@@ -131,6 +131,7 @@ function WindowDetails(props: {
   kind: 'five_hour' | 'seven_day'
   window: UsageWindow | null | undefined
   updatedAt: string
+  quotaPercent?: number
   unavailable?: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -245,6 +246,7 @@ function WindowDetails(props: {
         label={props.label}
         measure='remaining'
         value={remaining}
+        quotaPercent={props.quotaPercent}
         now={props.now}
         projection={
           props.unavailable
@@ -506,6 +508,7 @@ export function SubscriptionExpiry(props: {
 
 export function UsageWindows(props: {
   usage: UsageAccount['usage']
+  quotaPercent?: number
   now: number
   unavailable?: boolean
   lastError?: string
@@ -532,6 +535,7 @@ export function UsageWindows(props: {
                 updatedAt={props.usage.updated_at}
                 unavailable={unavailable}
                 kind='five_hour'
+                quotaPercent={unavailable ? undefined : props.quotaPercent}
                 label={t('upstreamUsage.fiveHourLimit')}
                 window={props.usage.five_hour}
               />
@@ -540,6 +544,7 @@ export function UsageWindows(props: {
                 updatedAt={props.usage.updated_at}
                 unavailable={unavailable}
                 kind='seven_day'
+                quotaPercent={unavailable ? undefined : props.quotaPercent}
                 label={t('upstreamUsage.weeklyLimit')}
                 window={props.usage.seven_day}
               />
@@ -678,6 +683,7 @@ export function UsageDetails(props: {
       <UsageWindows
         now={now}
         usage={account.usage}
+        quotaPercent={account.quota_percent}
         unavailable={unavailable}
         lastError={account.last_error}
         showWindowId={variant === 'embedded'}

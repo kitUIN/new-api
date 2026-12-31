@@ -66,6 +66,7 @@ export function OpenAIQuotaDialog(props: {
       void client.invalidateQueries({ queryKey: openAIAccountsKey })
       void client.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
       void client.invalidateQueries({ queryKey: ['upstream-usage'] })
+      void client.invalidateQueries({ queryKey: ['group-upstream-usage'] })
       toast.success(t('Saved successfully'))
       props.onClose()
     },

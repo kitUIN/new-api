@@ -125,6 +125,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	for _, view := range []string{details, userView, publicView} {
 		require.Contains(t, view, `"shared":[{`)
 		require.Contains(t, view, `"account_id":11`)
+		require.NotContains(t, view, `"quota_percent"`)
 		require.Contains(t, view, `"groups":[]`)
 		require.Contains(t, view, `"requests":0`)
 		require.Contains(t, view, `"requests":3998`)
@@ -174,6 +175,7 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 	}
 	require.NotContains(t, request("GET", userPath, "", common.RoleCommonUser), "Local")
 	require.NoError(t, model.SetOpenAIUsageGroups(direct.ID, []string{"shared"}))
+	require.NoError(t, model.ConfigureOpenAIQuota(direct.ID, 90, 80))
 	localView := request("GET", userPath, "", common.RoleCommonUser)
 	require.Contains(t, localView, `"name":"Local"`)
 	require.Contains(t, localView, `"subscription_tier":"pro"`)
@@ -187,8 +189,13 @@ func TestUpstreamUsageAdminRoutesAndPublicProjection(t *testing.T) {
 		require.NotContains(t, view, current.FiveHourKey)
 	}
 	for _, view := range []string{publicView, localView, adminGroups} {
+		require.Equal(t, int64(90), gjson.Get(view, "data.shared.#(id<0).quota_percent").Int())
+		require.False(t, gjson.Get(view, "data.shared.#(id>0).quota_percent").Exists())
+		require.NotContains(t, view, "new_session_percent")
 		for _, v := range []string{"local-week", "local-short", "hidden", "local@example.org", "reset_snapshot_json"} {
 			require.NotContains(t, view, v)
 		}
 	}
+	require.NoError(t, model.ConfigureOpenAIQuota(direct.ID, 100, 80))
+	require.NotContains(t, request("GET", userPath, "", common.RoleCommonUser), `"quota_percent"`)
 }

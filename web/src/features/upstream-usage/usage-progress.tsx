@@ -29,6 +29,7 @@ export function UsageProgress(props: {
   label: string
   measure: 'used' | 'remaining'
   value: number
+  quotaPercent?: number
   now: number
   projection: UsageProjection | null
 }) {
@@ -38,11 +39,16 @@ export function UsageProgress(props: {
   const measureLabel = showUsed
     ? t('upstreamUsage.usedShort')
     : t('upstreamUsage.remainingLabel')
-  let hint: string | undefined
+  const limit = props.quotaPercent ?? 100
+  const frozen = limit > 0 && limit < 100 ? 100 - limit : 0
+  const frozenHint = frozen
+    ? t('upstreamUsage.frozenQuota', { limit, frozen })
+    : undefined
+  let forecast: string | undefined
   if (projection) {
     const time = formatResetCountdown(projection.at, props.now)
     const remaining = Number(projection.remaining.toFixed(1))
-    hint =
+    forecast =
       projection.remaining === 0
         ? t('upstreamUsage.projectedExhaustion', { time })
         : t('upstreamUsage.projectedRemaining', {
@@ -51,6 +57,7 @@ export function UsageProgress(props: {
             used: Number((100 - remaining).toFixed(1)),
           })
   }
+  const hint = [frozenHint, forecast].filter(Boolean).join('\n')
 
   const bar = (
     <div
@@ -59,12 +66,12 @@ export function UsageProgress(props: {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={props.value}
-      aria-description={hint}
-      tabIndex={projection ? 0 : undefined}
+      aria-description={hint || undefined}
+      tabIndex={hint ? 0 : undefined}
       className={cn(
         'relative rounded-full',
         showUsed ? 'bg-muted h-1' : 'bg-foreground/8 dark:bg-foreground/12 h-2',
-        projection &&
+        hint &&
           'focus-visible:outline-ring cursor-help after:absolute after:inset-x-0 after:-inset-y-2 focus-visible:outline-2 focus-visible:outline-offset-4'
       )}
     >
@@ -75,6 +82,16 @@ export function UsageProgress(props: {
         )}
         style={{ width: `${props.value}%` }}
       />
+      {frozen > 0 && (
+        <span
+          aria-hidden='true'
+          className={cn(
+            'absolute inset-y-0 bg-sky-300 dark:bg-sky-300/90',
+            showUsed ? 'right-0 rounded-r-full' : 'left-0 rounded-l-full'
+          )}
+          style={{ width: `${frozen}%` }}
+        />
+      )}
       {projection && (
         <span
           aria-hidden='true'
@@ -91,7 +108,10 @@ export function UsageProgress(props: {
   return (
     <Tooltip>
       <TooltipTrigger render={bar} />
-      <TooltipContent sideOffset={8} className='max-w-64 leading-relaxed'>
+      <TooltipContent
+        sideOffset={8}
+        className='max-w-64 leading-relaxed whitespace-pre-line'
+      >
         {hint}
       </TooltipContent>
     </Tooltip>

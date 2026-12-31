@@ -27,6 +27,7 @@ type groupUpstreamUsage struct {
 	Groups                []string                   `json:"groups"`
 	Usage                 *service.UpstreamUsageData `json:"usage"`
 	Available             bool                       `json:"available"`
+	QuotaPercent          int                        `json:"quota_percent,omitempty"`
 	Name                  string                     `json:"name,omitempty"`
 	Email                 string                     `json:"email,omitempty"`
 	SubscriptionTier      string                     `json:"subscription_tier,omitempty"`
@@ -69,6 +70,9 @@ func getGroupUpstreamUsage(c *gin.Context, viewRole int) {
 			view := groupUpstreamUsage{
 				ID: account.ID, AccountID: account.AccountID, FetchedAt: account.FetchedAt,
 				LastError: account.LastError, Groups: []string{}, Usage: account.Usage, Available: account.Available,
+			}
+			if account.QuotaPercent > 0 && account.QuotaPercent < 100 {
+				view.QuotaPercent = account.QuotaPercent
 			}
 			if viewRole >= common.RoleCommonUser {
 				view.Name = account.DisplayName()

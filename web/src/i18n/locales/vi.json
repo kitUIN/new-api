@@ -529,6 +529,7 @@
     "upstreamUsage.usedAmount": "Chi phí / token đã dùng",
     "upstreamUsage.estimatedAmount": "Chi phí / token ước tính",
     "upstreamUsage.estimateHint": "Tổng dung lượng ước tính bằng chi phí và token đã dùng chia cho tỷ lệ sử dụng. Chỉ tham khảo; không khả dụng khi tỷ lệ bằng 0.",
+    "upstreamUsage.frozenQuota": "Giới hạn sử dụng là {{limit}}%. Phần màu xanh nhạt biểu thị {{frozen}}% hạn mức bị đóng băng và không thể sử dụng.",
     "upstreamUsage.projectedRemaining": "Vạch dọc cho biết dự báo ngay trước khi đặt lại hạn mức. Với tốc độ trung bình trong kỳ này, sau {{time}} dự kiến sẽ dùng {{used}}% và còn {{remaining}}%.",
     "upstreamUsage.projectedExhaustion": "Với tốc độ trung bình trong kỳ này, dự kiến hạn mức sẽ hết sau khoảng {{time}}. Vạch dọc cho biết trước khi đặt lại hạn mức, bạn sẽ dùng hết 100% và còn 0%.",
     "upstreamUsage.fetchLocalLimits": "Chọn “{{action}}” để xem hạn mức 5 giờ và 7 ngày.",

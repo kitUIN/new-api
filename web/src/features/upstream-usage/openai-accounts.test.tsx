@@ -146,6 +146,25 @@ test('quota limits distinguish existing sessions from a full pause', () => {
   assert.doesNotMatch(hard, /禁止新会话/)
 })
 
+test('OAuth cards mark the frozen share even when there is no usage forecast', () => {
+  const html = render(usage, undefined, undefined, {
+    quota_percent: 90,
+    new_session_percent: 80,
+  })
+  assert.equal(html.match(/用量上限为 90%.*?已冻结的 10%/g)?.length, 2)
+  assert.equal(
+    html.match(/bg-sky-300[^"]*left-0[^"]*" style="width:10%"/g)?.length,
+    2
+  )
+  assert.match(html, /5h 限额.*aria-valuenow="100".*tabindex="0"/i)
+  assert.match(html, /7d 限额.*aria-valuenow="22".*tabindex="0"/i)
+  const unrestricted = render(usage, undefined, undefined, {
+    quota_percent: 100,
+    new_session_percent: 80,
+  })
+  assert.doesNotMatch(unrestricted, /已冻结|bg-sky-300/)
+})
+
 test('a disabled proxy pauses its linked account and keeps the binding visible', () => {
   const html = render(usage, disabledProxy)
   assert.match(html, /已暂停/)
