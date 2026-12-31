@@ -65,7 +65,7 @@ func (s helperStore) PrepareKey(ctx context.Context, user int, cfg h.Settings) (
 	}
 	q := cfg.KeyDefaults()
 	token := model.Token{
-		UserId: user, Name: q.Name, Group: q.Group, Status: common.TokenStatusEnabled,
+		UserId: user, Group: q.Group, Status: common.TokenStatusEnabled,
 		ExpiredTime: -1, UnlimitedQuota: q.QuotaUSD == nil, CrossGroupRetry: q.Group == "auto",
 	}
 	if q.QuotaUSD != nil {
@@ -77,7 +77,7 @@ func (s helperStore) PrepareKey(ctx context.Context, user int, cfg h.Settings) (
 	if err := checkHelperModel(&token, group, cfg.Model); err != nil {
 		return nil, err
 	}
-	return model.HelperKey{Token: token, UserGroup: group, Revision: cfg.Revision, ClientIP: s.ip}, nil
+	return model.HelperKey{Token: token, UserGroup: group, Revision: cfg.Revision}, nil
 }
 
 func CodexHelper(ctx context.Context, ip string) (h.Service, error) {

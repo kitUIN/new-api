@@ -134,7 +134,7 @@ func TestCodexHelperQuickSetup(t *testing.T) {
 	})
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"codex-test":"test"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"codex-test":1,"other":1}`))
-	operation_setting.GetTokenSetting().MaxUserTokens = 1
+	operation_setting.GetTokenSetting().MaxUserTokens = 2
 	quota := 125 * money.Dollar / 100
 	cfg.QuickSetup = &h.QuickSetup{Enabled: true, Name: "Quick key", Group: "codex-test", LifetimeDays: 7, QuotaUSD: &quota}
 	ctx := context.Background()
@@ -172,7 +172,7 @@ func TestCodexHelperQuickSetup(t *testing.T) {
 	require.Len(t, token.Key, 48)
 	require.NotContains(t, string(data), token.Key)
 	require.Equal(t, cfg.QuickSetup.Group, token.Group)
-	require.Equal(t, cfg.QuickSetup.Name, token.Name)
+	require.Equal(t, "Quick key-1", token.Name)
 	require.False(t, token.UnlimitedQuota)
 	require.Equal(t, quota, token.RemainQuota)
 	require.Equal(t, token.CreatedTime+7*86400, token.ExpiredTime)
@@ -193,34 +193,56 @@ func TestCodexHelperQuickSetup(t *testing.T) {
 	require.False(t, result.FullAccess)
 	require.Nil(t, result.QuickSetup)
 
-	// A second download needs its own grant, but no free key slot.
+	// A second download gets a separate key and its own spending limit.
 	remaining := quota / 2
 	require.NoError(t, db.Model(&token).Update("remain_quota", remaining).Error)
 	firstGrant := captured.value
 	_, err = s.Issue(ctx, user.Id, d)
 	require.NoError(t, err)
 	require.NotEqual(t, firstGrant, captured.value)
+	var second model.Token
+	require.NoError(t, db.Last(&second).Error)
+	require.Equal(t, "Quick key-2", second.Name)
+	require.NotEqual(t, token.Key, second.Key)
+	require.Equal(t, quota, second.RemainQuota)
+	require.Equal(t, second.CreatedTime+7*86400, second.ExpiredTime)
 	req.Phase = "check"
 	_, err = s.Redeem(ctx, req, captured.value, instance)
 	require.NoError(t, err)
 	req.Phase = "apply"
 	res, err = s.Redeem(ctx, req, captured.value, instance)
 	require.NoError(t, err)
+	require.Equal(t, "sk-"+second.Key, res.(h.Config).APIKey)
+	res, err = s.Redeem(ctx, req, firstGrant, instance)
+	require.NoError(t, err)
 	require.Equal(t, result.APIKey, res.(h.Config).APIKey)
-	var reused model.Token
-	require.NoError(t, db.First(&reused, token.Id).Error)
-	require.Equal(t, remaining, reused.RemainQuota)
-	require.Equal(t, token.ExpiredTime, reused.ExpiredTime)
+	var original model.Token
+	require.NoError(t, db.First(&original, token.Id).Error)
+	require.Equal(t, remaining, original.RemainQuota)
+	require.Equal(t, token.ExpiredTime, original.ExpiredTime)
 
-	require.NoError(t, db.Model(&token).Update("status", common.TokenStatusDisabled).Error)
 	_, err = s.Issue(ctx, user.Id, d)
 	require.ErrorIs(t, err, h.ErrKeyLimit)
+	count, err = model.CountUserTokens(user.Id)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
 	var grants int64
 	require.NoError(t, db.Model(&h.Grant{}).Count(&grants).Error)
 	require.EqualValues(t, 2, grants)
+
+	// Reusing a freed number must never give the old installer the new key.
+	require.NoError(t, db.Delete(&token).Error)
+	_, err = s.Issue(ctx, user.Id, d)
+	require.NoError(t, err)
+	var replacement model.Token
+	require.NoError(t, db.Last(&replacement).Error)
+	require.Equal(t, token.Name, replacement.Name)
+	require.NotEqual(t, token.Key, replacement.Key)
+	_, err = s.Redeem(ctx, req, firstGrant, instance)
+	require.ErrorIs(t, err, h.ErrDenied)
 }
 
-func TestCodexHelperQuickSetupMatchesUsableKey(t *testing.T) {
+func TestCodexHelperQuickSetupSkipsOccupiedNames(t *testing.T) {
 	db, cfg, user := helperTestDB(t)
 	require.NoError(t, db.Create(&model.Ability{Group: user.Group, Model: cfg.Model, ChannelId: 1, Enabled: true}).Error)
 	ctx := context.Background()
@@ -228,41 +250,23 @@ func TestCodexHelperQuickSetupMatchesUsableKey(t *testing.T) {
 	require.NoError(t, err)
 	s.Publisher = new(captureGrant)
 	d := h.Download{QuickSetup: true, URL: cfg.URL, Arch: "x64"}
-	add := func(key string, edit func(*model.Token)) model.Token {
-		t.Helper()
-		token := model.Token{UserId: user.Id, Name: "Codex Helper", Key: key, UnlimitedQuota: true}
-		edit(&token)
-		require.NoError(t, db.Create(&token).Error)
-		return token
+	existing := []model.Token{
+		{UserId: user.Id, Name: "Codex Helper", Key: "legacy", UnlimitedQuota: true},
+		{UserId: user.Id, Name: "Codex Helper-1", Key: "disabled", Status: common.TokenStatusDisabled},
+		{UserId: user.Id, Name: "Codex Helper-2", Key: "other-group", Group: "other"},
+		{UserId: user.Id, Name: "Codex Helper-3", Key: "expired", ExpiredTime: time.Now().Unix() - 1},
+		{UserId: user.Id + 1, Name: "Codex Helper-4", Key: "other-user"},
 	}
-	add("other-user", func(k *model.Token) { k.UserId++ })
-	add("other-name", func(k *model.Token) { k.Name = "codex helper" })
-	add("other-group", func(k *model.Token) { k.Group = "other" })
-	add("disabled", func(k *model.Token) { k.Status = common.TokenStatusDisabled })
-	add("expired", func(k *model.Token) { k.ExpiredTime = time.Now().Unix() - 1 })
-	add("empty-quota", func(k *model.Token) { k.UnlimitedQuota = false })
-	add("blocked-model", func(k *model.Token) { k.ModelLimitsEnabled, k.ModelLimits = true, "other" })
-	add("blocked-ip", func(k *model.Token) { k.AllowIps = common.GetPointer("192.0.2.1") })
+	require.NoError(t, db.Create(&existing).Error)
 	_, err = s.Issue(ctx, user.Id, d)
 	require.NoError(t, err)
 	var created model.Token
 	require.NoError(t, db.Last(&created).Error)
 	require.Equal(t, user.Id, created.UserId)
-	require.Equal(t, "Codex Helper", created.Name)
+	require.Equal(t, "Codex Helper-4", created.Name)
 	require.Empty(t, created.Group)
 	require.Len(t, created.Key, 48)
-	var first h.Grant
-	require.NoError(t, db.Take(&first).Error)
-	require.Equal(t, created.Id, first.TokenID)
-
-	existing := add("matching", func(k *model.Token) {
-		k.AllowIps = common.GetPointer("127.0.0.0/8")
-		k.ModelLimitsEnabled, k.ModelLimits = true, cfg.Model
-	})
-	add("newer-expired", func(k *model.Token) { k.ExpiredTime = time.Now().Unix() - 1 })
-	_, err = s.Issue(ctx, user.Id, d)
-	require.NoError(t, err)
-	var second h.Grant
-	require.NoError(t, db.Where("digest <> ?", first.Digest).Take(&second).Error)
-	require.Equal(t, existing.Id, second.TokenID)
+	var grant h.Grant
+	require.NoError(t, db.Take(&grant).Error)
+	require.Equal(t, created.Id, grant.TokenID)
 }

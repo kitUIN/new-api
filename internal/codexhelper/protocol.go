@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/pkg/money"
 )
@@ -23,6 +25,7 @@ const ResourceID = 501
 const ResourceSize = 4096
 const ResourceVersion = 3
 const Magic = "NEWAPI-CODEX-3\n"
+const maxKeyNameBytes = 50
 
 type Settings struct {
 	Revision     int64       `json:"config_revision"`
@@ -45,6 +48,27 @@ type QuickSetup struct {
 	Group        string     `json:"group"`
 	LifetimeDays int64      `json:"lifetime_days"`
 	QuotaUSD     *money.USD `json:"quota_usd"`
+}
+
+// NextKeyName uses the first available number across the user's groups.
+func (q QuickSetup) NextKeyName(existing []string) string {
+	used := make(map[string]bool, len(existing))
+	for _, name := range existing {
+		used[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	base := strings.TrimSpace(q.Name)
+	for n := 1; ; n++ {
+		suffix := "-" + strconv.Itoa(n)
+		// Leave room for the suffix without splitting a UTF-8 character.
+		for len(base)+len(suffix) > maxKeyNameBytes {
+			_, size := utf8.DecodeLastRuneInString(base)
+			base = base[:len(base)-size]
+		}
+		name := base + suffix
+		if !used[strings.ToLower(name)] {
+			return name
+		}
+	}
 }
 
 // Existing deployments inherit the Windows download switch and account group.
@@ -92,7 +116,7 @@ func NormalizeAPIURL(raw string) string {
 // Validate sets URL to the trusted, canonical API endpoint on success.
 func (s *Settings) Validate(trusted []string) error {
 	q := s.KeyDefaults()
-	if strings.TrimSpace(q.Name) == "" || len(q.Name) > 50 || strings.ContainsAny(q.Name, "\r\n\x00") ||
+	if strings.TrimSpace(q.Name) == "" || len(q.Name) > maxKeyNameBytes || strings.ContainsAny(q.Name, "\r\n\x00") ||
 		q.Group != strings.TrimSpace(q.Group) || len(q.Group) > 255 || strings.ContainsAny(q.Group, "\r\n\x00") ||
 		q.LifetimeDays < 0 || q.LifetimeDays > 36500 ||
 		(q.QuotaUSD != nil && (*q.QuotaUSD <= 0 || *q.QuotaUSD > 1_000_000_000*money.Dollar)) {

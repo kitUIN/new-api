@@ -3,6 +3,7 @@ package codexhelper
 import (
 	"context"
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,21 @@ func TestHelperAPIURL(t *testing.T) {
 	cfg.Enabled, cfg.URL = true, site
 	require.Error(t, cfg.Validate([]string{"https://other.org", site + "/proxy"}))
 	require.Equal(t, site, cfg.URL)
+}
+
+func TestQuickSetupKeyNames(t *testing.T) {
+	q := QuickSetup{Name: "My key"}
+	require.Equal(t, "My key-2", q.NextKeyName([]string{"My key-3", "my key-1"}))
+
+	// A 50-byte base needs more room when the suffix grows to two digits.
+	q.Name = strings.Repeat("名", 16) + "ab"
+	var used []string
+	for n := 1; n <= 9; n++ {
+		name := q.NextKeyName(used)
+		require.Equal(t, strings.Repeat("名", 16)+"-"+strconv.Itoa(n), name)
+		used = append(used, name)
+	}
+	require.Equal(t, strings.Repeat("名", 15)+"-10", q.NextKeyName(used))
 }
 
 func TestQuickSetupPolicy(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -83,18 +84,25 @@ func HelperUserGroup(ctx context.Context, userID int) (string, error) {
 	return helperUserGroup(DB.WithContext(ctx), userID)
 }
 
-// HelperKey is prepared without a database write. A signed download resolves
-// the key and commits its grant under the same user lock.
+// HelperKey is prepared without a database write. A signed download creates
+// the numbered key and its grant under the same user lock.
 type HelperKey struct {
 	Token     Token
 	UserGroup string
 	Revision  int64
-	ClientIP  string
 }
+
+var sqliteHelperKeyMu sync.Mutex
 
 func (k HelperKey) Insert(ctx context.Context, grant h.Grant) error {
 	if k.Token.UserId != grant.UserID || grant.AllowFullAccess || grant.TokenID != 0 {
 		return h.ErrInput
+	}
+	// SQLite ignores FOR UPDATE. Serialize these short transactions so two
+	// downloads don't both try to upgrade a read lock to a write lock.
+	if DB.Dialector.Name() == "sqlite" {
+		sqliteHelperKeyMu.Lock()
+		defer sqliteHelperKeyMu.Unlock()
 	}
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		lock := clause.Locking{Strength: "UPDATE"}
@@ -116,7 +124,7 @@ func (k HelperKey) Insert(ctx context.Context, grant h.Grant) error {
 		if cfg.Revision != k.Revision || !cfg.Enabled || !cfg.KeyDefaults().Enabled || cfg.URL != grant.URL {
 			return h.ErrChanged
 		}
-		grant.TokenID, err = k.resolveTokenID(tx, cfg, grant.IssuedAt)
+		grant.TokenID, err = k.createToken(tx, cfg.KeyDefaults(), grant.IssuedAt)
 		if err != nil {
 			return err
 		}
@@ -127,38 +135,23 @@ func (k HelperKey) Insert(ctx context.Context, grant h.Grant) error {
 	})
 }
 
-func (k HelperKey) resolveTokenID(tx *gorm.DB, cfg h.Settings, issuedAt int64) (int, error) {
-	var candidates []Token
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("user_id = ? AND name = ? AND status = ?", k.Token.UserId, k.Token.Name, common.TokenStatusEnabled).
-		Order("id DESC").Find(&candidates).Error
-	if err != nil {
+func (k HelperKey) createToken(tx *gorm.DB, defaults h.QuickSetup, issuedAt int64) (int, error) {
+	limit := operation_setting.GetMaxUserTokens()
+	var names []string
+	if err := tx.Model(&Token{}).Where("user_id = ?", k.Token.UserId).Limit(limit).Pluck("name", &names).Error; err != nil {
 		return 0, err
 	}
-	now := time.Now().Unix()
-	for i := range candidates {
-		token := &candidates[i]
-		// Check the exact name even on databases with case-insensitive collations.
-		if token.Name == k.Token.Name && !k.Token.groupChanged(token) &&
-			token.helperActive(now) && token.AllowsHelperRequest(k.ClientIP, cfg.Model) {
-			return token.Id, nil
-		}
-	}
-
-	var count int64
-	if err := tx.Model(&Token{}).Where("user_id = ?", k.Token.UserId).Count(&count).Error; err != nil {
-		return 0, err
-	}
-	if count >= int64(operation_setting.GetMaxUserTokens()) {
+	if len(names) >= limit {
 		return 0, h.ErrKeyLimit
 	}
 	key, err := common.GenerateKey()
 	if err != nil {
 		return 0, err
 	}
+	k.Token.Name = defaults.NextKeyName(names)
 	k.Token.Key = key
 	k.Token.CreatedTime, k.Token.AccessedTime = issuedAt, issuedAt
-	if days := cfg.KeyDefaults().LifetimeDays; days > 0 {
+	if days := defaults.LifetimeDays; days > 0 {
 		k.Token.ExpiredTime = issuedAt + days*86400
 	}
 	if err := tx.Create(&k.Token).Error; err != nil {

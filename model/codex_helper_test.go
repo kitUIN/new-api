@@ -12,6 +12,7 @@ import (
 	h "github.com/QuantumNous/new-api/internal/codexhelper"
 	"github.com/QuantumNous/new-api/pkg/helperrelease"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func helperJSON(cfg any) string { b, _ := common.Marshal(cfg); return string(b) }
@@ -162,7 +163,8 @@ func TestCodexGrantConcurrentBinding(t *testing.T) {
 	require.ErrorIs(t, err, h.ErrDenied)
 }
 
-func TestCodexHelperKeyAndGrantCommitTogether(t *testing.T) {
+func setupHelperKeyTest(t *testing.T) (*gorm.DB, HelperKey, h.Grant) {
+	t.Helper()
 	db := setupInvitationTestDB(t)
 	require.NoError(t, db.AutoMigrate(&h.Grant{}, &Option{}, &Token{}))
 	user := User{Username: "helper", Group: "default", Status: common.UserStatusEnabled}
@@ -171,9 +173,40 @@ func TestCodexHelperKeyAndGrantCommitTogether(t *testing.T) {
 	cfg.Enabled, cfg.Revision = true, 3
 	require.NoError(t, db.Create(&Option{Key: h.OptionKey, Value: helperJSON(cfg)}).Error)
 	now := time.Now().Unix()
-	grant := h.Grant{Digest: "duplicate", IssuedAt: now, ExpiresAt: now + 60, UserID: user.Id, URL: cfg.URL}
+	grant := h.Grant{IssuedAt: now, ExpiresAt: now + 60, UserID: user.Id, URL: cfg.URL}
+	key := HelperKey{Token: Token{UserId: user.Id, UnlimitedQuota: true}, UserGroup: user.Group, Revision: cfg.Revision}
+	return db, key, grant
+}
+
+func TestCodexHelperConcurrentDownloads(t *testing.T) {
+	db, key, grant := setupHelperKeyTest(t)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, digest := range []string{"one", "two"} {
+		go func() {
+			g := grant
+			g.Digest = digest
+			<-start
+			results <- key.Insert(t.Context(), g)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	require.NoError(t, first)
+	require.NoError(t, second)
+	var names []string
+	require.NoError(t, db.Model(&Token{}).Order("id").Pluck("name", &names).Error)
+	require.Equal(t, []string{"Codex Helper-1", "Codex Helper-2"}, names)
+	var ids []int
+	require.NoError(t, db.Model(&h.Grant{}).Pluck("token_id", &ids).Error)
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1])
+}
+
+func TestCodexHelperKeyAndGrantCommitTogether(t *testing.T) {
+	db, key, grant := setupHelperKeyTest(t)
+	grant.Digest = "duplicate"
 	require.NoError(t, db.Create(&grant).Error)
-	key := HelperKey{Token: Token{UserId: user.Id, Name: "helper", UnlimitedQuota: true}, UserGroup: user.Group, Revision: cfg.Revision}
 	ctx := context.Background()
 	require.Error(t, key.Insert(ctx, grant), "duplicate grant must roll back the inserted key")
 	grant.Digest = "new"
@@ -182,13 +215,14 @@ func TestCodexHelperKeyAndGrantCommitTogether(t *testing.T) {
 	key.Revision++
 	key.UserGroup = "changed"
 	require.ErrorIs(t, key.Insert(ctx, grant), h.ErrChanged)
-	count, err := CountUserTokens(user.Id)
+	count, err := CountUserTokens(grant.UserID)
 	require.NoError(t, err)
 	require.Zero(t, count)
-	key.UserGroup = user.Group
+	key.UserGroup = "default"
 	require.NoError(t, key.Insert(ctx, grant))
 	var token Token
 	require.NoError(t, db.Take(&token).Error)
+	require.Equal(t, "Codex Helper-1", token.Name)
 	require.EqualValues(t, -1, token.ExpiredTime)
 	require.True(t, token.UnlimitedQuota)
 }

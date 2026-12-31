@@ -77,7 +77,7 @@ export function QuickSetupDownload(props: { compact?: boolean }) {
 
   if (!config?.quick_setup) return null
   const hint = t(
-    'Downloads your personal Windows installer. A new API key is created only if no matching key is available.'
+    'Each download of your personal Windows installer creates a new API key.'
   )
   const button = (
     <Button

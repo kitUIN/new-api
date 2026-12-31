@@ -53,6 +53,7 @@ test('both guide layouts expose a single direct download only when enabled', asy
     const html = render(compact)
     assert.equal(html.match(/<button/g)?.length, 1)
     assert.match(html, /一键傻瓜包/)
+    assert.match(html, /每次下载 Windows 专属安装包都会新建一个 API 密钥/)
     assert.doesNotMatch(html, /aria-haspopup|<dialog|<select|type="radio"/)
     if (!compact) assert.match(html, /test-model/)
   }
