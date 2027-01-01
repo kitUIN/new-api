@@ -85,7 +85,7 @@ export const savedHelperSchema = helperSchema
     }),
     public_key: z.string().default(''),
     resolved_version: z.string().default(''),
-    supports_websockets: z.boolean().default(true),
+    supports_websockets: z.boolean().default(false),
     quick_setup: quickSetup.default({
       enabled: true,
       name: 'Codex Helper',

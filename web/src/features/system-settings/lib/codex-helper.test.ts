@@ -34,16 +34,18 @@ const legacy = {
   wire_api: 'responses',
 }
 
-test('WebSocket defaults to on and preserves an explicit off setting', () => {
+test('WebSocket defaults to off and preserves both saved settings', () => {
   const current = savedHelperSchema.parse(legacy)
-  assert.equal(current.supports_websockets, true)
-  const disabled = helperSchema.parse({
-    ...current,
-    supports_websockets: false,
-  })
-  const saved = JSON.parse(helperPayload(disabled))
-  assert.equal(saved.supports_websockets, false)
-  assert.equal(savedHelperSchema.parse(saved).supports_websockets, false)
+  assert.equal(current.supports_websockets, false)
+  for (const supports_websockets of [true, false]) {
+    const draft = helperSchema.parse({ ...current, supports_websockets })
+    const saved = JSON.parse(helperPayload(draft))
+    assert.equal(saved.supports_websockets, supports_websockets)
+    assert.equal(
+      savedHelperSchema.parse(saved).supports_websockets,
+      supports_websockets
+    )
+  }
 })
 
 test('existing helper settings get editable one-click defaults', () => {

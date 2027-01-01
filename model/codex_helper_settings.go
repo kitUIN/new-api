@@ -34,12 +34,6 @@ type helperRecord struct {
 	Sealed         string `json:"sealed_credentials"`
 }
 
-// Older records and clients omit supports_websockets. Leave required fields
-// unset so validation still rejects incomplete configurations.
-func helperDecodeDefaults() HelperSettings {
-	return HelperSettings{Settings: h.Settings{WebSockets: true}}
-}
-
 func (cfg *HelperSettings) validate() error {
 	if err := cfg.Deployment.Validate(cfg.Enabled); err != nil {
 		return err
@@ -51,7 +45,7 @@ func (cfg *HelperSettings) validate() error {
 }
 
 func helperView(raw string) (string, error) {
-	view := helperDecodeDefaults()
+	var view HelperSettings
 	if err := common.UnmarshalJsonStr(raw, &view); err != nil {
 		return "", errors.New("invalid saved ChatGPT helper settings")
 	}
@@ -110,7 +104,7 @@ func (row *helperRecord) seal(c helperrelease.Credentials) error {
 
 func readHelper(db *gorm.DB) (helperRecord, error) {
 	var option Option
-	row := helperRecord{HelperSettings: helperDecodeDefaults()}
+	var row helperRecord
 	if err := db.Where(&Option{Key: h.OptionKey}).Take(&option).Error; err != nil {
 		return row, err
 	}
@@ -154,7 +148,6 @@ func saveHelper(raw string) error {
 		HelperSettings
 		helperrelease.Credentials
 	}
-	input.HelperSettings = helperDecodeDefaults()
 	if common.UnmarshalJsonStr(raw, &input) != nil {
 		return errors.New("invalid ChatGPT helper settings")
 	}

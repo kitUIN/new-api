@@ -15,7 +15,7 @@ import (
 )
 
 func parseHelper(raw string) (h.Settings, error) {
-	cfg := helperDecodeDefaults()
+	var cfg HelperSettings
 	if common.UnmarshalJsonStr(raw, &cfg) != nil {
 		return h.Settings{}, errors.New("invalid ChatGPT helper settings")
 	}

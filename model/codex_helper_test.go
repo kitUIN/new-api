@@ -40,18 +40,18 @@ func TestCodexHelperLegacySettings(t *testing.T) {
 	var view HelperSettings
 	require.NoError(t, common.UnmarshalJsonStr(common.OptionMap[h.OptionKey], &view))
 	require.False(t, view.Enabled)
-	require.True(t, view.WebSockets)
+	require.False(t, view.WebSockets)
 	require.Equal(t, legacy.URL, view.URL)
 	require.Equal(t, legacy.Revision, view.Revision)
 	require.Empty(t, view.PublicKey)
 
-	// An existing deployment must also default on before an admin saves it.
+	// Existing deployments without a WebSocket preference stay on HTTP.
 	fields["deployment"] = helperrelease.Deployment{Origin: "https://example.org", Repository: "org/test"}
 	active, err := parseHelper(helperJSON(fields))
 	require.NoError(t, err)
-	require.True(t, active.WebSockets)
+	require.False(t, active.WebSockets)
 
-	view.WebSockets = false
+	view.WebSockets = true
 	view.Deployment.Origin = "https://example.org"
 	view.Deployment.Version = "v1.2.3"
 	view.ResolvedVersion = "9.9.9"
@@ -64,10 +64,10 @@ func TestCodexHelperLegacySettings(t *testing.T) {
 	require.NotEqual(t, view.PublicKey, row.PublicKey)
 	require.Equal(t, legacy.Revision+1, row.Revision)
 	require.Equal(t, legacy.URL, row.URL)
-	require.False(t, row.WebSockets)
+	require.True(t, row.WebSockets)
 	current, err := (HelperStore{}).Current(t.Context())
 	require.NoError(t, err)
-	require.False(t, current.WebSockets)
+	require.True(t, current.WebSockets)
 }
 
 func TestCodexHelperPrivateSettings(t *testing.T) {

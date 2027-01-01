@@ -83,7 +83,7 @@ func (s Settings) KeyDefaults() QuickSetup {
 func Defaults(origin string) Settings {
 	s := Settings{
 		TTL: 3600, ProviderID: "custom", ProviderName: "new-api",
-		Model: "gpt-6.3-astra", Effort: "high", WireAPI: "responses", WebSockets: true,
+		Model: "gpt-6.3-astra", Effort: "high", WireAPI: "responses",
 	}
 	if origin != "" {
 		s.URL = origin + "/v1"

@@ -13,7 +13,7 @@ new-api 运行时从数据库读取助手设置，无需配置任何助手环境
 
 后台 API URL 和白名单中每个地址都可省略 `/v1`，如 `https://api.example.com/proxy/` 会补齐为 `https://api.example.com/proxy/v1`。白名单用英文逗号分隔，留空只信任配置服务地址下的 `/v1`。启用时推理地址必须与补齐后的白名单条目完全一致。
 
-「启用 WebSocket（客户端到网关）」默认勾选，旧配置也默认开启。助手在应用配置时把 `supports_websockets` 写入 `config.toml` 对应的供应商配置，取消勾选后写入 `false`。网关到上游的传输仍由[渠道设置](responses-websocket.md)控制。
+「启用 WebSocket（客户端到网关）」默认关闭。旧配置未设置该选项时也默认关闭，已手动开启的设置会保留。助手在应用配置时把 `supports_websockets` 写入 `config.toml` 对应的供应商配置。网关到上游的传输仍由[渠道设置](responses-websocket.md)控制。
 
 旧版助手会忽略这个字段。升级时需发布并选用 codex-helper 1.0.6 或更高版本的 Windows 模板，用户重新下载并运行新版助手后，本机配置才会更新。
 
