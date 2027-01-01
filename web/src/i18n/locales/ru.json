@@ -50,6 +50,7 @@
     "Enable Windows downloads": "Разрешить загрузку для Windows",
     "Grant lifetime (seconds)": "Срок разрешения (секунды)",
     "Provider ID": "Идентификатор провайдера",
+    "Enable WebSocket between the client and the gateway": "Включить WebSocket между клиентом и шлюзом",
     "Enable remote compaction (forces OpenAI as the provider name)": "Включить удалённое сжатие (имя провайдера будет OpenAI)",
     "Allow full access requests for existing keys only": "Разрешить запросы полного доступа только для существующих ключей",
     "Wire protocol": "Протокол обмена",

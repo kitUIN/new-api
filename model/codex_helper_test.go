@@ -31,15 +31,27 @@ func TestCodexHelperLegacySettings(t *testing.T) {
 	helperTestSecrets(t)
 	legacy := h.Defaults("https://example.org")
 	legacy.Enabled, legacy.Revision = true, 7
-	raw := helperJSON(legacy)
+	var fields map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(helperJSON(legacy), &fields))
+	delete(fields, "supports_websockets")
+	raw := helperJSON(fields)
 	require.NoError(t, db.Create(&Option{Key: h.OptionKey, Value: raw}).Error)
 	require.NoError(t, updateOptionMap(h.OptionKey, raw))
 	var view HelperSettings
 	require.NoError(t, common.UnmarshalJsonStr(common.OptionMap[h.OptionKey], &view))
 	require.False(t, view.Enabled)
+	require.True(t, view.WebSockets)
 	require.Equal(t, legacy.URL, view.URL)
 	require.Equal(t, legacy.Revision, view.Revision)
 	require.Empty(t, view.PublicKey)
+
+	// An existing deployment must also default on before an admin saves it.
+	fields["deployment"] = helperrelease.Deployment{Origin: "https://example.org", Repository: "org/test"}
+	active, err := parseHelper(helperJSON(fields))
+	require.NoError(t, err)
+	require.True(t, active.WebSockets)
+
+	view.WebSockets = false
 	view.Deployment.Origin = "https://example.org"
 	view.Deployment.Version = "v1.2.3"
 	view.ResolvedVersion = "9.9.9"
@@ -52,6 +64,10 @@ func TestCodexHelperLegacySettings(t *testing.T) {
 	require.NotEqual(t, view.PublicKey, row.PublicKey)
 	require.Equal(t, legacy.Revision+1, row.Revision)
 	require.Equal(t, legacy.URL, row.URL)
+	require.False(t, row.WebSockets)
+	current, err := (HelperStore{}).Current(t.Context())
+	require.NoError(t, err)
+	require.False(t, current.WebSockets)
 }
 
 func TestCodexHelperPrivateSettings(t *testing.T) {

@@ -117,6 +117,12 @@ func TestCodexHelperConfigProtocol(t *testing.T) {
 	require.Contains(t, apply.Body.String(), `"url":"https://api.example.org/v1"`)
 	require.Contains(t, apply.Body.String(), `"apikey":"sk-private-test-key"`)
 	require.Contains(t, apply.Body.String(), `"full_access":true`)
+	require.Contains(t, apply.Body.String(), `"supports_websockets":true`)
+	cfg.WebSockets = false
+	enableTestHelper(t, db, &cfg)
+	apply = call("apply")
+	require.Equal(t, 200, apply.Code)
+	require.Contains(t, apply.Body.String(), `"supports_websockets":false`)
 	require.NoError(t, db.Model(&token).Update("model_limits", "denied").Error)
 	denied := call("apply")
 	require.Equal(t, 403, denied.Code)

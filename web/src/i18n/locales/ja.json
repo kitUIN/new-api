@@ -50,6 +50,7 @@
     "Enable Windows downloads": "Windows 版のダウンロードを有効にする",
     "Grant lifetime (seconds)": "認可の有効期間（秒）",
     "Provider ID": "プロバイダー ID",
+    "Enable WebSocket between the client and the gateway": "クライアントとゲートウェイ間で WebSocket を有効にする",
     "Enable remote compaction (forces OpenAI as the provider name)": "リモート圧縮を有効にする（プロバイダー名は OpenAI 固定）",
     "Allow full access requests for existing keys only": "既存のキーの場合のみフルアクセスのリクエストを許可する",
     "Wire protocol": "通信プロトコル",

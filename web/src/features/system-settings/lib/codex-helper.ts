@@ -51,6 +51,7 @@ export const helperSchema = z.object({
   url: z.string().trim(),
   provider_id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
   provider_name: z.string().trim().min(1),
+  supports_websockets: z.boolean(),
   remote_compaction: z.boolean(),
   model: z
     .string()
@@ -84,6 +85,7 @@ export const savedHelperSchema = helperSchema
     }),
     public_key: z.string().default(''),
     resolved_version: z.string().default(''),
+    supports_websockets: z.boolean().default(true),
     quick_setup: quickSetup.default({
       enabled: true,
       name: 'Codex Helper',

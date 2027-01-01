@@ -50,6 +50,7 @@
     "Enable Windows downloads": "Enable Windows downloads",
     "Grant lifetime (seconds)": "Grant lifetime (seconds)",
     "Provider ID": "Provider ID",
+    "Enable WebSocket between the client and the gateway": "Enable WebSocket between the client and the gateway",
     "Enable remote compaction (forces OpenAI as the provider name)": "Enable remote compaction (forces OpenAI as the provider name)",
     "Allow full access requests for existing keys only": "Allow full access requests for existing keys only",
     "Wire protocol": "Wire protocol",

@@ -34,6 +34,7 @@ type Settings struct {
 	URL          string      `json:"url"`
 	ProviderID   string      `json:"provider_id"`
 	ProviderName string      `json:"provider_name"`
+	WebSockets   bool        `json:"supports_websockets"`
 	Remote       bool        `json:"remote_compaction"`
 	Model        string      `json:"model"`
 	Effort       string      `json:"reasoning_effort"`
@@ -80,7 +81,10 @@ func (s Settings) KeyDefaults() QuickSetup {
 }
 
 func Defaults(origin string) Settings {
-	s := Settings{TTL: 3600, ProviderID: "custom", ProviderName: "new-api", Model: "gpt-6.3-astra", Effort: "high", WireAPI: "responses"}
+	s := Settings{
+		TTL: 3600, ProviderID: "custom", ProviderName: "new-api",
+		Model: "gpt-6.3-astra", Effort: "high", WireAPI: "responses", WebSockets: true,
+	}
 	if origin != "" {
 		s.URL = origin + "/v1"
 	}

@@ -50,6 +50,7 @@
     "Enable Windows downloads": "启用 Windows 助手下载",
     "Grant lifetime (seconds)": "授权有效期（秒）",
     "Provider ID": "供应商 ID",
+    "Enable WebSocket between the client and the gateway": "启用 WebSocket（客户端到网关）",
     "Enable remote compaction (forces OpenAI as the provider name)": "启用远程压缩（供应商生效名称固定为 OpenAI）",
     "Allow full access requests for existing keys only": "仅允许通过已有密钥申请完全访问权限",
     "Wire protocol": "通信协议",

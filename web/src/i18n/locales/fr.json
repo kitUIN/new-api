@@ -50,6 +50,7 @@
     "Enable Windows downloads": "Activer les téléchargements Windows",
     "Grant lifetime (seconds)": "Durée d’autorisation (secondes)",
     "Provider ID": "Identifiant du fournisseur",
+    "Enable WebSocket between the client and the gateway": "Activer WebSocket entre le client et la passerelle",
     "Enable remote compaction (forces OpenAI as the provider name)": "Activer la compression distante (nom du fournisseur fixé à OpenAI)",
     "Allow full access requests for existing keys only": "Autoriser les demandes d’accès complet uniquement pour les clés existantes",
     "Wire protocol": "Protocole de communication",

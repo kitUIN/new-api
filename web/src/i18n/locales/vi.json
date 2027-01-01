@@ -50,6 +50,7 @@
     "Enable Windows downloads": "Bật tải xuống cho Windows",
     "Grant lifetime (seconds)": "Thời hạn cấp quyền (giây)",
     "Provider ID": "ID nhà cung cấp",
+    "Enable WebSocket between the client and the gateway": "Bật WebSocket giữa ứng dụng khách và cổng API",
     "Enable remote compaction (forces OpenAI as the provider name)": "Bật nén từ xa (tên nhà cung cấp cố định là OpenAI)",
     "Allow full access requests for existing keys only": "Chỉ cho phép yêu cầu toàn quyền truy cập đối với khóa có sẵn",
     "Wire protocol": "Giao thức truyền",

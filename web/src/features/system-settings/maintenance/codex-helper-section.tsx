@@ -150,6 +150,10 @@ function Editor(props: { initial: HelperSettings }) {
           {t('Wire protocol')} · responses
         </p>
         <label className='flex items-center gap-2'>
+          <input type='checkbox' {...register('supports_websockets')} />
+          {t('Enable WebSocket between the client and the gateway')}
+        </label>
+        <label className='flex items-center gap-2'>
           <input type='checkbox' {...register('remote_compaction')} />
           {t('Enable remote compaction (forces OpenAI as the provider name)')}
         </label>
